@@ -13,7 +13,7 @@ import NotificationDialog from "@component/modals/notification/NotificationDialo
 export const runtime = 'edge';
 
 export const metadata: Metadata = {
-  title: "SnapSpot",
+  title: "SnapSpot-2",
   description: "SnapSpot lets you request a picture of any location in the world.",
   generator: "Next.js",
   manifest: "/manifest.json",

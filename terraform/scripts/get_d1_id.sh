@@ -1,1 +1,30 @@
-curl --location "https://api.cloudflare.com/client/v4/accounts/$cloudflare_account_id/d1/database" --header "Authorization: Bearer $cloudflare_token" | jq -c ".result[] | select(.name | contains(\"$d1_name\")) | .uuid" | tr -d '"' | tr -d '\n' > $d1_name
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${cloudflare_account_id:?cloudflare_account_id is required}"
+: "${cloudflare_token:?cloudflare_token is required}"
+: "${d1_name:?d1_name is required}"
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "jq is required to resolve D1 database ids" >&2
+  exit 1
+fi
+
+response="$(curl --silent --show-error --fail --location \
+  "https://api.cloudflare.com/client/v4/accounts/${cloudflare_account_id}/d1/database" \
+  --header "Authorization: Bearer ${cloudflare_token}")"
+
+success="$(printf '%s' "$response" | jq -r '.success // false')"
+if [ "$success" != "true" ]; then
+  echo "Cloudflare API did not return success=true while looking up D1 database '${d1_name}'" >&2
+  printf '%s\n' "$response" >&2
+  exit 1
+fi
+
+uuid="$(printf '%s' "$response" | jq -r --arg name "$d1_name" '.result[] | select(.name == $name) | .uuid' | head -n 1)"
+if [ -z "$uuid" ] || [ "$uuid" = "null" ]; then
+  echo "No D1 database found with exact name '${d1_name}'" >&2
+  exit 1
+fi
+
+printf '%s' "$uuid" > "$d1_name"

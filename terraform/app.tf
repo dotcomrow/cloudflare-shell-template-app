@@ -54,13 +54,16 @@ resource "cloudflare_pages_project" "app" {
           DIRECTUS_CACHE_KEY = var.directus_cache_key
           DIRECTUS_CACHE_TTL_SECONDS = var.directus_cache_ttl_seconds
           DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH = var.directus_cache_allow_runtime_refresh
+          CACHE_REFRESH_AUTH_JWKS_URL = var.cache_refresh_auth_jwks_url
+          CACHE_REFRESH_AUTH_ISSUER = var.cache_refresh_auth_issuer
+          CACHE_REFRESH_AUTH_AUDIENCE = local.cache_refresh_auth_audience_effective
+          CACHE_REFRESH_AUTH_ALLOWED_CLIENTS = var.cache_refresh_auth_allowed_clients
         }
 
         secrets = {
           GCP_LOGGING_CREDENTIALS = var.GCP_LOGGING_CREDENTIALS
           DIRECTUS_CLIENT_ID      = var.directus_client_id
           DIRECTUS_CLIENT_SECRET  = var.directus_client_secret
-          DIRECTUS_CACHE_REFRESH_TOKEN = var.directus_cache_refresh_token
         }
 
         d1_databases = {
@@ -86,13 +89,16 @@ resource "cloudflare_pages_project" "app" {
           DIRECTUS_CACHE_KEY = var.directus_cache_key
           DIRECTUS_CACHE_TTL_SECONDS = var.directus_cache_ttl_seconds
           DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH = var.directus_cache_allow_runtime_refresh
+          CACHE_REFRESH_AUTH_JWKS_URL = var.cache_refresh_auth_jwks_url
+          CACHE_REFRESH_AUTH_ISSUER = var.cache_refresh_auth_issuer
+          CACHE_REFRESH_AUTH_AUDIENCE = local.cache_refresh_auth_audience_effective
+          CACHE_REFRESH_AUTH_ALLOWED_CLIENTS = var.cache_refresh_auth_allowed_clients
         }
 
         secrets = {
           GCP_LOGGING_CREDENTIALS = var.GCP_LOGGING_CREDENTIALS
           DIRECTUS_CLIENT_ID      = var.directus_client_id
           DIRECTUS_CLIENT_SECRET  = var.directus_client_secret
-          DIRECTUS_CACHE_REFRESH_TOKEN = var.directus_cache_refresh_token
         }
 
         d1_databases = {

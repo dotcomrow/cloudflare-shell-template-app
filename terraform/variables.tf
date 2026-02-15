@@ -33,6 +33,61 @@ variable "project_name" {
   nullable    = false
 }
 
+variable "directus_client_id" {
+  description = "Client id used by the GraphQL service to access Directus content"
+  type        = string
+  nullable    = false
+}
+
+variable "directus_client_secret" {
+  description = "Client secret used by the GraphQL service to access Directus content"
+  type        = string
+  nullable    = false
+  sensitive   = true
+}
+
+variable "directus_graphql_endpoint" {
+  description = "Fallback GraphQL endpoint for local runtime when service binding is unavailable"
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "directus_content_collection" {
+  description = "Directus collection name rendered in the app shell"
+  type        = string
+  default     = "app_shell"
+  nullable    = false
+}
+
+variable "directus_content_fields" {
+  description = "Comma-separated Directus collection fields to request through GraphQL"
+  type        = string
+  default     = "id,title,subtitle,body,cta_label,cta_url,updated_at,sort"
+  nullable    = false
+}
+
+variable "directus_content_slug" {
+  description = "Slug value used to filter the Directus app shell collection"
+  type        = string
+  default     = "home"
+  nullable    = false
+}
+
+variable "directus_content_slug_field" {
+  description = "Slug field name used for filtering Directus content"
+  type        = string
+  default     = "slug"
+  nullable    = false
+}
+
+variable "directus_content_use_slug_filter" {
+  description = "Set to false to disable slug filtering and return collection rows directly"
+  type        = string
+  default     = "true"
+  nullable    = false
+}
+
 variable GCP_LOGGING_PROJECT_ID {
   description = "GCP logging project id"
   type        = string

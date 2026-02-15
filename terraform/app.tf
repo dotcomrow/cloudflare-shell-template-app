@@ -67,9 +67,7 @@ resource "cloudflare_pages_project" "app" {
         }
 
         d1_databases = {
-          CACHE = {
-            id = cloudflare_d1_database.cache_production.id
-          }
+          CACHE = cloudflare_d1_database.cache_production.id
         }
 
     }
@@ -102,9 +100,7 @@ resource "cloudflare_pages_project" "app" {
         }
 
         d1_databases = {
-          CACHE = {
-            id = cloudflare_d1_database.cache_preview.id
-          }
+          CACHE = cloudflare_d1_database.cache_preview.id
         }
 
     }

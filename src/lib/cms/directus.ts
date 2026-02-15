@@ -9,10 +9,6 @@ type GraphQLPayload<TData> = {
   errors?: GraphQLError[];
 };
 
-type GraphQLServiceBinding = {
-  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-};
-
 type D1PreparedStatement = {
   bind: (...values: unknown[]) => D1PreparedStatement;
   first: <TRow = unknown>() => Promise<TRow | null>;
@@ -187,15 +183,6 @@ function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
   };
 }
 
-function getGraphQLServiceBinding(): GraphQLServiceBinding | undefined {
-  try {
-    const env = getRequestContext().env as { GRAPHQL?: GraphQLServiceBinding };
-    return env.GRAPHQL;
-  } catch {
-    return undefined;
-  }
-}
-
 function getCacheDatabase(): D1Database | undefined {
   try {
     const env = getRequestContext().env as { CACHE?: D1Database };
@@ -240,12 +227,10 @@ async function executeGraphQL<TData>(
   query: string,
   variables: Record<string, unknown>,
 ): Promise<TData> {
-  const serviceBinding = getGraphQLServiceBinding();
-  const endpoint = process.env.DIRECTUS_GRAPHQL_ENDPOINT ?? DEFAULT_LOCAL_FALLBACK_ENDPOINT;
-  const target = serviceBinding ? "https://api/graphql" : endpoint;
-  const graphQLFetch = serviceBinding ? serviceBinding.fetch.bind(serviceBinding) : fetch;
+  const configuredEndpoint = (process.env.DIRECTUS_GRAPHQL_ENDPOINT ?? "").trim();
+  const target = configuredEndpoint || DEFAULT_LOCAL_FALLBACK_ENDPOINT;
 
-  const response = await graphQLFetch(target, {
+  const response = await fetch(target, {
     method: "POST",
     headers: buildHeaders(),
     body: JSON.stringify({ query, variables }),

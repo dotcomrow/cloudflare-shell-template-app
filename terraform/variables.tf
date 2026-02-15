@@ -47,9 +47,8 @@ variable "directus_client_secret" {
 }
 
 variable "directus_graphql_endpoint" {
-  description = "Fallback GraphQL endpoint for local runtime when service binding is unavailable"
+  description = "Directus GraphQL endpoint used by this app for cache refresh and origin pulls"
   type        = string
-  default     = ""
   nullable    = false
 }
 

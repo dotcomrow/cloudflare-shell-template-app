@@ -64,20 +64,11 @@ resource "cloudflare_pages_project" "app" {
         }
 
         d1_databases = {
-          CACHE = cloudflare_d1_database.cache_production.uuid
+          CACHE = {
+            id = cloudflare_d1_database.cache_production.id
+          }
         }
 
-        service_binding {
-          name = "API"
-          service = "api-gateway-prod"
-          environment = "production"
-        }
-
-        service_binding {
-          name = "GRAPHQL"
-          service = "pulse-graphql-prod"
-          environment = "production"
-        }
     }
 
     preview {
@@ -105,20 +96,11 @@ resource "cloudflare_pages_project" "app" {
         }
 
         d1_databases = {
-          CACHE = cloudflare_d1_database.cache_preview.uuid
+          CACHE = {
+            id = cloudflare_d1_database.cache_preview.id
+          }
         }
 
-        service_binding {
-          name = "API"
-          service = "api-gateway-dev"
-          environment = "production"
-        }
-
-        service_binding {
-          name = "GRAPHQL"
-          service = "pulse-graphql-dev"
-          environment = "production"
-        }
     }
   }
 }

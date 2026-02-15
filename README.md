@@ -1,13 +1,13 @@
 # Suncoast Home App Shell
 
-Mobile-first Next.js app shell deployed on Cloudflare Pages and populated from Directus via a GraphQL Cloudflare service binding.
+Mobile-first Next.js app shell deployed on Cloudflare Pages and populated from Directus GraphQL.
 
 ## Cache Architecture
 
 1. User requests hit the app and read content from Cloudflare D1 (`CACHE` binding).
 2. The app does not need to hit Directus on user requests when `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH=false`.
 3. Cache refresh happens out-of-band through `POST /api/cache/refresh`.
-4. Refresh calls GraphQL service binding (`https://api/graphql`) with `DIRECTUS_CLIENT_ID` and `DIRECTUS_CLIENT_SECRET`.
+4. Refresh calls your configured `DIRECTUS_GRAPHQL_ENDPOINT` with `DIRECTUS_CLIENT_ID` and `DIRECTUS_CLIENT_SECRET`.
 5. New payload is written to D1 with TTL metadata.
 
 This keeps user traffic off Directus while still allowing scheduled cache updates.
@@ -40,6 +40,15 @@ If these D1 databases already exist in your Cloudflare account, import them into
 terraform import cloudflare_d1_database.cache_preview "<account_id>/<database_uuid>"
 terraform import cloudflare_d1_database.cache_production "<account_id>/<database_uuid>"
 ```
+
+## Terraform Execution In This Repo
+
+Terraform apply is executed by `.github/workflows/terraform-deploy.yml` and now runs on:
+
+- push to `prod` with changes under `terraform/**`
+- manual trigger (`workflow_dispatch`)
+
+If D1 databases are missing in Cloudflare UI, check this workflow run first and confirm the apply succeeded.
 
 ## Refresh Process Options
 

@@ -45,10 +45,18 @@ resource "cloudflare_pages_project" "app" {
           GCP_LOGGING_PROJECT_ID = var.GCP_LOGGING_PROJECT_ID
           LOG_NAME = "${var.project_name}_prod_app_log"
           ENVIRONMENT = "prod"
+          DIRECTUS_GRAPHQL_ENDPOINT = var.directus_graphql_endpoint
+          DIRECTUS_CONTENT_COLLECTION = var.directus_content_collection
+          DIRECTUS_CONTENT_FIELDS = var.directus_content_fields
+          DIRECTUS_CONTENT_SLUG = var.directus_content_slug
+          DIRECTUS_CONTENT_SLUG_FIELD = var.directus_content_slug_field
+          DIRECTUS_CONTENT_USE_SLUG_FILTER = var.directus_content_use_slug_filter
         }
 
         secrets = {
           GCP_LOGGING_CREDENTIALS = var.GCP_LOGGING_CREDENTIALS
+          DIRECTUS_CLIENT_ID      = var.directus_client_id
+          DIRECTUS_CLIENT_SECRET  = var.directus_client_secret
         }
 
         d1_databases = {
@@ -74,10 +82,18 @@ resource "cloudflare_pages_project" "app" {
           GCP_LOGGING_PROJECT_ID = var.GCP_LOGGING_PROJECT_ID
           LOG_NAME = "${var.project_name}_dev_app_log"
           ENVIRONMENT = "dev"
+          DIRECTUS_GRAPHQL_ENDPOINT = var.directus_graphql_endpoint
+          DIRECTUS_CONTENT_COLLECTION = var.directus_content_collection
+          DIRECTUS_CONTENT_FIELDS = var.directus_content_fields
+          DIRECTUS_CONTENT_SLUG = var.directus_content_slug
+          DIRECTUS_CONTENT_SLUG_FIELD = var.directus_content_slug_field
+          DIRECTUS_CONTENT_USE_SLUG_FILTER = var.directus_content_use_slug_filter
         }
 
         secrets = {
           GCP_LOGGING_CREDENTIALS = var.GCP_LOGGING_CREDENTIALS
+          DIRECTUS_CLIENT_ID      = var.directus_client_id
+          DIRECTUS_CLIENT_SECRET  = var.directus_client_secret
         }
 
         d1_databases = {

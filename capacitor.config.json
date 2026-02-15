@@ -1,0 +1,10 @@
+{
+  "appId": "systems.suncoast.home",
+  "appName": "Suncoast Home",
+  "webDir": ".vercel/output/static",
+  "bundledWebRuntime": false,
+  "server": {
+    "url": "https://example.suncoast.systems",
+    "androidScheme": "https"
+  }
+}

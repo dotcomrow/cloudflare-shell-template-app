@@ -19,7 +19,7 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "jsx": "preserve",
+    "jsx": "react-jsx",
     "incremental": true,
     "plugins": [
       {
@@ -32,41 +32,19 @@
       ],
       "@lib/*": [
         "./src/lib/*"
-      ],
-      "@data/*": [
-        "./src/data/*"
-      ],
-      "@hook/*": [
-        "./src/hooks/*"
-      ],
-      "@utils/*": [
-        "./src/utils/*"
-      ],
-      "@context/*": [
-        "./src/contexts/*"
-      ],
-      "@component/*": [
-        "./src/components/*"
-      ],
-      "@styles/*": [
-        "./src/styles/*"
-      ],
-      "@services/*": [
-        "./src/services/*"
-      ],
-      "@images/*": [
-        "./public/assets/images/*"
-      ],
+      ]
     },
     "strictNullChecks": true
   },
   "include": [
     "env.d.ts",
     "next-env.d.ts",
-    "**/*.ts",
-    "**/*.tsx",
+    "src/app/**/*.ts",
+    "src/app/**/*.tsx",
+    "src/lib/cms/**/*.ts",
+    "src/lib/cms/**/*.tsx",
     ".next/types/**/*.ts",
-    "middleware.ts"
+    ".next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

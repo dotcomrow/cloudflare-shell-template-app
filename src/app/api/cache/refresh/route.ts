@@ -1,25 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { refreshAppShellCache } from "@lib/cms/directus";
+import { verifyRefreshBearerToken } from "@lib/auth/verifyRefreshToken";
 
 export const runtime = "edge";
 
-function authorized(request: NextRequest): boolean {
-  const expectedToken = process.env.DIRECTUS_CACHE_REFRESH_TOKEN ?? "";
-  if (!expectedToken) {
+async function authorized(request: NextRequest): Promise<boolean> {
+  const bearer = request.headers.get("authorization") ?? "";
+  if (!bearer.startsWith("Bearer ")) {
     return false;
   }
 
-  const bearer = request.headers.get("authorization") ?? "";
-  if (bearer.startsWith("Bearer ")) {
-    return bearer.slice("Bearer ".length).trim() === expectedToken;
+  const token = bearer.slice("Bearer ".length).trim();
+  if (!token) {
+    return false;
   }
 
-  const headerToken = request.headers.get("x-cache-refresh-token") ?? "";
-  return headerToken.trim() === expectedToken;
+  const verification = await verifyRefreshBearerToken(token);
+  return verification.ok;
 }
 
 async function handleRefresh(request: NextRequest) {
-  if (!authorized(request)) {
+  if (!(await authorized(request))) {
     return NextResponse.json(
       {
         ok: false,

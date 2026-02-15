@@ -108,11 +108,81 @@ variable "directus_cache_allow_runtime_refresh" {
   nullable    = false
 }
 
-variable "directus_cache_refresh_token" {
-  description = "Secret token required to call /api/cache/refresh"
+variable "cache_refresh_auth_jwks_url" {
+  description = "JWKS URL used to verify bearer tokens for /api/cache/refresh"
   type        = string
   nullable    = false
+}
+
+variable "cache_refresh_auth_issuer" {
+  description = "Expected issuer claim for /api/cache/refresh bearer tokens"
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "cache_refresh_auth_audience" {
+  description = "Comma-separated accepted audience values for /api/cache/refresh bearer tokens. Leave empty to resolve from Vault."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "cache_refresh_auth_audience_lookup_from_vault" {
+  description = "When true and cache_refresh_auth_audience is empty, read the audience from Vault KVv2."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "vault_addr" {
+  description = "Vault address used for audience lookup (e.g. https://vault.example.com)."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "vault_token" {
+  description = "Vault token used for audience lookup."
+  type        = string
+  default     = ""
   sensitive   = true
+  nullable    = false
+}
+
+variable "vault_namespace" {
+  description = "Optional Vault namespace used for audience lookup."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "cache_refresh_auth_audience_vault_mount" {
+  description = "Vault KVv2 mount for audience lookup."
+  type        = string
+  default     = "secret"
+  nullable    = false
+}
+
+variable "cache_refresh_auth_audience_vault_name" {
+  description = "Vault KVv2 secret name for audience lookup (path after mount)."
+  type        = string
+  default     = "keycloak-client-id-graphql-api"
+  nullable    = false
+}
+
+variable "cache_refresh_auth_audience_vault_field" {
+  description = "Vault KVv2 field name that contains the audience value."
+  type        = string
+  default     = "value"
+  nullable    = false
+}
+
+variable "cache_refresh_auth_allowed_clients" {
+  description = "Comma-separated allowed OAuth client IDs for /api/cache/refresh bearer tokens (matches azp/client_id)"
+  type        = string
+  default     = "cms-site-external,cms-site-internal"
+  nullable    = false
 }
 
 variable GCP_LOGGING_PROJECT_ID {

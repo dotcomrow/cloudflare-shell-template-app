@@ -28,7 +28,17 @@ Set these in your Terraform workspace:
 - `directus_cache_key` (optional explicit D1 key)
 - `directus_cache_ttl_seconds` (default: `900`)
 - `directus_cache_allow_runtime_refresh` (default: `false`; keep false to block live origin pulls from user traffic)
-- `directus_cache_refresh_token` (required secret for `/api/cache/refresh`)
+- `cache_refresh_auth_jwks_url` (JWKS URL for refresh endpoint bearer token verification)
+- `cache_refresh_auth_issuer` (optional strict issuer check)
+- `cache_refresh_auth_audience` (optional explicit comma-separated allowed audiences; if empty, can be resolved from Vault)
+- `cache_refresh_auth_audience_lookup_from_vault` (default: `true`)
+- `cache_refresh_auth_audience_vault_mount` (default: `secret`)
+- `cache_refresh_auth_audience_vault_name` (default: `keycloak-client-id-graphql-api`)
+- `cache_refresh_auth_audience_vault_field` (default: `value`)
+- `vault_addr` (optional if `VAULT_ADDR` env var is set in Terraform runtime)
+- `vault_token` (optional if `VAULT_TOKEN` env var is set in Terraform runtime)
+- `vault_namespace` (optional)
+- `cache_refresh_auth_allowed_clients` (optional comma-separated allowed OAuth client IDs; default `cms-site-external,cms-site-internal`)
 - `d1_dev_cache_name` (D1 database Terraform will create for preview)
 - `d1_prod_cache_name` (D1 database Terraform will create for production)
 
@@ -50,6 +60,34 @@ Terraform apply is executed by `.github/workflows/terraform-deploy.yml` and now 
 
 If D1 databases are missing in Cloudflare UI, check this workflow run first and confirm the apply succeeded.
 
+## Keycloak Values (auth.suncoast.systems)
+
+From your Keycloak workspace, these clients are in the `external` realm and intended for this flow:
+
+- `cms-site-external`
+- `cms-site-internal`
+
+Use:
+
+- `cache_refresh_auth_jwks_url = "https://auth.suncoast.systems/realms/external/protocol/openid-connect/certs"`
+- `cache_refresh_auth_issuer = "https://auth.suncoast.systems/realms/external"`
+- `cache_refresh_auth_audience = ""` (leave empty to auto-read audience from Vault)
+- `cache_refresh_auth_audience_lookup_from_vault = true`
+- `cache_refresh_auth_audience_vault_mount = "secret"`
+- `cache_refresh_auth_audience_vault_name = "keycloak-client-id-graphql-api"`
+- `cache_refresh_auth_audience_vault_field = "value"`
+- `cache_refresh_auth_allowed_clients = "cms-site-external,cms-site-internal"` (or the real resolved client IDs if yours are overridden via Vault secrets)
+
+Lookup precedence:
+
+1. `cache_refresh_auth_audience` (if non-empty, Terraform uses this directly)
+2. Otherwise, Terraform reads Vault KVv2 at `secret/data/keycloak-client-id-graphql-api` field `value`
+
+To enable the lookup in Terraform Cloud, set either:
+
+- Terraform variables `vault_addr`, `vault_token` (sensitive), optional `vault_namespace`
+- or environment variables `VAULT_ADDR`, `VAULT_TOKEN`, optional `VAULT_NAMESPACE`
+
 ## Refresh Process Options
 
 ### Option 1: Pull on Schedule (Cloudflare Worker Cron)
@@ -63,13 +101,25 @@ Example:
 
 1. Copy `workers/cache-refresher/wrangler.toml.example` to `workers/cache-refresher/wrangler.toml`.
 2. Set `APP_BASE_URL` to your deployed app URL.
-3. Set secret token:
+3. Configure auth provider endpoint/claims in `wrangler.toml`:
+
+- `TOKEN_URL`
+- `TOKEN_SCOPE`
+- optionally `TOKEN_AUDIENCE`
+
+For your Keycloak setup this is typically:
+
+- `TOKEN_URL = "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token"`
+- `TOKEN_AUDIENCE = "<graphql-api-client-id>"`
+
+4. Set OAuth client secrets:
 
 ```bash
-wrangler secret put CACHE_REFRESH_TOKEN --config workers/cache-refresher/wrangler.toml
+wrangler secret put TOKEN_CLIENT_ID --config workers/cache-refresher/wrangler.toml
+wrangler secret put TOKEN_CLIENT_SECRET --config workers/cache-refresher/wrangler.toml
 ```
 
-4. Deploy:
+5. Deploy:
 
 ```bash
 wrangler deploy --config workers/cache-refresher/wrangler.toml
@@ -80,7 +130,7 @@ wrangler deploy --config workers/cache-refresher/wrangler.toml
 Configure Directus to call:
 
 - `POST https://<app-domain>/api/cache/refresh`
-- Header: `Authorization: Bearer <DIRECTUS_CACHE_REFRESH_TOKEN>`
+- Header: `Authorization: Bearer <access_token_from_your_auth_provider>`
 
 This refreshes D1 immediately after publish events.
 
@@ -108,7 +158,7 @@ npm run deploy
 
 ```bash
 curl -X POST "https://<app-domain>/api/cache/refresh" \
-  -H "Authorization: Bearer <DIRECTUS_CACHE_REFRESH_TOKEN>"
+  -H "Authorization: Bearer <access_token>"
 ```
 
 ## iOS and Android Wrapping (Capacitor)

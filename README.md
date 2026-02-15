@@ -2,14 +2,16 @@
 
 Mobile-first Next.js app shell deployed on Cloudflare Pages and populated from Directus via a GraphQL Cloudflare service binding.
 
-## Runtime Flow
+## Cache Architecture
 
-1. The app server component calls the `GRAPHQL` service binding (`https://api/graphql`) when deployed on Cloudflare.
-2. The request includes `DIRECTUS_CLIENT_ID` and `DIRECTUS_CLIENT_SECRET` headers.
-3. The GraphQL service returns Directus collection content.
-4. The shell renders the first row as hero content and remaining rows as section cards.
+1. User requests hit the app and read content from Cloudflare D1 (`CACHE` binding).
+2. The app does not need to hit Directus on user requests when `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH=false`.
+3. Cache refresh happens out-of-band through `POST /api/cache/refresh`.
+4. Refresh calls GraphQL service binding (`https://api/graphql`) with `DIRECTUS_CLIENT_ID` and `DIRECTUS_CLIENT_SECRET`.
+5. New payload is written to D1 with TTL metadata.
 
-For local development without service binding, the app falls back to `DIRECTUS_GRAPHQL_ENDPOINT`.
+This keeps user traffic off Directus while still allowing scheduled cache updates.
+The preview and production D1 cache databases are created by Terraform.
 
 ## Terraform Variables
 
@@ -23,8 +25,62 @@ Set these in your Terraform workspace:
 - `directus_content_slug` (default: `home`)
 - `directus_content_slug_field` (default: `slug`)
 - `directus_content_use_slug_filter` (default: `true`, set `false` to fetch the collection without slug filter)
+- `directus_cache_key` (optional explicit D1 key)
+- `directus_cache_ttl_seconds` (default: `900`)
+- `directus_cache_allow_runtime_refresh` (default: `false`; keep false to block live origin pulls from user traffic)
+- `directus_cache_refresh_token` (required secret for `/api/cache/refresh`)
+- `d1_dev_cache_name` (D1 database Terraform will create for preview)
+- `d1_prod_cache_name` (D1 database Terraform will create for production)
 
 These are injected into both preview and production Pages deployments.
+
+If these D1 databases already exist in your Cloudflare account, import them into Terraform state before `apply`:
+
+```bash
+terraform import cloudflare_d1_database.cache_preview "<account_id>/<database_uuid>"
+terraform import cloudflare_d1_database.cache_production "<account_id>/<database_uuid>"
+```
+
+## Refresh Process Options
+
+### Option 1: Pull on Schedule (Cloudflare Worker Cron)
+
+Use the included worker template:
+
+- `workers/cache-refresher/worker.ts`
+- `workers/cache-refresher/wrangler.toml.example`
+
+Example:
+
+1. Copy `workers/cache-refresher/wrangler.toml.example` to `workers/cache-refresher/wrangler.toml`.
+2. Set `APP_BASE_URL` to your deployed app URL.
+3. Set secret token:
+
+```bash
+wrangler secret put CACHE_REFRESH_TOKEN --config workers/cache-refresher/wrangler.toml
+```
+
+4. Deploy:
+
+```bash
+wrangler deploy --config workers/cache-refresher/wrangler.toml
+```
+
+### Option 2: Push on Publish (Directus Webhook)
+
+Configure Directus to call:
+
+- `POST https://<app-domain>/api/cache/refresh`
+- Header: `Authorization: Bearer <DIRECTUS_CACHE_REFRESH_TOKEN>`
+
+This refreshes D1 immediately after publish events.
+
+## Mobile Native Device Cache
+
+- The app persists last-good CMS payload in `localStorage` on the device.
+- If network/server cache is temporarily unavailable, the app falls back to this device copy.
+- For installed web/mobile web, service worker assets are also cached by `next-pwa`.
+- For Capacitor native wrappers, the same webview storage behavior keeps cached content on device.
 
 ## Local Development
 
@@ -37,6 +93,13 @@ npm run dev
 
 ```bash
 npm run deploy
+```
+
+## Manual Cache Refresh
+
+```bash
+curl -X POST "https://<app-domain>/api/cache/refresh" \
+  -H "Authorization: Bearer <DIRECTUS_CACHE_REFRESH_TOKEN>"
 ```
 
 ## iOS and Android Wrapping (Capacitor)

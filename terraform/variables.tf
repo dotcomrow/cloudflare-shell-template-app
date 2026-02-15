@@ -88,6 +88,34 @@ variable "directus_content_use_slug_filter" {
   nullable    = false
 }
 
+variable "directus_cache_key" {
+  description = "Optional explicit key used for the Directus app-shell cache row"
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "directus_cache_ttl_seconds" {
+  description = "How long cached content remains fresh in D1"
+  type        = string
+  default     = "900"
+  nullable    = false
+}
+
+variable "directus_cache_allow_runtime_refresh" {
+  description = "Set false so user requests do not fetch Directus origin directly"
+  type        = string
+  default     = "false"
+  nullable    = false
+}
+
+variable "directus_cache_refresh_token" {
+  description = "Secret token required to call /api/cache/refresh"
+  type        = string
+  nullable    = false
+  sensitive   = true
+}
+
 variable GCP_LOGGING_PROJECT_ID {
   description = "GCP logging project id"
   type        = string
@@ -100,29 +128,15 @@ variable GCP_LOGGING_CREDENTIALS {
   nullable = false
 }
 
-variable "d1_dev_cache_id" {
-  description = "Optional explicit D1 UUID for dev CACHE binding. If set, name lookup is skipped."
-  type        = string
-  default     = ""
-  nullable    = false
-}
-
-variable "d1_prod_cache_id" {
-  description = "Optional explicit D1 UUID for prod CACHE binding. If set, name lookup is skipped."
-  type        = string
-  default     = ""
-  nullable    = false
-}
-
 variable "d1_dev_cache_name" {
-  description = "D1 database name used for dev CACHE lookup when d1_dev_cache_id is empty"
+  description = "D1 database name to create for preview CACHE binding"
   type        = string
   default     = "pulse_ui_dev_cache"
   nullable    = false
 }
 
 variable "d1_prod_cache_name" {
-  description = "D1 database name used for prod CACHE lookup when d1_prod_cache_id is empty"
+  description = "D1 database name to create for production CACHE binding"
   type        = string
   default     = "pulse_ui_prod_cache"
   nullable    = false

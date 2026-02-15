@@ -13,7 +13,8 @@
     "mobile:add:android": "npx cap add android",
     "mobile:sync": "npx cap sync",
     "mobile:open:ios": "npx cap open ios",
-    "mobile:open:android": "npx cap open android"
+    "mobile:open:android": "npx cap open android",
+    "cache:worker:deploy": "wrangler deploy --config workers/cache-refresher/wrangler.toml"
   },
   "dependencies": {
     "@capacitor/core": "^8.1.0",

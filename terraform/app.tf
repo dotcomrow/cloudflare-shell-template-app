@@ -51,16 +51,20 @@ resource "cloudflare_pages_project" "app" {
           DIRECTUS_CONTENT_SLUG = var.directus_content_slug
           DIRECTUS_CONTENT_SLUG_FIELD = var.directus_content_slug_field
           DIRECTUS_CONTENT_USE_SLUG_FILTER = var.directus_content_use_slug_filter
+          DIRECTUS_CACHE_KEY = var.directus_cache_key
+          DIRECTUS_CACHE_TTL_SECONDS = var.directus_cache_ttl_seconds
+          DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH = var.directus_cache_allow_runtime_refresh
         }
 
         secrets = {
           GCP_LOGGING_CREDENTIALS = var.GCP_LOGGING_CREDENTIALS
           DIRECTUS_CLIENT_ID      = var.directus_client_id
           DIRECTUS_CLIENT_SECRET  = var.directus_client_secret
+          DIRECTUS_CACHE_REFRESH_TOKEN = var.directus_cache_refresh_token
         }
 
         d1_databases = {
-          CACHE = var.d1_prod_cache_id != "" ? var.d1_prod_cache_id : trimspace(data.local_file.load_d1_pulse_ui_prod_cache_id[0].content)
+          CACHE = cloudflare_d1_database.cache_production.uuid
         }
 
         service_binding {
@@ -88,16 +92,20 @@ resource "cloudflare_pages_project" "app" {
           DIRECTUS_CONTENT_SLUG = var.directus_content_slug
           DIRECTUS_CONTENT_SLUG_FIELD = var.directus_content_slug_field
           DIRECTUS_CONTENT_USE_SLUG_FILTER = var.directus_content_use_slug_filter
+          DIRECTUS_CACHE_KEY = var.directus_cache_key
+          DIRECTUS_CACHE_TTL_SECONDS = var.directus_cache_ttl_seconds
+          DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH = var.directus_cache_allow_runtime_refresh
         }
 
         secrets = {
           GCP_LOGGING_CREDENTIALS = var.GCP_LOGGING_CREDENTIALS
           DIRECTUS_CLIENT_ID      = var.directus_client_id
           DIRECTUS_CLIENT_SECRET  = var.directus_client_secret
+          DIRECTUS_CACHE_REFRESH_TOKEN = var.directus_cache_refresh_token
         }
 
         d1_databases = {
-          CACHE = var.d1_dev_cache_id != "" ? var.d1_dev_cache_id : trimspace(data.local_file.load_d1_pulse_ui_dev_cache_id[0].content)
+          CACHE = cloudflare_d1_database.cache_preview.uuid
         }
 
         service_binding {

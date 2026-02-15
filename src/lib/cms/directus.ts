@@ -13,6 +13,37 @@ type GraphQLServiceBinding = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 };
 
+type D1PreparedStatement = {
+  bind: (...values: unknown[]) => D1PreparedStatement;
+  first: <TRow = unknown>() => Promise<TRow | null>;
+  run: () => Promise<unknown>;
+};
+
+type D1Database = {
+  exec: (query: string) => Promise<unknown>;
+  prepare: (query: string) => D1PreparedStatement;
+};
+
+type CacheRow = {
+  payload: string;
+  fetched_at: number;
+  expires_at: number;
+};
+
+type CmsQueryConfig = {
+  collection: string;
+  fields: string[];
+  slug: string;
+  slugField: string;
+  useSlugFilter: boolean;
+};
+
+type CmsCacheConfig = {
+  key: string;
+  ttlSeconds: number;
+  allowRuntimeRefresh: boolean;
+};
+
 export type AppShellSection = {
   id?: string | number;
   title?: string;
@@ -30,6 +61,19 @@ export type AppShellContent = {
   sections: AppShellSection[];
   fetchedAt: string;
   error?: string;
+  source: "cache" | "origin";
+  cacheKey: string;
+  cacheState: "hit-fresh" | "hit-stale" | "miss" | "origin";
+  expiresAt?: string;
+};
+
+export type AppShellCacheRefreshResult = {
+  ok: boolean;
+  cacheKey: string;
+  fetchedAt: string;
+  expiresAt?: string;
+  error?: string;
+  source: "origin";
 };
 
 const DEFAULT_COLLECTION = "app_shell";
@@ -46,8 +90,43 @@ const DEFAULT_FIELDS = [
 const DEFAULT_SLUG = "home";
 const DEFAULT_SLUG_FIELD = "slug";
 const DEFAULT_USE_SLUG_FILTER = true;
+const DEFAULT_CACHE_TTL_SECONDS = 900;
+const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
+const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
+const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 
 const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function asBoolean(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined) {
+    return fallback;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) {
+    return true;
+  }
+  if (["0", "false", "no", "off"].includes(normalized)) {
+    return false;
+  }
+  return fallback;
+}
+
+function asPositiveInteger(value: string | undefined, fallback: number): number {
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return fallback;
+  }
+  return parsed;
+}
 
 function sanitizeIdentifier(value: string | undefined, fallback: string): string {
   if (!value) {
@@ -67,14 +146,60 @@ function parseFields(csv: string | undefined): string[] {
   return safeFields.length > 0 ? safeFields : DEFAULT_FIELDS;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+function readQueryConfig(): CmsQueryConfig {
+  const collection = sanitizeIdentifier(
+    process.env.DIRECTUS_CONTENT_COLLECTION,
+    DEFAULT_COLLECTION,
+  );
+  const slugField = sanitizeIdentifier(
+    process.env.DIRECTUS_CONTENT_SLUG_FIELD,
+    DEFAULT_SLUG_FIELD,
+  );
+
+  return {
+    collection,
+    fields: parseFields(process.env.DIRECTUS_CONTENT_FIELDS),
+    slug: process.env.DIRECTUS_CONTENT_SLUG ?? DEFAULT_SLUG,
+    slugField,
+    useSlugFilter: asBoolean(
+      process.env.DIRECTUS_CONTENT_USE_SLUG_FILTER,
+      DEFAULT_USE_SLUG_FILTER,
+    ),
+  };
+}
+
+function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
+  const explicitKey = (process.env.DIRECTUS_CACHE_KEY ?? "").trim();
+  const key = explicitKey
+    ? explicitKey
+    : `${DEFAULT_CACHE_KEY_PREFIX}:${queryConfig.collection}:${queryConfig.useSlugFilter ? queryConfig.slug : "all"}`;
+
+  return {
+    key,
+    ttlSeconds: asPositiveInteger(
+      process.env.DIRECTUS_CACHE_TTL_SECONDS,
+      DEFAULT_CACHE_TTL_SECONDS,
+    ),
+    allowRuntimeRefresh: asBoolean(
+      process.env.DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH,
+      DEFAULT_ALLOW_RUNTIME_REFRESH,
+    ),
+  };
 }
 
 function getGraphQLServiceBinding(): GraphQLServiceBinding | undefined {
   try {
     const env = getRequestContext().env as { GRAPHQL?: GraphQLServiceBinding };
     return env.GRAPHQL;
+  } catch {
+    return undefined;
+  }
+}
+
+function getCacheDatabase(): D1Database | undefined {
+  try {
+    const env = getRequestContext().env as { CACHE?: D1Database };
+    return env.CACHE;
   } catch {
     return undefined;
   }
@@ -96,12 +221,27 @@ function buildHeaders(): HeadersInit {
   return headers;
 }
 
+function buildCollectionQuery(config: CmsQueryConfig): string {
+  const variableDefinition = config.useSlugFilter ? "($slug: String!)" : "";
+  const filterClause = config.useSlugFilter
+    ? `(filter: { ${config.slugField}: { _eq: $slug } }, limit: 20, sort: ["sort"])`
+    : `(limit: 20, sort: ["sort"])`;
+
+  return `
+    query AppShellContent${variableDefinition} {
+      ${config.collection}${filterClause} {
+        ${config.fields.join("\n")}
+      }
+    }
+  `;
+}
+
 async function executeGraphQL<TData>(
   query: string,
   variables: Record<string, unknown>,
 ): Promise<TData> {
   const serviceBinding = getGraphQLServiceBinding();
-  const endpoint = process.env.DIRECTUS_GRAPHQL_ENDPOINT ?? "http://localhost:8788/graphql";
+  const endpoint = process.env.DIRECTUS_GRAPHQL_ENDPOINT ?? DEFAULT_LOCAL_FALLBACK_ENDPOINT;
   const target = serviceBinding ? "https://api/graphql" : endpoint;
   const graphQLFetch = serviceBinding ? serviceBinding.fetch.bind(serviceBinding) : fetch;
 
@@ -117,36 +257,14 @@ async function executeGraphQL<TData>(
   }
 
   const payload = (await response.json()) as GraphQLPayload<TData>;
-
   if (payload.errors?.length) {
     throw new Error(payload.errors.map((entry) => entry.message).join("; "));
   }
-
   if (!payload.data) {
     throw new Error("GraphQL response did not include data.");
   }
 
   return payload.data;
-}
-
-function buildCollectionQuery(
-  collection: string,
-  fields: string[],
-  slugField: string,
-  useSlugFilter: boolean,
-): string {
-  const variableDefinition = useSlugFilter ? "($slug: String!)" : "";
-  const filterClause = useSlugFilter
-    ? `(filter: { ${slugField}: { _eq: $slug } }, limit: 20, sort: ["sort"])`
-    : `(limit: 20, sort: ["sort"])`;
-
-  return `
-    query AppShellContent${variableDefinition} {
-      ${collection}${filterClause} {
-        ${fields.join("\n")}
-      }
-    }
-  `;
 }
 
 function parseCollectionRows(
@@ -161,41 +279,295 @@ function parseCollectionRows(
   return rows.filter(isRecord) as AppShellSection[];
 }
 
-export async function fetchAppShellContent(): Promise<AppShellContent> {
-  const collection = sanitizeIdentifier(
-    process.env.DIRECTUS_CONTENT_COLLECTION,
-    DEFAULT_COLLECTION,
-  );
-  const slugField = sanitizeIdentifier(
-    process.env.DIRECTUS_CONTENT_SLUG_FIELD,
-    DEFAULT_SLUG_FIELD,
-  );
-  const slug = process.env.DIRECTUS_CONTENT_SLUG ?? DEFAULT_SLUG;
-  const useSlugFilter =
-    (process.env.DIRECTUS_CONTENT_USE_SLUG_FILTER ?? String(DEFAULT_USE_SLUG_FILTER)) !== "false";
-  const fields = parseFields(process.env.DIRECTUS_CONTENT_FIELDS);
-  const query = buildCollectionQuery(collection, fields, slugField, useSlugFilter);
+async function fetchOriginContent(
+  queryConfig: CmsQueryConfig,
+  cacheConfig: CmsCacheConfig,
+): Promise<AppShellContent> {
+  const query = buildCollectionQuery(queryConfig);
+  const variables = queryConfig.useSlugFilter ? { slug: queryConfig.slug } : {};
+  const data = await executeGraphQL<Record<string, unknown>>(query, variables);
+  const rows = parseCollectionRows(data, queryConfig.collection);
 
-  try {
-    const variables = useSlugFilter ? { slug } : {};
-    const data = await executeGraphQL<Record<string, unknown>>(query, variables);
-    const rows = parseCollectionRows(data, collection);
+  return {
+    collection: queryConfig.collection,
+    hero: rows[0] ?? null,
+    sections: rows.slice(1),
+    fetchedAt: new Date().toISOString(),
+    source: "origin",
+    cacheKey: cacheConfig.key,
+    cacheState: "origin",
+  };
+}
 
+function sanitizeCachedContent(
+  raw: unknown,
+  queryConfig: CmsQueryConfig,
+  cacheConfig: CmsCacheConfig,
+): AppShellContent {
+  if (!isRecord(raw)) {
+    throw new Error("Cached payload is malformed.");
+  }
+
+  const heroCandidate = raw.hero;
+  const hero = isRecord(heroCandidate) ? (heroCandidate as AppShellSection) : null;
+
+  const sectionsCandidate = raw.sections;
+  const sections = Array.isArray(sectionsCandidate)
+    ? (sectionsCandidate.filter(isRecord) as AppShellSection[])
+    : [];
+
+  const fetchedAt = typeof raw.fetchedAt === "string" ? raw.fetchedAt : new Date().toISOString();
+
+  return {
+    collection: queryConfig.collection,
+    hero,
+    sections,
+    fetchedAt,
+    source: "cache",
+    cacheKey: cacheConfig.key,
+    cacheState: "hit-fresh",
+  };
+}
+
+async function ensureCacheTable(db: D1Database): Promise<void> {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS cms_cache (
+      cache_key TEXT PRIMARY KEY,
+      payload TEXT NOT NULL,
+      fetched_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+  `);
+}
+
+async function readCache(db: D1Database, cacheKey: string): Promise<CacheRow | null> {
+  await ensureCacheTable(db);
+
+  return db
+    .prepare(`
+      SELECT payload, fetched_at, expires_at
+      FROM cms_cache
+      WHERE cache_key = ?1
+      LIMIT 1
+    `)
+    .bind(cacheKey)
+    .first<CacheRow>();
+}
+
+async function writeCache(
+  db: D1Database,
+  cacheKey: string,
+  content: AppShellContent,
+  ttlSeconds: number,
+): Promise<{ fetchedAt: string; expiresAt: string }> {
+  await ensureCacheTable(db);
+
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAtEpoch = now + ttlSeconds;
+  const payload = JSON.stringify({
+    collection: content.collection,
+    hero: content.hero,
+    sections: content.sections,
+    fetchedAt: content.fetchedAt,
+  });
+
+  await db
+    .prepare(`
+      INSERT INTO cms_cache (cache_key, payload, fetched_at, expires_at)
+      VALUES (?1, ?2, ?3, ?4)
+      ON CONFLICT(cache_key) DO UPDATE SET
+        payload = excluded.payload,
+        fetched_at = excluded.fetched_at,
+        expires_at = excluded.expires_at
+    `)
+    .bind(cacheKey, payload, now, expiresAtEpoch)
+    .run();
+
+  return {
+    fetchedAt: new Date(now * 1000).toISOString(),
+    expiresAt: new Date(expiresAtEpoch * 1000).toISOString(),
+  };
+}
+
+export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult> {
+  const queryConfig = readQueryConfig();
+  const cacheConfig = readCacheConfig(queryConfig);
+  const db = getCacheDatabase();
+
+  if (!db) {
     return {
-      collection,
-      hero: rows[0] ?? null,
-      sections: rows.slice(1),
+      ok: false,
+      cacheKey: cacheConfig.key,
       fetchedAt: new Date().toISOString(),
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown GraphQL error";
-
-    return {
-      collection,
-      hero: null,
-      sections: [],
-      fetchedAt: new Date().toISOString(),
-      error: message,
+      error: "D1 CACHE binding is missing.",
+      source: "origin",
     };
   }
+
+  try {
+    const originContent = await fetchOriginContent(queryConfig, cacheConfig);
+    const cacheTimestamps = await writeCache(
+      db,
+      cacheConfig.key,
+      originContent,
+      cacheConfig.ttlSeconds,
+    );
+
+    return {
+      ok: true,
+      cacheKey: cacheConfig.key,
+      fetchedAt: cacheTimestamps.fetchedAt,
+      expiresAt: cacheTimestamps.expiresAt,
+      source: "origin",
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      cacheKey: cacheConfig.key,
+      fetchedAt: new Date().toISOString(),
+      error: error instanceof Error ? error.message : "Unknown refresh error.",
+      source: "origin",
+    };
+  }
+}
+
+function cacheMissResponse(
+  queryConfig: CmsQueryConfig,
+  cacheConfig: CmsCacheConfig,
+  reason: string,
+): AppShellContent {
+  return {
+    collection: queryConfig.collection,
+    hero: null,
+    sections: [],
+    fetchedAt: new Date().toISOString(),
+    error: reason,
+    source: "cache",
+    cacheKey: cacheConfig.key,
+    cacheState: "miss",
+  };
+}
+
+export async function fetchAppShellContent(): Promise<AppShellContent> {
+  const queryConfig = readQueryConfig();
+  const cacheConfig = readCacheConfig(queryConfig);
+  const db = getCacheDatabase();
+
+  if (!db) {
+    if (!cacheConfig.allowRuntimeRefresh) {
+      return cacheMissResponse(
+        queryConfig,
+        cacheConfig,
+        "Cache binding is not configured and runtime refresh is disabled.",
+      );
+    }
+
+    try {
+      return await fetchOriginContent(queryConfig, cacheConfig);
+    } catch (error) {
+      return cacheMissResponse(
+        queryConfig,
+        cacheConfig,
+        error instanceof Error ? error.message : "Unable to load content from origin.",
+      );
+    }
+  }
+
+  const cached = await readCache(db, cacheConfig.key);
+  const now = Math.floor(Date.now() / 1000);
+
+  if (cached) {
+    try {
+      const cachedContent = sanitizeCachedContent(
+        JSON.parse(cached.payload),
+        queryConfig,
+        cacheConfig,
+      );
+      const stale = cached.expires_at <= now;
+
+      if (!stale) {
+        return {
+          ...cachedContent,
+          cacheState: "hit-fresh",
+          expiresAt: new Date(cached.expires_at * 1000).toISOString(),
+        };
+      }
+
+      if (!cacheConfig.allowRuntimeRefresh) {
+        return {
+          ...cachedContent,
+          cacheState: "hit-stale",
+          expiresAt: new Date(cached.expires_at * 1000).toISOString(),
+          error:
+            "Serving stale cached content. Runtime refresh is disabled; use scheduled refresh.",
+        };
+      }
+
+      try {
+        const refreshed = await refreshAppShellCache();
+        if (refreshed.ok) {
+          const latest = await readCache(db, cacheConfig.key);
+          if (latest) {
+            const latestContent = sanitizeCachedContent(
+              JSON.parse(latest.payload),
+              queryConfig,
+              cacheConfig,
+            );
+            return {
+              ...latestContent,
+              cacheState: "hit-fresh",
+              expiresAt: new Date(latest.expires_at * 1000).toISOString(),
+            };
+          }
+        }
+      } catch {
+        // keep stale cached payload as fallback
+      }
+
+      return {
+        ...cachedContent,
+        cacheState: "hit-stale",
+        expiresAt: new Date(cached.expires_at * 1000).toISOString(),
+      };
+    } catch (error) {
+      return cacheMissResponse(
+        queryConfig,
+        cacheConfig,
+        error instanceof Error ? error.message : "Failed to parse cached payload.",
+      );
+    }
+  }
+
+  if (!cacheConfig.allowRuntimeRefresh) {
+    return cacheMissResponse(
+      queryConfig,
+      cacheConfig,
+      "Content cache is empty. Trigger /api/cache/refresh before serving users.",
+    );
+  }
+
+  const refreshed = await refreshAppShellCache();
+  if (!refreshed.ok) {
+    return cacheMissResponse(
+      queryConfig,
+      cacheConfig,
+      refreshed.error ?? "Unable to refresh content from origin.",
+    );
+  }
+
+  const seeded = await readCache(db, cacheConfig.key);
+  if (!seeded) {
+    return cacheMissResponse(
+      queryConfig,
+      cacheConfig,
+      "Cache refresh completed but no cached record was found.",
+    );
+  }
+
+  const content = sanitizeCachedContent(JSON.parse(seeded.payload), queryConfig, cacheConfig);
+  return {
+    ...content,
+    cacheState: "hit-fresh",
+    expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
+  };
 }

@@ -11,7 +11,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 response="$(curl --silent --show-error --fail --location \
-  "https://api.cloudflare.com/client/v4/accounts/${cloudflare_account_id}/d1/database" \
+  "https://api.cloudflare.com/client/v4/accounts/${cloudflare_account_id}/d1/database?name=${d1_name}&per_page=100&page=1" \
   --header "Authorization: Bearer ${cloudflare_token}")"
 
 success="$(printf '%s' "$response" | jq -r '.success // false')"
@@ -23,7 +23,11 @@ fi
 
 uuid="$(printf '%s' "$response" | jq -r --arg name "$d1_name" '.result[] | select(.name == $name) | .uuid' | head -n 1)"
 if [ -z "$uuid" ] || [ "$uuid" = "null" ]; then
-  echo "No D1 database found with exact name '${d1_name}'" >&2
+  available_names="$(printf '%s' "$response" | jq -r '[.result[]?.name] | join(", ")')"
+  if [ -z "$available_names" ]; then
+    available_names="<none>"
+  fi
+  echo "No D1 database found with exact name '${d1_name}' in account '${cloudflare_account_id}'. Available names from lookup: ${available_names}" >&2
   exit 1
 fi
 

@@ -52,7 +52,7 @@ resource "cloudflare_pages_project" "app" {
         }
 
         d1_databases = {
-          CACHE = trimspace(data.local_file.load_d1_pulse_ui_prod_cache_id.content)
+          CACHE = var.d1_prod_cache_id != "" ? var.d1_prod_cache_id : trimspace(data.local_file.load_d1_pulse_ui_prod_cache_id[0].content)
         }
 
         service_binding {
@@ -81,7 +81,7 @@ resource "cloudflare_pages_project" "app" {
         }
 
         d1_databases = {
-          CACHE = trimspace(data.local_file.load_d1_pulse_ui_dev_cache_id.content)
+          CACHE = var.d1_dev_cache_id != "" ? var.d1_dev_cache_id : trimspace(data.local_file.load_d1_pulse_ui_dev_cache_id[0].content)
         }
 
         service_binding {

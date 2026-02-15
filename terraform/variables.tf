@@ -44,3 +44,31 @@ variable GCP_LOGGING_CREDENTIALS {
   type        = string
   nullable = false
 }
+
+variable "d1_dev_cache_id" {
+  description = "Optional explicit D1 UUID for dev CACHE binding. If set, name lookup is skipped."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "d1_prod_cache_id" {
+  description = "Optional explicit D1 UUID for prod CACHE binding. If set, name lookup is skipped."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "d1_dev_cache_name" {
+  description = "D1 database name used for dev CACHE lookup when d1_dev_cache_id is empty"
+  type        = string
+  default     = "pulse_ui_dev_cache"
+  nullable    = false
+}
+
+variable "d1_prod_cache_name" {
+  description = "D1 database name used for prod CACHE lookup when d1_prod_cache_id is empty"
+  type        = string
+  default     = "pulse_ui_prod_cache"
+  nullable    = false
+}

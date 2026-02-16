@@ -16,7 +16,7 @@ const bodyFont = Work_Sans({
 
 export const metadata: Metadata = {
   title: "Suncoast Home",
-  description: "Mobile-first app shell that renders Directus content through GraphQL.",
+  description: "Mobile first app shell that renders Directus content through GraphQL.",
   generator: "Next.js",
   manifest: "/manifest.json",
   icons: [

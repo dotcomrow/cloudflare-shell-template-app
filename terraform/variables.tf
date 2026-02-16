@@ -104,7 +104,7 @@ variable "directus_cache_ttl_seconds" {
 variable "directus_cache_allow_runtime_refresh" {
   description = "Set false so user requests do not fetch Directus origin directly"
   type        = string
-  default     = "false"
+  default     = "true"
   nullable    = false
 }
 

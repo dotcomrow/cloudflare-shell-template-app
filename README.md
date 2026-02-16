@@ -5,7 +5,7 @@ Mobile-first Next.js app shell deployed on Cloudflare Pages and populated from D
 ## Cache Architecture
 
 1. User requests hit the app and read content from Cloudflare D1 (`CACHE` binding).
-2. The app does not need to hit Directus on user requests when `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH=false`.
+2. The app can hit Directus on user requests when `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH=true`.
 3. Cache refresh happens out-of-band through `POST /api/cache/refresh`.
 4. Refresh calls your configured `DIRECTUS_GRAPHQL_ENDPOINT` with `DIRECTUS_CLIENT_ID` and `DIRECTUS_CLIENT_SECRET`.
 5. New payload is written to D1 with TTL metadata.
@@ -27,7 +27,7 @@ Set these in your Terraform workspace:
 - `directus_content_use_slug_filter` (default: `true`, set `false` to fetch the collection without slug filter)
 - `directus_cache_key` (optional explicit D1 key)
 - `directus_cache_ttl_seconds` (default: `900`)
-- `directus_cache_allow_runtime_refresh` (default: `false`; keep false to block live origin pulls from user traffic)
+- `directus_cache_allow_runtime_refresh` (default: `true`; set `false` to block live origin pulls from user traffic)
 - `cache_refresh_auth_jwks_url` (JWKS URL for refresh endpoint bearer token verification)
 - `cache_refresh_auth_issuer` (optional strict issuer check)
 - `cache_refresh_auth_audience` (optional explicit comma-separated allowed audiences; if empty, can be resolved from Vault)

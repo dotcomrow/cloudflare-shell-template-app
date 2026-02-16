@@ -284,6 +284,26 @@ async function fetchOriginContent(
   };
 }
 
+export async function fetchAppShellOriginContent(): Promise<AppShellContent> {
+  const queryConfig = readQueryConfig();
+  const cacheConfig = readCacheConfig(queryConfig);
+
+  try {
+    return await fetchOriginContent(queryConfig, cacheConfig);
+  } catch (error) {
+    return {
+      collection: queryConfig.collection,
+      hero: null,
+      sections: [],
+      fetchedAt: new Date().toISOString(),
+      error: error instanceof Error ? error.message : "Unable to load content from origin.",
+      source: "origin",
+      cacheKey: cacheConfig.key,
+      cacheState: "miss",
+    };
+  }
+}
+
 function sanitizeCachedContent(
   raw: unknown,
   queryConfig: CmsQueryConfig,

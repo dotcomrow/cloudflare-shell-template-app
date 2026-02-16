@@ -70,6 +70,11 @@ resource "cloudflare_pages_project" "app" {
           CACHE = cloudflare_d1_database.cache_production.id
         }
 
+        service_binding {
+          name    = "GRAPHQL"
+          service = "cf-suncoast-graphql-proxy-prod"
+        }
+
     }
 
     preview {
@@ -101,6 +106,11 @@ resource "cloudflare_pages_project" "app" {
 
         d1_databases = {
           CACHE = cloudflare_d1_database.cache_preview.id
+        }
+
+        service_binding {
+          name    = "GRAPHQL"
+          service = "cf-suncoast-graphql-proxy-dev"
         }
 
     }

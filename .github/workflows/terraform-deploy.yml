@@ -3,6 +3,7 @@ name: Terraform Deploy
 on:
   push:
     branches:
+      - dev
       - prod
   workflow_dispatch:
 
@@ -17,6 +18,24 @@ jobs:
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
 
     steps:
+      - name: Resolve deployment target
+        id: target
+        run: |
+          if [ "${GITHUB_REF_NAME}" = "prod" ]; then
+            echo "workspace=${{ github.event.repository.name }}" >> "$GITHUB_OUTPUT"
+            echo "deployment_environment=production" >> "$GITHUB_OUTPUT"
+            echo "manage_d1_resources=true" >> "$GITHUB_OUTPUT"
+            echo "wrangler_env=production" >> "$GITHUB_OUTPUT"
+          elif [ "${GITHUB_REF_NAME}" = "dev" ]; then
+            echo "workspace=${{ github.event.repository.name }}-preview" >> "$GITHUB_OUTPUT"
+            echo "deployment_environment=preview" >> "$GITHUB_OUTPUT"
+            echo "manage_d1_resources=false" >> "$GITHUB_OUTPUT"
+            echo "wrangler_env=preview" >> "$GITHUB_OUTPUT"
+          else
+            echo "Unsupported branch for deployment: ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
@@ -36,24 +55,40 @@ jobs:
         run: |
           rm -rf terraform/.open-next
           mkdir -p terraform/.open-next
-          npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env production
+          npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env ${{ steps.target.outputs.wrangler_env }}
 
       - name: Stage Worker static assets for Terraform Cloud
         run: |
           rm -rf terraform/.open-next/assets
           cp -R .open-next/assets terraform/.open-next/assets
 
+      - name: Verify Terraform workspace exists
+        run: |
+          STATUS_CODE=$(curl -sS -o workspace.json -w "%{http_code}" \
+            --header "Authorization: Bearer $TF_API_TOKEN" \
+            --header "Content-Type: application/vnd.api+json" \
+            "https://app.terraform.io/api/v2/organizations/${TF_CLOUD_ORGANIZATION}/workspaces/${{ steps.target.outputs.workspace }}")
+          if [ "$STATUS_CODE" != "200" ]; then
+            echo "Terraform Cloud workspace '${{ steps.target.outputs.workspace }}' not found."
+            echo "Create it and attach the same required variables/variable sets as production."
+            cat workspace.json || true
+            exit 1
+          fi
+
       - name: Upload Terraform Config
         uses: hashicorp/tfc-workflows-github/actions/upload-configuration@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: upload
         with:
-          workspace: ${{ github.event.repository.name }}
+          workspace: ${{ steps.target.outputs.workspace }}
           directory: terraform
 
       - name: Create Apply Run
         uses: hashicorp/tfc-workflows-github/actions/create-run@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: apply-run
+        env:
+          TF_VAR_deployment_environment: '"${{ steps.target.outputs.deployment_environment }}"'
+          TF_VAR_manage_d1_resources: ${{ steps.target.outputs.manage_d1_resources }}
         with:
-          workspace: ${{ github.event.repository.name }}
+          workspace: ${{ steps.target.outputs.workspace }}
           configuration_version: ${{ steps.upload.outputs.configuration_version_id }}
           plan_only: false

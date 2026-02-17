@@ -41,16 +41,35 @@ variable "worker_service_name_production" {
 }
 
 variable "worker_service_name_preview" {
-  description = "Optional explicit preview Worker service name for custom domain mapping. Defaults to <project_name>."
+  description = "Optional explicit preview Worker service name. Defaults to <project_name>-preview."
   type        = string
   default     = ""
   nullable    = false
+}
+
+variable "deployment_environment" {
+  description = "Target environment for this workspace run: production or preview."
+  type        = string
+  default     = "production"
+  nullable    = false
+
+  validation {
+    condition     = contains(["production", "preview"], lower(trimspace(var.deployment_environment)))
+    error_message = "deployment_environment must be one of: production, preview."
+  }
 }
 
 variable "graphql_service_name_production" {
   description = "GraphQL proxy Worker service name bound to GRAPHQL in production."
   type        = string
   default     = "cf-suncoast-graphql-proxy-prod"
+  nullable    = false
+}
+
+variable "graphql_service_name_preview" {
+  description = "GraphQL proxy Worker service name bound to GRAPHQL in preview."
+  type        = string
+  default     = "cf-suncoast-graphql-proxy-dev"
   nullable    = false
 }
 
@@ -79,6 +98,13 @@ variable "manage_worker_domains" {
   description = "Set true to let Terraform manage cloudflare_workers_custom_domain resources."
   type        = bool
   default     = false
+  nullable    = false
+}
+
+variable "manage_d1_resources" {
+  description = "Set true for the workspace that owns D1 databases; false to look up existing databases by name."
+  type        = bool
+  default     = true
   nullable    = false
 }
 

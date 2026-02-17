@@ -11,7 +11,7 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 
 ## Deployment Model
 
-Production deployment is Terraform-first:
+Deployments are Terraform-first:
 
 1. GitHub Action builds OpenNext output (`.open-next/*`).
 2. GitHub Action runs `wrangler deploy --dry-run` to produce a bundled `worker.js`.
@@ -25,12 +25,18 @@ Production deployment is Terraform-first:
 
 Wrangler commands are still available for local preview/testing.
 
+Branch mapping in `.github/workflows/terraform-deploy.yml`:
+
+- `prod` -> workspace `<repo-name>` -> `deployment_environment=production`
+- `dev` -> workspace `<repo-name>-preview` -> `deployment_environment=preview`
+- workflow also sets `manage_d1_resources=true` on `prod` and `false` on `dev`
+
 ## Terraform Variables For Worker Domains
 
 Terraform now maps custom domains to deployed Worker services using `cloudflare_workers_custom_domain`.
 
 - `worker_service_name_production` (optional; default `<project_name>`)
-- `worker_service_name_preview` (optional; default `<project_name>`)
+- `worker_service_name_preview` (optional; default `<project_name>-preview`)
 - `worker_preview_hostname` (optional; empty disables preview custom domain)
 - `manage_worker_domains` (default `false`; set `true` to let Terraform manage custom domain attachment)
 
@@ -51,6 +57,9 @@ Ensure `d1_dev_cache_name` and `d1_prod_cache_name` are set to the D1 names you
 want Terraform to manage in the target Cloudflare account.
 Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
+
+For preview branch deploys, create Terraform Cloud workspace `<repo-name>-preview`
+and attach the same required secrets/variables (or variable sets) as production.
 
 ## Local Development
 
@@ -76,8 +85,10 @@ cd terraform
 terraform apply
 ```
 
-In GitHub Actions (`.github/workflows/terraform-deploy.yml`), app pushes to `prod`
-build OpenNext first, then Terraform Cloud applies the worker deployment.
+In GitHub Actions (`.github/workflows/terraform-deploy.yml`):
+
+- pushes to `dev` deploy preview Worker via Terraform workspace `<repo-name>-preview`
+- pushes to `prod` deploy production Worker via Terraform workspace `<repo-name>`
 
 ## Cache Refresh Endpoint
 

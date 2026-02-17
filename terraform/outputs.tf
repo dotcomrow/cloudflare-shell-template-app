@@ -1,20 +1,20 @@
 output "d1_cache_preview_name" {
-  value       = cloudflare_d1_database.cache_preview.name
+  value       = local.d1_cache_preview_name
   description = "Preview D1 cache database name."
 }
 
 output "d1_cache_preview_id" {
-  value       = cloudflare_d1_database.cache_preview.id
+  value       = local.d1_cache_preview_id
   description = "Preview D1 cache database UUID."
 }
 
 output "d1_cache_production_name" {
-  value       = cloudflare_d1_database.cache_production.name
+  value       = local.d1_cache_production_name
   description = "Production D1 cache database name."
 }
 
 output "d1_cache_production_id" {
-  value       = cloudflare_d1_database.cache_production.id
+  value       = local.d1_cache_production_id
   description = "Production D1 cache database UUID."
 }
 
@@ -24,7 +24,7 @@ output "worker_production_hostname" {
 }
 
 output "worker_production_service" {
-  value       = try(cloudflare_workers_custom_domain.app_production[0].service, local.worker_service_name_production)
+  value       = try(cloudflare_workers_custom_domain.app_production[0].service, "")
   description = "Production Worker service name used for custom domain mapping."
 }
 
@@ -40,5 +40,15 @@ output "worker_preview_service" {
 
 output "worker_production_version_id" {
   value       = cloudflare_worker_version.app_production.id
-  description = "Latest production Worker version id uploaded by Terraform."
+  description = "Latest Worker version id uploaded by Terraform for the active deployment environment."
+}
+
+output "active_deployment_environment" {
+  value       = local.deployment_environment
+  description = "Active deployment environment for this workspace (preview or production)."
+}
+
+output "active_worker_service" {
+  value       = local.active_worker_service_name
+  description = "Worker service name targeted by this workspace run."
 }

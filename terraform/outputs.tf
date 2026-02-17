@@ -38,6 +38,26 @@ output "worker_preview_service" {
   description = "Preview Worker service name used for custom domain mapping, or empty when disabled."
 }
 
+output "worker_production_route_pattern" {
+  value       = try(cloudflare_workers_route.app_production[0].pattern, "")
+  description = "Production Worker route pattern managed by Terraform, or empty when disabled."
+}
+
+output "worker_production_route_script" {
+  value       = try(cloudflare_workers_route.app_production[0].script, "")
+  description = "Production Worker script bound to the route pattern, or empty when disabled."
+}
+
+output "worker_preview_route_pattern" {
+  value       = try(cloudflare_workers_route.app_preview[0].pattern, "")
+  description = "Preview Worker route pattern managed by Terraform, or empty when disabled."
+}
+
+output "worker_preview_route_script" {
+  value       = try(cloudflare_workers_route.app_preview[0].script, "")
+  description = "Preview Worker script bound to the route pattern, or empty when disabled."
+}
+
 output "worker_production_version_id" {
   value       = cloudflare_worker_version.app_production.id
   description = "Latest Worker version id uploaded by Terraform for the active deployment environment."

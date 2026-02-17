@@ -20,7 +20,7 @@ Production deployment is Terraform-first:
    - `cloudflare_worker` (ensures the Worker service exists)
    - `cloudflare_worker_version` (Worker code + bindings + assets)
    - `cloudflare_workers_deployment` (ships latest version to 100%)
-   - D1 database resources (`cloudflare_d1_database`) imported by name lookup
+   - D1 database resources (`cloudflare_d1_database`)
    - optional `cloudflare_workers_custom_domain` mappings
 
 Wrangler commands are still available for local preview/testing.
@@ -47,8 +47,10 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)
 
-Ensure `d1_dev_cache_name` and `d1_prod_cache_name` already exist in the target
-Cloudflare account; Terraform imports and manages them.
+Ensure `d1_dev_cache_name` and `d1_prod_cache_name` are set to the D1 names you
+want Terraform to manage in the target Cloudflare account.
+Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
+your current D1 configuration (`disabled` or `auto`).
 
 ## Local Development
 
@@ -106,7 +108,7 @@ wrangler deploy --config workers/cache-refresher/wrangler.toml
 
 Terraform now provisions:
 
-- D1 cache databases (`CACHE` preview + production, managed via import)
+- D1 cache databases (`CACHE` preview + production)
 - Production Worker service + version + deployment (`cloudflare_worker` + `cloudflare_worker_version` + `cloudflare_workers_deployment`)
 - Runtime bindings and secrets for the app Worker
 - Optional Worker custom domain mappings (`cloudflare_workers_custom_domain` when `manage_worker_domains=true`)

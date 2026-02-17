@@ -261,15 +261,39 @@ variable GCP_LOGGING_CREDENTIALS {
 }
 
 variable "d1_dev_cache_name" {
-  description = "D1 database name for preview CACHE binding (managed via Terraform import)"
+  description = "D1 database name for preview CACHE binding"
   type        = string
   default     = "pulse_ui_dev_cache"
   nullable    = false
 }
 
 variable "d1_prod_cache_name" {
-  description = "D1 database name for production CACHE binding (managed via Terraform import)"
+  description = "D1 database name for production CACHE binding"
   type        = string
   default     = "pulse_ui_prod_cache"
   nullable    = false
+}
+
+variable "d1_dev_read_replication_mode" {
+  description = "Preview D1 read replication mode."
+  type        = string
+  default     = "disabled"
+  nullable    = false
+
+  validation {
+    condition     = contains(["auto", "disabled"], var.d1_dev_read_replication_mode)
+    error_message = "d1_dev_read_replication_mode must be one of: auto, disabled."
+  }
+}
+
+variable "d1_prod_read_replication_mode" {
+  description = "Production D1 read replication mode."
+  type        = string
+  default     = "disabled"
+  nullable    = false
+
+  validation {
+    condition     = contains(["auto", "disabled"], var.d1_prod_read_replication_mode)
+    error_message = "d1_prod_read_replication_mode must be one of: auto, disabled."
+  }
 }

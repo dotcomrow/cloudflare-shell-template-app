@@ -10,7 +10,6 @@
   },
   "env": {
     "production": {
-      "name": "suncoast-systems-cf-www-home-app-prod",
       "vars": {
         "ENVIRONMENT": "prod",
         "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "true"
@@ -31,7 +30,6 @@
       ]
     },
     "preview": {
-      "name": "suncoast-systems-cf-www-home-app-preview",
       "vars": {
         "ENVIRONMENT": "dev",
         "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "true"

@@ -1,8 +1,8 @@
 locals {
   app_hostname = "${var.project_name}.${var.domain}"
 
-  worker_service_name_production = trimspace(var.worker_service_name_production) != "" ? trimspace(var.worker_service_name_production) : "${var.project_name}-prod"
-  worker_service_name_preview    = trimspace(var.worker_service_name_preview) != "" ? trimspace(var.worker_service_name_preview) : "${var.project_name}-preview"
+  worker_service_name_production = trimspace(var.worker_service_name_production) != "" ? trimspace(var.worker_service_name_production) : var.project_name
+  worker_service_name_preview    = trimspace(var.worker_service_name_preview) != "" ? trimspace(var.worker_service_name_preview) : var.project_name
 }
 
 resource "cloudflare_worker_domain" "app_production" {
@@ -10,6 +10,7 @@ resource "cloudflare_worker_domain" "app_production" {
   zone_id    = var.cloudflare_zone_id
   hostname   = local.app_hostname
   service    = local.worker_service_name_production
+  environment = "production"
 }
 
 resource "cloudflare_worker_domain" "app_preview" {
@@ -19,4 +20,5 @@ resource "cloudflare_worker_domain" "app_preview" {
   zone_id    = var.cloudflare_zone_id
   hostname   = trimspace(var.worker_preview_hostname)
   service    = local.worker_service_name_preview
+  environment = "preview"
 }

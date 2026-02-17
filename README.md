@@ -25,8 +25,8 @@ Replace placeholder D1 database IDs in `wrangler.jsonc` before deploying.
 
 Terraform now maps custom domains to deployed Worker services using `cloudflare_worker_domain`.
 
-- `worker_service_name_production` (optional; default `<project_name>-prod`)
-- `worker_service_name_preview` (optional; default `<project_name>-preview`)
+- `worker_service_name_production` (optional; default `<project_name>`)
+- `worker_service_name_preview` (optional; default `<project_name>`)
 - `worker_preview_hostname` (optional; empty disables preview custom domain)
 
 ## Required Secrets

@@ -72,3 +72,18 @@ output "active_worker_service" {
   value       = local.active_worker_service_name
   description = "Worker service name targeted by this workspace run."
 }
+
+output "worker_observability_enabled" {
+  value       = var.enable_worker_observability
+  description = "Whether Worker observability is enabled by Terraform."
+}
+
+output "worker_observability_logs_enabled" {
+  value       = var.enable_worker_observability_logs
+  description = "Whether Worker observability logs are enabled by Terraform."
+}
+
+output "worker_observability_invocation_logs_enabled" {
+  value       = var.enable_worker_observability_invocation_logs
+  description = "Whether Worker invocation logs are enabled by Terraform."
+}

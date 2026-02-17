@@ -17,7 +17,7 @@ Production deployment is Terraform-first:
 2. GitHub Action runs `wrangler deploy --dry-run` to produce a bundled `worker.js`.
 3. Worker bundle + assets are copied into `terraform/.open-next`.
 4. Terraform Cloud applies:
-   - `cloudflare_workers_version` (Worker code + bindings + assets)
+   - `cloudflare_worker_version` (Worker code + bindings + assets)
    - `cloudflare_workers_deployment` (ships latest version to 100%)
    - `cloudflare_d1_database` resources
    - optional `cloudflare_workers_custom_domain` mappings
@@ -103,7 +103,7 @@ wrangler deploy --config workers/cache-refresher/wrangler.toml
 Terraform now provisions:
 
 - D1 cache databases (`CACHE` preview + production)
-- Production Worker version + deployment (`cloudflare_workers_version` + `cloudflare_workers_deployment`)
+- Production Worker version + deployment (`cloudflare_worker_version` + `cloudflare_workers_deployment`)
 - Runtime bindings and secrets for the app Worker
 - Optional Worker custom domain mappings (`cloudflare_workers_custom_domain` when `manage_worker_domains=true`)
 

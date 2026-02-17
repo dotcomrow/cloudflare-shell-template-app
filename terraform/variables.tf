@@ -34,14 +34,14 @@ variable "project_name" {
 }
 
 variable "worker_service_name_production" {
-  description = "Optional explicit production Worker service name for custom domain mapping. Defaults to <project_name>-prod."
+  description = "Optional explicit production Worker service name for custom domain mapping. Defaults to <project_name>."
   type        = string
   default     = ""
   nullable    = false
 }
 
 variable "worker_service_name_preview" {
-  description = "Optional explicit preview Worker service name for custom domain mapping. Defaults to <project_name>-preview."
+  description = "Optional explicit preview Worker service name for custom domain mapping. Defaults to <project_name>."
   type        = string
   default     = ""
   nullable    = false

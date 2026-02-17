@@ -11,7 +11,7 @@ resource "cloudflare_workers_custom_domain" "app_production" {
   account_id = var.cloudflare_account_id
   zone_id    = var.cloudflare_zone_id
   hostname   = local.app_hostname
-  service    = local.worker_service_name_production
+  service    = cloudflare_worker.app_production.name
 
   depends_on = [cloudflare_workers_deployment.app_production]
 }

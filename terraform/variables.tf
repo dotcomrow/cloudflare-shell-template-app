@@ -54,6 +54,13 @@ variable "worker_preview_hostname" {
   nullable    = false
 }
 
+variable "manage_worker_domains" {
+  description = "Set true to let Terraform manage cloudflare_worker_domain resources. Defaults to false due provider/API environment mismatch issues."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "worker_domain_environment_production" {
   description = "Optional Worker environment name for production custom domain mapping. Leave empty to map the root Worker service."
   type        = string

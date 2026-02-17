@@ -28,6 +28,7 @@ Terraform now maps custom domains to deployed Worker services using `cloudflare_
 - `worker_service_name_production` (optional; default `<project_name>`)
 - `worker_service_name_preview` (optional; default `<project_name>`)
 - `worker_preview_hostname` (optional; empty disables preview custom domain)
+- `manage_worker_domains` (default `false`; set `true` only if your Worker service/environment model is compatible with `cloudflare_worker_domain`)
 - `worker_domain_environment_production` (optional; empty maps root service, set e.g. `production` only if that named env exists)
 - `worker_domain_environment_preview` (optional; empty maps root service, set e.g. `preview` only if that named env exists)
 
@@ -127,7 +128,7 @@ wrangler deploy --config workers/cache-refresher/wrangler.toml
 Terraform now provisions:
 
 - D1 cache databases (`CACHE` preview + production)
-- Worker custom domain mappings (`cloudflare_worker_domain`)
+- Optional Worker custom domain mappings (`cloudflare_worker_domain` when `manage_worker_domains=true`)
 
 Use `wrangler` deployment for Worker code and runtime bindings.
 

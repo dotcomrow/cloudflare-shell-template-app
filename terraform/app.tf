@@ -6,6 +6,8 @@ locals {
 }
 
 resource "cloudflare_worker_domain" "app_production" {
+  count = var.manage_worker_domains ? 1 : 0
+
   account_id = var.cloudflare_account_id
   zone_id    = var.cloudflare_zone_id
   hostname   = local.app_hostname
@@ -14,7 +16,7 @@ resource "cloudflare_worker_domain" "app_production" {
 }
 
 resource "cloudflare_worker_domain" "app_preview" {
-  count = trimspace(var.worker_preview_hostname) == "" ? 0 : 1
+  count = var.manage_worker_domains && trimspace(var.worker_preview_hostname) != "" ? 1 : 0
 
   account_id = var.cloudflare_account_id
   zone_id    = var.cloudflare_zone_id

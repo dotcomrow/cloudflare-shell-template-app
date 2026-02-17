@@ -19,12 +19,12 @@ output "d1_cache_production_id" {
 }
 
 output "worker_production_hostname" {
-  value       = cloudflare_worker_domain.app_production.hostname
+  value       = try(cloudflare_worker_domain.app_production[0].hostname, "")
   description = "Production custom domain hostname mapped to the Worker service."
 }
 
 output "worker_production_service" {
-  value       = cloudflare_worker_domain.app_production.service
+  value       = try(cloudflare_worker_domain.app_production[0].service, "")
   description = "Production Worker service name used for custom domain mapping."
 }
 

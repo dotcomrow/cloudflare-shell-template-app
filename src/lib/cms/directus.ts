@@ -362,14 +362,16 @@ function sanitizeCachedContent(
 }
 
 async function ensureCacheTable(db: D1Database): Promise<void> {
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS cms_cache (
-      cache_key TEXT PRIMARY KEY,
-      payload TEXT NOT NULL,
-      fetched_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL
-    );
-  `);
+  await db
+    .prepare(`
+      CREATE TABLE IF NOT EXISTS cms_cache (
+        cache_key TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+    `)
+    .run();
 }
 
 async function readCache(db: D1Database, cacheKey: string): Promise<CacheRow | null> {

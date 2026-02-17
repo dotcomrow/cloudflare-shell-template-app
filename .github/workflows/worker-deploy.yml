@@ -11,6 +11,7 @@ on:
       - "package-lock.json"
       - "next.config.ts"
       - "open-next.config.ts"
+      - "scripts/**"
       - "wrangler.jsonc"
       - ".github/workflows/worker-deploy.yml"
   workflow_dispatch:

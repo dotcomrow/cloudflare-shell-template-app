@@ -19,7 +19,8 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 - production GraphQL service: `cf-suncoast-graphql-proxy-prod`
 - preview GraphQL service: `cf-suncoast-graphql-proxy-dev`
 
-Replace placeholder D1 database IDs in `wrangler.jsonc` before deploying.
+The app now resolves D1 `database_id` values dynamically from `database_name`
+at deploy time and writes `.wrangler/wrangler.resolved.jsonc`.
 
 ## Terraform Variables For Worker Domains
 
@@ -88,6 +89,10 @@ Deploy production worker:
 ```bash
 npm run cf:deploy:production
 ```
+
+Both deploy scripts run `npm run cf:resolve-config` first, which executes
+`wrangler d1 list --json` and maps each configured `database_name` to its live
+UUID. In CI, make sure `CLOUDFLARE_API_TOKEN` is set.
 
 Apply Terraform for D1 + custom domains:
 

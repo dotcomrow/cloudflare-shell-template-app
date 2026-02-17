@@ -88,7 +88,7 @@ variable "worker_compatibility_flags" {
 }
 
 variable "worker_preview_hostname" {
-  description = "Optional preview custom domain hostname. Leave empty to skip preview custom domain mapping."
+  description = "Optional explicit preview custom domain hostname. Defaults to <project_name>-preview.<domain>."
   type        = string
   default     = ""
   nullable    = false
@@ -97,7 +97,7 @@ variable "worker_preview_hostname" {
 variable "manage_worker_domains" {
   description = "Set true to let Terraform manage cloudflare_workers_custom_domain resources."
   type        = bool
-  default     = false
+  default     = true
   nullable    = false
 }
 
@@ -116,9 +116,23 @@ variable "worker_production_route_pattern" {
 }
 
 variable "worker_preview_route_pattern" {
-  description = "Optional explicit preview route pattern. Defaults to <worker_preview_hostname>/* when preview hostname is set."
+  description = "Optional explicit preview route pattern. Defaults to <worker_preview_hostname>/* (or <project_name>-preview.<domain>/* when hostname is empty)."
   type        = string
   default     = ""
+  nullable    = false
+}
+
+variable "enable_workers_dev_subdomain" {
+  description = "Set true to publish this Worker service on workers.dev."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "enable_workers_dev_previews" {
+  description = "Set true to enable version previews on workers.dev."
+  type        = bool
+  default     = true
   nullable    = false
 }
 

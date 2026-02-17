@@ -42,12 +42,13 @@ Terraform also maps URL routes to Worker services using `cloudflare_workers_rout
 
 - `worker_service_name_production` (optional; default `<project_name>`)
 - `worker_service_name_preview` (optional; default `<project_name>-preview`)
-- `worker_preview_hostname` (optional; empty disables preview custom domain)
-- `manage_worker_domains` (default `false`; set `true` to let Terraform manage custom domain attachment)
+- `worker_preview_hostname` (optional; default `<project_name>-preview.<domain>`)
+- `manage_worker_domains` (default `true`; set `false` to skip custom domain attachment)
 - `manage_worker_routes` (default `true`; set `false` to skip route management)
 - `worker_production_route_pattern` (optional; default `<project_name>.<domain>/*`)
-- `worker_preview_route_pattern` (optional; default `<worker_preview_hostname>/*` when preview hostname is set)
+- `worker_preview_route_pattern` (optional; default `<worker_preview_hostname>/*`)
 - legacy `worker_domain_environment_production` / `worker_domain_environment_preview` are still used as route pattern fallbacks when the new route variables are empty
+- `enable_workers_dev_subdomain` / `enable_workers_dev_previews` (default `true`; controls workers.dev visibility and preview links)
 
 ## Required Terraform Variables
 

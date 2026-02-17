@@ -8,6 +8,11 @@ locals {
 resource "cloudflare_worker" "app_production" {
   account_id = var.cloudflare_account_id
   name       = local.active_worker_service_name
+
+  subdomain = {
+    enabled          = var.enable_workers_dev_subdomain
+    previews_enabled = var.enable_workers_dev_previews
+  }
 }
 
 resource "cloudflare_worker_version" "app_production" {

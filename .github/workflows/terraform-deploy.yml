@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - prod
-    paths:
-      - "terraform/**"
-      - ".github/workflows/terraform-deploy.yml"
   workflow_dispatch:
 
 permissions: write-all
@@ -22,6 +19,29 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+
+      - name: Setup Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build OpenNext worker artifacts
+        run: npm run cf:build
+
+      - name: Bundle worker entrypoint with Wrangler
+        run: |
+          rm -rf terraform/.open-next
+          mkdir -p terraform/.open-next
+          npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env production
+
+      - name: Stage Worker static assets for Terraform Cloud
+        run: |
+          rm -rf terraform/.open-next/assets
+          cp -R .open-next/assets terraform/.open-next/assets
 
       - name: Upload Terraform Config
         uses: hashicorp/tfc-workflows-github/actions/upload-configuration@8e08d1ba957673f5fbf971a22b3219639dc45661

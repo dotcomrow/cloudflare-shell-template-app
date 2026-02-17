@@ -9,51 +9,42 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 3. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh from origin.
 4. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
 
-## Required Worker Bindings
+## Deployment Model
 
-- `CACHE` (D1 database)
-- `GRAPHQL` (service binding)
+Production deployment is Terraform-first:
 
-`wrangler.jsonc` contains preview/production binding stubs and service names:
+1. GitHub Action builds OpenNext output (`.open-next/*`).
+2. GitHub Action runs `wrangler deploy --dry-run` to produce a bundled `worker.js`.
+3. Worker bundle + assets are copied into `terraform/.open-next`.
+4. Terraform Cloud applies:
+   - `cloudflare_workers_version` (Worker code + bindings + assets)
+   - `cloudflare_workers_deployment` (ships latest version to 100%)
+   - `cloudflare_d1_database` resources
+   - optional `cloudflare_workers_custom_domain` mappings
 
-- production GraphQL service: `cf-suncoast-graphql-proxy-prod`
-- preview GraphQL service: `cf-suncoast-graphql-proxy-dev`
-
-The app now resolves D1 `database_id` values dynamically from `database_name`
-at deploy time and writes `.wrangler/wrangler.resolved.jsonc`.
+Wrangler commands are still available for local preview/testing.
 
 ## Terraform Variables For Worker Domains
 
-Terraform now maps custom domains to deployed Worker services using `cloudflare_worker_domain`.
+Terraform now maps custom domains to deployed Worker services using `cloudflare_workers_custom_domain`.
 
 - `worker_service_name_production` (optional; default `<project_name>`)
 - `worker_service_name_preview` (optional; default `<project_name>`)
 - `worker_preview_hostname` (optional; empty disables preview custom domain)
-- `manage_worker_domains` (default `false`; set `true` only if your Worker service/environment model is compatible with `cloudflare_worker_domain`)
-- `worker_domain_environment_production` (optional; empty maps root service, set e.g. `production` only if that named env exists)
-- `worker_domain_environment_preview` (optional; empty maps root service, set e.g. `preview` only if that named env exists)
+- `manage_worker_domains` (default `false`; set `true` to let Terraform manage custom domain attachment)
 
-## Required Secrets
+## Required Terraform Variables
 
-Set these per environment:
+Set these in Terraform Cloud workspace variables (sensitive where applicable):
 
-```bash
-wrangler secret put DIRECTUS_CLIENT_ID --env production
-wrangler secret put DIRECTUS_CLIENT_SECRET --env production
-wrangler secret put DIRECTUS_CLIENT_ID --env preview
-wrangler secret put DIRECTUS_CLIENT_SECRET --env preview
-```
-
-For `/api/cache/refresh` token verification, set:
-
-```bash
-wrangler secret put CACHE_REFRESH_AUTH_JWKS_URL --env production
-wrangler secret put CACHE_REFRESH_AUTH_ISSUER --env production
-wrangler secret put CACHE_REFRESH_AUTH_AUDIENCE --env production
-wrangler secret put CACHE_REFRESH_AUTH_ALLOWED_CLIENTS --env production
-```
-
-Repeat for `--env preview` if needed.
+- `cloudflare_token`
+- `cloudflare_account_id`
+- `cloudflare_zone_id`
+- `directus_client_id` (sensitive recommended)
+- `directus_client_secret` (sensitive)
+- `cache_refresh_auth_jwks_url` (sensitive recommended)
+- `GCP_LOGGING_CREDENTIALS` (sensitive)
+- plus existing non-secret app vars (`domain`, `project_name`, etc.)
 
 ## Local Development
 
@@ -72,36 +63,15 @@ npm run cf:preview
 
 ## Build And Deploy
 
-Build OpenNext output:
-
-```bash
-npm run cf:build
-```
-
-Deploy preview worker:
-
-```bash
-npm run cf:deploy:preview
-```
-
-Deploy production worker:
-
-```bash
-npm run cf:deploy:production
-```
-
-Both deploy scripts run `npm run cf:resolve-config` first, which executes
-`wrangler d1 list --json` and maps each configured `database_name` to its live
-UUID. In CI, make sure `CLOUDFLARE_API_TOKEN` is set.
-
-Apply Terraform for D1 + custom domains:
+Apply Terraform (D1 + Worker deploy + optional custom domains):
 
 ```bash
 cd terraform
 terraform apply
 ```
 
-Run at least one `npm run cf:deploy:production` before Terraform applies Worker domain mapping, so the target Worker service exists.
+In GitHub Actions (`.github/workflows/terraform-deploy.yml`), app pushes to `prod`
+build OpenNext first, then Terraform Cloud applies the worker deployment.
 
 ## Cache Refresh Endpoint
 
@@ -133,9 +103,9 @@ wrangler deploy --config workers/cache-refresher/wrangler.toml
 Terraform now provisions:
 
 - D1 cache databases (`CACHE` preview + production)
-- Optional Worker custom domain mappings (`cloudflare_worker_domain` when `manage_worker_domains=true`)
-
-Use `wrangler` deployment for Worker code and runtime bindings.
+- Production Worker version + deployment (`cloudflare_workers_version` + `cloudflare_workers_deployment`)
+- Runtime bindings and secrets for the app Worker
+- Optional Worker custom domain mappings (`cloudflare_workers_custom_domain` when `manage_worker_domains=true`)
 
 ## iOS And Android Wrapping (Capacitor)
 

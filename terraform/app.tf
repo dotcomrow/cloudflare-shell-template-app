@@ -10,8 +10,7 @@ resource "cloudflare_workers_custom_domain" "app_production" {
 
   account_id = var.cloudflare_account_id
   zone_id    = var.cloudflare_zone_id
-  domain     = local.app_hostname
-  enabled    = true
+  hostname   = local.app_hostname
   service    = local.worker_service_name_production
 
   depends_on = [cloudflare_workers_deployment.app_production]
@@ -22,8 +21,7 @@ resource "cloudflare_workers_custom_domain" "app_preview" {
 
   account_id = var.cloudflare_account_id
   zone_id    = var.cloudflare_zone_id
-  domain     = trimspace(var.worker_preview_hostname)
-  enabled    = true
+  hostname   = trimspace(var.worker_preview_hostname)
   service    = local.worker_service_name_preview
 
   depends_on = [cloudflare_workers_deployment.app_production]

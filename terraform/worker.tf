@@ -5,7 +5,7 @@ locals {
   cache_refresh_aud  = trimspace(local.cache_refresh_auth_audience_effective)
 }
 
-resource "cloudflare_workers_version" "app_production" {
+resource "cloudflare_worker_version" "app_production" {
   account_id = var.cloudflare_account_id
   worker_id  = local.worker_service_name_production
 
@@ -148,7 +148,7 @@ resource "cloudflare_workers_deployment" "app_production" {
 
   versions = [
     {
-      version_id = cloudflare_workers_version.app_production.id
+      version_id = cloudflare_worker_version.app_production.id
       percentage = 100
     }
   ]

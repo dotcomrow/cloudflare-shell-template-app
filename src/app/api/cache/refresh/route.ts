@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { refreshAppShellCache } from "@lib/cms/directus";
 import { verifyRefreshBearerToken } from "@lib/auth/verifyRefreshToken";
 
-export const runtime = "edge";
-
 async function authorized(request: NextRequest): Promise<boolean> {
   const bearer = request.headers.get("authorization") ?? "";
   if (!bearer.startsWith("Bearer ")) {

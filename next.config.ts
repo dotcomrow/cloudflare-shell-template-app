@@ -1,20 +1,17 @@
-/** @type {import('next').NextConfig} */
-const { setupDevPlatform } = require('@cloudflare/next-on-pages/next-dev');
-import withPWAInit from 'next-pwa';
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
+import withPWAInit from "next-pwa";
 
-if (process.env.NODE_ENV === 'development') {
-  setupDevPlatform();
-}
+initOpenNextCloudflareForDev();
 
 const nextConfig = {
-    reactStrictMode: true,      // Enable React strict mode for improved error handling
+  reactStrictMode: true,
 };
 
 export default withPWAInit({
-    dest: "public",         // destination directory for the PWA files
-    disable: process.env.NODE_ENV === "development",        // disable PWA in the development environment
-    register: true,         // register the PWA service worker
-    skipWaiting: true,      // skip waiting for service worker activation
-    sw: "sw.js",    // service worker file name
-    buildExcludes: ["app-build-manifest.json"],
+  dest: "public",
+  disable: process.env.NODE_ENV === "development",
+  register: true,
+  skipWaiting: true,
+  sw: "sw.js",
+  buildExcludes: ["app-build-manifest.json"],
 })(nextConfig);

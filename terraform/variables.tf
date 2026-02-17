@@ -54,6 +54,20 @@ variable "worker_preview_hostname" {
   nullable    = false
 }
 
+variable "worker_domain_environment_production" {
+  description = "Optional Worker environment name for production custom domain mapping. Leave empty to map the root Worker service."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "worker_domain_environment_preview" {
+  description = "Optional Worker environment name for preview custom domain mapping. Leave empty to map the root Worker service."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "directus_client_id" {
   description = "Client id used by the GraphQL service to access Directus content"
   type        = string

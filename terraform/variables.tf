@@ -261,14 +261,14 @@ variable GCP_LOGGING_CREDENTIALS {
 }
 
 variable "d1_dev_cache_name" {
-  description = "Existing D1 database name for preview CACHE binding lookup"
+  description = "D1 database name for preview CACHE binding (managed via Terraform import)"
   type        = string
   default     = "pulse_ui_dev_cache"
   nullable    = false
 }
 
 variable "d1_prod_cache_name" {
-  description = "Existing D1 database name for production CACHE binding lookup"
+  description = "D1 database name for production CACHE binding (managed via Terraform import)"
   type        = string
   default     = "pulse_ui_prod_cache"
   nullable    = false

@@ -1,21 +1,21 @@
 output "d1_cache_preview_name" {
-  value       = local.d1_cache_preview.name
-  description = "Preview D1 cache database name (looked up by name)."
+  value       = cloudflare_d1_database.cache_preview_managed.name
+  description = "Preview D1 cache database name."
 }
 
 output "d1_cache_preview_id" {
-  value       = local.d1_cache_preview.id
-  description = "Preview D1 cache database UUID (looked up by name)."
+  value       = cloudflare_d1_database.cache_preview_managed.id
+  description = "Preview D1 cache database UUID."
 }
 
 output "d1_cache_production_name" {
-  value       = local.d1_cache_production.name
-  description = "Production D1 cache database name (looked up by name)."
+  value       = cloudflare_d1_database.cache_production_managed.name
+  description = "Production D1 cache database name."
 }
 
 output "d1_cache_production_id" {
-  value       = local.d1_cache_production.id
-  description = "Production D1 cache database UUID (looked up by name)."
+  value       = cloudflare_d1_database.cache_production_managed.id
+  description = "Production D1 cache database UUID."
 }
 
 output "worker_production_hostname" {

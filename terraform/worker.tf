@@ -5,9 +5,14 @@ locals {
   cache_refresh_aud  = trimspace(local.cache_refresh_auth_audience_effective)
 }
 
+resource "cloudflare_worker" "app_production" {
+  account_id = var.cloudflare_account_id
+  name       = local.worker_service_name_production
+}
+
 resource "cloudflare_worker_version" "app_production" {
   account_id = var.cloudflare_account_id
-  worker_id  = local.worker_service_name_production
+  worker_id  = cloudflare_worker.app_production.id
 
   compatibility_date  = var.worker_compatibility_date
   compatibility_flags = var.worker_compatibility_flags
@@ -30,7 +35,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "d1"
       name = "CACHE"
-      id   = local.d1_cache_production.id
+      id   = cloudflare_d1_database.cache_production_managed.id
     },
     {
       type    = "service"
@@ -143,7 +148,7 @@ resource "cloudflare_worker_version" "app_production" {
 
 resource "cloudflare_workers_deployment" "app_production" {
   account_id  = var.cloudflare_account_id
-  script_name = local.worker_service_name_production
+  script_name = cloudflare_worker.app_production.name
   strategy    = "percentage"
 
   versions = [

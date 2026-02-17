@@ -17,9 +17,10 @@ Production deployment is Terraform-first:
 2. GitHub Action runs `wrangler deploy --dry-run` to produce a bundled `worker.js`.
 3. Worker bundle + assets are copied into `terraform/.open-next`.
 4. Terraform Cloud applies:
+   - `cloudflare_worker` (ensures the Worker service exists)
    - `cloudflare_worker_version` (Worker code + bindings + assets)
    - `cloudflare_workers_deployment` (ships latest version to 100%)
-   - D1 database lookups by name (`cloudflare_d1_databases`)
+   - D1 database resources (`cloudflare_d1_database`) imported by name lookup
    - optional `cloudflare_workers_custom_domain` mappings
 
 Wrangler commands are still available for local preview/testing.
@@ -47,7 +48,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)
 
 Ensure `d1_dev_cache_name` and `d1_prod_cache_name` already exist in the target
-Cloudflare account; Terraform now resolves them by name.
+Cloudflare account; Terraform imports and manages them.
 
 ## Local Development
 
@@ -105,8 +106,8 @@ wrangler deploy --config workers/cache-refresher/wrangler.toml
 
 Terraform now provisions:
 
-- D1 cache database lookups (`CACHE` preview + production, by name)
-- Production Worker version + deployment (`cloudflare_worker_version` + `cloudflare_workers_deployment`)
+- D1 cache databases (`CACHE` preview + production, managed via import)
+- Production Worker service + version + deployment (`cloudflare_worker` + `cloudflare_worker_version` + `cloudflare_workers_deployment`)
 - Runtime bindings and secrets for the app Worker
 - Optional Worker custom domain mappings (`cloudflare_workers_custom_domain` when `manage_worker_domains=true`)
 

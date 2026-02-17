@@ -16,18 +16,23 @@ jobs:
     env:
       TF_CLOUD_ORGANIZATION: ${{ github.repository_owner }}
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
+      TFC_WORKSPACE_PRODUCTION: ${{ vars.TFC_WORKSPACE_PRODUCTION }}
+      TFC_WORKSPACE_PREVIEW: ${{ vars.TFC_WORKSPACE_PREVIEW }}
 
     steps:
       - name: Resolve deployment target
         id: target
         run: |
+          PROD_WORKSPACE="${TFC_WORKSPACE_PRODUCTION:-${{ github.event.repository.name }}}"
+          PREVIEW_WORKSPACE="${TFC_WORKSPACE_PREVIEW:-${{ github.event.repository.name }}-preview}"
+
           if [ "${GITHUB_REF_NAME}" = "prod" ]; then
-            echo "workspace=${{ github.event.repository.name }}" >> "$GITHUB_OUTPUT"
+            echo "workspace=${PROD_WORKSPACE}" >> "$GITHUB_OUTPUT"
             echo "deployment_environment=production" >> "$GITHUB_OUTPUT"
             echo "manage_d1_resources=true" >> "$GITHUB_OUTPUT"
             echo "wrangler_env=production" >> "$GITHUB_OUTPUT"
           elif [ "${GITHUB_REF_NAME}" = "dev" ]; then
-            echo "workspace=${{ github.event.repository.name }}-preview" >> "$GITHUB_OUTPUT"
+            echo "workspace=${PREVIEW_WORKSPACE}" >> "$GITHUB_OUTPUT"
             echo "deployment_environment=preview" >> "$GITHUB_OUTPUT"
             echo "manage_d1_resources=false" >> "$GITHUB_OUTPUT"
             echo "wrangler_env=preview" >> "$GITHUB_OUTPUT"
@@ -62,18 +67,41 @@ jobs:
           rm -rf terraform/.open-next/assets
           cp -R .open-next/assets terraform/.open-next/assets
 
-      - name: Verify Terraform workspace exists
+      - name: Ensure Terraform workspace exists
         run: |
+          TARGET_WORKSPACE="${{ steps.target.outputs.workspace }}"
           STATUS_CODE=$(curl -sS -o workspace.json -w "%{http_code}" \
             --header "Authorization: Bearer $TF_API_TOKEN" \
             --header "Content-Type: application/vnd.api+json" \
-            "https://app.terraform.io/api/v2/organizations/${TF_CLOUD_ORGANIZATION}/workspaces/${{ steps.target.outputs.workspace }}")
-          if [ "$STATUS_CODE" != "200" ]; then
-            echo "Terraform Cloud workspace '${{ steps.target.outputs.workspace }}' not found."
-            echo "Create it and attach the same required variables/variable sets as production."
+            "https://app.terraform.io/api/v2/organizations/${TF_CLOUD_ORGANIZATION}/workspaces/${TARGET_WORKSPACE}")
+
+          if [ "$STATUS_CODE" = "200" ]; then
+            echo "Terraform Cloud workspace '${TARGET_WORKSPACE}' exists."
+            exit 0
+          fi
+
+          if [ "$STATUS_CODE" != "404" ]; then
+            echo "Failed looking up Terraform Cloud workspace '${TARGET_WORKSPACE}' (HTTP ${STATUS_CODE})."
             cat workspace.json || true
             exit 1
           fi
+
+          echo "Terraform Cloud workspace '${TARGET_WORKSPACE}' not found. Creating it..."
+          CREATE_STATUS=$(curl -sS -o workspace-create.json -w "%{http_code}" \
+            --request POST \
+            --header "Authorization: Bearer $TF_API_TOKEN" \
+            --header "Content-Type: application/vnd.api+json" \
+            --data "{\"data\":{\"type\":\"workspaces\",\"attributes\":{\"name\":\"${TARGET_WORKSPACE}\",\"execution-mode\":\"remote\",\"auto-apply\":true}}}" \
+            "https://app.terraform.io/api/v2/organizations/${TF_CLOUD_ORGANIZATION}/workspaces")
+
+          if [ "$CREATE_STATUS" != "201" ]; then
+            echo "Failed creating Terraform Cloud workspace '${TARGET_WORKSPACE}' (HTTP ${CREATE_STATUS})."
+            cat workspace-create.json || true
+            exit 1
+          fi
+
+          echo "Created Terraform Cloud workspace '${TARGET_WORKSPACE}'."
+          echo "Ensure required variables/variable sets are attached before first successful apply."
 
       - name: Upload Terraform Config
         uses: hashicorp/tfc-workflows-github/actions/upload-configuration@8e08d1ba957673f5fbf971a22b3219639dc45661

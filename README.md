@@ -30,6 +30,10 @@ Branch mapping in `.github/workflows/terraform-deploy.yml`:
 - `prod` -> workspace `<repo-name>` -> `deployment_environment=production`
 - `dev` -> workspace `<repo-name>-preview` -> `deployment_environment=preview`
 - workflow also sets `manage_d1_resources=true` on `prod` and `false` on `dev`
+- optional GitHub Repository Variables can override workspace names:
+  - `TFC_WORKSPACE_PRODUCTION`
+  - `TFC_WORKSPACE_PREVIEW`
+- if the target workspace does not exist, workflow attempts to create it automatically
 
 ## Terraform Variables For Worker Domains
 
@@ -58,8 +62,9 @@ want Terraform to manage in the target Cloudflare account.
 Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
 
-For preview branch deploys, create Terraform Cloud workspace `<repo-name>-preview`
-and attach the same required secrets/variables (or variable sets) as production.
+For preview branch deploys, attach the same required secrets/variables (or variable
+sets) to the preview workspace as production. If auto-created by the workflow, this
+must still be completed before the first successful apply.
 
 ## Local Development
 

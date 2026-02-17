@@ -101,6 +101,27 @@ variable "manage_worker_domains" {
   nullable    = false
 }
 
+variable "manage_worker_routes" {
+  description = "Set true to let Terraform manage cloudflare_workers_route resources."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "worker_production_route_pattern" {
+  description = "Optional explicit production route pattern. Defaults to <project_name>.<domain>/*."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "worker_preview_route_pattern" {
+  description = "Optional explicit preview route pattern. Defaults to <worker_preview_hostname>/* when preview hostname is set."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "manage_d1_resources" {
   description = "Set true for the workspace that owns D1 databases; false to look up existing databases by name."
   type        = bool
@@ -109,14 +130,14 @@ variable "manage_d1_resources" {
 }
 
 variable "worker_domain_environment_production" {
-  description = "Deprecated for workers_custom_domain usage. Ignored by current Terraform resources."
+  description = "Legacy production route pattern fallback when worker_production_route_pattern is empty."
   type        = string
   default     = ""
   nullable    = false
 }
 
 variable "worker_domain_environment_preview" {
-  description = "Deprecated for workers_custom_domain usage. Ignored by current Terraform resources."
+  description = "Legacy preview route pattern fallback when worker_preview_route_pattern is empty."
   type        = string
   default     = ""
   nullable    = false

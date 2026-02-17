@@ -38,11 +38,16 @@ Branch mapping in `.github/workflows/terraform-deploy.yml`:
 ## Terraform Variables For Worker Domains
 
 Terraform now maps custom domains to deployed Worker services using `cloudflare_workers_custom_domain`.
+Terraform also maps URL routes to Worker services using `cloudflare_workers_route`.
 
 - `worker_service_name_production` (optional; default `<project_name>`)
 - `worker_service_name_preview` (optional; default `<project_name>-preview`)
 - `worker_preview_hostname` (optional; empty disables preview custom domain)
 - `manage_worker_domains` (default `false`; set `true` to let Terraform manage custom domain attachment)
+- `manage_worker_routes` (default `true`; set `false` to skip route management)
+- `worker_production_route_pattern` (optional; default `<project_name>.<domain>/*`)
+- `worker_preview_route_pattern` (optional; default `<worker_preview_hostname>/*` when preview hostname is set)
+- legacy `worker_domain_environment_production` / `worker_domain_environment_preview` are still used as route pattern fallbacks when the new route variables are empty
 
 ## Required Terraform Variables
 
@@ -128,6 +133,7 @@ Terraform now provisions:
 - Production Worker service + version + deployment (`cloudflare_worker` + `cloudflare_worker_version` + `cloudflare_workers_deployment`)
 - Runtime bindings and secrets for the app Worker
 - Optional Worker custom domain mappings (`cloudflare_workers_custom_domain` when `manage_worker_domains=true`)
+- Worker route mappings (`cloudflare_workers_route` when `manage_worker_routes=true`)
 
 ## iOS And Android Wrapping (Capacitor)
 

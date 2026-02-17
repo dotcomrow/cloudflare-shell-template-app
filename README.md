@@ -28,6 +28,8 @@ Terraform now maps custom domains to deployed Worker services using `cloudflare_
 - `worker_service_name_production` (optional; default `<project_name>`)
 - `worker_service_name_preview` (optional; default `<project_name>`)
 - `worker_preview_hostname` (optional; empty disables preview custom domain)
+- `worker_domain_environment_production` (optional; empty maps root service, set e.g. `production` only if that named env exists)
+- `worker_domain_environment_preview` (optional; empty maps root service, set e.g. `preview` only if that named env exists)
 
 ## Required Secrets
 

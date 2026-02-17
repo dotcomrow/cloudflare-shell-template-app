@@ -10,7 +10,7 @@ resource "cloudflare_worker_domain" "app_production" {
   zone_id    = var.cloudflare_zone_id
   hostname   = local.app_hostname
   service    = local.worker_service_name_production
-  environment = "production"
+  environment = trimspace(var.worker_domain_environment_production) != "" ? trimspace(var.worker_domain_environment_production) : null
 }
 
 resource "cloudflare_worker_domain" "app_preview" {
@@ -20,5 +20,5 @@ resource "cloudflare_worker_domain" "app_preview" {
   zone_id    = var.cloudflare_zone_id
   hostname   = trimspace(var.worker_preview_hostname)
   service    = local.worker_service_name_preview
-  environment = "preview"
+  environment = trimspace(var.worker_domain_environment_preview) != "" ? trimspace(var.worker_domain_environment_preview) : null
 }

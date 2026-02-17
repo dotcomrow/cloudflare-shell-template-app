@@ -7,7 +7,7 @@ Mobile-first Next.js app shell deployed on Cloudflare Pages and populated from D
 1. User requests hit the app and read content from Cloudflare D1 (`CACHE` binding).
 2. The app can hit Directus on user requests when `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH=true`.
 3. Cache refresh happens out-of-band through `POST /api/cache/refresh`.
-4. Refresh calls your configured `DIRECTUS_GRAPHQL_ENDPOINT` with `DIRECTUS_CLIENT_ID` and `DIRECTUS_CLIENT_SECRET`.
+4. Refresh calls the `GRAPHQL` service binding (fallback: `DIRECTUS_GRAPHQL_ENDPOINT`) with `DIRECTUS_CLIENT_ID` and `DIRECTUS_CLIENT_SECRET`.
 5. New payload is written to D1 with TTL metadata.
 
 This keeps user traffic off Directus while still allowing scheduled cache updates.
@@ -19,7 +19,7 @@ Set these in your Terraform workspace:
 
 - `directus_client_id`
 - `directus_client_secret`
-- `directus_graphql_endpoint` (optional local/runtime fallback URL)
+- `directus_graphql_endpoint` (fallback URL for environments where `GRAPHQL` service binding is unavailable, such as local dev)
 - `directus_content_collection` (default: `app_shell`)
 - `directus_content_fields` (default: `id,title,subtitle,body,cta_label,cta_url,updated_at,sort`)
 - `directus_content_slug` (default: `home`)

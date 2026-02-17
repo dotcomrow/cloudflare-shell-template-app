@@ -30,7 +30,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "d1"
       name = "CACHE"
-      id   = cloudflare_d1_database.cache_production.id
+      id   = local.d1_cache_production.id
     },
     {
       type    = "service"

@@ -47,6 +47,27 @@ variable "worker_service_name_preview" {
   nullable    = false
 }
 
+variable "graphql_service_name_production" {
+  description = "GraphQL proxy Worker service name bound to GRAPHQL in production."
+  type        = string
+  default     = "cf-suncoast-graphql-proxy-prod"
+  nullable    = false
+}
+
+variable "worker_compatibility_date" {
+  description = "Cloudflare Workers compatibility date for app deployments."
+  type        = string
+  default     = "2026-02-17"
+  nullable    = false
+}
+
+variable "worker_compatibility_flags" {
+  description = "Cloudflare Workers compatibility flags for app deployments."
+  type        = list(string)
+  default     = ["nodejs_compat"]
+  nullable    = false
+}
+
 variable "worker_preview_hostname" {
   description = "Optional preview custom domain hostname. Leave empty to skip preview custom domain mapping."
   type        = string
@@ -55,21 +76,21 @@ variable "worker_preview_hostname" {
 }
 
 variable "manage_worker_domains" {
-  description = "Set true to let Terraform manage cloudflare_worker_domain resources. Defaults to false due provider/API environment mismatch issues."
+  description = "Set true to let Terraform manage cloudflare_workers_custom_domain resources."
   type        = bool
   default     = false
   nullable    = false
 }
 
 variable "worker_domain_environment_production" {
-  description = "Optional Worker environment name for production custom domain mapping. Leave empty to map the root Worker service."
+  description = "Deprecated for workers_custom_domain usage. Ignored by current Terraform resources."
   type        = string
   default     = ""
   nullable    = false
 }
 
 variable "worker_domain_environment_preview" {
-  description = "Optional Worker environment name for preview custom domain mapping. Leave empty to map the root Worker service."
+  description = "Deprecated for workers_custom_domain usage. Ignored by current Terraform resources."
   type        = string
   default     = ""
   nullable    = false

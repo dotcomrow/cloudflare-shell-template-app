@@ -25,6 +25,7 @@ yarn-error.log*
 /**/node_modules
 
 /**/.wrangler
+wrangler.resolved.jsonc
 wrangler.toml
 .open-next
 .dev.vars

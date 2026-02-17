@@ -1,0 +1,155 @@
+locals {
+  worker_build_dir   = "${path.module}/.open-next"
+  worker_entry_file  = "${local.worker_build_dir}/worker.js"
+  worker_assets_dir  = "${local.worker_build_dir}/assets"
+  cache_refresh_aud  = trimspace(local.cache_refresh_auth_audience_effective)
+}
+
+resource "cloudflare_workers_version" "app_production" {
+  account_id = var.cloudflare_account_id
+  worker_id  = local.worker_service_name_production
+
+  compatibility_date  = var.worker_compatibility_date
+  compatibility_flags = var.worker_compatibility_flags
+  main_module         = "worker.js"
+
+  modules = [
+    {
+      name         = "worker.js"
+      content_file = local.worker_entry_file
+      content_type = "application/javascript+module"
+    }
+  ]
+
+  assets = {
+    directory = local.worker_assets_dir
+    binding   = "ASSETS"
+  }
+
+  bindings = [
+    {
+      type = "d1"
+      name = "CACHE"
+      id   = cloudflare_d1_database.cache_production.id
+    },
+    {
+      type    = "service"
+      name    = "GRAPHQL"
+      service = var.graphql_service_name_production
+    },
+    {
+      type = "plain_text"
+      name = "ENVIRONMENT"
+      text = "prod"
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_GRAPHQL_ENDPOINT"
+      text = var.directus_graphql_endpoint
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CONTENT_COLLECTION"
+      text = var.directus_content_collection
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CONTENT_FIELDS"
+      text = var.directus_content_fields
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CONTENT_SLUG"
+      text = var.directus_content_slug
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CONTENT_SLUG_FIELD"
+      text = var.directus_content_slug_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CONTENT_USE_SLUG_FILTER"
+      text = var.directus_content_use_slug_filter
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CACHE_KEY"
+      text = var.directus_cache_key
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CACHE_TTL_SECONDS"
+      text = var.directus_cache_ttl_seconds
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH"
+      text = var.directus_cache_allow_runtime_refresh
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_ISSUER"
+      text = var.cache_refresh_auth_issuer
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_AUDIENCE"
+      text = local.cache_refresh_aud
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_ALLOWED_CLIENTS"
+      text = var.cache_refresh_auth_allowed_clients
+    },
+    {
+      type = "plain_text"
+      name = "GCP_LOGGING_PROJECT_ID"
+      text = var.GCP_LOGGING_PROJECT_ID
+    },
+    {
+      type = "secret_text"
+      name = "DIRECTUS_CLIENT_ID"
+      text = var.directus_client_id
+    },
+    {
+      type = "secret_text"
+      name = "DIRECTUS_CLIENT_SECRET"
+      text = var.directus_client_secret
+    },
+    {
+      type = "secret_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_URL"
+      text = var.cache_refresh_auth_jwks_url
+    },
+    {
+      type = "secret_text"
+      name = "GCP_LOGGING_CREDENTIALS"
+      text = var.GCP_LOGGING_CREDENTIALS
+    }
+  ]
+
+  lifecycle {
+    precondition {
+      condition = fileexists(local.worker_entry_file)
+      error_message = "Missing OpenNext worker entrypoint at ${local.worker_entry_file}. Build the app and copy artifacts into terraform/.open-next before terraform apply."
+    }
+    precondition {
+      condition = can(fileset(local.worker_assets_dir, "**")) && length(fileset(local.worker_assets_dir, "**")) > 0
+      error_message = "Missing OpenNext assets at ${local.worker_assets_dir}. Build the app and copy assets into terraform/.open-next before terraform apply."
+    }
+  }
+}
+
+resource "cloudflare_workers_deployment" "app_production" {
+  account_id  = var.cloudflare_account_id
+  script_name = local.worker_service_name_production
+  strategy    = "percentage"
+
+  versions = [
+    {
+      version_id = cloudflare_workers_version.app_production.id
+      percentage = 100
+    }
+  ]
+}

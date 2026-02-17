@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, relative } from "node:path";
 
 const DEFAULT_CONFIG_PATH = "wrangler.jsonc";
-const DEFAULT_OUTPUT_PATH = ".wrangler/wrangler.resolved.jsonc";
+const DEFAULT_OUTPUT_PATH = "wrangler.resolved.jsonc";
 const PLACEHOLDER_UUID_PATTERN =
   /^0{8}-0{4}-0{4}-0{4}-0{12}$/i;
 

@@ -19,21 +19,26 @@ output "d1_cache_production_id" {
 }
 
 output "worker_production_hostname" {
-  value       = try(cloudflare_worker_domain.app_production[0].hostname, "")
+  value       = try(cloudflare_workers_custom_domain.app_production[0].domain, "")
   description = "Production custom domain hostname mapped to the Worker service."
 }
 
 output "worker_production_service" {
-  value       = try(cloudflare_worker_domain.app_production[0].service, "")
+  value       = try(cloudflare_workers_custom_domain.app_production[0].service, local.worker_service_name_production)
   description = "Production Worker service name used for custom domain mapping."
 }
 
 output "worker_preview_hostname" {
-  value       = try(cloudflare_worker_domain.app_preview[0].hostname, "")
+  value       = try(cloudflare_workers_custom_domain.app_preview[0].domain, "")
   description = "Preview custom domain hostname mapped to the Worker service, or empty when disabled."
 }
 
 output "worker_preview_service" {
-  value       = try(cloudflare_worker_domain.app_preview[0].service, "")
+  value       = try(cloudflare_workers_custom_domain.app_preview[0].service, "")
   description = "Preview Worker service name used for custom domain mapping, or empty when disabled."
+}
+
+output "worker_production_version_id" {
+  value       = cloudflare_workers_version.app_production.id
+  description = "Latest production Worker version id uploaded by Terraform."
 }

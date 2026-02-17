@@ -1,4 +1,4 @@
-import { getRequestContext } from "@cloudflare/next-on-pages";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 type GraphQLError = {
   message: string;
@@ -195,7 +195,7 @@ function getRuntimeEnv():
     }
   | undefined {
   try {
-    return getRequestContext().env as {
+    return getCloudflareContext().env as {
       CACHE?: D1Database;
       GRAPHQL?: ServiceBindingFetcher;
     };

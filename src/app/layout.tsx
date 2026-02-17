@@ -2,8 +2,6 @@ import type { Metadata, Viewport } from "next";
 import { Space_Grotesk, Work_Sans } from "next/font/google";
 import "./globals.css";
 
-export const runtime = "edge";
-
 const displayFont = Space_Grotesk({
   subsets: ["latin"],
   variable: "--font-display",

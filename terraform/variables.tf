@@ -33,6 +33,27 @@ variable "project_name" {
   nullable    = false
 }
 
+variable "worker_service_name_production" {
+  description = "Optional explicit production Worker service name for custom domain mapping. Defaults to <project_name>-prod."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "worker_service_name_preview" {
+  description = "Optional explicit preview Worker service name for custom domain mapping. Defaults to <project_name>-preview."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "worker_preview_hostname" {
+  description = "Optional preview custom domain hostname. Leave empty to skip preview custom domain mapping."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "directus_client_id" {
   description = "Client id used by the GraphQL service to access Directus content"
   type        = string

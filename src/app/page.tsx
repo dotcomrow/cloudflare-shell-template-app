@@ -5,7 +5,7 @@ import {
   type AppShellContent,
 } from "@lib/cms/directus";
 
-export const runtime = "edge";
+export const dynamic = "force-dynamic";
 
 function hasRenderableContent(content: AppShellContent): boolean {
   return Boolean(content.hero) || content.sections.length > 0;

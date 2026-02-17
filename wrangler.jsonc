@@ -1,0 +1,55 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "suncoast-systems-cf-www-home-app",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-02-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "env": {
+    "production": {
+      "name": "suncoast-systems-cf-www-home-app-prod",
+      "vars": {
+        "ENVIRONMENT": "prod",
+        "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "true"
+      },
+      "d1_databases": [
+        {
+          "binding": "CACHE",
+          "database_name": "pulse_ui_prod_cache",
+          // Replace with your production D1 database id.
+          "database_id": "00000000-0000-0000-0000-000000000001"
+        }
+      ],
+      "services": [
+        {
+          "binding": "GRAPHQL",
+          "service": "cf-suncoast-graphql-proxy-prod"
+        }
+      ]
+    },
+    "preview": {
+      "name": "suncoast-systems-cf-www-home-app-preview",
+      "vars": {
+        "ENVIRONMENT": "dev",
+        "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "true"
+      },
+      "d1_databases": [
+        {
+          "binding": "CACHE",
+          "database_name": "pulse_ui_dev_cache",
+          // Replace with your preview D1 database id.
+          "database_id": "00000000-0000-0000-0000-000000000002"
+        }
+      ],
+      "services": [
+        {
+          "binding": "GRAPHQL",
+          "service": "cf-suncoast-graphql-proxy-dev"
+        }
+      ]
+    }
+  }
+}

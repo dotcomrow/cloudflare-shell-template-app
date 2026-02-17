@@ -26,6 +26,9 @@ yarn-error.log*
 
 /**/.wrangler
 wrangler.toml
+.open-next
+.dev.vars
+.dev.vars.*
 .vscode
 
 .vercel

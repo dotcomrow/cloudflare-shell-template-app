@@ -17,3 +17,23 @@ output "d1_cache_production_id" {
   value       = cloudflare_d1_database.cache_production.id
   description = "Production D1 cache database UUID."
 }
+
+output "worker_production_hostname" {
+  value       = cloudflare_worker_domain.app_production.hostname
+  description = "Production custom domain hostname mapped to the Worker service."
+}
+
+output "worker_production_service" {
+  value       = cloudflare_worker_domain.app_production.service
+  description = "Production Worker service name used for custom domain mapping."
+}
+
+output "worker_preview_hostname" {
+  value       = try(cloudflare_worker_domain.app_preview[0].hostname, "")
+  description = "Preview custom domain hostname mapped to the Worker service, or empty when disabled."
+}
+
+output "worker_preview_service" {
+  value       = try(cloudflare_worker_domain.app_preview[0].service, "")
+  description = "Preview Worker service name used for custom domain mapping, or empty when disabled."
+}

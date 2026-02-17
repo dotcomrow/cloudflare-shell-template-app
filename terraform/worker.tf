@@ -7,7 +7,7 @@ locals {
 
 resource "cloudflare_worker" "app_production" {
   account_id = var.cloudflare_account_id
-  name       = local.worker_service_name_production
+  name       = local.active_worker_service_name
 }
 
 resource "cloudflare_worker_version" "app_production" {
@@ -35,17 +35,17 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "d1"
       name = "CACHE"
-      id   = cloudflare_d1_database.cache_production.id
+      id   = local.active_d1_cache_database_id
     },
     {
       type    = "service"
       name    = "GRAPHQL"
-      service = var.graphql_service_name_production
+      service = local.active_graphql_service_name
     },
     {
       type = "plain_text"
       name = "ENVIRONMENT"
-      text = "prod"
+      text = local.active_runtime_environment
     },
     {
       type = "plain_text"

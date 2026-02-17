@@ -20,6 +20,10 @@ type D1Database = {
   prepare: (query: string) => D1PreparedStatement;
 };
 
+type ServiceBindingFetcher = {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+};
+
 type CacheRow = {
   payload: string;
   fetched_at: number;
@@ -89,6 +93,7 @@ const DEFAULT_USE_SLUG_FILTER = true;
 const DEFAULT_CACHE_TTL_SECONDS = 900;
 const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
+const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 
 const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -183,13 +188,28 @@ function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
   };
 }
 
-function getCacheDatabase(): D1Database | undefined {
+function getRuntimeEnv():
+  | {
+      CACHE?: D1Database;
+      GRAPHQL?: ServiceBindingFetcher;
+    }
+  | undefined {
   try {
-    const env = getRequestContext().env as { CACHE?: D1Database };
-    return env.CACHE;
+    return getRequestContext().env as {
+      CACHE?: D1Database;
+      GRAPHQL?: ServiceBindingFetcher;
+    };
   } catch {
     return undefined;
   }
+}
+
+function getCacheDatabase(): D1Database | undefined {
+  return getRuntimeEnv()?.CACHE;
+}
+
+function getGraphQLServiceBinding(): ServiceBindingFetcher | undefined {
+  return getRuntimeEnv()?.GRAPHQL;
 }
 
 function buildHeaders(): HeadersInit {
@@ -228,14 +248,21 @@ async function executeGraphQL<TData>(
   variables: Record<string, unknown>,
 ): Promise<TData> {
   const configuredEndpoint = (process.env.DIRECTUS_GRAPHQL_ENDPOINT ?? "").trim();
-  const target = configuredEndpoint || DEFAULT_LOCAL_FALLBACK_ENDPOINT;
+  const serviceBindingTarget =
+    configuredEndpoint || DEFAULT_SERVICE_BINDING_ENDPOINT;
+  const fallbackTarget = configuredEndpoint || DEFAULT_LOCAL_FALLBACK_ENDPOINT;
+  const serviceBinding = getGraphQLServiceBinding();
 
-  const response = await fetch(target, {
+  const requestInit: RequestInit = {
     method: "POST",
     headers: buildHeaders(),
     body: JSON.stringify({ query, variables }),
     cache: "no-store",
-  });
+  };
+
+  const response = serviceBinding
+    ? await serviceBinding.fetch(serviceBindingTarget, requestInit)
+    : await fetch(fallbackTarget, requestInit);
 
   if (!response.ok) {
     throw new Error(`GraphQL request failed with HTTP ${response.status}.`);

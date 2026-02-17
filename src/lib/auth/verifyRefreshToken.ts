@@ -182,11 +182,14 @@ async function verifySignature(
     ["verify"],
   );
 
+  const signatureBytes = new Uint8Array(signature);
+  const messageBytes = new TextEncoder().encode(tokenSigningInput);
+
   return crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
-    signature,
-    new TextEncoder().encode(tokenSigningInput),
+    signatureBytes,
+    messageBytes,
   );
 }
 

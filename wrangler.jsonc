@@ -17,9 +17,7 @@
       "d1_databases": [
         {
           "binding": "CACHE",
-          "database_name": "pulse_ui_prod_cache",
-          // Replace with your production D1 database id.
-          "database_id": "00000000-0000-0000-0000-000000000001"
+          "database_name": "pulse_ui_prod_cache"
         }
       ],
       "services": [
@@ -37,9 +35,7 @@
       "d1_databases": [
         {
           "binding": "CACHE",
-          "database_name": "pulse_ui_dev_cache",
-          // Replace with your preview D1 database id.
-          "database_id": "00000000-0000-0000-0000-000000000002"
+          "database_name": "pulse_ui_dev_cache"
         }
       ],
       "services": [

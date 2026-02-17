@@ -9,6 +9,16 @@ resource "cloudflare_worker" "app_production" {
   account_id = var.cloudflare_account_id
   name       = local.active_worker_service_name
 
+  observability = {
+    enabled            = var.enable_worker_observability
+    head_sampling_rate = var.worker_observability_head_sampling_rate
+    logs = {
+      enabled            = var.enable_worker_observability_logs
+      head_sampling_rate = var.worker_observability_logs_head_sampling_rate
+      invocation_logs    = var.enable_worker_observability_invocation_logs
+    }
+  }
+
   subdomain = {
     enabled          = var.enable_workers_dev_subdomain
     previews_enabled = var.enable_workers_dev_previews

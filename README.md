@@ -49,6 +49,10 @@ Terraform also maps URL routes to Worker services using `cloudflare_workers_rout
 - `worker_preview_route_pattern` (optional; default `<worker_preview_hostname>/*`)
 - legacy `worker_domain_environment_production` / `worker_domain_environment_preview` are still used as route pattern fallbacks when the new route variables are empty
 - `enable_workers_dev_subdomain` / `enable_workers_dev_previews` (default `true`; controls workers.dev visibility and preview links)
+- `enable_worker_observability` (default `true`)
+- `enable_worker_observability_logs` (default `true`)
+- `enable_worker_observability_invocation_logs` (default `true`)
+- `worker_observability_head_sampling_rate` / `worker_observability_logs_head_sampling_rate` (default `1.0`)
 
 ## Required Terraform Variables
 

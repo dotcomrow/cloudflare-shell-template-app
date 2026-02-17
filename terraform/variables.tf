@@ -136,6 +136,51 @@ variable "enable_workers_dev_previews" {
   nullable    = false
 }
 
+variable "enable_worker_observability" {
+  description = "Set true to keep Cloudflare Worker Observability enabled."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "worker_observability_head_sampling_rate" {
+  description = "Top-level Worker observability head sampling rate (0.0-1.0)."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.worker_observability_head_sampling_rate >= 0 && var.worker_observability_head_sampling_rate <= 1
+    error_message = "worker_observability_head_sampling_rate must be between 0 and 1."
+  }
+}
+
+variable "enable_worker_observability_logs" {
+  description = "Set true to enable Worker observability logs."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "worker_observability_logs_head_sampling_rate" {
+  description = "Worker observability logs head sampling rate (0.0-1.0)."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.worker_observability_logs_head_sampling_rate >= 0 && var.worker_observability_logs_head_sampling_rate <= 1
+    error_message = "worker_observability_logs_head_sampling_rate must be between 0 and 1."
+  }
+}
+
+variable "enable_worker_observability_invocation_logs" {
+  description = "Set true to keep Worker invocation logs enabled in Observability."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "manage_d1_resources" {
   description = "Set true for the workspace that owns D1 databases; false to look up existing databases by name."
   type        = bool

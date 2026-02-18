@@ -35,98 +35,131 @@ jobs:
             https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/projects
             echo "project_id=$(jq -r --arg name '${{ vars.TFE_PROJECT }}' '.data[] | select(.attributes.name | test($name; "i")) | .id' project_output.txt)" >> $GITHUB_OUTPUT
 
-      - name: Create workspace
-        id: create_workspace
+      - name: Create workspaces
+        id: create_workspaces
         run: |
-          cat > payload.json <<EOF
-          {
-            "data": {
-              "attributes": {
-                "name": "${{ github.event.repository.name }}",
-                "auto-apply": "true"
-              },
-              "type": "workspaces",
-              "relationships": {
-                "project": {
-                  "data": {
-                    "type": "projects",
-                    "id": "${{ steps.lookup_project_id.outputs.project_id }}"
+          PROJECT_ID="${{ steps.lookup_project_id.outputs.project_id }}"
+          if [ -z "$PROJECT_ID" ] || [ "$PROJECT_ID" = "null" ]; then
+            echo "Unable to resolve Terraform Cloud project id for '${{ vars.TFE_PROJECT }}'."
+            exit 1
+          fi
+
+          create_or_get_workspace() {
+            local workspace_name="$1"
+            local output_key="$2"
+
+            LOOKUP_STATUS=$(curl -sS -o workspace-lookup.json -w "%{http_code}" \
+              --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
+              --header "Content-Type: application/vnd.api+json" \
+              "https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/workspaces/${workspace_name}")
+
+            if [ "$LOOKUP_STATUS" = "200" ]; then
+              WORKSPACE_ID=$(jq -r '.data.id' workspace-lookup.json)
+              echo "Workspace '${workspace_name}' already exists (${WORKSPACE_ID})."
+              echo "${output_key}=${WORKSPACE_ID}" >> "$GITHUB_OUTPUT"
+              return
+            fi
+
+            if [ "$LOOKUP_STATUS" != "404" ]; then
+              echo "Failed to lookup workspace '${workspace_name}' (HTTP ${LOOKUP_STATUS})."
+              cat workspace-lookup.json || true
+              exit 1
+            fi
+
+            jq -n \
+              --arg workspace_name "$workspace_name" \
+              --arg project_id "$PROJECT_ID" \
+              '{
+                data: {
+                  attributes: {
+                    name: $workspace_name,
+                    "execution-mode": "remote",
+                    "auto-apply": true
+                  },
+                  type: "workspaces",
+                  relationships: {
+                    project: {
+                      data: {
+                        type: "projects",
+                        id: $project_id
+                      }
+                    }
                   }
                 }
-              }
-            }
+              }' > payload.json
+
+            CREATE_STATUS=$(curl -sS -o workspace-create.json -w "%{http_code}" \
+              --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
+              --header "Content-Type: application/vnd.api+json" \
+              --request POST \
+              --data @payload.json \
+              "https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/workspaces")
+
+            if [ "$CREATE_STATUS" != "201" ]; then
+              echo "Failed to create workspace '${workspace_name}' (HTTP ${CREATE_STATUS})."
+              cat workspace-create.json || true
+              exit 1
+            fi
+
+            WORKSPACE_ID=$(jq -r '.data.id' workspace-create.json)
+            echo "Workspace '${workspace_name}' created (${WORKSPACE_ID})."
+            echo "${output_key}=${WORKSPACE_ID}" >> "$GITHUB_OUTPUT"
           }
-          EOF
-          curl \
-          --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
-          --header "Content-Type: application/vnd.api+json" \
-          --request POST \
-          --data @payload.json \
-          --output output.txt \
-          https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/workspaces
-          echo "workspace_id=$(cat output.txt | jq -r '.[].id')" >> $GITHUB_OUTPUT
+
+          create_or_get_workspace "${{ github.event.repository.name }}" "workspace_id_production"
+          create_or_get_workspace "${{ github.event.repository.name }}-preview" "workspace_id_preview"
 
       - name: Create workspace variables
         run: |
-          cat > payload.json <<EOF
-          {
-            "data": {
-              "type":"vars",
-              "attributes": {
-                "key":"project_name",
-                "value":"${{ github.event.repository.name }}",
-                "description":"project name",
-                "category":"terraform",
-                "hcl":false,
-                "sensitive":false
-              },
-              "relationships": {
-                "workspace": {
-                  "data": {
-                    "id":"${{ steps.create_workspace.outputs.workspace_id }}",
-                    "type":"workspaces"
-                  }
-                }
-              }
-            }
-          }
-          EOF
-          curl \
-          --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
-          --header "Content-Type: application/vnd.api+json" \
-          --request POST \
-          --data @payload.json \
-          https://app.terraform.io/api/v2/vars
+          create_var() {
+            local workspace_id="$1"
+            local key="$2"
+            local value="$3"
+            local description="$4"
 
-          cat > payload.json <<EOF
-          {
-            "data": {
-              "type":"vars",
-              "attributes": {
-                "key":"org_name",
-                "value":"${{ github.repository_owner }}",
-                "description":"organization name",
-                "category":"terraform",
-                "hcl":false,
-                "sensitive":false
-              },
-              "relationships": {
-                "workspace": {
-                  "data": {
-                    "id":"${{ steps.create_workspace.outputs.workspace_id }}",
-                    "type":"workspaces"
+            jq -n \
+              --arg key "$key" \
+              --arg value "$value" \
+              --arg description "$description" \
+              --arg workspace_id "$workspace_id" \
+              '{
+                data: {
+                  type: "vars",
+                  attributes: {
+                    key: $key,
+                    value: $value,
+                    description: $description,
+                    category: "terraform",
+                    hcl: false,
+                    sensitive: false
+                  },
+                  relationships: {
+                    workspace: {
+                      data: {
+                        id: $workspace_id,
+                        type: "workspaces"
+                      }
+                    }
                   }
                 }
-              }
-            }
+              }' > payload.json
+
+            curl \
+              --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
+              --header "Content-Type: application/vnd.api+json" \
+              --request POST \
+              --data @payload.json \
+              https://app.terraform.io/api/v2/vars
           }
-          EOF
-          curl \
-          --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
-          --header "Content-Type: application/vnd.api+json" \
-          --request POST \
-          --data @payload.json \
-          https://app.terraform.io/api/v2/vars
+
+          create_vars_for_workspace() {
+            local workspace_id="$1"
+            create_var "$workspace_id" "project_name" "${{ github.event.repository.name }}" "project name"
+            create_var "$workspace_id" "org_name" "${{ github.repository_owner }}" "organization name"
+          }
+
+          create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_production }}"
+          create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_preview }}"
 
       - name: Create release
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -176,4 +209,3 @@ jobs:
                 /repos/${{ github.repository_owner }}/${{ github.event.repository.name }}/actions/workflows/initial-deploy.yml/disable
         env:
             GH_TOKEN: ${{ github.token }}
-

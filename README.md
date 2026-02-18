@@ -6,8 +6,9 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 
 1. User requests read app-shell content from Cloudflare D1 (`CACHE` binding).
 2. Runtime GraphQL calls are made through the `GRAPHQL` service binding.
-3. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh from origin.
-4. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
+3. Runtime GraphQL calls use OAuth client-credentials to obtain a bearer token.
+4. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh from origin.
+5. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
 
 ## Deployment Model
 
@@ -63,6 +64,9 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `cloudflare_zone_id`
 - `directus_client_id` (sensitive recommended)
 - `directus_client_secret` (sensitive)
+- `directus_auth_token_url` (optional override; defaults to Keycloak token endpoint)
+- `directus_auth_scope` (optional)
+- `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)

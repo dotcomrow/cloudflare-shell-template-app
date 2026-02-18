@@ -9,6 +9,12 @@ type GraphQLPayload<TData> = {
   errors?: GraphQLError[];
 };
 
+type TokenPayload = {
+  access_token?: string;
+  token_type?: string;
+  expires_in?: number;
+};
+
 type D1PreparedStatement = {
   bind: (...values: unknown[]) => D1PreparedStatement;
   first: <TRow = unknown>() => Promise<TRow | null>;
@@ -95,8 +101,12 @@ const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
 const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
+const DEFAULT_DIRECTUS_TOKEN_URL =
+  "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
 
 const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
+let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -212,14 +222,84 @@ function getGraphQLServiceBinding(): ServiceBindingFetcher | undefined {
   return getRuntimeEnv()?.GRAPHQL;
 }
 
-function buildHeaders(): HeadersInit {
+async function fetchDirectusAccessToken(): Promise<string> {
+  const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
+  const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
+  const tokenUrl = (
+    process.env.DIRECTUS_AUTH_TOKEN_URL ?? DEFAULT_DIRECTUS_TOKEN_URL
+  ).trim();
+
+  if (!clientId || !clientSecret) {
+    throw new Error(
+      "DIRECTUS_CLIENT_ID and DIRECTUS_CLIENT_SECRET are required for GraphQL bearer token auth.",
+    );
+  }
+
+  if (!tokenUrl) {
+    throw new Error(
+      "DIRECTUS_AUTH_TOKEN_URL is required for GraphQL bearer token auth.",
+    );
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedAccessToken && now < cachedAccessToken.expiresAtEpoch) {
+    return cachedAccessToken.token;
+  }
+
+  const body = new URLSearchParams({
+    grant_type: "client_credentials",
+    client_id: clientId,
+    client_secret: clientSecret,
+  });
+
+  const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
+  const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
+  if (audience) {
+    body.set("audience", audience);
+  }
+  if (scope) {
+    body.set("scope", scope);
+  }
+
+  const response = await fetch(tokenUrl, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(
+      `Token request failed with HTTP ${response.status}: ${text || response.statusText}`,
+    );
+  }
+
+  const payload = (await response.json()) as TokenPayload;
+  if (!payload.access_token) {
+    throw new Error("Token response did not include access_token.");
+  }
+
+  const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
+  cachedAccessToken = {
+    token: payload.access_token,
+    expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
+  };
+
+  return payload.access_token;
+}
+
+async function buildHeaders(): Promise<HeadersInit> {
   const clientId = process.env.DIRECTUS_CLIENT_ID ?? "";
   const clientSecret = process.env.DIRECTUS_CLIENT_SECRET ?? "";
+  const accessToken = await fetchDirectusAccessToken();
 
   const headers: Record<string, string> = {
     "content-type": "application/json",
+    authorization: `Bearer ${accessToken}`,
   };
 
+  // Keep legacy pass-through headers for compatibility with existing proxy behavior.
   if (clientId && clientSecret) {
     headers["x-client-id"] = clientId;
     headers["x-client-secret"] = clientSecret;
@@ -255,7 +335,7 @@ async function executeGraphQL<TData>(
 
   const requestInit: RequestInit = {
     method: "POST",
-    headers: buildHeaders(),
+    headers: await buildHeaders(),
     body: JSON.stringify({ query, variables }),
     cache: "no-store",
   };

@@ -33,7 +33,7 @@ Branch mapping in `.github/workflows/terraform-deploy.yml`:
 - optional GitHub Repository Variables can override workspace names:
   - `TFC_WORKSPACE_PRODUCTION`
   - `TFC_WORKSPACE_PREVIEW`
-- if the target workspace does not exist, workflow attempts to create it automatically
+- if the target workspace does not exist, deploy workflow fails (workspace creation belongs to `initial-deploy.yml`)
 
 ## Terraform Variables For Worker Domains
 
@@ -73,8 +73,7 @@ Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
 
 For preview branch deploys, attach the same required secrets/variables (or variable
-sets) to the preview workspace as production. If auto-created by the workflow, this
-must still be completed before the first successful apply.
+sets) to the preview workspace as production.
 
 ## Local Development
 

@@ -86,22 +86,9 @@ jobs:
             exit 1
           fi
 
-          echo "Terraform Cloud workspace '${TARGET_WORKSPACE}' not found. Creating it..."
-          CREATE_STATUS=$(curl -sS -o workspace-create.json -w "%{http_code}" \
-            --request POST \
-            --header "Authorization: Bearer $TF_API_TOKEN" \
-            --header "Content-Type: application/vnd.api+json" \
-            --data "{\"data\":{\"type\":\"workspaces\",\"attributes\":{\"name\":\"${TARGET_WORKSPACE}\",\"execution-mode\":\"remote\",\"auto-apply\":true}}}" \
-            "https://app.terraform.io/api/v2/organizations/${TF_CLOUD_ORGANIZATION}/workspaces")
-
-          if [ "$CREATE_STATUS" != "201" ]; then
-            echo "Failed creating Terraform Cloud workspace '${TARGET_WORKSPACE}' (HTTP ${CREATE_STATUS})."
-            cat workspace-create.json || true
-            exit 1
-          fi
-
-          echo "Created Terraform Cloud workspace '${TARGET_WORKSPACE}'."
-          echo "Ensure required variables/variable sets are attached before first successful apply."
+          echo "Terraform Cloud workspace '${TARGET_WORKSPACE}' not found."
+          echo "Run .github/workflows/initial-deploy.yml (or create workspace manually in the correct project) before deploy."
+          exit 1
 
       - name: Upload Terraform Config
         uses: hashicorp/tfc-workflows-github/actions/upload-configuration@8e08d1ba957673f5fbf971a22b3219639dc45661

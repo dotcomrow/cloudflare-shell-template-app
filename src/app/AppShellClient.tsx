@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { type AppShellContent, type AppShellSection } from "@lib/cms/directus";
 
@@ -132,7 +131,7 @@ export default function AppShellClient({
     "This app serves cached content from Cloudflare and only refreshes from Directus through scheduled jobs.",
   );
   const heroCtaLabel = asText(content.hero?.cta_label, "View Directus");
-  const heroCtaHref = asText(content.hero?.cta_url, "#");
+  const hasHeroCta = asText(content.hero?.cta_url) !== "";
   const updatedAt = formatTimestamp(asText(content.hero?.updated_at));
 
   const cacheLabel = useMemo(() => {
@@ -161,13 +160,9 @@ export default function AppShellClient({
           <p className="hero__subtitle">{heroSubtitle}</p>
           <p className="hero__body">{heroBody}</p>
           <div className="hero__actions">
-            {heroCtaHref !== "#" ? (
-              <Link className="button button--primary" href={heroCtaHref}>
-                {heroCtaLabel}
-              </Link>
-            ) : (
-              <span className="button button--disabled">{heroCtaLabel}</span>
-            )}
+            <span className={hasHeroCta ? "button button--primary" : "button button--disabled"}>
+              {heroCtaLabel}
+            </span>
             <span className="button button--ghost">{cacheLabel}</span>
             <span className="button button--ghost">Key: {content.cacheKey}</span>
           </div>
@@ -203,9 +198,9 @@ export default function AppShellClient({
                   ) : null}
                   {asText(section.body) ? <p>{asText(section.body)}</p> : null}
                   {asText(section.cta_url) ? (
-                    <Link className="section-card__link" href={asText(section.cta_url)}>
+                    <span className="section-card__link">
                       {asText(section.cta_label, "Learn more")}
-                    </Link>
+                    </span>
                   ) : null}
                   {extras.length > 0 ? (
                     <dl className="section-card__meta">

@@ -69,6 +69,21 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_AUTH_TOKEN_URL"
+      text = var.directus_auth_token_url
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_AUTH_SCOPE"
+      text = var.directus_auth_scope
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_AUTH_AUDIENCE"
+      text = var.directus_auth_audience
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CONTENT_COLLECTION"
       text = var.directus_content_collection
     },

@@ -221,6 +221,27 @@ variable "directus_graphql_endpoint" {
   nullable    = false
 }
 
+variable "directus_auth_token_url" {
+  description = "OAuth token endpoint used to exchange DIRECTUS_CLIENT_ID/SECRET for bearer tokens."
+  type        = string
+  default     = "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token"
+  nullable    = false
+}
+
+variable "directus_auth_scope" {
+  description = "Optional OAuth scope sent during Directus token exchange."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "directus_auth_audience" {
+  description = "Optional OAuth audience sent during Directus token exchange."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "directus_content_collection" {
   description = "Directus collection name rendered in the app shell"
   type        = string

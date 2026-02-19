@@ -82,16 +82,15 @@ export type AppShellCacheRefreshResult = {
   source: "origin";
 };
 
-const DEFAULT_COLLECTION = "app_shell";
+const DEFAULT_COLLECTION = "demo_pages";
 const DEFAULT_FIELDS = [
   "id",
+  "slug",
   "title",
-  "subtitle",
-  "body",
-  "cta_label",
-  "cta_url",
-  "updated_at",
-  "sort",
+  "status",
+  "seo_title",
+  "seo_description",
+  "blocks",
 ];
 const DEFAULT_SLUG = "home";
 const DEFAULT_SLUG_FIELD = "slug";
@@ -103,6 +102,11 @@ const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 const DEFAULT_DIRECTUS_TOKEN_URL =
   "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
+const HOMEPAGE_MUTATION = `
+  mutation GetHomepage($input: json!) {
+    gravitee_directus_api_readitemsdemopages(input: $input)
+  }
+`;
 
 const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
@@ -155,6 +159,28 @@ function parseFields(csv: string | undefined): string[] {
 
   const safeFields = rawFields.filter((field) => identifierPattern.test(field));
   return safeFields.length > 0 ? safeFields : DEFAULT_FIELDS;
+}
+
+function asOptionalString(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  return undefined;
+}
+
+function parseJsonIfString(value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value;
+  }
+
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
 }
 
 function readQueryConfig(): CmsQueryConfig {
@@ -308,19 +334,24 @@ async function buildHeaders(): Promise<HeadersInit> {
   return headers;
 }
 
-function buildCollectionQuery(config: CmsQueryConfig): string {
-  const variableDefinition = config.useSlugFilter ? "($slug: String!)" : "";
-  const filterClause = config.useSlugFilter
-    ? `(filter: { ${config.slugField}: { _eq: $slug } }, limit: 20, sort: ["sort"])`
-    : `(limit: 20, sort: ["sort"])`;
+function buildHomepageInput(config: CmsQueryConfig): Record<string, unknown> {
+  const slugFilter = config.useSlugFilter
+    ? { [config.slugField]: { _eq: config.slug } }
+    : {};
+  const filter = {
+    _and: [
+      ...(Object.keys(slugFilter).length > 0 ? [slugFilter] : []),
+      { status: { _eq: "published" } },
+    ],
+  };
 
-  return `
-    query AppShellContent${variableDefinition} {
-      ${config.collection}${filterClause} {
-        ${config.fields.join("\n")}
-      }
-    }
-  `;
+  return {
+    query: {
+      filter: JSON.stringify(filter),
+      limit: "1",
+      fields: config.fields.join(","),
+    },
+  };
 }
 
 async function executeGraphQL<TData>(
@@ -359,31 +390,90 @@ async function executeGraphQL<TData>(
   return payload.data;
 }
 
-function parseCollectionRows(
-  payload: Record<string, unknown>,
-  collection: string,
-): AppShellSection[] {
-  const rows = payload[collection];
-  if (!Array.isArray(rows)) {
+function extractHomepageRecord(payload: Record<string, unknown>): Record<string, unknown> | null {
+  const rawResult = parseJsonIfString(
+    payload.gravitee_directus_api_readitemsdemopages,
+  );
+  const parsedResult = parseJsonIfString(rawResult);
+
+  if (Array.isArray(parsedResult)) {
+    const record = parsedResult.find(isRecord);
+    return record ?? null;
+  }
+
+  if (!isRecord(parsedResult)) {
+    return null;
+  }
+
+  const data = parseJsonIfString(parsedResult.data);
+  if (Array.isArray(data)) {
+    const record = data.find(isRecord);
+    return record ?? null;
+  }
+  if (isRecord(data)) {
+    return data;
+  }
+
+  const result = parseJsonIfString(parsedResult.result);
+  if (Array.isArray(result)) {
+    const record = result.find(isRecord);
+    return record ?? null;
+  }
+  if (isRecord(result)) {
+    return result;
+  }
+
+  return parsedResult;
+}
+
+function extractHomepageSections(blocksValue: unknown): AppShellSection[] {
+  const parsedBlocks = parseJsonIfString(blocksValue);
+  if (!Array.isArray(parsedBlocks)) {
     return [];
   }
 
-  return rows.filter(isRecord) as AppShellSection[];
+  return parsedBlocks
+    .map((block) => parseJsonIfString(block))
+    .map((block) => {
+      if (!isRecord(block)) {
+        return null;
+      }
+      if (isRecord(block.item)) {
+        return block.item as AppShellSection;
+      }
+      return block as AppShellSection;
+    })
+    .filter((block): block is AppShellSection => block !== null);
 }
 
 async function fetchOriginContent(
   queryConfig: CmsQueryConfig,
   cacheConfig: CmsCacheConfig,
 ): Promise<AppShellContent> {
-  const query = buildCollectionQuery(queryConfig);
-  const variables = queryConfig.useSlugFilter ? { slug: queryConfig.slug } : {};
-  const data = await executeGraphQL<Record<string, unknown>>(query, variables);
-  const rows = parseCollectionRows(data, queryConfig.collection);
+  const data = await executeGraphQL<Record<string, unknown>>(HOMEPAGE_MUTATION, {
+    input: buildHomepageInput(queryConfig),
+  });
+  const record = extractHomepageRecord(data);
+
+  if (!record) {
+    throw new Error(`Homepage content not found for slug '${queryConfig.slug}'.`);
+  }
+
+  const sections = extractHomepageSections(record.blocks);
+  const hero: AppShellSection = {
+    id: asOptionalString(record.id) ?? queryConfig.slug,
+    slug: asOptionalString(record.slug) ?? queryConfig.slug,
+    title: asOptionalString(record.title) ?? "Home",
+    subtitle: asOptionalString(record.seo_title),
+    body: asOptionalString(record.seo_description),
+    status: asOptionalString(record.status),
+    blocks: record.blocks,
+  };
 
   return {
     collection: queryConfig.collection,
-    hero: rows[0] ?? null,
-    sections: rows.slice(1),
+    hero,
+    sections,
     fetchedAt: new Date().toISOString(),
     source: "origin",
     cacheKey: cacheConfig.key,

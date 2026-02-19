@@ -245,14 +245,14 @@ variable "directus_auth_audience" {
 variable "directus_content_collection" {
   description = "Directus collection name rendered in the app shell"
   type        = string
-  default     = "app_shell"
+  default     = "demo_pages"
   nullable    = false
 }
 
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,title,subtitle,body,cta_label,cta_url,updated_at,sort"
+  default     = "id,slug,title,status,seo_title,seo_description,blocks"
   nullable    = false
 }
 

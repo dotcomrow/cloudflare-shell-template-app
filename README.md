@@ -10,6 +10,10 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 4. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh from origin.
 5. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
 
+Homepage origin query currently uses Hasura mutation
+`gravitee_directus_api_readitemsdemopages` with filters for `slug=<DIRECTUS_CONTENT_SLUG>`
+and `status=published`, requesting fields from `DIRECTUS_CONTENT_FIELDS`.
+
 ## Deployment Model
 
 Deployments are Terraform-first:

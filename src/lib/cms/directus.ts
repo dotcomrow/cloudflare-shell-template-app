@@ -101,6 +101,7 @@ const DEFAULT_USE_SLUG_FILTER = true;
 const DEFAULT_CACHE_TTL_SECONDS = 900;
 const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
+const DEFAULT_DEBUG_LOGS = true;
 const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 const DEFAULT_DIRECTUS_TOKEN_URL =
@@ -144,6 +145,34 @@ function asPositiveInteger(value: string | undefined, fallback: number): number 
     return fallback;
   }
   return parsed;
+}
+
+function stringifyError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return typeof error === "string" ? error : "Unknown error";
+}
+
+function isDebugLogsEnabled(): boolean {
+  return asBoolean(process.env.DIRECTUS_DEBUG_LOGS, DEFAULT_DEBUG_LOGS);
+}
+
+function logDebug(event: string, details?: Record<string, unknown>): void {
+  if (!isDebugLogsEnabled()) {
+    return;
+  }
+
+  if (details) {
+    console.log(`[directus-cache] ${event}`, details);
+    return;
+  }
+
+  console.log(`[directus-cache] ${event}`);
+}
+
+function logError(event: string, error: unknown, details?: Record<string, unknown>): void {
+  console.error(`[directus-cache] ${event}: ${stringifyError(error)}`, details ?? {});
 }
 
 function sanitizeIdentifier(value: string | undefined, fallback: string): string {
@@ -273,6 +302,7 @@ async function fetchDirectusAccessToken(): Promise<string> {
 
   const now = Math.floor(Date.now() / 1000);
   if (cachedAccessToken && now < cachedAccessToken.expiresAtEpoch) {
+    logDebug("token_cache_hit");
     return cachedAccessToken.token;
   }
 
@@ -291,6 +321,12 @@ async function fetchDirectusAccessToken(): Promise<string> {
     body.set("scope", scope);
   }
 
+  logDebug("token_request_start", {
+    tokenUrl,
+    hasAudience: Boolean(audience),
+    hasScope: Boolean(scope),
+  });
+
   const response = await fetch(tokenUrl, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -300,6 +336,10 @@ async function fetchDirectusAccessToken(): Promise<string> {
 
   if (!response.ok) {
     const text = await response.text();
+    logError("token_request_failed", new Error(`HTTP ${response.status}`), {
+      status: response.status,
+      body: text.slice(0, 500),
+    });
     throw new Error(
       `Token request failed with HTTP ${response.status}: ${text || response.statusText}`,
     );
@@ -315,6 +355,7 @@ async function fetchDirectusAccessToken(): Promise<string> {
     token: payload.access_token,
     expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
   };
+  logDebug("token_request_success", { expiresIn });
 
   return payload.access_token;
 }
@@ -349,6 +390,12 @@ function buildHomepageInput(config: CmsQueryConfig): Record<string, unknown> {
   }
 
   const filter = { _and: filterClauses };
+  logDebug("build_homepage_input", {
+    slug: config.slug,
+    slugField: config.slugField,
+    useSlugFilter: config.useSlugFilter,
+    siteKey: config.siteKey,
+  });
 
   return {
     query: {
@@ -375,10 +422,16 @@ async function executeGraphQL<TData>(
     body: JSON.stringify({ query, variables }),
     cache: "no-store",
   };
+  logDebug("graphql_request_start", {
+    hasServiceBinding: Boolean(serviceBinding),
+    target: serviceBinding ? serviceBindingTarget : fallbackTarget,
+  });
 
   const response = serviceBinding
     ? await serviceBinding.fetch(serviceBindingTarget, requestInit)
     : await fetch(fallbackTarget, requestInit);
+
+  logDebug("graphql_response_received", { status: response.status });
 
   if (!response.ok) {
     throw new Error(`GraphQL request failed with HTTP ${response.status}.`);
@@ -386,6 +439,9 @@ async function executeGraphQL<TData>(
 
   const payload = (await response.json()) as GraphQLPayload<TData>;
   if (payload.errors?.length) {
+    logError("graphql_response_errors", new Error("GraphQL errors returned"), {
+      count: payload.errors.length,
+    });
     throw new Error(payload.errors.map((entry) => entry.message).join("; "));
   }
   if (!payload.data) {
@@ -455,12 +511,22 @@ async function fetchOriginContent(
   queryConfig: CmsQueryConfig,
   cacheConfig: CmsCacheConfig,
 ): Promise<AppShellContent> {
+  logDebug("origin_fetch_start", {
+    collection: queryConfig.collection,
+    slug: queryConfig.slug,
+    siteKey: queryConfig.siteKey,
+  });
   const data = await executeGraphQL<Record<string, unknown>>(HOMEPAGE_MUTATION, {
     input: buildHomepageInput(queryConfig),
   });
   const record = extractHomepageRecord(data);
 
   if (!record) {
+    logDebug("origin_fetch_no_record", {
+      collection: queryConfig.collection,
+      slug: queryConfig.slug,
+      siteKey: queryConfig.siteKey,
+    });
     throw new Error(`Homepage content not found for slug '${queryConfig.slug}'.`);
   }
 
@@ -493,6 +559,11 @@ export async function fetchAppShellOriginContent(): Promise<AppShellContent> {
   try {
     return await fetchOriginContent(queryConfig, cacheConfig);
   } catch (error) {
+    logError("origin_fetch_failed", error, {
+      cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
+      siteKey: queryConfig.siteKey,
+    });
     return {
       collection: queryConfig.collection,
       hero: null,
@@ -604,6 +675,7 @@ export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult
   const db = getCacheDatabase();
 
   if (!db) {
+    logDebug("refresh_skipped_missing_cache_binding", { cacheKey: cacheConfig.key });
     return {
       ok: false,
       cacheKey: cacheConfig.key,
@@ -614,6 +686,7 @@ export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult
   }
 
   try {
+    logDebug("refresh_start", { cacheKey: cacheConfig.key });
     const originContent = await fetchOriginContent(queryConfig, cacheConfig);
     const cacheTimestamps = await writeCache(
       db,
@@ -622,6 +695,11 @@ export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult
       cacheConfig.ttlSeconds,
     );
 
+    logDebug("refresh_success", {
+      cacheKey: cacheConfig.key,
+      fetchedAt: cacheTimestamps.fetchedAt,
+      expiresAt: cacheTimestamps.expiresAt,
+    });
     return {
       ok: true,
       cacheKey: cacheConfig.key,
@@ -630,6 +708,7 @@ export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult
       source: "origin",
     };
   } catch (error) {
+    logError("refresh_failed", error, { cacheKey: cacheConfig.key });
     return {
       ok: false,
       cacheKey: cacheConfig.key,
@@ -661,6 +740,11 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
   const queryConfig = readQueryConfig();
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
+  logDebug("content_fetch_start", {
+    cacheKey: cacheConfig.key,
+    allowRuntimeRefresh: cacheConfig.allowRuntimeRefresh,
+    hasCacheBinding: Boolean(db),
+  });
 
   if (!db) {
     if (!cacheConfig.allowRuntimeRefresh) {
@@ -674,6 +758,9 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
     try {
       return await fetchOriginContent(queryConfig, cacheConfig);
     } catch (error) {
+      logError("content_fetch_origin_fallback_failed", error, {
+        cacheKey: cacheConfig.key,
+      });
       return cacheMissResponse(
         queryConfig,
         cacheConfig,
@@ -684,6 +771,10 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
 
   const cached = await readCache(db, cacheConfig.key);
   const now = Math.floor(Date.now() / 1000);
+  logDebug("cache_lookup_result", {
+    cacheKey: cacheConfig.key,
+    hit: Boolean(cached),
+  });
 
   if (cached) {
     try {
@@ -695,6 +786,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
       const stale = cached.expires_at <= now;
 
       if (!stale) {
+        logDebug("cache_hit_fresh", { cacheKey: cacheConfig.key });
         return {
           ...cachedContent,
           cacheState: "hit-fresh",
@@ -703,6 +795,9 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
       }
 
       if (!cacheConfig.allowRuntimeRefresh) {
+        logDebug("cache_hit_stale_runtime_refresh_disabled", {
+          cacheKey: cacheConfig.key,
+        });
         return {
           ...cachedContent,
           cacheState: "hit-stale",
@@ -713,6 +808,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
       }
 
       try {
+        logDebug("cache_hit_stale_refresh_attempt", { cacheKey: cacheConfig.key });
         const refreshed = await refreshAppShellCache();
         if (refreshed.ok) {
           const latest = await readCache(db, cacheConfig.key);
@@ -731,14 +827,17 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
         }
       } catch {
         // keep stale cached payload as fallback
+        logDebug("cache_hit_stale_refresh_threw", { cacheKey: cacheConfig.key });
       }
 
+      logDebug("cache_hit_stale_fallback", { cacheKey: cacheConfig.key });
       return {
         ...cachedContent,
         cacheState: "hit-stale",
         expiresAt: new Date(cached.expires_at * 1000).toISOString(),
       };
     } catch (error) {
+      logError("cache_hit_parse_failed", error, { cacheKey: cacheConfig.key });
       return cacheMissResponse(
         queryConfig,
         cacheConfig,
@@ -748,6 +847,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
   }
 
   if (!cacheConfig.allowRuntimeRefresh) {
+    logDebug("cache_miss_runtime_refresh_disabled", { cacheKey: cacheConfig.key });
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
@@ -757,6 +857,10 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
 
   const refreshed = await refreshAppShellCache();
   if (!refreshed.ok) {
+    logDebug("cache_miss_refresh_failed", {
+      cacheKey: cacheConfig.key,
+      error: refreshed.error ?? "Unknown refresh error",
+    });
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
@@ -766,6 +870,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
 
   const seeded = await readCache(db, cacheConfig.key);
   if (!seeded) {
+    logDebug("cache_miss_refresh_succeeded_but_no_row", { cacheKey: cacheConfig.key });
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
@@ -774,6 +879,10 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
   }
 
   const content = sanitizeCachedContent(JSON.parse(seeded.payload), queryConfig, cacheConfig);
+  logDebug("cache_miss_refresh_seeded", {
+    cacheKey: cacheConfig.key,
+    expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
+  });
   return {
     ...content,
     cacheState: "hit-fresh",

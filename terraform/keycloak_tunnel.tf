@@ -1,8 +1,10 @@
 locals {
   keycloak_auth_dns_name_trimmed = trimspace(var.keycloak_auth_dns_name)
-  keycloak_auth_hostname = can(regex("\\.", local.keycloak_auth_dns_name_trimmed))
+  keycloak_auth_hostname = (
+    can(regex("\\.", local.keycloak_auth_dns_name_trimmed))
     ? local.keycloak_auth_dns_name_trimmed
     : "${local.keycloak_auth_dns_name_trimmed}.${var.domain}"
+  )
 
   keycloak_tunnel_id_trimmed      = trimspace(var.keycloak_tunnel_id)
   keycloak_tunnel_service_trimmed = trimspace(var.keycloak_tunnel_service)

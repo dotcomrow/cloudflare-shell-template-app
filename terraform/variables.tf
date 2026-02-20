@@ -252,7 +252,7 @@ variable "directus_content_collection" {
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,slug,title,status,seo_title,seo_description,blocks"
+  default     = "id,slug,title,status,site_key,seo_title,seo_description,blocks"
   nullable    = false
 }
 
@@ -267,6 +267,13 @@ variable "directus_content_slug_field" {
   description = "Slug field name used for filtering Directus content"
   type        = string
   default     = "slug"
+  nullable    = false
+}
+
+variable "directus_content_site_key" {
+  description = "Site key value used to filter Directus content (site_key = value)."
+  type        = string
+  default     = "external"
   nullable    = false
 }
 

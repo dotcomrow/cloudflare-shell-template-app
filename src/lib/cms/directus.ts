@@ -41,6 +41,7 @@ type CmsQueryConfig = {
   fields: string[];
   slug: string;
   slugField: string;
+  siteKey: string;
   useSlugFilter: boolean;
 };
 
@@ -88,12 +89,14 @@ const DEFAULT_FIELDS = [
   "slug",
   "title",
   "status",
+  "site_key",
   "seo_title",
   "seo_description",
   "blocks",
 ];
 const DEFAULT_SLUG = "home";
 const DEFAULT_SLUG_FIELD = "slug";
+const DEFAULT_SITE_KEY = "external";
 const DEFAULT_USE_SLUG_FILTER = true;
 const DEFAULT_CACHE_TTL_SECONDS = 900;
 const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
@@ -198,6 +201,7 @@ function readQueryConfig(): CmsQueryConfig {
     fields: parseFields(process.env.DIRECTUS_CONTENT_FIELDS),
     slug: process.env.DIRECTUS_CONTENT_SLUG ?? DEFAULT_SLUG,
     slugField,
+    siteKey: (process.env.DIRECTUS_CONTENT_SITE_KEY ?? DEFAULT_SITE_KEY).trim(),
     useSlugFilter: asBoolean(
       process.env.DIRECTUS_CONTENT_USE_SLUG_FILTER,
       DEFAULT_USE_SLUG_FILTER,
@@ -335,15 +339,16 @@ async function buildHeaders(): Promise<HeadersInit> {
 }
 
 function buildHomepageInput(config: CmsQueryConfig): Record<string, unknown> {
-  const slugFilter = config.useSlugFilter
-    ? { [config.slugField]: { _eq: config.slug } }
-    : {};
-  const filter = {
-    _and: [
-      ...(Object.keys(slugFilter).length > 0 ? [slugFilter] : []),
-      { status: { _eq: "published" } },
-    ],
-  };
+  const filterClauses: Record<string, unknown>[] = [];
+  if (config.useSlugFilter) {
+    filterClauses.push({ [config.slugField]: { _eq: config.slug } });
+  }
+  filterClauses.push({ status: { _eq: "published" } });
+  if (config.siteKey) {
+    filterClauses.push({ site_key: { _eq: config.siteKey } });
+  }
+
+  const filter = { _and: filterClauses };
 
   return {
     query: {

@@ -104,6 +104,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_CONTENT_SITE_KEY"
+      text = var.directus_content_site_key
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CONTENT_USE_SLUG_FILTER"
       text = var.directus_content_use_slug_filter
     },

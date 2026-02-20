@@ -12,7 +12,8 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 
 Homepage origin query currently uses Hasura mutation
 `gravitee_directus_api_readitemsdemopages` with filters for `slug=<DIRECTUS_CONTENT_SLUG>`
-and `status=published`, requesting fields from `DIRECTUS_CONTENT_FIELDS`.
+and `status=published` and `site_key=<DIRECTUS_CONTENT_SITE_KEY>`, requesting fields from
+`DIRECTUS_CONTENT_FIELDS`.
 
 ## Deployment Model
 

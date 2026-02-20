@@ -102,6 +102,8 @@ const DEFAULT_CACHE_TTL_SECONDS = 900;
 const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
 const DEFAULT_DEBUG_LOGS = true;
+const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
+const DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS = 250;
 const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 const DEFAULT_DIRECTUS_TOKEN_URL =
@@ -114,6 +116,7 @@ const HOMEPAGE_MUTATION = `
 
 const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
+const RETRYABLE_TOKEN_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504, 522, 523, 524]);
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -173,6 +176,10 @@ function logDebug(event: string, details?: Record<string, unknown>): void {
 
 function logError(event: string, error: unknown, details?: Record<string, unknown>): void {
   console.error(`[directus-cache] ${event}: ${stringifyError(error)}`, details ?? {});
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function sanitizeIdentifier(value: string | undefined, fallback: string): string {
@@ -314,6 +321,17 @@ async function fetchDirectusAccessToken(): Promise<string> {
 
   const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
   const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
+  const maxAttempts = Math.min(
+    5,
+    asPositiveInteger(
+      process.env.DIRECTUS_TOKEN_REQUEST_MAX_ATTEMPTS,
+      DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
+    ),
+  );
+  const retryBaseMs = asPositiveInteger(
+    process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
+    DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
+  );
   if (audience) {
     body.set("audience", audience);
   }
@@ -327,37 +345,59 @@ async function fetchDirectusAccessToken(): Promise<string> {
     hasScope: Boolean(scope),
   });
 
-  const response = await fetch(tokenUrl, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body,
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    const text = await response.text();
-    logError("token_request_failed", new Error(`HTTP ${response.status}`), {
-      status: response.status,
-      body: text.slice(0, 500),
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const response = await fetch(tokenUrl, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body,
+      cache: "no-store",
     });
-    throw new Error(
-      `Token request failed with HTTP ${response.status}: ${text || response.statusText}`,
-    );
+
+    if (!response.ok) {
+      const text = await response.text();
+      const retryable =
+        attempt < maxAttempts && RETRYABLE_TOKEN_STATUS_CODES.has(response.status);
+
+      logError("token_request_failed", new Error(`HTTP ${response.status}`), {
+        status: response.status,
+        body: text.slice(0, 500),
+        tokenUrl,
+        attempt,
+        maxAttempts,
+        retryable,
+      });
+
+      if (retryable) {
+        const backoffMs = retryBaseMs * 2 ** (attempt - 1);
+        logDebug("token_request_retry_scheduled", {
+          nextAttempt: attempt + 1,
+          maxAttempts,
+          backoffMs,
+        });
+        await wait(backoffMs);
+        continue;
+      }
+
+      throw new Error(
+        `Token request failed with HTTP ${response.status}: ${text || response.statusText}`,
+      );
+    }
+
+    const payload = (await response.json()) as TokenPayload;
+    if (!payload.access_token) {
+      throw new Error("Token response did not include access_token.");
+    }
+
+    const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
+    cachedAccessToken = {
+      token: payload.access_token,
+      expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
+    };
+    logDebug("token_request_success", { expiresIn, attempt, maxAttempts });
+    return payload.access_token;
   }
 
-  const payload = (await response.json()) as TokenPayload;
-  if (!payload.access_token) {
-    throw new Error("Token response did not include access_token.");
-  }
-
-  const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
-  cachedAccessToken = {
-    token: payload.access_token,
-    expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
-  };
-  logDebug("token_request_success", { expiresIn });
-
-  return payload.access_token;
+  throw new Error("Token request failed after retry attempts.");
 }
 
 async function buildHeaders(): Promise<HeadersInit> {

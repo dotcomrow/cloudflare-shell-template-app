@@ -104,6 +104,7 @@ const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
 const DEFAULT_DEBUG_LOGS = true;
 const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
 const DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS = 250;
+const DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK = true;
 const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 const DEFAULT_DIRECTUS_TOKEN_URL =
@@ -401,14 +402,35 @@ async function fetchDirectusAccessToken(): Promise<string> {
 }
 
 async function buildHeaders(): Promise<HeadersInit> {
-  const clientId = process.env.DIRECTUS_CLIENT_ID ?? "";
-  const clientSecret = process.env.DIRECTUS_CLIENT_SECRET ?? "";
-  const accessToken = await fetchDirectusAccessToken();
+  const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
+  const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
+  const allowClientHeaderAuthFallback = asBoolean(
+    process.env.DIRECTUS_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
+    DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
+  );
+
+  let accessToken: string | null = null;
+  try {
+    accessToken = await fetchDirectusAccessToken();
+  } catch (error) {
+    if (!allowClientHeaderAuthFallback || !clientId || !clientSecret) {
+      throw error;
+    }
+
+    logError("token_request_fallback_to_client_headers", error, {
+      allowClientHeaderAuthFallback,
+      hasClientId: Boolean(clientId),
+      hasClientSecret: Boolean(clientSecret),
+    });
+  }
 
   const headers: Record<string, string> = {
     "content-type": "application/json",
-    authorization: `Bearer ${accessToken}`,
   };
+
+  if (accessToken) {
+    headers.authorization = `Bearer ${accessToken}`;
+  }
 
   // Keep legacy pass-through headers for compatibility with existing proxy behavior.
   if (clientId && clientSecret) {

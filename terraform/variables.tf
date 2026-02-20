@@ -294,7 +294,7 @@ variable "directus_cache_key" {
 variable "directus_cache_ttl_seconds" {
   description = "How long cached content remains fresh in D1"
   type        = string
-  default     = "900"
+  default     = "1"
   nullable    = false
 }
 

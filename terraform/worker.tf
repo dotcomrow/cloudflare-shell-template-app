@@ -70,7 +70,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "DIRECTUS_AUTH_TOKEN_URL"
-      text = var.directus_auth_token_url
+      text = local.directus_auth_token_url_effective
     },
     {
       type = "plain_text"

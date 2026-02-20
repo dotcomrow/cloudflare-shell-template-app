@@ -1,0 +1,50 @@
+locals {
+  keycloak_auth_dns_name_trimmed = trimspace(var.keycloak_auth_dns_name)
+  keycloak_auth_hostname = can(regex("\\.", local.keycloak_auth_dns_name_trimmed))
+    ? local.keycloak_auth_dns_name_trimmed
+    : "${local.keycloak_auth_dns_name_trimmed}.${var.domain}"
+
+  keycloak_tunnel_id_trimmed      = trimspace(var.keycloak_tunnel_id)
+  keycloak_tunnel_service_trimmed = trimspace(var.keycloak_tunnel_service)
+
+  keycloak_tunnel_owner_environment = lower(trimspace(var.keycloak_tunnel_shared_owner_environment))
+  is_keycloak_tunnel_owner          = local.deployment_environment == local.keycloak_tunnel_owner_environment
+
+  manage_shared_keycloak_auth_dns    = var.manage_keycloak_auth_dns_record && local.is_keycloak_tunnel_owner
+  manage_shared_keycloak_tunnel_conf = var.manage_keycloak_tunnel_config && local.is_keycloak_tunnel_owner
+
+  managed_directus_auth_token_url   = "https://${local.keycloak_auth_hostname}${var.keycloak_auth_token_path}"
+  directus_auth_token_url_effective = trimspace(var.directus_auth_token_url) != "" ? trimspace(var.directus_auth_token_url) : local.managed_directus_auth_token_url
+}
+
+resource "cloudflare_dns_record" "keycloak_auth_origin" {
+  count = local.manage_shared_keycloak_auth_dns ? 1 : 0
+
+  zone_id = var.cloudflare_zone_id
+  name    = local.keycloak_auth_dns_name_trimmed
+  type    = "CNAME"
+  content = "${local.keycloak_tunnel_id_trimmed}.cfargotunnel.com"
+  proxied = true
+  ttl     = 1
+}
+
+resource "cloudflare_zero_trust_tunnel_cloudflared_config" "keycloak_auth" {
+  count = local.manage_shared_keycloak_tunnel_conf ? 1 : 0
+
+  account_id = var.cloudflare_account_id
+  tunnel_id  = local.keycloak_tunnel_id_trimmed
+
+  config = {
+    ingress = [
+      {
+        hostname = local.keycloak_auth_hostname
+        service  = local.keycloak_tunnel_service_trimmed
+      },
+      {
+        service = "http_status:404"
+      }
+    ]
+  }
+
+  depends_on = [cloudflare_dns_record.keycloak_auth_origin]
+}

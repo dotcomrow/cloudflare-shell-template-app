@@ -222,10 +222,95 @@ variable "directus_graphql_endpoint" {
 }
 
 variable "directus_auth_token_url" {
-  description = "OAuth token endpoint used to exchange DIRECTUS_CLIENT_ID/SECRET for bearer tokens."
+  description = "OAuth token endpoint used to exchange DIRECTUS_CLIENT_ID/SECRET for bearer tokens. Leave empty to use the managed Keycloak auth hostname + path."
   type        = string
-  default     = "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token"
+  default     = ""
   nullable    = false
+}
+
+variable "keycloak_auth_token_path" {
+  description = "Path appended to the managed Keycloak auth hostname when directus_auth_token_url is empty."
+  type        = string
+  default     = "/realms/external/protocol/openid-connect/token"
+  nullable    = false
+
+  validation {
+    condition     = startswith(var.keycloak_auth_token_path, "/")
+    error_message = "keycloak_auth_token_path must start with '/'."
+  }
+}
+
+variable "manage_keycloak_auth_dns_record" {
+  description = "Whether Terraform should manage the proxied DNS record used by DIRECTUS_AUTH_TOKEN_URL through Cloudflare Tunnel."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "manage_keycloak_tunnel_config" {
+  description = "Whether Terraform should manage ingress rules on the existing Keycloak Cloudflare Tunnel."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.manage_keycloak_tunnel_config || var.manage_keycloak_auth_dns_record
+    error_message = "manage_keycloak_auth_dns_record must be true when manage_keycloak_tunnel_config is true."
+  }
+}
+
+variable "keycloak_tunnel_shared_owner_environment" {
+  description = "Deployment environment that owns shared Keycloak auth DNS+tunnel resources (preview or production)."
+  type        = string
+  default     = "preview"
+  nullable    = false
+
+  validation {
+    condition     = contains(["production", "preview"], lower(trimspace(var.keycloak_tunnel_shared_owner_environment)))
+    error_message = "keycloak_tunnel_shared_owner_environment must be one of: production, preview."
+  }
+}
+
+variable "keycloak_auth_dns_name" {
+  description = "Relative DNS name for the Keycloak auth host in this zone."
+  type        = string
+  default     = "auth-origin"
+  nullable    = false
+
+  validation {
+    condition     = length(trimspace(var.keycloak_auth_dns_name)) > 0
+    error_message = "keycloak_auth_dns_name must not be empty."
+  }
+}
+
+variable "keycloak_tunnel_id" {
+  description = "Cloudflare Tunnel UUID for Keycloak auth routing."
+  type        = string
+  default     = "47483fc8-1120-436a-a4d2-4ad1280f0e8c"
+  nullable    = false
+
+  validation {
+    condition = (
+      !var.manage_keycloak_auth_dns_record ||
+      can(regex("^[0-9a-fA-F-]{36}$", trimspace(var.keycloak_tunnel_id)))
+    )
+    error_message = "keycloak_tunnel_id must be a valid UUID when manage_keycloak_auth_dns_record is true."
+  }
+}
+
+variable "keycloak_tunnel_service" {
+  description = "Origin service URL used by the Keycloak tunnel ingress rule (example: http://keycloak.keycloak.svc.cluster.local:8080)."
+  type        = string
+  default     = "http://keycloak.keycloak.svc.cluster.local:8080"
+  nullable    = false
+
+  validation {
+    condition = (
+      !var.manage_keycloak_tunnel_config ||
+      can(regex("^https?://", trimspace(var.keycloak_tunnel_service)))
+    )
+    error_message = "keycloak_tunnel_service must start with http:// or https:// when manage_keycloak_tunnel_config is true."
+  }
 }
 
 variable "directus_auth_scope" {

@@ -69,7 +69,14 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `cloudflare_zone_id`
 - `directus_client_id` (sensitive recommended)
 - `directus_client_secret` (sensitive)
-- `directus_auth_token_url` (optional override; defaults to Keycloak token endpoint)
+- `directus_auth_token_url` (optional override; leave empty to use `https://<keycloak_auth_dns_name>.<domain><keycloak_auth_token_path>`)
+- `keycloak_auth_token_path` (default `/realms/external/protocol/openid-connect/token`)
+- `manage_keycloak_auth_dns_record` (set `true` in the shared-owner workspace to manage auth DNS through tunnel)
+- `manage_keycloak_tunnel_config` (set `true` in the shared-owner workspace to manage tunnel ingress)
+- `keycloak_tunnel_shared_owner_environment` (default `preview`; only this environment manages shared auth DNS+tunnel config)
+- `keycloak_auth_dns_name` (default `auth`)
+- `keycloak_tunnel_id` (required when `manage_keycloak_auth_dns_record=true`)
+- `keycloak_tunnel_service` (required when `manage_keycloak_tunnel_config=true`, must be `http://` or `https://`)
 - `directus_auth_scope` (optional)
 - `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
@@ -80,6 +87,12 @@ Ensure `d1_dev_cache_name` and `d1_prod_cache_name` are set to the D1 names you
 want Terraform to manage in the target Cloudflare account.
 Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
+
+If `keycloak_auth_dns_name` already exists in Cloudflare and is not in Terraform
+state yet, import that DNS record before enabling `manage_keycloak_auth_dns_record=true`.
+When `manage_keycloak_tunnel_config=true`, Terraform manages tunnel ingress config
+for that tunnel id. Use a dedicated tunnel (or one shared config owner) to avoid
+overwriting rules managed elsewhere.
 
 For preview branch deploys, attach the same required secrets/variables (or variable
 sets) to the preview workspace as production.

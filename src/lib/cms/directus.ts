@@ -30,6 +30,8 @@ type ServiceBindingFetcher = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 };
 
+type RequestAuthMode = "bearer" | "client-headers-only" | "none";
+
 type CacheRow = {
   payload: string;
   fetched_at: number;
@@ -104,7 +106,7 @@ const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
 const DEFAULT_DEBUG_LOGS = true;
 const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
 const DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS = 250;
-const DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK = true;
+const DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK = false;
 const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 const DEFAULT_DIRECTUS_TOKEN_URL =
@@ -401,7 +403,11 @@ async function fetchDirectusAccessToken(): Promise<string> {
   throw new Error("Token request failed after retry attempts.");
 }
 
-async function buildHeaders(): Promise<HeadersInit> {
+async function buildHeaders(): Promise<{
+  headers: HeadersInit;
+  authMode: RequestAuthMode;
+  hasClientHeaders: boolean;
+}> {
   const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
   const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
   const allowClientHeaderAuthFallback = asBoolean(
@@ -427,18 +433,27 @@ async function buildHeaders(): Promise<HeadersInit> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
   };
+  let authMode: RequestAuthMode = "none";
 
   if (accessToken) {
     headers.authorization = `Bearer ${accessToken}`;
+    authMode = "bearer";
   }
 
   // Keep legacy pass-through headers for compatibility with existing proxy behavior.
   if (clientId && clientSecret) {
     headers["x-client-id"] = clientId;
     headers["x-client-secret"] = clientSecret;
+    if (authMode === "none") {
+      authMode = "client-headers-only";
+    }
   }
 
-  return headers;
+  return {
+    headers,
+    authMode,
+    hasClientHeaders: Boolean(clientId && clientSecret),
+  };
 }
 
 function buildHomepageInput(config: CmsQueryConfig): Record<string, unknown> {
@@ -477,16 +492,20 @@ async function executeGraphQL<TData>(
     configuredEndpoint || DEFAULT_SERVICE_BINDING_ENDPOINT;
   const fallbackTarget = configuredEndpoint || DEFAULT_LOCAL_FALLBACK_ENDPOINT;
   const serviceBinding = getGraphQLServiceBinding();
+  const authHeaders = await buildHeaders();
 
   const requestInit: RequestInit = {
     method: "POST",
-    headers: await buildHeaders(),
+    headers: authHeaders.headers,
     body: JSON.stringify({ query, variables }),
     cache: "no-store",
   };
   logDebug("graphql_request_start", {
     hasServiceBinding: Boolean(serviceBinding),
     target: serviceBinding ? serviceBindingTarget : fallbackTarget,
+    authMode: authHeaders.authMode,
+    hasAuthorizationHeader: authHeaders.authMode === "bearer",
+    hasClientHeaders: authHeaders.hasClientHeaders,
   });
 
   const response = serviceBinding

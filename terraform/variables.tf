@@ -327,6 +327,13 @@ variable "directus_auth_audience" {
   nullable    = false
 }
 
+variable "directus_allow_client_header_auth_fallback" {
+  description = "Set false to fail fast when bearer token fetch fails."
+  type        = string
+  default     = "false"
+  nullable    = false
+}
+
 variable "directus_content_collection" {
   description = "Directus collection name rendered in the app shell"
   type        = string

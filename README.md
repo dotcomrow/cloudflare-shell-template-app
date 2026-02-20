@@ -79,6 +79,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `keycloak_tunnel_service` (required when `manage_keycloak_tunnel_config=true`, must be `http://` or `https://`)
 - `directus_auth_scope` (optional)
 - `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
+- `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)

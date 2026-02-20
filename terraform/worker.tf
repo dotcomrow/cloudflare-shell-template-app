@@ -84,6 +84,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_ALLOW_CLIENT_HEADER_AUTH_FALLBACK"
+      text = var.directus_allow_client_header_auth_fallback
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CONTENT_COLLECTION"
       text = var.directus_content_collection
     },

@@ -733,18 +733,19 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function renderSectionHtml(section: AppShellSection, index: number): string {
+function renderSectionHtml(section: AppShellSection): string {
   const title =
     asOptionalString(section.title) ??
-    asOptionalString(section.headline) ??
-    `Section ${index + 1}`;
+    asOptionalString(section.headline);
   const subtitle = asOptionalString(section.subtitle) ?? asOptionalString(section.subheadline);
   const body = asOptionalString(section.body);
   const ctaUrl = asOptionalString(section.cta_url);
   const ctaLabel = asOptionalString(section.cta_label) ?? "Learn more";
 
   const parts: string[] = ['<article class="cms-section">'];
-  parts.push(`<h2>${escapeHtml(title)}</h2>`);
+  if (title) {
+    parts.push(`<h2>${escapeHtml(title)}</h2>`);
+  }
   if (subtitle) {
     parts.push(`<p class="cms-section-subtitle">${escapeHtml(subtitle)}</p>`);
   }
@@ -806,8 +807,8 @@ function buildSlotHtmlMap(
     pushSlot("hero", heroHtml);
   }
 
-  sections.forEach((section, index) => {
-    pushSlot(resolveSlotName(section), renderSectionHtml(section, index));
+  sections.forEach((section) => {
+    pushSlot(resolveSlotName(section), renderSectionHtml(section));
   });
 
   if (!slotMap.main) {

@@ -565,6 +565,18 @@ variable "cache_refresh_auth_allowed_clients" {
   nullable    = false
 }
 
+variable "cache_refresh_auth_jwks_timeout_ms" {
+  description = "Timeout in milliseconds for JWKS fetches during /api/cache/refresh auth verification."
+  type        = number
+  default     = 12000
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_auth_jwks_timeout_ms >= 1000 && var.cache_refresh_auth_jwks_timeout_ms <= 60000
+    error_message = "cache_refresh_auth_jwks_timeout_ms must be between 1000 and 60000."
+  }
+}
+
 variable GCP_LOGGING_PROJECT_ID {
   description = "GCP logging project id"
   type        = string

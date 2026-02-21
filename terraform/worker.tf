@@ -200,7 +200,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS"
-      text = "5000"
+      text = tostring(var.cache_refresh_auth_jwks_timeout_ms)
     },
     {
       type = "plain_text"

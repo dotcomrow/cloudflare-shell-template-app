@@ -99,6 +99,36 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_LAYOUT_COLLECTION"
+      text = var.directus_layout_collection
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_LAYOUT_FIELDS"
+      text = var.directus_layout_fields
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_LAYOUT_FIELD"
+      text = var.directus_page_layout_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_LAYOUT_TEMPLATE_KEY_FIELD"
+      text = var.directus_layout_template_key_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_LAYOUT_HTML_FIELD"
+      text = var.directus_layout_html_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_LAYOUT_CSS_FIELD"
+      text = var.directus_layout_css_field
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CONTENT_SLUG"
       text = var.directus_content_slug
     },
@@ -131,6 +161,21 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH"
       text = var.directus_cache_allow_runtime_refresh
+    },
+    {
+      type = "plain_text"
+      name = "APP_MONITORING_SCRIPT_SRC"
+      text = var.app_monitoring_script_src
+    },
+    {
+      type = "plain_text"
+      name = "APP_MONITORING_SCRIPT_INLINE"
+      text = var.app_monitoring_script_inline
+    },
+    {
+      type = "plain_text"
+      name = "APP_GOOGLE_ADS_CLIENT_ID"
+      text = var.app_google_ads_client_id
     },
     {
       type = "plain_text"

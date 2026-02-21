@@ -344,7 +344,49 @@ variable "directus_content_collection" {
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,slug,title,status,site_key,seo_title,seo_description,blocks"
+  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,blocks"
+  nullable    = false
+}
+
+variable "directus_layout_collection" {
+  description = "Directus layout template collection used to render page HTML."
+  type        = string
+  default     = "demo_layout_templates"
+  nullable    = false
+}
+
+variable "directus_layout_fields" {
+  description = "Comma-separated layout template fields requested through GraphQL."
+  type        = string
+  default     = "id,template_key,status,site_key,html,css"
+  nullable    = false
+}
+
+variable "directus_page_layout_field" {
+  description = "Field on the page collection that references the layout template key."
+  type        = string
+  default     = "layout_template_key"
+  nullable    = false
+}
+
+variable "directus_layout_template_key_field" {
+  description = "Field on the layout collection that stores the template key."
+  type        = string
+  default     = "template_key"
+  nullable    = false
+}
+
+variable "directus_layout_html_field" {
+  description = "Field on the layout collection that stores layout HTML."
+  type        = string
+  default     = "html"
+  nullable    = false
+}
+
+variable "directus_layout_css_field" {
+  description = "Field on the layout collection that stores layout CSS."
+  type        = string
+  default     = "css"
   nullable    = false
 }
 
@@ -394,6 +436,27 @@ variable "directus_cache_allow_runtime_refresh" {
   description = "Set false so user requests do not fetch Directus origin directly"
   type        = string
   default     = "true"
+  nullable    = false
+}
+
+variable "app_monitoring_script_src" {
+  description = "Optional monitoring script URL injected into the page layout."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_monitoring_script_inline" {
+  description = "Optional inline monitoring JavaScript injected into the page layout."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_google_ads_client_id" {
+  description = "Optional Google Ads client id (for adsbygoogle script injection)."
+  type        = string
+  default     = ""
   nullable    = false
 }
 

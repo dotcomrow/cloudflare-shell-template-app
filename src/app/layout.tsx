@@ -1,20 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Space_Grotesk, Work_Sans } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
-
-const displayFont = Space_Grotesk({
-  subsets: ["latin"],
-  variable: "--font-display",
-});
-
-const bodyFont = Work_Sans({
-  subsets: ["latin"],
-  variable: "--font-body",
-});
 
 export const metadata: Metadata = {
   title: "Suncoast Home",
-  description: "Mobile-first app shell that renders Directus content through GraphQL.",
+  description: "CMS-driven app shell that renders Directus HTML through GraphQL.",
   generator: "Next.js",
   manifest: "/manifest.json",
   icons: [
@@ -27,7 +17,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0f1d2f",
+  themeColor: "#ffffff",
 };
 
 export default function RootLayout({
@@ -35,9 +25,34 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const monitoringScriptSrc = (process.env.APP_MONITORING_SCRIPT_SRC ?? "").trim();
+  const monitoringScriptInline = (process.env.APP_MONITORING_SCRIPT_INLINE ?? "").trim();
+  const googleAdsClientId = (process.env.APP_GOOGLE_ADS_CLIENT_ID ?? "").trim();
+
   return (
-    <html lang="en" className={`${displayFont.variable} ${bodyFont.variable}`}>
-      <body>{children}</body>
+    <html lang="en">
+      <body>
+        {children}
+        {monitoringScriptSrc ? (
+          <Script id="app-monitoring-src" src={monitoringScriptSrc} strategy="afterInteractive" />
+        ) : null}
+        {monitoringScriptInline ? (
+          <Script
+            id="app-monitoring-inline"
+            strategy="afterInteractive"
+            dangerouslySetInnerHTML={{ __html: monitoringScriptInline }}
+          />
+        ) : null}
+        {googleAdsClientId ? (
+          <Script
+            id="app-google-ads"
+            async
+            strategy="afterInteractive"
+            src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${googleAdsClientId}`}
+            crossOrigin="anonymous"
+          />
+        ) : null}
+      </body>
     </html>
   );
 }

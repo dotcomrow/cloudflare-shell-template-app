@@ -10,10 +10,13 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 4. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh from origin.
 5. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
 
-Homepage origin query currently uses Hasura mutation
-`gravitee_directus_api_readitemsdemopages` with filters for `slug=<DIRECTUS_CONTENT_SLUG>`
-and `status=published` and `site_key=<DIRECTUS_CONTENT_SITE_KEY>`, requesting fields from
-`DIRECTUS_CONTENT_FIELDS`.
+Homepage origin query uses GraphQL read-items mutations generated from:
+
+- `DIRECTUS_CONTENT_COLLECTION` (default `demo_pages`)
+- `DIRECTUS_LAYOUT_COLLECTION` (default `demo_layout_templates`)
+
+The shell fetches the page row, resolves `layout_template_key`, fetches the template HTML/CSS,
+renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directly.
 
 ## Deployment Model
 
@@ -80,6 +83,15 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_auth_scope` (optional)
 - `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
 - `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
+- `directus_layout_collection` (default `demo_layout_templates`)
+- `directus_layout_fields` (default `id,template_key,status,site_key,html,css`)
+- `directus_page_layout_field` (default `layout_template_key`)
+- `directus_layout_template_key_field` (default `template_key`)
+- `directus_layout_html_field` (default `html`)
+- `directus_layout_css_field` (default `css`)
+- `app_monitoring_script_src` (optional URL)
+- `app_monitoring_script_inline` (optional inline JS)
+- `app_google_ads_client_id` (optional ads client id)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)

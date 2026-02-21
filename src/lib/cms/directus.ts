@@ -47,6 +47,15 @@ type CmsQueryConfig = {
   useSlugFilter: boolean;
 };
 
+type CmsLayoutConfig = {
+  collection: string;
+  fields: string[];
+  pageLayoutField: string;
+  templateKeyField: string;
+  htmlField: string;
+  cssField: string;
+};
+
 type CmsCacheConfig = {
   key: string;
   ttlSeconds: number;
@@ -68,6 +77,9 @@ export type AppShellContent = {
   collection: string;
   hero: AppShellSection | null;
   sections: AppShellSection[];
+  renderedHtml: string;
+  renderedCss?: string;
+  layoutTemplateKey?: string;
   fetchedAt: string;
   error?: string;
   source: "cache" | "origin";
@@ -94,8 +106,15 @@ const DEFAULT_FIELDS = [
   "site_key",
   "seo_title",
   "seo_description",
+  "layout_template_key",
   "blocks",
 ];
+const DEFAULT_LAYOUT_COLLECTION = "demo_layout_templates";
+const DEFAULT_LAYOUT_FIELDS = ["id", "template_key", "status", "site_key", "html", "css"];
+const DEFAULT_PAGE_LAYOUT_FIELD = "layout_template_key";
+const DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD = "template_key";
+const DEFAULT_LAYOUT_HTML_FIELD = "html";
+const DEFAULT_LAYOUT_CSS_FIELD = "css";
 const DEFAULT_SLUG = "home";
 const DEFAULT_SLUG_FIELD = "slug";
 const DEFAULT_SITE_KEY = "external";
@@ -111,13 +130,9 @@ const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 const DEFAULT_DIRECTUS_TOKEN_URL =
   "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
-const HOMEPAGE_MUTATION = `
-  mutation GetHomepage($input: json!) {
-    gravitee_directus_api_readitemsdemopages(input: $input)
-  }
-`;
 
 const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
 const RETRYABLE_TOKEN_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504, 522, 523, 524]);
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
@@ -245,6 +260,26 @@ function readQueryConfig(): CmsQueryConfig {
       process.env.DIRECTUS_CONTENT_USE_SLUG_FILTER,
       DEFAULT_USE_SLUG_FILTER,
     ),
+  };
+}
+
+function readLayoutConfig(): CmsLayoutConfig {
+  return {
+    collection: sanitizeIdentifier(
+      process.env.DIRECTUS_LAYOUT_COLLECTION,
+      DEFAULT_LAYOUT_COLLECTION,
+    ),
+    fields: parseFields(process.env.DIRECTUS_LAYOUT_FIELDS ?? DEFAULT_LAYOUT_FIELDS.join(",")),
+    pageLayoutField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_LAYOUT_FIELD,
+      DEFAULT_PAGE_LAYOUT_FIELD,
+    ),
+    templateKeyField: sanitizeIdentifier(
+      process.env.DIRECTUS_LAYOUT_TEMPLATE_KEY_FIELD,
+      DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD,
+    ),
+    htmlField: sanitizeIdentifier(process.env.DIRECTUS_LAYOUT_HTML_FIELD, DEFAULT_LAYOUT_HTML_FIELD),
+    cssField: sanitizeIdentifier(process.env.DIRECTUS_LAYOUT_CSS_FIELD, DEFAULT_LAYOUT_CSS_FIELD),
   };
 }
 
@@ -456,7 +491,37 @@ async function buildHeaders(): Promise<{
   };
 }
 
-function buildHomepageInput(config: CmsQueryConfig): Record<string, unknown> {
+function buildReadItemsMutation(collection: string): { query: string; fieldName: string } {
+  const suffix = collection.replace(/_/g, "");
+  if (!identifierPattern.test(suffix)) {
+    throw new Error(`Invalid Directus collection name '${collection}'.`);
+  }
+  const fieldName = `gravitee_directus_api_readitems${suffix.toLowerCase()}`;
+  return {
+    fieldName,
+    query: `
+      mutation ReadItems($input: json!) {
+        ${fieldName}(input: $input)
+      }
+    `,
+  };
+}
+
+function buildReadItemsInput(
+  fields: string[],
+  filter: Record<string, unknown>,
+  limit = 1,
+): Record<string, unknown> {
+  return {
+    query: {
+      filter: JSON.stringify(filter),
+      limit: String(limit),
+      fields: fields.join(","),
+    },
+  };
+}
+
+function buildHomepageFilter(config: CmsQueryConfig): Record<string, unknown> {
   const filterClauses: Record<string, unknown>[] = [];
   if (config.useSlugFilter) {
     filterClauses.push({ [config.slugField]: { _eq: config.slug } });
@@ -465,22 +530,7 @@ function buildHomepageInput(config: CmsQueryConfig): Record<string, unknown> {
   if (config.siteKey) {
     filterClauses.push({ site_key: { _eq: config.siteKey } });
   }
-
-  const filter = { _and: filterClauses };
-  logDebug("build_homepage_input", {
-    slug: config.slug,
-    slugField: config.slugField,
-    useSlugFilter: config.useSlugFilter,
-    siteKey: config.siteKey,
-  });
-
-  return {
-    query: {
-      filter: JSON.stringify(filter),
-      limit: "1",
-      fields: config.fields.join(","),
-    },
-  };
+  return { _and: filterClauses };
 }
 
 async function executeGraphQL<TData>(
@@ -532,40 +582,41 @@ async function executeGraphQL<TData>(
   return payload.data;
 }
 
-function extractHomepageRecord(payload: Record<string, unknown>): Record<string, unknown> | null {
-  const rawResult = parseJsonIfString(
-    payload.gravitee_directus_api_readitemsdemopages,
-  );
+function extractRecordsFromResult(rawResult: unknown): Record<string, unknown>[] {
   const parsedResult = parseJsonIfString(rawResult);
 
   if (Array.isArray(parsedResult)) {
-    const record = parsedResult.find(isRecord);
-    return record ?? null;
+    return parsedResult.filter(isRecord);
   }
 
   if (!isRecord(parsedResult)) {
-    return null;
+    return [];
   }
 
   const data = parseJsonIfString(parsedResult.data);
   if (Array.isArray(data)) {
-    const record = data.find(isRecord);
-    return record ?? null;
+    return data.filter(isRecord);
   }
   if (isRecord(data)) {
-    return data;
+    return [data];
   }
 
   const result = parseJsonIfString(parsedResult.result);
   if (Array.isArray(result)) {
-    const record = result.find(isRecord);
-    return record ?? null;
+    return result.filter(isRecord);
   }
   if (isRecord(result)) {
-    return result;
+    return [result];
   }
 
-  return parsedResult;
+  return [parsedResult];
+}
+
+function extractRecordsFromPayload(
+  payload: Record<string, unknown>,
+  fieldName: string,
+): Record<string, unknown>[] {
+  return extractRecordsFromResult(payload[fieldName]);
 }
 
 function extractHomepageSections(blocksValue: unknown): AppShellSection[] {
@@ -588,19 +639,180 @@ function extractHomepageSections(blocksValue: unknown): AppShellSection[] {
     .filter((block): block is AppShellSection => block !== null);
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function renderSectionHtml(section: AppShellSection, index: number): string {
+  const title =
+    asOptionalString(section.title) ??
+    asOptionalString(section.headline) ??
+    `Section ${index + 1}`;
+  const subtitle = asOptionalString(section.subtitle) ?? asOptionalString(section.subheadline);
+  const body = asOptionalString(section.body);
+  const ctaUrl = asOptionalString(section.cta_url);
+  const ctaLabel = asOptionalString(section.cta_label) ?? "Learn more";
+
+  const parts: string[] = ['<article class="cms-section">'];
+  parts.push(`<h2>${escapeHtml(title)}</h2>`);
+  if (subtitle) {
+    parts.push(`<p class="cms-section-subtitle">${escapeHtml(subtitle)}</p>`);
+  }
+  if (body) {
+    parts.push(`<div class="cms-section-body">${body}</div>`);
+  }
+  if (ctaUrl) {
+    parts.push(
+      `<p class="cms-section-cta"><a href="${escapeHtml(ctaUrl)}">${escapeHtml(ctaLabel)}</a></p>`,
+    );
+  }
+  parts.push("</article>");
+  return parts.join("");
+}
+
+function resolveSlotName(section: AppShellSection): string {
+  const candidate = (asOptionalString(section.slot) ?? asOptionalString(section.region) ?? "main")
+    .trim()
+    .toLowerCase();
+
+  return /^[a-z_][a-z0-9_-]*$/.test(candidate) ? candidate : "main";
+}
+
+function renderHeroHtml(hero: AppShellSection | null): string {
+  if (!hero) {
+    return "";
+  }
+
+  const title = asOptionalString(hero.title) ?? "Home";
+  const subtitle = asOptionalString(hero.subtitle);
+  const body = asOptionalString(hero.body);
+
+  const parts: string[] = ['<section class="cms-hero">'];
+  parts.push(`<h1>${escapeHtml(title)}</h1>`);
+  if (subtitle) {
+    parts.push(`<p class="cms-hero-subtitle">${escapeHtml(subtitle)}</p>`);
+  }
+  if (body) {
+    parts.push(`<div class="cms-hero-body">${body}</div>`);
+  }
+  parts.push("</section>");
+  return parts.join("");
+}
+
+function buildSlotHtmlMap(
+  hero: AppShellSection | null,
+  sections: AppShellSection[],
+): Record<string, string> {
+  const slotMap: Record<string, string[]> = {};
+  const pushSlot = (slot: string, html: string) => {
+    if (!slotMap[slot]) {
+      slotMap[slot] = [];
+    }
+    slotMap[slot].push(html);
+  };
+
+  const heroHtml = renderHeroHtml(hero);
+  if (heroHtml) {
+    pushSlot("hero", heroHtml);
+  }
+
+  sections.forEach((section, index) => {
+    pushSlot(resolveSlotName(section), renderSectionHtml(section, index));
+  });
+
+  if (!slotMap.main) {
+    slotMap.main = [];
+  }
+  if (!slotMap.hero && heroHtml) {
+    slotMap.hero = [heroHtml];
+  }
+
+  return Object.fromEntries(
+    Object.entries(slotMap).map(([slot, htmlList]) => [slot, htmlList.join("")]),
+  );
+}
+
+function renderDefaultPageHtml(hero: AppShellSection | null, sections: AppShellSection[]): string {
+  const slotMap = buildSlotHtmlMap(hero, sections);
+  return `
+    <main class="cms-page">
+      ${slotMap.hero ?? ""}
+      <section class="cms-main">${slotMap.main ?? ""}</section>
+    </main>
+  `.trim();
+}
+
+function renderLayoutTemplateHtml(
+  templateHtml: string,
+  hero: AppShellSection | null,
+  sections: AppShellSection[],
+): string {
+  const slotMap = buildSlotHtmlMap(hero, sections);
+  return templateHtml.replace(templateSlotPattern, (_, rawSlot: string) => {
+    const slot = rawSlot.toLowerCase();
+    return slotMap[slot] ?? "";
+  });
+}
+
+async function fetchSingleCollectionRecord(
+  collection: string,
+  fields: string[],
+  filter: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  const mutation = buildReadItemsMutation(collection);
+  const data = await executeGraphQL<Record<string, unknown>>(mutation.query, {
+    input: buildReadItemsInput(fields, filter, 1),
+  });
+  const records = extractRecordsFromPayload(data, mutation.fieldName);
+  return records[0] ?? null;
+}
+
+async function fetchLayoutTemplateRecord(
+  layoutConfig: CmsLayoutConfig,
+  templateKey: string,
+  siteKey: string,
+): Promise<Record<string, unknown> | null> {
+  const baseClauses: Record<string, unknown>[] = [
+    { [layoutConfig.templateKeyField]: { _eq: templateKey } },
+    { status: { _eq: "published" } },
+  ];
+
+  if (siteKey) {
+    const siteSpecific = await fetchSingleCollectionRecord(layoutConfig.collection, layoutConfig.fields, {
+      _and: [...baseClauses, { site_key: { _eq: siteKey } }],
+    });
+    if (siteSpecific) {
+      return siteSpecific;
+    }
+  }
+
+  return fetchSingleCollectionRecord(layoutConfig.collection, layoutConfig.fields, {
+    _and: [...baseClauses, { site_key: { _null: true } }],
+  });
+}
+
 async function fetchOriginContent(
   queryConfig: CmsQueryConfig,
   cacheConfig: CmsCacheConfig,
 ): Promise<AppShellContent> {
+  const layoutConfig = readLayoutConfig();
   logDebug("origin_fetch_start", {
     collection: queryConfig.collection,
     slug: queryConfig.slug,
     siteKey: queryConfig.siteKey,
   });
-  const data = await executeGraphQL<Record<string, unknown>>(HOMEPAGE_MUTATION, {
-    input: buildHomepageInput(queryConfig),
+
+  const pageMutation = buildReadItemsMutation(queryConfig.collection);
+  const data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
+    input: buildReadItemsInput(queryConfig.fields, buildHomepageFilter(queryConfig), 1),
   });
-  const record = extractHomepageRecord(data);
+  const pageRecords = extractRecordsFromPayload(data, pageMutation.fieldName);
+  const record = pageRecords[0] ?? null;
 
   if (!record) {
     logDebug("origin_fetch_no_record", {
@@ -622,10 +834,45 @@ async function fetchOriginContent(
     blocks: record.blocks,
   };
 
+  const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
+  let renderedHtml = "";
+  let renderedCss: string | undefined;
+
+  if (layoutTemplateKey) {
+    const templateRecord = await fetchLayoutTemplateRecord(
+      layoutConfig,
+      layoutTemplateKey,
+      queryConfig.siteKey,
+    );
+    const templateHtml = templateRecord
+      ? asOptionalString(templateRecord[layoutConfig.htmlField])
+      : undefined;
+    const templateCss = templateRecord
+      ? asOptionalString(templateRecord[layoutConfig.cssField])
+      : undefined;
+
+    if (templateHtml) {
+      renderedHtml = renderLayoutTemplateHtml(templateHtml, hero, sections);
+      renderedCss = templateCss;
+    } else {
+      logDebug("layout_template_missing_or_invalid", {
+        layoutTemplateKey,
+        siteKey: queryConfig.siteKey,
+      });
+    }
+  }
+
+  if (!renderedHtml) {
+    renderedHtml = renderDefaultPageHtml(hero, sections);
+  }
+
   return {
     collection: queryConfig.collection,
     hero,
     sections,
+    renderedHtml,
+    renderedCss,
+    layoutTemplateKey: layoutTemplateKey ?? undefined,
     fetchedAt: new Date().toISOString(),
     source: "origin",
     cacheKey: cacheConfig.key,
@@ -649,6 +896,7 @@ export async function fetchAppShellOriginContent(): Promise<AppShellContent> {
       collection: queryConfig.collection,
       hero: null,
       sections: [],
+      renderedHtml: "",
       fetchedAt: new Date().toISOString(),
       error: error instanceof Error ? error.message : "Unable to load content from origin.",
       source: "origin",
@@ -676,11 +924,18 @@ function sanitizeCachedContent(
     : [];
 
   const fetchedAt = typeof raw.fetchedAt === "string" ? raw.fetchedAt : new Date().toISOString();
+  const renderedHtml = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
+  const renderedCss = typeof raw.renderedCss === "string" ? raw.renderedCss : undefined;
+  const layoutTemplateKey =
+    typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
 
   return {
     collection: queryConfig.collection,
     hero,
     sections,
+    renderedHtml,
+    renderedCss,
+    layoutTemplateKey,
     fetchedAt,
     source: "cache",
     cacheKey: cacheConfig.key,
@@ -729,6 +984,9 @@ async function writeCache(
     collection: content.collection,
     hero: content.hero,
     sections: content.sections,
+    renderedHtml: content.renderedHtml,
+    renderedCss: content.renderedCss,
+    layoutTemplateKey: content.layoutTemplateKey,
     fetchedAt: content.fetchedAt,
   });
 
@@ -809,6 +1067,7 @@ function cacheMissResponse(
     collection: queryConfig.collection,
     hero: null,
     sections: [],
+    renderedHtml: "",
     fetchedAt: new Date().toISOString(),
     error: reason,
     source: "cache",

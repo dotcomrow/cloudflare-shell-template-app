@@ -1,4 +1,3 @@
-import AppShellClient from "./AppShellClient";
 import {
   fetchAppShellContent,
   fetchAppShellOriginContent,
@@ -8,7 +7,16 @@ import {
 export const dynamic = "force-dynamic";
 
 function hasRenderableContent(content: AppShellContent): boolean {
-  return Boolean(content.hero) || content.sections.length > 0;
+  return content.renderedHtml.trim().length > 0;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function allowRuntimeOriginFallback(): boolean {
@@ -30,5 +38,23 @@ export default async function HomePage() {
     ? await fetchAppShellOriginContent()
     : cachedContent;
 
-  return <AppShellClient initialContent={content} />;
+  const renderedHtml =
+    content.renderedHtml.trim().length > 0
+      ? content.renderedHtml
+      : `<main class="cms-page cms-page-empty"><p>${escapeHtml(content.error ?? "No CMS HTML content is available yet.")}</p></main>`;
+
+  return (
+    <>
+      {content.renderedCss ? (
+        <style id="cms-layout-css" dangerouslySetInnerHTML={{ __html: content.renderedCss }} />
+      ) : null}
+      <div
+        id="cms-root"
+        data-source={content.source}
+        data-cache-state={content.cacheState}
+        data-cache-key={content.cacheKey}
+        dangerouslySetInnerHTML={{ __html: renderedHtml }}
+      />
+    </>
+  );
 }

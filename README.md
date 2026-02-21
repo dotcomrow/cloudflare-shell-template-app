@@ -174,6 +174,11 @@ Terraform now provisions:
 - Optional Worker custom domain mappings (`cloudflare_workers_custom_domain` when `manage_worker_domains=true`)
 - Worker route mappings (`cloudflare_workers_route` when `manage_worker_routes=true`)
 
+Auth/JWKS defaults:
+
+- `DIRECTUS_AUTH_TOKEN_URL` resolves to the managed Keycloak tunnel URL when `directus_auth_token_url` is empty.
+- `CACHE_REFRESH_AUTH_JWKS_URL` resolves from the effective token URL (`.../token` -> `.../certs`) when `cache_refresh_auth_jwks_url` is empty.
+
 ## iOS And Android Wrapping (Capacitor)
 
 1. Update `capacitor.config.json` `server.url` to your deployed domain.

@@ -240,6 +240,18 @@ variable "keycloak_auth_token_path" {
   }
 }
 
+variable "keycloak_auth_jwks_path" {
+  description = "Path appended to the managed Keycloak auth hostname when cache_refresh_auth_jwks_url is empty and token URL derivation is unavailable."
+  type        = string
+  default     = "/realms/external/protocol/openid-connect/certs"
+  nullable    = false
+
+  validation {
+    condition     = startswith(var.keycloak_auth_jwks_path, "/")
+    error_message = "keycloak_auth_jwks_path must start with '/'."
+  }
+}
+
 variable "manage_keycloak_auth_dns_record" {
   description = "Whether Terraform should manage the proxied DNS record used by DIRECTUS_AUTH_TOKEN_URL through Cloudflare Tunnel."
   type        = bool
@@ -461,8 +473,9 @@ variable "app_google_ads_client_id" {
 }
 
 variable "cache_refresh_auth_jwks_url" {
-  description = "JWKS URL used to verify bearer tokens for /api/cache/refresh"
+  description = "JWKS URL used to verify bearer tokens for /api/cache/refresh. Leave empty to derive from DIRECTUS_AUTH_TOKEN_URL (same host/path family)."
   type        = string
+  default     = ""
   nullable    = false
 }
 

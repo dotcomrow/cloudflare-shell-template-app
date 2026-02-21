@@ -17,6 +17,13 @@ locals {
 
   managed_directus_auth_token_url   = "https://${local.keycloak_auth_hostname}${var.keycloak_auth_token_path}"
   directus_auth_token_url_effective = trimspace(var.directus_auth_token_url) != "" ? trimspace(var.directus_auth_token_url) : local.managed_directus_auth_token_url
+  managed_cache_refresh_auth_jwks_url = "https://${local.keycloak_auth_hostname}${var.keycloak_auth_jwks_path}"
+  derived_cache_refresh_auth_jwks_url = (
+    can(regex("/token(\\?.*)?$", local.directus_auth_token_url_effective))
+    ? regexreplace(local.directus_auth_token_url_effective, "/token(\\?.*)?$", "/certs")
+    : local.managed_cache_refresh_auth_jwks_url
+  )
+  cache_refresh_auth_jwks_url_effective = trimspace(var.cache_refresh_auth_jwks_url) != "" ? trimspace(var.cache_refresh_auth_jwks_url) : local.derived_cache_refresh_auth_jwks_url
 }
 
 resource "cloudflare_dns_record" "keycloak_auth_origin" {

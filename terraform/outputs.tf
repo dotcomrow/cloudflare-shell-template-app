@@ -93,6 +93,11 @@ output "directus_auth_token_url_effective" {
   description = "Token URL injected into the Worker (explicit variable or managed Keycloak tunnel hostname/path)."
 }
 
+output "cache_refresh_auth_jwks_url_effective" {
+  value       = local.cache_refresh_auth_jwks_url_effective
+  description = "JWKS URL injected into the Worker (explicit variable or derived from DIRECTUS_AUTH_TOKEN_URL)."
+}
+
 output "keycloak_auth_hostname" {
   value       = local.keycloak_auth_hostname
   description = "Keycloak auth hostname used for managed tunnel ingress/DNS."

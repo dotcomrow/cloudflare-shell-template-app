@@ -210,7 +210,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "secret_text"
       name = "CACHE_REFRESH_AUTH_JWKS_URL"
-      text = var.cache_refresh_auth_jwks_url
+      text = local.cache_refresh_auth_jwks_url_effective
     },
     {
       type = "secret_text"

@@ -451,6 +451,21 @@ variable "directus_cache_allow_runtime_refresh" {
   nullable    = false
 }
 
+variable "directus_cache_refresh_mode_default" {
+  description = "Default mode for /api/cache/refresh when no mode is supplied: refresh, purge, or purge-and-refresh."
+  type        = string
+  default     = "purge-and-refresh"
+  nullable    = false
+
+  validation {
+    condition = contains(
+      ["refresh", "purge", "purge-and-refresh"],
+      lower(trimspace(var.directus_cache_refresh_mode_default)),
+    )
+    error_message = "directus_cache_refresh_mode_default must be one of: refresh, purge, purge-and-refresh."
+  }
+}
+
 variable "app_monitoring_script_src" {
   description = "Optional monitoring script URL injected into the page layout."
   type        = string

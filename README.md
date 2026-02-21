@@ -146,6 +146,15 @@ curl -X POST "https://<app-domain>/api/cache/refresh" \
   -H "Authorization: Bearer <access_token>"
 ```
 
+Modes:
+
+- Default mode is controlled by `DIRECTUS_CACHE_REFRESH_MODE_DEFAULT` (Terraform variable `directus_cache_refresh_mode_default`), default `purge-and-refresh`.
+- Override per call with query or JSON body:
+  - `POST /api/cache/refresh?mode=refresh`
+  - `POST /api/cache/refresh?mode=purge`
+  - `POST /api/cache/refresh?mode=purge-and-refresh`
+- JSON body also supports `purge_all: true|false` when `mode` is omitted.
+
 ## Scheduled Refresh Worker (Optional)
 
 Use:

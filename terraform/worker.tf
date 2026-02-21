@@ -164,6 +164,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_CACHE_REFRESH_MODE_DEFAULT"
+      text = var.directus_cache_refresh_mode_default
+    },
+    {
+      type = "plain_text"
       name = "APP_MONITORING_SCRIPT_SRC"
       text = var.app_monitoring_script_src
     },

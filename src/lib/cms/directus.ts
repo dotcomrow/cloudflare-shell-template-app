@@ -93,8 +93,24 @@ export type AppShellCacheRefreshResult = {
   cacheKey: string;
   fetchedAt: string;
   expiresAt?: string;
+  purgedEntries?: number;
+  mode: "refresh" | "purge-and-refresh";
   error?: string;
   source: "origin";
+};
+
+export type AppShellCachePurgeResult = {
+  ok: boolean;
+  cacheKey: string;
+  fetchedAt: string;
+  purgedEntries?: number;
+  mode: "purge";
+  error?: string;
+  source: "cache";
+};
+
+type AppShellCacheRefreshOptions = {
+  purgeAll?: boolean;
 };
 
 const DEFAULT_COLLECTION = "demo_pages";
@@ -1008,10 +1024,82 @@ async function writeCache(
   };
 }
 
-export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult> {
+function extractAffectedRows(result: unknown): number | undefined {
+  if (!isRecord(result)) {
+    return undefined;
+  }
+
+  const meta = result.meta;
+  if (!isRecord(meta)) {
+    return undefined;
+  }
+
+  const changes = meta.changes;
+  if (typeof changes !== "number" || !Number.isFinite(changes)) {
+    return undefined;
+  }
+
+  return changes;
+}
+
+async function purgeCacheTable(db: D1Database): Promise<number | undefined> {
+  await ensureCacheTable(db);
+  const result = await db.prepare("DELETE FROM cms_cache").run();
+  return extractAffectedRows(result);
+}
+
+export async function purgeAppShellCache(): Promise<AppShellCachePurgeResult> {
   const queryConfig = readQueryConfig();
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
+
+  if (!db) {
+    logDebug("purge_skipped_missing_cache_binding", { cacheKey: cacheConfig.key });
+    return {
+      ok: false,
+      cacheKey: cacheConfig.key,
+      fetchedAt: new Date().toISOString(),
+      mode: "purge",
+      error: "D1 CACHE binding is missing.",
+      source: "cache",
+    };
+  }
+
+  try {
+    const purgedEntries = await purgeCacheTable(db);
+    logDebug("purge_success", { cacheKey: cacheConfig.key, purgedEntries });
+    return {
+      ok: true,
+      cacheKey: cacheConfig.key,
+      fetchedAt: new Date().toISOString(),
+      purgedEntries,
+      mode: "purge",
+      source: "cache",
+    };
+  } catch (error) {
+    logError("purge_failed", error, { cacheKey: cacheConfig.key });
+    return {
+      ok: false,
+      cacheKey: cacheConfig.key,
+      fetchedAt: new Date().toISOString(),
+      mode: "purge",
+      error: error instanceof Error ? error.message : "Unknown purge error.",
+      source: "cache",
+    };
+  }
+}
+
+export async function refreshAppShellCache(
+  options: AppShellCacheRefreshOptions = {},
+): Promise<AppShellCacheRefreshResult> {
+  const queryConfig = readQueryConfig();
+  const cacheConfig = readCacheConfig(queryConfig);
+  const db = getCacheDatabase();
+  const purgeAll = options.purgeAll === true;
+  let purgedEntries: number | undefined;
+  const mode: AppShellCacheRefreshResult["mode"] = purgeAll
+    ? "purge-and-refresh"
+    : "refresh";
 
   if (!db) {
     logDebug("refresh_skipped_missing_cache_binding", { cacheKey: cacheConfig.key });
@@ -1019,13 +1107,22 @@ export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult
       ok: false,
       cacheKey: cacheConfig.key,
       fetchedAt: new Date().toISOString(),
+      mode,
       error: "D1 CACHE binding is missing.",
       source: "origin",
     };
   }
 
   try {
-    logDebug("refresh_start", { cacheKey: cacheConfig.key });
+    if (purgeAll) {
+      purgedEntries = await purgeCacheTable(db);
+      logDebug("refresh_purge_before_seed", {
+        cacheKey: cacheConfig.key,
+        purgedEntries,
+      });
+    }
+
+    logDebug("refresh_start", { cacheKey: cacheConfig.key, mode });
     const originContent = await fetchOriginContent(queryConfig, cacheConfig);
     const cacheTimestamps = await writeCache(
       db,
@@ -1044,6 +1141,8 @@ export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult
       cacheKey: cacheConfig.key,
       fetchedAt: cacheTimestamps.fetchedAt,
       expiresAt: cacheTimestamps.expiresAt,
+      purgedEntries,
+      mode,
       source: "origin",
     };
   } catch (error) {
@@ -1052,6 +1151,8 @@ export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult
       ok: false,
       cacheKey: cacheConfig.key,
       fetchedAt: new Date().toISOString(),
+      purgedEntries,
+      mode,
       error: error instanceof Error ? error.message : "Unknown refresh error.",
       source: "origin",
     };

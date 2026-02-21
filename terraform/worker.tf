@@ -194,6 +194,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS"
+      text = "5000"
+    },
+    {
+      type = "plain_text"
       name = "GCP_LOGGING_PROJECT_ID"
       text = var.GCP_LOGGING_PROJECT_ID
     },

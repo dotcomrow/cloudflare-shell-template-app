@@ -2,28 +2,48 @@ import { NextRequest, NextResponse } from "next/server";
 import { refreshAppShellCache } from "@lib/cms/directus";
 import { verifyRefreshBearerToken } from "@lib/auth/verifyRefreshToken";
 
-async function authorized(request: NextRequest): Promise<boolean> {
+type AuthResult =
+  | { ok: true }
+  | { ok: false; reason: string };
+
+function shouldExposeAuthReason(): boolean {
+  const value = (process.env.CACHE_REFRESH_AUTH_DEBUG ?? "").trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes" || value === "on";
+}
+
+async function authorized(request: NextRequest): Promise<AuthResult> {
   const bearer = request.headers.get("authorization") ?? "";
   if (!bearer.startsWith("Bearer ")) {
-    return false;
+    return { ok: false, reason: "Missing bearer token." };
   }
 
   const token = bearer.slice("Bearer ".length).trim();
   if (!token) {
-    return false;
+    return { ok: false, reason: "Bearer token is empty." };
   }
 
   const verification = await verifyRefreshBearerToken(token);
-  return verification.ok;
+  if (!verification.ok) {
+    console.error("[cache-refresh] auth_failed", { reason: verification.error });
+    return { ok: false, reason: verification.error };
+  }
+
+  return { ok: true };
 }
 
 async function handleRefresh(request: NextRequest) {
-  if (!(await authorized(request))) {
+  const auth = await authorized(request);
+  if (!auth.ok) {
+    const body: Record<string, unknown> = {
+      ok: false,
+      error: "Unauthorized",
+    };
+    if (shouldExposeAuthReason()) {
+      body.reason = auth.reason;
+    }
+
     return NextResponse.json(
-      {
-        ok: false,
-        error: "Unauthorized",
-      },
+      body,
       { status: 401 },
     );
   }

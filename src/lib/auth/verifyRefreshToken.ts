@@ -35,6 +35,7 @@ type VerificationResult =
   | { ok: false; error: string };
 
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_JWKS_TIMEOUT_MS = 5000;
 
 let jwksCache: { expiresAt: number; keys: Jwk[] } | null = null;
 
@@ -70,6 +71,14 @@ function parseCsvValues(raw: string | undefined): string[] {
     .split(",")
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    return fallback;
+  }
+  return Math.floor(value);
 }
 
 function isAudienceAllowed(
@@ -122,12 +131,28 @@ function isClientAllowed(payload: JwtPayload, expectedClients: string[]): boolea
   return tokenClientIds.some((clientId) => expectedClients.includes(clientId));
 }
 
-async function loadJwks(url: string): Promise<Jwk[]> {
+async function loadJwks(url: string, timeoutMs: number): Promise<Jwk[]> {
   if (jwksCache && Date.now() < jwksCache.expiresAt) {
     return jwksCache.keys;
   }
 
-  const response = await fetch(url, { cache: "no-store" });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(url, { cache: "no-store", signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error(`JWKS request timed out after ${timeoutMs}ms`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+
   if (!response.ok) {
     throw new Error(`JWKS request failed with HTTP ${response.status}`);
   }
@@ -208,6 +233,10 @@ export async function verifyRefreshBearerToken(
   const expectedClients = parseCsvValues(
     process.env.CACHE_REFRESH_AUTH_ALLOWED_CLIENTS,
   );
+  const jwksTimeoutMs = parsePositiveInt(
+    process.env.CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS,
+    DEFAULT_JWKS_TIMEOUT_MS,
+  );
 
   const parts = token.split(".");
   if (parts.length !== 3) {
@@ -248,7 +277,7 @@ export async function verifyRefreshBearerToken(
 
   let keys: Jwk[];
   try {
-    keys = await loadJwks(jwksUrl);
+    keys = await loadJwks(jwksUrl, jwksTimeoutMs);
   } catch (error) {
     return {
       ok: false,

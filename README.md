@@ -177,7 +177,8 @@ Terraform now provisions:
 Auth/JWKS defaults:
 
 - `DIRECTUS_AUTH_TOKEN_URL` resolves to the managed Keycloak tunnel URL when `directus_auth_token_url` is empty.
-- `CACHE_REFRESH_AUTH_JWKS_URL` resolves from the effective token URL (`.../token` -> `.../certs`) when `cache_refresh_auth_jwks_url` is empty.
+- `CACHE_REFRESH_AUTH_JWKS_URL` resolves from `cache_refresh_auth_issuer` first (`<issuer>/protocol/openid-connect/certs`), then falls back to token URL derivation (`.../token` -> `.../certs`) when `cache_refresh_auth_jwks_url` is empty.
+- `CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS` is set to `5000` to avoid long auth hangs during refresh calls.
 
 ## iOS And Android Wrapping (Capacitor)
 

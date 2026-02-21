@@ -113,6 +113,13 @@ type AppShellCacheRefreshOptions = {
   purgeAll?: boolean;
 };
 
+type PageBlockLink = {
+  id: string;
+  collection: string;
+  item: string;
+  sort: number;
+};
+
 const DEFAULT_COLLECTION = "demo_pages";
 const DEFAULT_FIELDS = [
   "id",
@@ -146,6 +153,9 @@ const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 const DEFAULT_DIRECTUS_TOKEN_URL =
   "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
+const PAGE_BLOCKS_COLLECTION = "demo_page_blocks";
+const RICH_TEXT_BLOCK_COLLECTION = "demo_block_rich_text";
+const HERO_BLOCK_COLLECTION = "demo_block_hero";
 
 const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
@@ -526,14 +536,29 @@ function buildReadItemsMutation(collection: string): { query: string; fieldName:
 function buildReadItemsInput(
   fields: string[],
   filter: Record<string, unknown>,
-  limit = 1,
+  options: {
+    limit?: number;
+    offset?: number;
+    sort?: string;
+  } = {},
 ): Record<string, unknown> {
+  const limit = Math.max(1, Math.floor(options.limit ?? 1));
+  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+
+  const query: Record<string, string> = {
+    filter: JSON.stringify(filter),
+    limit: String(limit),
+    fields: fields.join(","),
+  };
+  if (offset > 0) {
+    query.offset = String(offset);
+  }
+  if (options.sort) {
+    query.sort = options.sort;
+  }
+
   return {
-    query: {
-      filter: JSON.stringify(filter),
-      limit: String(limit),
-      fields: fields.join(","),
-    },
+    query,
   };
 }
 
@@ -653,6 +678,50 @@ function extractHomepageSections(blocksValue: unknown): AppShellSection[] {
       return block as AppShellSection;
     })
     .filter((block): block is AppShellSection => block !== null);
+}
+
+function asSortableNumber(value: unknown, fallback: number): number {
+  const text = asOptionalString(value);
+  if (!text) {
+    return fallback;
+  }
+
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+
+  return parsed;
+}
+
+function toPageBlockLink(value: Record<string, unknown>): PageBlockLink | null {
+  const collection = asOptionalString(value.collection)?.trim();
+  const item = asOptionalString(value.item)?.trim();
+
+  if (!collection || !item) {
+    return null;
+  }
+
+  return {
+    id: asOptionalString(value.id) ?? `${collection}:${item}`,
+    collection,
+    item,
+    sort: asSortableNumber(value.sort, Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function buildCollectionFilter(
+  queryConfig: CmsQueryConfig,
+  additionalClauses: Record<string, unknown>[],
+): Record<string, unknown> {
+  const clauses = [...additionalClauses];
+  if (queryConfig.siteKey) {
+    clauses.push({ site_key: { _eq: queryConfig.siteKey } });
+  }
+  if (queryConfig.useSlugFilter && queryConfig.slug) {
+    clauses.push({ page_slug: { _eq: queryConfig.slug } });
+  }
+  return { _and: clauses };
 }
 
 function escapeHtml(value: string): string {
@@ -782,10 +851,209 @@ async function fetchSingleCollectionRecord(
 ): Promise<Record<string, unknown> | null> {
   const mutation = buildReadItemsMutation(collection);
   const data = await executeGraphQL<Record<string, unknown>>(mutation.query, {
-    input: buildReadItemsInput(fields, filter, 1),
+    input: buildReadItemsInput(fields, filter, { limit: 1 }),
   });
   const records = extractRecordsFromPayload(data, mutation.fieldName);
   return records[0] ?? null;
+}
+
+async function fetchCollectionRecords(
+  collection: string,
+  fields: string[],
+  filter: Record<string, unknown>,
+  options: {
+    limit?: number;
+    offset?: number;
+    sort?: string;
+  } = {},
+): Promise<Record<string, unknown>[]> {
+  const mutation = buildReadItemsMutation(collection);
+  const data = await executeGraphQL<Record<string, unknown>>(mutation.query, {
+    input: buildReadItemsInput(fields, filter, options),
+  });
+  return extractRecordsFromPayload(data, mutation.fieldName);
+}
+
+async function fetchCollectionRecordsPaged(
+  collection: string,
+  fields: string[],
+  filter: Record<string, unknown>,
+  options: {
+    pageSize?: number;
+    maxPages?: number;
+    sort?: string;
+  } = {},
+): Promise<Record<string, unknown>[]> {
+  const pageSize = Math.max(1, Math.min(500, Math.floor(options.pageSize ?? 200)));
+  const maxPages = Math.max(1, Math.min(200, Math.floor(options.maxPages ?? 50)));
+
+  const records: Record<string, unknown>[] = [];
+  let offset = 0;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const batch = await fetchCollectionRecords(collection, fields, filter, {
+      limit: pageSize,
+      offset,
+      sort: options.sort,
+    });
+    records.push(...batch);
+
+    if (batch.length < pageSize) {
+      break;
+    }
+    offset += batch.length;
+  }
+
+  return records;
+}
+
+function dedupeStrings(values: string[]): string[] {
+  return Array.from(new Set(values.filter((value) => value.length > 0)));
+}
+
+async function fetchSectionsFromBlockCollections(
+  queryConfig: CmsQueryConfig,
+): Promise<{ hero: AppShellSection | null; sections: AppShellSection[] }> {
+  const blockLinks = (
+    await fetchCollectionRecordsPaged(
+      PAGE_BLOCKS_COLLECTION,
+      ["id", "collection", "item", "sort", "site_key", "page_slug"],
+      buildCollectionFilter(queryConfig, []),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    )
+  )
+    .map(toPageBlockLink)
+    .filter((block): block is PageBlockLink => block !== null)
+    .sort((a, b) => {
+      if (a.sort !== b.sort) {
+        return a.sort - b.sort;
+      }
+      return a.id.localeCompare(b.id);
+    });
+
+  if (blockLinks.length === 0) {
+    return { hero: null, sections: [] };
+  }
+
+  const richTextIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === RICH_TEXT_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const richTextIdSet = new Set(richTextIds);
+  const heroIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === HERO_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const heroIdSet = new Set(heroIds);
+
+  const richTextMap = new Map<string, Record<string, unknown>>();
+  if (richTextIds.length > 0) {
+    const richTextRecords = await fetchCollectionRecordsPaged(
+      RICH_TEXT_BLOCK_COLLECTION,
+      ["id", "status", "sort", "body", "site_key", "page_slug", "refresh_target"],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    richTextRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && richTextIdSet.has(id)) {
+        richTextMap.set(id, record);
+      }
+    });
+  }
+
+  const heroMap = new Map<string, Record<string, unknown>>();
+  if (heroIds.length > 0) {
+    const heroRecords = await fetchCollectionRecordsPaged(
+      HERO_BLOCK_COLLECTION,
+      [
+        "id",
+        "status",
+        "sort",
+        "headline",
+        "subheadline",
+        "cta_label",
+        "cta_url",
+        "site_key",
+        "page_slug",
+        "refresh_target",
+      ],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    heroRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && heroIdSet.has(id)) {
+        heroMap.set(id, record);
+      }
+    });
+  }
+
+  let hero: AppShellSection | null = null;
+  const sections: AppShellSection[] = [];
+
+  blockLinks.forEach((block) => {
+    if (block.collection === HERO_BLOCK_COLLECTION) {
+      const record = heroMap.get(block.item);
+      if (!record) {
+        return;
+      }
+
+      if (!hero) {
+        hero = {
+          ...record,
+          id: asOptionalString(record.id) ?? block.item,
+          title: asOptionalString(record.headline),
+          subtitle: asOptionalString(record.subheadline),
+          cta_label: asOptionalString(record.cta_label),
+          cta_url: asOptionalString(record.cta_url),
+          slot: "hero",
+        };
+      } else {
+        sections.push({
+          ...record,
+          id: asOptionalString(record.id) ?? block.item,
+          title: asOptionalString(record.headline),
+          subtitle: asOptionalString(record.subheadline),
+          cta_label: asOptionalString(record.cta_label),
+          cta_url: asOptionalString(record.cta_url),
+          slot: "hero",
+        });
+      }
+      return;
+    }
+
+    if (block.collection === RICH_TEXT_BLOCK_COLLECTION) {
+      const record = richTextMap.get(block.item);
+      if (!record) {
+        return;
+      }
+
+      sections.push({
+        ...record,
+        id: asOptionalString(record.id) ?? block.item,
+        body: asOptionalString(record.body),
+        slot: "main",
+      });
+    }
+  });
+
+  return { hero, sections };
 }
 
 async function fetchLayoutTemplateRecord(
@@ -825,7 +1093,9 @@ async function fetchOriginContent(
 
   const pageMutation = buildReadItemsMutation(queryConfig.collection);
   const data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
-    input: buildReadItemsInput(queryConfig.fields, buildHomepageFilter(queryConfig), 1),
+    input: buildReadItemsInput(queryConfig.fields, buildHomepageFilter(queryConfig), {
+      limit: 1,
+    }),
   });
   const pageRecords = extractRecordsFromPayload(data, pageMutation.fieldName);
   const record = pageRecords[0] ?? null;
@@ -839,8 +1109,7 @@ async function fetchOriginContent(
     throw new Error(`Homepage content not found for slug '${queryConfig.slug}'.`);
   }
 
-  const sections = extractHomepageSections(record.blocks);
-  const hero: AppShellSection = {
+  const pageHero: AppShellSection = {
     id: asOptionalString(record.id) ?? queryConfig.slug,
     slug: asOptionalString(record.slug) ?? queryConfig.slug,
     title: asOptionalString(record.title) ?? "Home",
@@ -849,6 +1118,38 @@ async function fetchOriginContent(
     status: asOptionalString(record.status),
     blocks: record.blocks,
   };
+  let hero: AppShellSection = pageHero;
+  let sections = extractHomepageSections(record.blocks);
+
+  if (sections.length === 0) {
+    try {
+      const fallbackBlocks = await fetchSectionsFromBlockCollections(queryConfig);
+      if (fallbackBlocks.hero) {
+        hero = {
+          ...pageHero,
+          ...fallbackBlocks.hero,
+          title: asOptionalString(fallbackBlocks.hero.title) ?? pageHero.title,
+          subtitle: asOptionalString(fallbackBlocks.hero.subtitle) ?? pageHero.subtitle,
+          body: asOptionalString(fallbackBlocks.hero.body) ?? pageHero.body,
+        };
+      }
+      if (fallbackBlocks.sections.length > 0) {
+        sections = fallbackBlocks.sections;
+      }
+
+      logDebug("origin_blocks_fallback_result", {
+        cacheKey: cacheConfig.key,
+        sections: sections.length,
+        usedFallbackHero: Boolean(fallbackBlocks.hero),
+      });
+    } catch (error) {
+      logError("origin_blocks_fallback_failed", error, {
+        cacheKey: cacheConfig.key,
+        slug: queryConfig.slug,
+        siteKey: queryConfig.siteKey,
+      });
+    }
+  }
 
   const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
   let renderedHtml = "";

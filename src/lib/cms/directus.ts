@@ -121,7 +121,7 @@ type PageBlockLink = {
   slot?: string;
 };
 
-const DEFAULT_COLLECTION = "demo_pages";
+const DEFAULT_COLLECTION = "cms_pages";
 const DEFAULT_FIELDS = [
   "id",
   "slug",
@@ -133,7 +133,7 @@ const DEFAULT_FIELDS = [
   "layout_template_key",
   "blocks",
 ];
-const DEFAULT_LAYOUT_COLLECTION = "demo_layout_templates";
+const DEFAULT_LAYOUT_COLLECTION = "cms_layout_templates";
 const DEFAULT_LAYOUT_FIELDS = ["id", "template_key", "status", "site_key", "html", "css"];
 const DEFAULT_PAGE_LAYOUT_FIELD = "layout_template_key";
 const DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD = "template_key";
@@ -154,9 +154,9 @@ const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
 const DEFAULT_DIRECTUS_TOKEN_URL =
   "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
-const PAGE_BLOCKS_COLLECTION = "demo_page_blocks";
-const RICH_TEXT_BLOCK_COLLECTION = "demo_block_rich_text";
-const HERO_BLOCK_COLLECTION = "demo_block_hero";
+const PAGE_BLOCKS_COLLECTION = "cms_page_blocks";
+const RICH_TEXT_BLOCK_COLLECTION = "cms_block_rich_text";
+const HERO_BLOCK_COLLECTION = "cms_block_hero";
 
 const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;

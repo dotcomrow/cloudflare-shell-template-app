@@ -12,8 +12,8 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 
 Homepage origin query uses GraphQL read-items mutations generated from:
 
-- `DIRECTUS_CONTENT_COLLECTION` (default `demo_pages`)
-- `DIRECTUS_LAYOUT_COLLECTION` (default `demo_layout_templates`)
+- `DIRECTUS_CONTENT_COLLECTION` (default `cms_pages`)
+- `DIRECTUS_LAYOUT_COLLECTION` (default `cms_layout_templates`)
 
 The shell fetches the page row, resolves `layout_template_key`, fetches the template HTML/CSS,
 renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directly.
@@ -83,7 +83,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_auth_scope` (optional)
 - `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
 - `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
-- `directus_layout_collection` (default `demo_layout_templates`)
+- `directus_layout_collection` (default `cms_layout_templates`)
 - `directus_layout_fields` (default `id,template_key,status,site_key,html,css`)
 - `directus_page_layout_field` (default `layout_template_key`)
 - `directus_layout_template_key_field` (default `template_key`)

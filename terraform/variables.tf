@@ -349,7 +349,7 @@ variable "directus_allow_client_header_auth_fallback" {
 variable "directus_content_collection" {
   description = "Directus collection name rendered in the app shell"
   type        = string
-  default     = "demo_pages"
+  default     = "cms_pages"
   nullable    = false
 }
 
@@ -363,7 +363,7 @@ variable "directus_content_fields" {
 variable "directus_layout_collection" {
   description = "Directus layout template collection used to render page HTML."
   type        = string
-  default     = "demo_layout_templates"
+  default     = "cms_layout_templates"
   nullable    = false
 }
 

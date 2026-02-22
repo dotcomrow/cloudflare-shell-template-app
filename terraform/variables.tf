@@ -466,6 +466,30 @@ variable "directus_cache_refresh_mode_default" {
   }
 }
 
+variable "cache_refresh_max_attempts" {
+  description = "Maximum attempts the /api/cache/refresh endpoint will make when origin refresh fails with transient errors."
+  type        = number
+  default     = 6
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_max_attempts >= 1 && var.cache_refresh_max_attempts <= 20
+    error_message = "cache_refresh_max_attempts must be between 1 and 20."
+  }
+}
+
+variable "cache_refresh_retry_base_ms" {
+  description = "Base backoff (ms) between /api/cache/refresh retry attempts."
+  type        = number
+  default     = 750
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_retry_base_ms >= 50 && var.cache_refresh_retry_base_ms <= 10000
+    error_message = "cache_refresh_retry_base_ms must be between 50 and 10000."
+  }
+}
+
 variable "app_monitoring_script_src" {
   description = "Optional monitoring script URL injected into the page layout."
   type        = string
@@ -574,6 +598,42 @@ variable "cache_refresh_auth_jwks_timeout_ms" {
   validation {
     condition     = var.cache_refresh_auth_jwks_timeout_ms >= 1000 && var.cache_refresh_auth_jwks_timeout_ms <= 60000
     error_message = "cache_refresh_auth_jwks_timeout_ms must be between 1000 and 60000."
+  }
+}
+
+variable "cache_refresh_auth_jwks_fetch_max_attempts" {
+  description = "Maximum attempts per JWKS URL fetch during /api/cache/refresh auth verification."
+  type        = number
+  default     = 3
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_auth_jwks_fetch_max_attempts >= 1 && var.cache_refresh_auth_jwks_fetch_max_attempts <= 10
+    error_message = "cache_refresh_auth_jwks_fetch_max_attempts must be between 1 and 10."
+  }
+}
+
+variable "cache_refresh_auth_jwks_fetch_retry_base_ms" {
+  description = "Base backoff (ms) between JWKS fetch retries for /api/cache/refresh auth verification."
+  type        = number
+  default     = 400
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_auth_jwks_fetch_retry_base_ms >= 50 && var.cache_refresh_auth_jwks_fetch_retry_base_ms <= 10000
+    error_message = "cache_refresh_auth_jwks_fetch_retry_base_ms must be between 50 and 10000."
+  }
+}
+
+variable "cache_refresh_auth_jwks_stale_max_age_ms" {
+  description = "Maximum age (ms) for stale JWKS cache fallback when remote JWKS fetches fail."
+  type        = number
+  default     = 86400000
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_auth_jwks_stale_max_age_ms >= 60000 && var.cache_refresh_auth_jwks_stale_max_age_ms <= 604800000
+    error_message = "cache_refresh_auth_jwks_stale_max_age_ms must be between 60000 and 604800000."
   }
 }
 

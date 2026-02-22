@@ -149,6 +149,8 @@ const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
 const DEFAULT_DEBUG_LOGS = true;
 const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
 const DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS = 250;
+const DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS = 4;
+const DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS = 350;
 const DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK = false;
 const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
@@ -162,6 +164,7 @@ const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
 const RETRYABLE_TOKEN_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504, 522, 523, 524]);
+const RETRYABLE_GRAPHQL_STATUS_CODES = new Set([408, 409, 425, 429, 500, 502, 503, 504, 522, 523, 524]);
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -221,6 +224,23 @@ function logDebug(event: string, details?: Record<string, unknown>): void {
 
 function logError(event: string, error: unknown, details?: Record<string, unknown>): void {
   console.error(`[directus-cache] ${event}: ${stringifyError(error)}`, details ?? {});
+}
+
+function isTransientGraphQLErrorMessage(message: string): boolean {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("mismatched_schema") ||
+    normalized.includes("catalog version mismatch") ||
+    normalized.includes("catalog snapshot") ||
+    normalized.includes("ddl occurred while processing") ||
+    normalized.includes("too many requests") ||
+    normalized.includes("rate limit") ||
+    normalized.includes("timeout") ||
+    normalized.includes("temporarily unavailable") ||
+    normalized.includes("connection reset") ||
+    normalized.includes("econnreset") ||
+    normalized.includes("http 5")
+  );
 }
 
 function wait(ms: number): Promise<void> {
@@ -584,44 +604,149 @@ async function executeGraphQL<TData>(
     configuredEndpoint || DEFAULT_SERVICE_BINDING_ENDPOINT;
   const fallbackTarget = configuredEndpoint || DEFAULT_LOCAL_FALLBACK_ENDPOINT;
   const serviceBinding = getGraphQLServiceBinding();
-  const authHeaders = await buildHeaders();
+  const target = serviceBinding ? serviceBindingTarget : fallbackTarget;
+  const maxAttempts = Math.min(
+    8,
+    asPositiveInteger(
+      process.env.DIRECTUS_GRAPHQL_REQUEST_MAX_ATTEMPTS,
+      DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS,
+    ),
+  );
+  const retryBaseMs = asPositiveInteger(
+    process.env.DIRECTUS_GRAPHQL_REQUEST_RETRY_BASE_MS,
+    DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS,
+  );
 
-  const requestInit: RequestInit = {
-    method: "POST",
-    headers: authHeaders.headers,
-    body: JSON.stringify({ query, variables }),
-    cache: "no-store",
-  };
-  logDebug("graphql_request_start", {
-    hasServiceBinding: Boolean(serviceBinding),
-    target: serviceBinding ? serviceBindingTarget : fallbackTarget,
-    authMode: authHeaders.authMode,
-    hasAuthorizationHeader: authHeaders.authMode === "bearer",
-    hasClientHeaders: authHeaders.hasClientHeaders,
-  });
+  let lastError: Error | null = null;
 
-  const response = serviceBinding
-    ? await serviceBinding.fetch(serviceBindingTarget, requestInit)
-    : await fetch(fallbackTarget, requestInit);
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const authHeaders = await buildHeaders();
+    const requestInit: RequestInit = {
+      method: "POST",
+      headers: authHeaders.headers,
+      body: JSON.stringify({ query, variables }),
+      cache: "no-store",
+    };
 
-  logDebug("graphql_response_received", { status: response.status });
-
-  if (!response.ok) {
-    throw new Error(`GraphQL request failed with HTTP ${response.status}.`);
-  }
-
-  const payload = (await response.json()) as GraphQLPayload<TData>;
-  if (payload.errors?.length) {
-    logError("graphql_response_errors", new Error("GraphQL errors returned"), {
-      count: payload.errors.length,
+    logDebug("graphql_request_start", {
+      attempt,
+      maxAttempts,
+      hasServiceBinding: Boolean(serviceBinding),
+      target,
+      authMode: authHeaders.authMode,
+      hasAuthorizationHeader: authHeaders.authMode === "bearer",
+      hasClientHeaders: authHeaders.hasClientHeaders,
     });
-    throw new Error(payload.errors.map((entry) => entry.message).join("; "));
-  }
-  if (!payload.data) {
-    throw new Error("GraphQL response did not include data.");
+
+    let response: Response;
+    try {
+      response = serviceBinding
+        ? await serviceBinding.fetch(serviceBindingTarget, requestInit)
+        : await fetch(fallbackTarget, requestInit);
+    } catch (error) {
+      const retryable = attempt < maxAttempts;
+      logError("graphql_request_transport_failed", error, {
+        attempt,
+        maxAttempts,
+        target,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error instanceof Error ? error : new Error(stringifyError(error));
+    }
+
+    logDebug("graphql_response_received", { status: response.status, attempt, maxAttempts });
+
+    if (!response.ok) {
+      const body = await response.text();
+      const retryableStatus = RETRYABLE_GRAPHQL_STATUS_CODES.has(response.status);
+      const retryable = retryableStatus && attempt < maxAttempts;
+
+      if (response.status === 401) {
+        // Force next attempt to mint a fresh token.
+        cachedAccessToken = null;
+      }
+
+      const error = new Error(
+        `GraphQL request failed with HTTP ${response.status}: ${body.slice(0, 400)}`,
+      );
+      lastError = error;
+      logError("graphql_request_failed", error, {
+        status: response.status,
+        attempt,
+        maxAttempts,
+        target,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error;
+    }
+
+    let payload: GraphQLPayload<TData>;
+    try {
+      payload = (await response.json()) as GraphQLPayload<TData>;
+    } catch (error) {
+      const retryable = attempt < maxAttempts;
+      logError("graphql_response_parse_failed", error, {
+        attempt,
+        maxAttempts,
+        target,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error instanceof Error ? error : new Error("GraphQL response JSON parse failed.");
+    }
+
+    if (payload.errors?.length) {
+      const message = payload.errors.map((entry) => entry.message).join("; ");
+      const retryableError = payload.errors.some((entry) =>
+        isTransientGraphQLErrorMessage(entry.message),
+      );
+      const retryable = retryableError && attempt < maxAttempts;
+      const error = new Error(message);
+      lastError = error;
+      logError("graphql_response_errors", error, {
+        attempt,
+        maxAttempts,
+        count: payload.errors.length,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error;
+    }
+
+    if (!payload.data) {
+      const error = new Error("GraphQL response did not include data.");
+      lastError = error;
+      const retryable = attempt < maxAttempts;
+      logError("graphql_response_missing_data", error, {
+        attempt,
+        maxAttempts,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error;
+    }
+
+    return payload.data;
   }
 
-  return payload.data;
+  throw lastError ?? new Error("GraphQL request failed after retry attempts.");
 }
 
 function extractRecordsFromResult(rawResult: unknown): Record<string, unknown>[] {

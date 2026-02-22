@@ -35,9 +35,18 @@ type VerificationResult =
   | { ok: false; error: string };
 
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
-const DEFAULT_JWKS_TIMEOUT_MS = 5000;
+const DEFAULT_JWKS_TIMEOUT_MS = 12000;
+const DEFAULT_JWKS_FETCH_MAX_ATTEMPTS = 3;
+const DEFAULT_JWKS_FETCH_RETRY_BASE_MS = 400;
+const DEFAULT_JWKS_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-let jwksCache: { url: string; expiresAt: number; keys: Jwk[] } | null = null;
+type CachedJwks = {
+  loadedAt: number;
+  expiresAt: number;
+  keys: Jwk[];
+};
+
+const jwksCache = new Map<string, CachedJwks>();
 
 function normalizeBase64Url(value: string): string {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -79,6 +88,10 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
     return fallback;
   }
   return Math.floor(value);
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function normalizeIssuer(value: string): string | null {
@@ -300,43 +313,100 @@ function isClientAllowed(payload: JwtPayload, expectedClients: string[]): boolea
 }
 
 async function loadJwks(url: string, timeoutMs: number): Promise<Jwk[]> {
-  if (jwksCache && jwksCache.url === url && Date.now() < jwksCache.expiresAt) {
-    return jwksCache.keys;
+  const freshCached = jwksCache.get(url);
+  if (freshCached && Date.now() < freshCached.expiresAt) {
+    return freshCached.keys;
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => {
-    controller.abort();
-  }, timeoutMs);
+  const maxAttempts = Math.min(
+    10,
+    parsePositiveInt(
+      process.env.CACHE_REFRESH_AUTH_JWKS_FETCH_MAX_ATTEMPTS,
+      DEFAULT_JWKS_FETCH_MAX_ATTEMPTS,
+    ),
+  );
+  const retryBaseMs = Math.min(
+    10000,
+    parsePositiveInt(
+      process.env.CACHE_REFRESH_AUTH_JWKS_FETCH_RETRY_BASE_MS,
+      DEFAULT_JWKS_FETCH_RETRY_BASE_MS,
+    ),
+  );
+  const staleMaxAgeMs = Math.min(
+    7 * 24 * 60 * 60 * 1000,
+    parsePositiveInt(
+      process.env.CACHE_REFRESH_AUTH_JWKS_STALE_MAX_AGE_MS,
+      DEFAULT_JWKS_STALE_MAX_AGE_MS,
+    ),
+  );
 
-  let response: Response;
-  try {
-    response = await fetch(url, { cache: "no-store", signal: controller.signal });
-  } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
-      throw new Error(`JWKS request timed out after ${timeoutMs}ms`);
+  let lastError: Error | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
+
+    let response: Response;
+    try {
+      response = await fetch(url, { cache: "no-store", signal: controller.signal });
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        lastError = new Error(`JWKS request timed out after ${timeoutMs}ms`);
+      } else {
+        lastError = error instanceof Error ? error : new Error(String(error));
+      }
+      if (attempt < maxAttempts) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+      }
+      continue;
+    } finally {
+      clearTimeout(timeout);
     }
-    throw error;
-  } finally {
-    clearTimeout(timeout);
+
+    if (!response.ok) {
+      lastError = new Error(`JWKS request failed with HTTP ${response.status}`);
+      if (attempt < maxAttempts) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+      }
+      continue;
+    }
+
+    const payload = (await response.json()) as JwksResponse;
+    const keys = payload.keys ?? [];
+    if (keys.length === 0) {
+      lastError = new Error("JWKS response contained no keys");
+      if (attempt < maxAttempts) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+      }
+      continue;
+    }
+
+    jwksCache.set(url, {
+      keys,
+      loadedAt: Date.now(),
+      expiresAt: Date.now() + JWKS_CACHE_TTL_MS,
+    });
+    return keys;
   }
 
-  if (!response.ok) {
-    throw new Error(`JWKS request failed with HTTP ${response.status}`);
+  const staleCached = jwksCache.get(url);
+  if (
+    staleCached &&
+    staleMaxAgeMs > 0 &&
+    Date.now() - staleCached.loadedAt <= staleMaxAgeMs
+  ) {
+    console.warn("[cache-refresh] using_stale_jwks_cache", {
+      url,
+      staleAgeMs: Date.now() - staleCached.loadedAt,
+      staleMaxAgeMs,
+      reason: lastError?.message ?? "Unknown JWKS error.",
+    });
+    return staleCached.keys;
   }
 
-  const payload = (await response.json()) as JwksResponse;
-  const keys = payload.keys ?? [];
-  if (keys.length === 0) {
-    throw new Error("JWKS response contained no keys");
-  }
-
-  jwksCache = {
-    url,
-    keys,
-    expiresAt: Date.now() + JWKS_CACHE_TTL_MS,
-  };
-  return keys;
+  throw lastError ?? new Error("Unable to load JWKS.");
 }
 
 async function loadJwksFromCandidates(urls: string[], timeoutMs: number): Promise<Jwk[]> {
@@ -344,43 +414,54 @@ async function loadJwksFromCandidates(urls: string[], timeoutMs: number): Promis
     urls.map(async (url) => ({ url, keys: await loadJwks(url, timeoutMs) })),
   );
 
-  const success = settled.find(
+  const successful = settled.filter(
     (entry): entry is PromiseFulfilledResult<{ url: string; keys: Jwk[] }> =>
       entry.status === "fulfilled",
   );
-  if (success) {
-    return success.value.keys;
+  if (successful.length > 0) {
+    const mergedKeys = new Map<string, Jwk>();
+    successful.forEach((entry) => {
+      entry.value.keys.forEach((key, keyIndex) => {
+        const fingerprint = [
+          key.kid ?? "",
+          key.kty ?? "",
+          key.alg ?? "",
+          key.use ?? "",
+          key.n ?? "",
+          key.e ?? "",
+        ].join("|");
+        const dedupeKey = fingerprint !== "|||||" ? fingerprint : `${entry.value.url}#${keyIndex}`;
+        if (!mergedKeys.has(dedupeKey)) {
+          mergedKeys.set(dedupeKey, key);
+        }
+      });
+    });
+    const merged = Array.from(mergedKeys.values());
+    if (merged.length > 0) {
+      return merged;
+    }
   }
 
-  const errors = settled
-    .filter(
-      (entry): entry is PromiseRejectedResult =>
-        entry.status === "rejected",
-    )
-    .map((entry, index) => {
-      const url = urls[index] ?? "<unknown>";
-      const reason = entry.reason;
-      const message =
-        reason instanceof Error ? reason.message : "Unknown JWKS fetch error.";
-      return `${url}: ${message}`;
-    });
+  const errors: string[] = [];
+  settled.forEach((entry, index) => {
+    if (entry.status !== "rejected") {
+      return;
+    }
+    const url = urls[index] ?? "<unknown>";
+    const reason = entry.reason;
+    const message =
+      reason instanceof Error ? reason.message : "Unknown JWKS fetch error.";
+    errors.push(`${url}: ${message}`);
+  });
 
   throw new Error(`JWKS validation failed for all configured URLs. ${errors.join(" | ")}`);
 }
 
-function selectJwk(keys: Jwk[], header: JwtHeader): Jwk | null {
+function selectCandidateJwks(keys: Jwk[], header: JwtHeader): Jwk[] {
   if (header.kid) {
-    const keyed = keys.find((key) => key.kid === header.kid);
-    if (keyed) {
-      return keyed;
-    }
+    return keys.filter((key) => key.kid === header.kid);
   }
-
-  if (keys.length === 1) {
-    return keys[0];
-  }
-
-  return null;
+  return keys;
 }
 
 async function verifySignature(
@@ -487,22 +568,39 @@ export async function verifyRefreshBearerToken(
     };
   }
 
-  const key = selectJwk(keys, header);
-  if (!key) {
+  const candidateKeys = selectCandidateJwks(keys, header);
+  if (candidateKeys.length === 0) {
     return { ok: false, error: "No matching JWKS key found." };
   }
 
   const signature = toBytes(signaturePart);
-  const valid = await verifySignature(
-    `${headerPart}.${payloadPart}`,
-    signature,
-    key,
-    header.alg,
-  );
+  const tokenSigningInput = `${headerPart}.${payloadPart}`;
 
-  if (!valid) {
-    return { ok: false, error: "Token signature verification failed." };
+  for (const key of candidateKeys) {
+    const valid = await verifySignature(
+      tokenSigningInput,
+      signature,
+      key,
+      header.alg,
+    );
+    if (valid) {
+      return { ok: true, payload };
+    }
   }
 
-  return { ok: true, payload };
+  if (header.kid && keys.length > candidateKeys.length) {
+    for (const key of keys) {
+      const valid = await verifySignature(
+        tokenSigningInput,
+        signature,
+        key,
+        header.alg,
+      );
+      if (valid) {
+        return { ok: true, payload };
+      }
+    }
+  }
+
+  return { ok: false, error: "Token signature verification failed." };
 }

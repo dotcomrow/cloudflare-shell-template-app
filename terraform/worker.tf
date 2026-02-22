@@ -169,6 +169,16 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "CACHE_REFRESH_MAX_ATTEMPTS"
+      text = tostring(var.cache_refresh_max_attempts)
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_RETRY_BASE_MS"
+      text = tostring(var.cache_refresh_retry_base_ms)
+    },
+    {
+      type = "plain_text"
       name = "APP_MONITORING_SCRIPT_SRC"
       text = var.app_monitoring_script_src
     },
@@ -201,6 +211,21 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS"
       text = tostring(var.cache_refresh_auth_jwks_timeout_ms)
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_FETCH_MAX_ATTEMPTS"
+      text = tostring(var.cache_refresh_auth_jwks_fetch_max_attempts)
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_FETCH_RETRY_BASE_MS"
+      text = tostring(var.cache_refresh_auth_jwks_fetch_retry_base_ms)
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_STALE_MAX_AGE_MS"
+      text = tostring(var.cache_refresh_auth_jwks_stale_max_age_ms)
     },
     {
       type = "plain_text"

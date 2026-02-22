@@ -188,7 +188,10 @@ Auth/JWKS defaults:
 - `DIRECTUS_AUTH_TOKEN_URL` resolves to the managed Keycloak tunnel URL when `directus_auth_token_url` is empty.
 - `CACHE_REFRESH_AUTH_JWKS_URL` resolves from `cache_refresh_auth_issuer` first (`<issuer>/protocol/openid-connect/certs`), then falls back to token URL derivation (`.../token` -> `.../certs`) when `cache_refresh_auth_jwks_url` is empty.
 - `CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS` is set from Terraform variable `cache_refresh_auth_jwks_timeout_ms` (default `12000`).
+- `CACHE_REFRESH_AUTH_JWKS_FETCH_MAX_ATTEMPTS` and `CACHE_REFRESH_AUTH_JWKS_FETCH_RETRY_BASE_MS` control per-URL JWKS retry behavior.
+- `CACHE_REFRESH_AUTH_JWKS_STALE_MAX_AGE_MS` allows stale JWKS fallback when upstream cert endpoints are temporarily unavailable.
 - Runtime auth verification also tries issuer-derived JWKS from the incoming token (`iss`) to handle auth host aliasing (`auth-origin` vs `auth`).
+- Refresh endpoint retry controls are exposed via `cache_refresh_max_attempts` and `cache_refresh_retry_base_ms`.
 
 ## iOS And Android Wrapping (Capacitor)
 

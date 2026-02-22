@@ -8,6 +8,9 @@ type AuthResult =
 
 type RefreshMode = "refresh" | "purge" | "purge-and-refresh";
 
+const DEFAULT_REFRESH_MAX_ATTEMPTS = 4;
+const DEFAULT_REFRESH_RETRY_BASE_MS = 500;
+
 function shouldExposeAuthReason(): boolean {
   const value = (process.env.CACHE_REFRESH_AUTH_DEBUG ?? "").trim().toLowerCase();
   return value === "1" || value === "true" || value === "yes" || value === "on";
@@ -57,6 +60,39 @@ function readBoolean(value: unknown): boolean | null {
     return false;
   }
   return null;
+}
+
+function readPositiveInt(value: string | undefined, fallback: number, max = 60): number {
+  const parsed = Number.parseInt(value ?? "", 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback;
+  }
+  return Math.min(parsed, max);
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableRefreshError(error: string | undefined): boolean {
+  if (!error) {
+    return false;
+  }
+  const normalized = error.toLowerCase();
+  return (
+    normalized.includes("http 429") ||
+    normalized.includes("http 500") ||
+    normalized.includes("http 502") ||
+    normalized.includes("http 503") ||
+    normalized.includes("http 504") ||
+    normalized.includes("too many requests") ||
+    normalized.includes("rate limit") ||
+    normalized.includes("timeout") ||
+    normalized.includes("mismatched_schema") ||
+    normalized.includes("catalog snapshot") ||
+    normalized.includes("catalog version mismatch") ||
+    normalized.includes("temporarily unavailable")
+  );
 }
 
 async function resolveRefreshMode(request: NextRequest): Promise<RefreshMode> {
@@ -133,11 +169,51 @@ async function handleRefresh(request: NextRequest) {
     return NextResponse.json(result, { status: result.ok ? 200 : 500 });
   }
 
-  const result =
-    mode === "purge-and-refresh"
-      ? await refreshAppShellCache({ purgeAll: true })
-      : await refreshAppShellCache();
-  return NextResponse.json(result, { status: result.ok ? 200 : 500 });
+  const maxAttempts = readPositiveInt(
+    process.env.CACHE_REFRESH_MAX_ATTEMPTS,
+    DEFAULT_REFRESH_MAX_ATTEMPTS,
+    20,
+  );
+  const retryBaseMs = readPositiveInt(
+    process.env.CACHE_REFRESH_RETRY_BASE_MS,
+    DEFAULT_REFRESH_RETRY_BASE_MS,
+    10000,
+  );
+
+  let lastResult:
+    | Awaited<ReturnType<typeof refreshAppShellCache>>
+    | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const result =
+      mode === "purge-and-refresh"
+        ? await refreshAppShellCache({ purgeAll: true })
+        : await refreshAppShellCache();
+
+    if (result.ok) {
+      return NextResponse.json(result, { status: 200 });
+    }
+
+    lastResult = result;
+    const retryable = attempt < maxAttempts && isRetryableRefreshError(result.error);
+    console.error("[cache-refresh] refresh_failed", {
+      attempt,
+      maxAttempts,
+      mode,
+      retryable,
+      error: result.error,
+    });
+
+    if (!retryable) {
+      break;
+    }
+
+    await wait(retryBaseMs * 2 ** (attempt - 1));
+  }
+
+  return NextResponse.json(lastResult ?? { ok: false, error: "Refresh failed." }, {
+    status: 500,
+  });
 }
 
 export async function POST(request: NextRequest) {

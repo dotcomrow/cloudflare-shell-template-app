@@ -1,0 +1,5 @@
+export const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+export const DEFAULT_JWKS_TIMEOUT_MS = 12000;
+export const DEFAULT_JWKS_FETCH_MAX_ATTEMPTS = 3;
+export const DEFAULT_JWKS_FETCH_RETRY_BASE_MS = 400;
+export const DEFAULT_JWKS_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;

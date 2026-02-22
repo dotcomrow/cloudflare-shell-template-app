@@ -1,0 +1,129 @@
+export type GraphQLError = {
+  message: string;
+};
+
+export type GraphQLPayload<TData> = {
+  data?: TData;
+  errors?: GraphQLError[];
+};
+
+export type TokenPayload = {
+  access_token?: string;
+  token_type?: string;
+  expires_in?: number;
+};
+
+export type D1PreparedStatement = {
+  bind: (...values: unknown[]) => D1PreparedStatement;
+  first: <TRow = unknown>() => Promise<TRow | null>;
+  run: () => Promise<unknown>;
+};
+
+export type D1Database = {
+  exec: (query: string) => Promise<unknown>;
+  prepare: (query: string) => D1PreparedStatement;
+};
+
+export type ServiceBindingFetcher = {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+};
+
+export type RequestAuthMode = "bearer" | "client-headers-only" | "none";
+
+export type CacheRow = {
+  payload: string;
+  fetched_at: number;
+  expires_at: number;
+};
+
+export type CmsQueryConfig = {
+  collection: string;
+  fields: string[];
+  slug: string;
+  slugField: string;
+  siteKey: string;
+  useSlugFilter: boolean;
+};
+
+export type CmsLayoutConfig = {
+  collection: string;
+  fields: string[];
+  pageLayoutField: string;
+  templateKeyField: string;
+  htmlField: string;
+  cssField: string;
+};
+
+export type CmsThemeConfig = {
+  collection: string;
+  fields: string[];
+  pageThemeField: string;
+  themeKeyField: string;
+  cssField: string;
+};
+
+export type CmsCacheConfig = {
+  key: string;
+  ttlSeconds: number;
+  allowRuntimeRefresh: boolean;
+};
+
+export type AppShellSection = {
+  id?: string | number;
+  title?: string;
+  subtitle?: string;
+  body?: string;
+  cta_label?: string;
+  cta_url?: string;
+  updated_at?: string;
+  [key: string]: unknown;
+};
+
+export type AppShellContent = {
+  collection: string;
+  hero: AppShellSection | null;
+  sections: AppShellSection[];
+  renderedHtml: string;
+  renderedCss?: string;
+  layoutTemplateKey?: string;
+  themePackageKey?: string;
+  fetchedAt: string;
+  error?: string;
+  source: "cache" | "origin";
+  cacheKey: string;
+  cacheState: "hit-fresh" | "hit-stale" | "miss" | "origin";
+  expiresAt?: string;
+};
+
+export type AppShellCacheRefreshResult = {
+  ok: boolean;
+  cacheKey: string;
+  fetchedAt: string;
+  expiresAt?: string;
+  purgedEntries?: number;
+  mode: "refresh" | "purge-and-refresh";
+  error?: string;
+  source: "origin";
+};
+
+export type AppShellCachePurgeResult = {
+  ok: boolean;
+  cacheKey: string;
+  fetchedAt: string;
+  purgedEntries?: number;
+  mode: "purge";
+  error?: string;
+  source: "cache";
+};
+
+export type AppShellCacheRefreshOptions = {
+  purgeAll?: boolean;
+};
+
+export type PageBlockLink = {
+  id: string;
+  collection: string;
+  item: string;
+  sort: number;
+  slot?: string;
+};

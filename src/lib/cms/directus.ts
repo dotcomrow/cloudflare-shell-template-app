@@ -1,172 +1,75 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import {
+  DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
+  DEFAULT_ALLOW_RUNTIME_REFRESH,
+  DEFAULT_CACHE_KEY_PREFIX,
+  DEFAULT_CACHE_SITE_SCOPE,
+  DEFAULT_CACHE_SLUG_SCOPE,
+  DEFAULT_CACHE_TTL_SECONDS,
+  DEFAULT_COLLECTION,
+  DEFAULT_DEBUG_LOGS,
+  DEFAULT_DIRECTUS_TOKEN_URL,
+  DEFAULT_FIELDS,
+  DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS,
+  DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS,
+  DEFAULT_LAYOUT_COLLECTION,
+  DEFAULT_LAYOUT_CSS_FIELD,
+  DEFAULT_LAYOUT_FIELDS,
+  DEFAULT_LAYOUT_HTML_FIELD,
+  DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD,
+  DEFAULT_LOCAL_FALLBACK_ENDPOINT,
+  DEFAULT_PAGE_LAYOUT_FIELD,
+  DEFAULT_PAGE_THEME_FIELD,
+  DEFAULT_SERVICE_BINDING_ENDPOINT,
+  DEFAULT_SITE_KEY,
+  DEFAULT_SLUG,
+  DEFAULT_SLUG_FIELD,
+  DEFAULT_THEME_COLLECTION,
+  DEFAULT_THEME_CSS_FIELD,
+  DEFAULT_THEME_FIELDS,
+  DEFAULT_THEME_KEY_FIELD,
+  DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
+  DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
+  DEFAULT_USE_SLUG_FILTER,
+  HERO_BLOCK_COLLECTION,
+  PAGE_BLOCKS_COLLECTION,
+  RETRYABLE_GRAPHQL_STATUS_CODES,
+  RETRYABLE_TOKEN_STATUS_CODES,
+  RICH_TEXT_BLOCK_COLLECTION,
+  TOKEN_EXPIRY_SAFETY_SECONDS,
+  identifierPattern,
+} from "./directus/constants";
+import { purgeCacheTable, readCache, writeCache } from "./directus/cache-store";
+import {
+  extractHomepageSections,
+  renderDefaultPageHtml,
+  renderLayoutTemplateHtml,
+} from "./directus/render";
+import type {
+  AppShellCachePurgeResult,
+  AppShellCacheRefreshOptions,
+  AppShellCacheRefreshResult,
+  AppShellContent,
+  AppShellSection,
+  CmsCacheConfig,
+  CmsLayoutConfig,
+  CmsQueryConfig,
+  CmsThemeConfig,
+  D1Database,
+  GraphQLPayload,
+  PageBlockLink,
+  RequestAuthMode,
+  ServiceBindingFetcher,
+  TokenPayload,
+} from "./directus/types";
 
-type GraphQLError = {
-  message: string;
-};
+export type {
+  AppShellCachePurgeResult,
+  AppShellCacheRefreshResult,
+  AppShellContent,
+  AppShellSection,
+} from "./directus/types";
 
-type GraphQLPayload<TData> = {
-  data?: TData;
-  errors?: GraphQLError[];
-};
-
-type TokenPayload = {
-  access_token?: string;
-  token_type?: string;
-  expires_in?: number;
-};
-
-type D1PreparedStatement = {
-  bind: (...values: unknown[]) => D1PreparedStatement;
-  first: <TRow = unknown>() => Promise<TRow | null>;
-  run: () => Promise<unknown>;
-};
-
-type D1Database = {
-  exec: (query: string) => Promise<unknown>;
-  prepare: (query: string) => D1PreparedStatement;
-};
-
-type ServiceBindingFetcher = {
-  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-};
-
-type RequestAuthMode = "bearer" | "client-headers-only" | "none";
-
-type CacheRow = {
-  payload: string;
-  fetched_at: number;
-  expires_at: number;
-};
-
-type CmsQueryConfig = {
-  collection: string;
-  fields: string[];
-  slug: string;
-  slugField: string;
-  siteKey: string;
-  useSlugFilter: boolean;
-};
-
-type CmsLayoutConfig = {
-  collection: string;
-  fields: string[];
-  pageLayoutField: string;
-  templateKeyField: string;
-  htmlField: string;
-  cssField: string;
-};
-
-type CmsCacheConfig = {
-  key: string;
-  ttlSeconds: number;
-  allowRuntimeRefresh: boolean;
-};
-
-export type AppShellSection = {
-  id?: string | number;
-  title?: string;
-  subtitle?: string;
-  body?: string;
-  cta_label?: string;
-  cta_url?: string;
-  updated_at?: string;
-  [key: string]: unknown;
-};
-
-export type AppShellContent = {
-  collection: string;
-  hero: AppShellSection | null;
-  sections: AppShellSection[];
-  renderedHtml: string;
-  renderedCss?: string;
-  layoutTemplateKey?: string;
-  fetchedAt: string;
-  error?: string;
-  source: "cache" | "origin";
-  cacheKey: string;
-  cacheState: "hit-fresh" | "hit-stale" | "miss" | "origin";
-  expiresAt?: string;
-};
-
-export type AppShellCacheRefreshResult = {
-  ok: boolean;
-  cacheKey: string;
-  fetchedAt: string;
-  expiresAt?: string;
-  purgedEntries?: number;
-  mode: "refresh" | "purge-and-refresh";
-  error?: string;
-  source: "origin";
-};
-
-export type AppShellCachePurgeResult = {
-  ok: boolean;
-  cacheKey: string;
-  fetchedAt: string;
-  purgedEntries?: number;
-  mode: "purge";
-  error?: string;
-  source: "cache";
-};
-
-type AppShellCacheRefreshOptions = {
-  purgeAll?: boolean;
-};
-
-type PageBlockLink = {
-  id: string;
-  collection: string;
-  item: string;
-  sort: number;
-  slot?: string;
-};
-
-const DEFAULT_COLLECTION = "cms_pages";
-const DEFAULT_FIELDS = [
-  "id",
-  "slug",
-  "title",
-  "status",
-  "site_key",
-  "seo_title",
-  "seo_description",
-  "layout_template_key",
-  "blocks",
-];
-const DEFAULT_LAYOUT_COLLECTION = "cms_layout_templates";
-const DEFAULT_LAYOUT_FIELDS = ["id", "template_key", "status", "site_key", "html", "css"];
-const DEFAULT_PAGE_LAYOUT_FIELD = "layout_template_key";
-const DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD = "template_key";
-const DEFAULT_LAYOUT_HTML_FIELD = "html";
-const DEFAULT_LAYOUT_CSS_FIELD = "css";
-const DEFAULT_SLUG = "home";
-const DEFAULT_SLUG_FIELD = "slug";
-const DEFAULT_SITE_KEY = "external";
-const DEFAULT_USE_SLUG_FILTER = true;
-const DEFAULT_CACHE_TTL_SECONDS = 900;
-const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
-const DEFAULT_CACHE_SITE_SCOPE = "global";
-const DEFAULT_CACHE_SLUG_SCOPE = "all";
-const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
-const DEFAULT_DEBUG_LOGS = true;
-const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
-const DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS = 250;
-const DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS = 4;
-const DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS = 350;
-const DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK = false;
-const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
-const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
-const DEFAULT_DIRECTUS_TOKEN_URL =
-  "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
-const PAGE_BLOCKS_COLLECTION = "cms_page_blocks";
-const RICH_TEXT_BLOCK_COLLECTION = "cms_block_rich_text";
-const HERO_BLOCK_COLLECTION = "cms_block_hero";
-
-const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
-const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
-const RETRYABLE_TOKEN_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504, 522, 523, 524]);
-const RETRYABLE_GRAPHQL_STATUS_CODES = new Set([408, 409, 425, 429, 500, 502, 503, 504, 522, 523, 524]);
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -294,14 +197,14 @@ function resolveCacheKey(queryConfig: CmsQueryConfig, explicitKey: string): stri
     .replaceAll("{scope}", `${siteScope}:${slugScope}`);
 }
 
-function parseFields(csv: string | undefined): string[] {
+function parseFields(csv: string | undefined, fallback: string[] = DEFAULT_FIELDS): string[] {
   const rawFields = csv
     ?.split(",")
     .map((field) => field.trim())
     .filter((field) => field.length > 0) ?? [];
 
   const safeFields = rawFields.filter((field) => identifierPattern.test(field));
-  return safeFields.length > 0 ? safeFields : DEFAULT_FIELDS;
+  return safeFields.length > 0 ? safeFields : fallback;
 }
 
 function asOptionalString(value: unknown): string | undefined {
@@ -355,7 +258,10 @@ function readLayoutConfig(): CmsLayoutConfig {
       process.env.DIRECTUS_LAYOUT_COLLECTION,
       DEFAULT_LAYOUT_COLLECTION,
     ),
-    fields: parseFields(process.env.DIRECTUS_LAYOUT_FIELDS ?? DEFAULT_LAYOUT_FIELDS.join(",")),
+    fields: parseFields(
+      process.env.DIRECTUS_LAYOUT_FIELDS ?? DEFAULT_LAYOUT_FIELDS.join(","),
+      DEFAULT_LAYOUT_FIELDS,
+    ),
     pageLayoutField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_LAYOUT_FIELD,
       DEFAULT_PAGE_LAYOUT_FIELD,
@@ -366,6 +272,28 @@ function readLayoutConfig(): CmsLayoutConfig {
     ),
     htmlField: sanitizeIdentifier(process.env.DIRECTUS_LAYOUT_HTML_FIELD, DEFAULT_LAYOUT_HTML_FIELD),
     cssField: sanitizeIdentifier(process.env.DIRECTUS_LAYOUT_CSS_FIELD, DEFAULT_LAYOUT_CSS_FIELD),
+  };
+}
+
+function readThemeConfig(): CmsThemeConfig {
+  return {
+    collection: sanitizeIdentifier(
+      process.env.DIRECTUS_THEME_COLLECTION,
+      DEFAULT_THEME_COLLECTION,
+    ),
+    fields: parseFields(
+      process.env.DIRECTUS_THEME_FIELDS ?? DEFAULT_THEME_FIELDS.join(","),
+      DEFAULT_THEME_FIELDS,
+    ),
+    pageThemeField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_THEME_FIELD,
+      DEFAULT_PAGE_THEME_FIELD,
+    ),
+    themeKeyField: sanitizeIdentifier(
+      process.env.DIRECTUS_THEME_KEY_FIELD,
+      DEFAULT_THEME_KEY_FIELD,
+    ),
+    cssField: sanitizeIdentifier(process.env.DIRECTUS_THEME_CSS_FIELD, DEFAULT_THEME_CSS_FIELD),
   };
 }
 
@@ -823,40 +751,6 @@ function extractRecordsFromPayload(
   return extractRecordsFromResult(payload[fieldName]);
 }
 
-function extractHomepageSections(blocksValue: unknown): AppShellSection[] {
-  const parsedBlocks = parseJsonIfString(blocksValue);
-  if (!Array.isArray(parsedBlocks)) {
-    return [];
-  }
-
-  return parsedBlocks
-    .map((block) => parseJsonIfString(block))
-    .map((block) => {
-      if (!isRecord(block)) {
-        return null;
-      }
-      const slot = asOptionalString(block.slot) ?? asOptionalString(block.region);
-      if (isRecord(block.item)) {
-        const item = {
-          ...(block.item as AppShellSection),
-        };
-        const resolvedSlot = slot ?? asOptionalString(item.slot) ?? asOptionalString(item.region);
-        if (resolvedSlot) {
-          item.slot = resolvedSlot;
-        }
-        return item;
-      }
-      const section = {
-        ...(block as AppShellSection),
-      };
-      if (slot) {
-        section.slot = slot;
-      }
-      return section;
-    })
-    .filter((block): block is AppShellSection => block !== null);
-}
-
 function asSortableNumber(value: unknown, fallback: number): number {
   const text = asOptionalString(value);
   if (!text) {
@@ -901,127 +795,6 @@ function buildCollectionFilter(
     clauses.push({ page_slug: { _eq: queryConfig.slug } });
   }
   return { _and: clauses };
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function renderSectionHtml(section: AppShellSection): string {
-  const title =
-    asOptionalString(section.title) ??
-    asOptionalString(section.headline);
-  const subtitle = asOptionalString(section.subtitle) ?? asOptionalString(section.subheadline);
-  const body = asOptionalString(section.body);
-  const ctaUrl = asOptionalString(section.cta_url);
-  const ctaLabel = asOptionalString(section.cta_label) ?? "Learn more";
-
-  const parts: string[] = ['<article class="cms-section">'];
-  if (title) {
-    parts.push(`<h2>${escapeHtml(title)}</h2>`);
-  }
-  if (subtitle) {
-    parts.push(`<p class="cms-section-subtitle">${escapeHtml(subtitle)}</p>`);
-  }
-  if (body) {
-    parts.push(`<div class="cms-section-body">${body}</div>`);
-  }
-  if (ctaUrl) {
-    parts.push(
-      `<p class="cms-section-cta"><a href="${escapeHtml(ctaUrl)}">${escapeHtml(ctaLabel)}</a></p>`,
-    );
-  }
-  parts.push("</article>");
-  return parts.join("");
-}
-
-function resolveSlotName(section: AppShellSection): string {
-  const candidate = (asOptionalString(section.slot) ?? asOptionalString(section.region) ?? "main")
-    .trim()
-    .toLowerCase();
-
-  return /^[a-z_][a-z0-9_-]*$/.test(candidate) ? candidate : "main";
-}
-
-function renderHeroHtml(hero: AppShellSection | null): string {
-  if (!hero) {
-    return "";
-  }
-
-  const title = asOptionalString(hero.title) ?? "Home";
-  const subtitle = asOptionalString(hero.subtitle);
-  const body = asOptionalString(hero.body);
-
-  const parts: string[] = ['<section class="cms-hero">'];
-  parts.push(`<h1>${escapeHtml(title)}</h1>`);
-  if (subtitle) {
-    parts.push(`<p class="cms-hero-subtitle">${escapeHtml(subtitle)}</p>`);
-  }
-  if (body) {
-    parts.push(`<div class="cms-hero-body">${body}</div>`);
-  }
-  parts.push("</section>");
-  return parts.join("");
-}
-
-function buildSlotHtmlMap(
-  hero: AppShellSection | null,
-  sections: AppShellSection[],
-): Record<string, string> {
-  const slotMap: Record<string, string[]> = {};
-  const pushSlot = (slot: string, html: string) => {
-    if (!slotMap[slot]) {
-      slotMap[slot] = [];
-    }
-    slotMap[slot].push(html);
-  };
-
-  const heroHtml = renderHeroHtml(hero);
-  if (heroHtml) {
-    pushSlot("hero", heroHtml);
-  }
-
-  sections.forEach((section) => {
-    pushSlot(resolveSlotName(section), renderSectionHtml(section));
-  });
-
-  if (!slotMap.main) {
-    slotMap.main = [];
-  }
-  if (!slotMap.hero && heroHtml) {
-    slotMap.hero = [heroHtml];
-  }
-
-  return Object.fromEntries(
-    Object.entries(slotMap).map(([slot, htmlList]) => [slot, htmlList.join("")]),
-  );
-}
-
-function renderDefaultPageHtml(hero: AppShellSection | null, sections: AppShellSection[]): string {
-  const slotMap = buildSlotHtmlMap(hero, sections);
-  return `
-    <main class="cms-page">
-      ${slotMap.hero ?? ""}
-      <section class="cms-main">${slotMap.main ?? ""}</section>
-    </main>
-  `.trim();
-}
-
-function renderLayoutTemplateHtml(
-  templateHtml: string,
-  hero: AppShellSection | null,
-  sections: AppShellSection[],
-): string {
-  const slotMap = buildSlotHtmlMap(hero, sections);
-  return templateHtml.replace(templateSlotPattern, (_, rawSlot: string) => {
-    const slot = rawSlot.toLowerCase();
-    return slotMap[slot] ?? "";
-  });
 }
 
 async function fetchSingleCollectionRecord(
@@ -1256,11 +1029,36 @@ async function fetchLayoutTemplateRecord(
   });
 }
 
+async function fetchThemePackageRecord(
+  themeConfig: CmsThemeConfig,
+  themeKey: string,
+  siteKey: string,
+): Promise<Record<string, unknown> | null> {
+  const baseClauses: Record<string, unknown>[] = [
+    { [themeConfig.themeKeyField]: { _eq: themeKey } },
+    { status: { _eq: "published" } },
+  ];
+
+  if (siteKey) {
+    const siteSpecific = await fetchSingleCollectionRecord(themeConfig.collection, themeConfig.fields, {
+      _and: [...baseClauses, { site_key: { _eq: siteKey } }],
+    });
+    if (siteSpecific) {
+      return siteSpecific;
+    }
+  }
+
+  return fetchSingleCollectionRecord(themeConfig.collection, themeConfig.fields, {
+    _and: [...baseClauses, { site_key: { _null: true } }],
+  });
+}
+
 async function fetchOriginContent(
   queryConfig: CmsQueryConfig,
   cacheConfig: CmsCacheConfig,
 ): Promise<AppShellContent> {
   const layoutConfig = readLayoutConfig();
+  const themeConfig = readThemeConfig();
   logDebug("origin_fetch_start", {
     collection: queryConfig.collection,
     slug: queryConfig.slug,
@@ -1268,8 +1066,13 @@ async function fetchOriginContent(
   });
 
   const pageMutation = buildReadItemsMutation(queryConfig.collection);
+  const pageFields = dedupeStrings([
+    ...queryConfig.fields,
+    layoutConfig.pageLayoutField,
+    themeConfig.pageThemeField,
+  ]);
   const data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
-    input: buildReadItemsInput(queryConfig.fields, buildHomepageFilter(queryConfig), {
+    input: buildReadItemsInput(pageFields, buildHomepageFilter(queryConfig), {
       limit: 1,
     }),
   });
@@ -1328,7 +1131,10 @@ async function fetchOriginContent(
   }
 
   const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
+  const themePackageKey = asOptionalString(record[themeConfig.pageThemeField]);
   let renderedHtml = "";
+  let layoutCss: string | undefined;
+  let themeCss: string | undefined;
   let renderedCss: string | undefined;
 
   if (layoutTemplateKey) {
@@ -1346,7 +1152,7 @@ async function fetchOriginContent(
 
     if (templateHtml) {
       renderedHtml = renderLayoutTemplateHtml(templateHtml, hero, sections);
-      renderedCss = templateCss;
+      layoutCss = templateCss;
     } else {
       logDebug("layout_template_missing_or_invalid", {
         layoutTemplateKey,
@@ -1355,8 +1161,31 @@ async function fetchOriginContent(
     }
   }
 
+  if (themePackageKey) {
+    const themeRecord = await fetchThemePackageRecord(
+      themeConfig,
+      themePackageKey,
+      queryConfig.siteKey,
+    );
+    themeCss = themeRecord
+      ? asOptionalString(themeRecord[themeConfig.cssField])
+      : undefined;
+    if (!themeCss) {
+      logDebug("theme_package_missing_or_invalid", {
+        themePackageKey,
+        siteKey: queryConfig.siteKey,
+      });
+    }
+  }
+
   if (!renderedHtml) {
     renderedHtml = renderDefaultPageHtml(hero, sections);
+  }
+  const cssParts = [layoutCss, themeCss]
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => value.length > 0);
+  if (cssParts.length > 0) {
+    renderedCss = cssParts.join("\n\n");
   }
 
   return {
@@ -1366,6 +1195,7 @@ async function fetchOriginContent(
     renderedHtml,
     renderedCss,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
+    themePackageKey: themePackageKey ?? undefined,
     fetchedAt: new Date().toISOString(),
     source: "origin",
     cacheKey: cacheConfig.key,
@@ -1421,6 +1251,8 @@ function sanitizeCachedContent(
   const renderedCss = typeof raw.renderedCss === "string" ? raw.renderedCss : undefined;
   const layoutTemplateKey =
     typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
+  const themePackageKey =
+    typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
 
   return {
     collection: queryConfig.collection,
@@ -1429,100 +1261,12 @@ function sanitizeCachedContent(
     renderedHtml,
     renderedCss,
     layoutTemplateKey,
+    themePackageKey,
     fetchedAt,
     source: "cache",
     cacheKey: cacheConfig.key,
     cacheState: "hit-fresh",
   };
-}
-
-async function ensureCacheTable(db: D1Database): Promise<void> {
-  await db
-    .prepare(`
-      CREATE TABLE IF NOT EXISTS cms_cache (
-        cache_key TEXT PRIMARY KEY,
-        payload TEXT NOT NULL,
-        fetched_at INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL
-      )
-    `)
-    .run();
-}
-
-async function readCache(db: D1Database, cacheKey: string): Promise<CacheRow | null> {
-  await ensureCacheTable(db);
-
-  return db
-    .prepare(`
-      SELECT payload, fetched_at, expires_at
-      FROM cms_cache
-      WHERE cache_key = ?1
-      LIMIT 1
-    `)
-    .bind(cacheKey)
-    .first<CacheRow>();
-}
-
-async function writeCache(
-  db: D1Database,
-  cacheKey: string,
-  content: AppShellContent,
-  ttlSeconds: number,
-): Promise<{ fetchedAt: string; expiresAt: string }> {
-  await ensureCacheTable(db);
-
-  const now = Math.floor(Date.now() / 1000);
-  const expiresAtEpoch = now + ttlSeconds;
-  const payload = JSON.stringify({
-    collection: content.collection,
-    hero: content.hero,
-    sections: content.sections,
-    renderedHtml: content.renderedHtml,
-    renderedCss: content.renderedCss,
-    layoutTemplateKey: content.layoutTemplateKey,
-    fetchedAt: content.fetchedAt,
-  });
-
-  await db
-    .prepare(`
-      INSERT INTO cms_cache (cache_key, payload, fetched_at, expires_at)
-      VALUES (?1, ?2, ?3, ?4)
-      ON CONFLICT(cache_key) DO UPDATE SET
-        payload = excluded.payload,
-        fetched_at = excluded.fetched_at,
-        expires_at = excluded.expires_at
-    `)
-    .bind(cacheKey, payload, now, expiresAtEpoch)
-    .run();
-
-  return {
-    fetchedAt: new Date(now * 1000).toISOString(),
-    expiresAt: new Date(expiresAtEpoch * 1000).toISOString(),
-  };
-}
-
-function extractAffectedRows(result: unknown): number | undefined {
-  if (!isRecord(result)) {
-    return undefined;
-  }
-
-  const meta = result.meta;
-  if (!isRecord(meta)) {
-    return undefined;
-  }
-
-  const changes = meta.changes;
-  if (typeof changes !== "number" || !Number.isFinite(changes)) {
-    return undefined;
-  }
-
-  return changes;
-}
-
-async function purgeCacheTable(db: D1Database): Promise<number | undefined> {
-  await ensureCacheTable(db);
-  const result = await db.prepare("DELETE FROM cms_cache").run();
-  return extractAffectedRows(result);
 }
 
 export async function purgeAppShellCache(): Promise<AppShellCachePurgeResult> {

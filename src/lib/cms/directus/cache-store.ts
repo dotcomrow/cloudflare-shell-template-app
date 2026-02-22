@@ -1,0 +1,95 @@
+import type { AppShellContent, CacheRow, D1Database } from "./types";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+async function ensureCacheTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(`
+      CREATE TABLE IF NOT EXISTS cms_cache (
+        cache_key TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+    `)
+    .run();
+}
+
+export async function readCache(db: D1Database, cacheKey: string): Promise<CacheRow | null> {
+  await ensureCacheTable(db);
+
+  return db
+    .prepare(`
+      SELECT payload, fetched_at, expires_at
+      FROM cms_cache
+      WHERE cache_key = ?1
+      LIMIT 1
+    `)
+    .bind(cacheKey)
+    .first<CacheRow>();
+}
+
+export async function writeCache(
+  db: D1Database,
+  cacheKey: string,
+  content: AppShellContent,
+  ttlSeconds: number,
+): Promise<{ fetchedAt: string; expiresAt: string }> {
+  await ensureCacheTable(db);
+
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAtEpoch = now + ttlSeconds;
+  const payload = JSON.stringify({
+    collection: content.collection,
+    hero: content.hero,
+    sections: content.sections,
+    renderedHtml: content.renderedHtml,
+    renderedCss: content.renderedCss,
+    layoutTemplateKey: content.layoutTemplateKey,
+    themePackageKey: content.themePackageKey,
+    fetchedAt: content.fetchedAt,
+  });
+
+  await db
+    .prepare(`
+      INSERT INTO cms_cache (cache_key, payload, fetched_at, expires_at)
+      VALUES (?1, ?2, ?3, ?4)
+      ON CONFLICT(cache_key) DO UPDATE SET
+        payload = excluded.payload,
+        fetched_at = excluded.fetched_at,
+        expires_at = excluded.expires_at
+    `)
+    .bind(cacheKey, payload, now, expiresAtEpoch)
+    .run();
+
+  return {
+    fetchedAt: new Date(now * 1000).toISOString(),
+    expiresAt: new Date(expiresAtEpoch * 1000).toISOString(),
+  };
+}
+
+function extractAffectedRows(result: unknown): number | undefined {
+  if (!isRecord(result)) {
+    return undefined;
+  }
+
+  const meta = result.meta;
+  if (!isRecord(meta)) {
+    return undefined;
+  }
+
+  const changes = meta.changes;
+  if (typeof changes !== "number" || !Number.isFinite(changes)) {
+    return undefined;
+  }
+
+  return changes;
+}
+
+export async function purgeCacheTable(db: D1Database): Promise<number | undefined> {
+  await ensureCacheTable(db);
+  const result = await db.prepare("DELETE FROM cms_cache").run();
+  return extractAffectedRows(result);
+}

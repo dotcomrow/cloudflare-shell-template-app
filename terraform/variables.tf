@@ -356,7 +356,7 @@ variable "directus_content_collection" {
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,blocks"
+  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,blocks"
   nullable    = false
 }
 
@@ -397,6 +397,41 @@ variable "directus_layout_html_field" {
 
 variable "directus_layout_css_field" {
   description = "Field on the layout collection that stores layout CSS."
+  type        = string
+  default     = "css"
+  nullable    = false
+}
+
+variable "directus_theme_collection" {
+  description = "Directus theme package collection used to render per-page CSS."
+  type        = string
+  default     = "cms_theme_packages"
+  nullable    = false
+}
+
+variable "directus_theme_fields" {
+  description = "Comma-separated theme package fields requested through GraphQL."
+  type        = string
+  default     = "id,theme_key,status,site_key,css"
+  nullable    = false
+}
+
+variable "directus_page_theme_field" {
+  description = "Field on the page collection that references the theme package key."
+  type        = string
+  default     = "theme_package_key"
+  nullable    = false
+}
+
+variable "directus_theme_key_field" {
+  description = "Field on the theme collection that stores the theme key."
+  type        = string
+  default     = "theme_key"
+  nullable    = false
+}
+
+variable "directus_theme_css_field" {
+  description = "Field on the theme collection that stores theme CSS."
   type        = string
   default     = "css"
   nullable    = false

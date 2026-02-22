@@ -1,0 +1,64 @@
+export const DEFAULT_COLLECTION = "cms_pages";
+export const DEFAULT_FIELDS = [
+  "id",
+  "slug",
+  "title",
+  "status",
+  "site_key",
+  "seo_title",
+  "seo_description",
+  "layout_template_key",
+  "theme_package_key",
+  "blocks",
+];
+export const DEFAULT_LAYOUT_COLLECTION = "cms_layout_templates";
+export const DEFAULT_LAYOUT_FIELDS = ["id", "template_key", "status", "site_key", "html", "css"];
+export const DEFAULT_PAGE_LAYOUT_FIELD = "layout_template_key";
+export const DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD = "template_key";
+export const DEFAULT_LAYOUT_HTML_FIELD = "html";
+export const DEFAULT_LAYOUT_CSS_FIELD = "css";
+export const DEFAULT_THEME_COLLECTION = "cms_theme_packages";
+export const DEFAULT_THEME_FIELDS = ["id", "theme_key", "status", "site_key", "css"];
+export const DEFAULT_PAGE_THEME_FIELD = "theme_package_key";
+export const DEFAULT_THEME_KEY_FIELD = "theme_key";
+export const DEFAULT_THEME_CSS_FIELD = "css";
+export const DEFAULT_SLUG = "home";
+export const DEFAULT_SLUG_FIELD = "slug";
+export const DEFAULT_SITE_KEY = "external";
+export const DEFAULT_USE_SLUG_FILTER = true;
+export const DEFAULT_CACHE_TTL_SECONDS = 900;
+export const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
+export const DEFAULT_CACHE_SITE_SCOPE = "global";
+export const DEFAULT_CACHE_SLUG_SCOPE = "all";
+export const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
+export const DEFAULT_DEBUG_LOGS = true;
+export const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
+export const DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS = 250;
+export const DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS = 4;
+export const DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS = 350;
+export const DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK = false;
+export const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
+export const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
+export const DEFAULT_DIRECTUS_TOKEN_URL =
+  "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
+export const PAGE_BLOCKS_COLLECTION = "cms_page_blocks";
+export const RICH_TEXT_BLOCK_COLLECTION = "cms_block_rich_text";
+export const HERO_BLOCK_COLLECTION = "cms_block_hero";
+
+export const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
+export const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
+export const RETRYABLE_TOKEN_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504, 522, 523, 524]);
+export const RETRYABLE_GRAPHQL_STATUS_CODES = new Set([
+  408,
+  409,
+  425,
+  429,
+  500,
+  502,
+  503,
+  504,
+  522,
+  523,
+  524,
+]);

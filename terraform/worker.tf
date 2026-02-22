@@ -129,6 +129,31 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_THEME_COLLECTION"
+      text = var.directus_theme_collection
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_FIELDS"
+      text = var.directus_theme_fields
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_THEME_FIELD"
+      text = var.directus_page_theme_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_KEY_FIELD"
+      text = var.directus_theme_key_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_CSS_FIELD"
+      text = var.directus_theme_css_field
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CONTENT_SLUG"
       text = var.directus_content_slug
     },

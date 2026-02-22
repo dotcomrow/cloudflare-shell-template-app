@@ -118,6 +118,7 @@ type PageBlockLink = {
   collection: string;
   item: string;
   sort: number;
+  slot?: string;
 };
 
 const DEFAULT_COLLECTION = "demo_pages";
@@ -672,10 +673,24 @@ function extractHomepageSections(blocksValue: unknown): AppShellSection[] {
       if (!isRecord(block)) {
         return null;
       }
+      const slot = asOptionalString(block.slot) ?? asOptionalString(block.region);
       if (isRecord(block.item)) {
-        return block.item as AppShellSection;
+        const item = {
+          ...(block.item as AppShellSection),
+        };
+        const resolvedSlot = slot ?? asOptionalString(item.slot) ?? asOptionalString(item.region);
+        if (resolvedSlot) {
+          item.slot = resolvedSlot;
+        }
+        return item;
       }
-      return block as AppShellSection;
+      const section = {
+        ...(block as AppShellSection),
+      };
+      if (slot) {
+        section.slot = slot;
+      }
+      return section;
     })
     .filter((block): block is AppShellSection => block !== null);
 }
@@ -697,6 +712,7 @@ function asSortableNumber(value: unknown, fallback: number): number {
 function toPageBlockLink(value: Record<string, unknown>): PageBlockLink | null {
   const collection = asOptionalString(value.collection)?.trim();
   const item = asOptionalString(value.item)?.trim();
+  const slotRaw = asOptionalString(value.slot)?.trim().toLowerCase();
 
   if (!collection || !item) {
     return null;
@@ -707,6 +723,7 @@ function toPageBlockLink(value: Record<string, unknown>): PageBlockLink | null {
     collection,
     item,
     sort: asSortableNumber(value.sort, Number.MAX_SAFE_INTEGER),
+    slot: slotRaw && slotRaw.length > 0 ? slotRaw : undefined,
   };
 }
 
@@ -918,7 +935,7 @@ async function fetchSectionsFromBlockCollections(
   const blockLinks = (
     await fetchCollectionRecordsPaged(
       PAGE_BLOCKS_COLLECTION,
-      ["id", "collection", "item", "sort", "site_key", "page_slug"],
+      ["id", "collection", "item", "sort", "slot", "site_key", "page_slug"],
       buildCollectionFilter(queryConfig, []),
       {
         pageSize: 200,
@@ -1009,32 +1026,28 @@ async function fetchSectionsFromBlockCollections(
   const sections: AppShellSection[] = [];
 
   blockLinks.forEach((block) => {
+    const configuredSlot = block.slot;
     if (block.collection === HERO_BLOCK_COLLECTION) {
       const record = heroMap.get(block.item);
       if (!record) {
         return;
       }
 
-      if (!hero) {
-        hero = {
-          ...record,
-          id: asOptionalString(record.id) ?? block.item,
-          title: asOptionalString(record.headline),
-          subtitle: asOptionalString(record.subheadline),
-          cta_label: asOptionalString(record.cta_label),
-          cta_url: asOptionalString(record.cta_url),
-          slot: "hero",
-        };
+      const sectionSlot = configuredSlot ?? "hero";
+      const heroSection: AppShellSection = {
+        ...record,
+        id: asOptionalString(record.id) ?? block.item,
+        title: asOptionalString(record.headline),
+        subtitle: asOptionalString(record.subheadline),
+        cta_label: asOptionalString(record.cta_label),
+        cta_url: asOptionalString(record.cta_url),
+        slot: sectionSlot,
+      };
+
+      if (sectionSlot === "hero" && !hero) {
+        hero = heroSection;
       } else {
-        sections.push({
-          ...record,
-          id: asOptionalString(record.id) ?? block.item,
-          title: asOptionalString(record.headline),
-          subtitle: asOptionalString(record.subheadline),
-          cta_label: asOptionalString(record.cta_label),
-          cta_url: asOptionalString(record.cta_url),
-          slot: "hero",
-        });
+        sections.push(heroSection);
       }
       return;
     }
@@ -1049,7 +1062,7 @@ async function fetchSectionsFromBlockCollections(
         ...record,
         id: asOptionalString(record.id) ?? block.item,
         body: asOptionalString(record.body),
-        slot: "main",
+        slot: configuredSlot ?? "main",
       });
     }
   });

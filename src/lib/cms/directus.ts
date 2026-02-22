@@ -145,6 +145,8 @@ const DEFAULT_SITE_KEY = "external";
 const DEFAULT_USE_SLUG_FILTER = true;
 const DEFAULT_CACHE_TTL_SECONDS = 900;
 const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
+const DEFAULT_CACHE_SITE_SCOPE = "global";
+const DEFAULT_CACHE_SLUG_SCOPE = "all";
 const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
 const DEFAULT_DEBUG_LOGS = true;
 const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
@@ -255,6 +257,43 @@ function sanitizeIdentifier(value: string | undefined, fallback: string): string
   return identifierPattern.test(value) ? value : fallback;
 }
 
+function sanitizeCacheKeySegment(value: string | undefined, fallback: string): string {
+  if (!value) {
+    return fallback;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return fallback;
+  }
+
+  const sanitized = normalized
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+/, "")
+    .replace(/-+$/, "");
+
+  return sanitized.length > 0 ? sanitized : fallback;
+}
+
+function resolveCacheKey(queryConfig: CmsQueryConfig, explicitKey: string): string {
+  const collectionScope = sanitizeCacheKeySegment(queryConfig.collection, DEFAULT_COLLECTION);
+  const siteScope = sanitizeCacheKeySegment(queryConfig.siteKey, DEFAULT_CACHE_SITE_SCOPE);
+  const slugScope = queryConfig.useSlugFilter
+    ? sanitizeCacheKeySegment(queryConfig.slug, DEFAULT_CACHE_SLUG_SCOPE)
+    : DEFAULT_CACHE_SLUG_SCOPE;
+
+  if (!explicitKey) {
+    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${slugScope}`;
+  }
+
+  return explicitKey
+    .replaceAll("{collection}", collectionScope)
+    .replaceAll("{site_key}", siteScope)
+    .replaceAll("{site}", siteScope)
+    .replaceAll("{slug}", slugScope)
+    .replaceAll("{scope}", `${siteScope}:${slugScope}`);
+}
+
 function parseFields(csv: string | undefined): string[] {
   const rawFields = csv
     ?.split(",")
@@ -332,9 +371,7 @@ function readLayoutConfig(): CmsLayoutConfig {
 
 function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
   const explicitKey = (process.env.DIRECTUS_CACHE_KEY ?? "").trim();
-  const key = explicitKey
-    ? explicitKey
-    : `${DEFAULT_CACHE_KEY_PREFIX}:${queryConfig.collection}:${queryConfig.useSlugFilter ? queryConfig.slug : "all"}`;
+  const key = resolveCacheKey(queryConfig, explicitKey);
 
   return {
     key,

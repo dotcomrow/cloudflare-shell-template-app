@@ -431,7 +431,7 @@ variable "directus_content_use_slug_filter" {
 }
 
 variable "directus_cache_key" {
-  description = "Optional explicit key used for the Directus app-shell cache row"
+  description = "Optional explicit key used for the Directus app-shell cache row. Supports tokens: {collection}, {site_key}, {site}, {slug}, {scope}."
   type        = string
   default     = ""
   nullable    = false

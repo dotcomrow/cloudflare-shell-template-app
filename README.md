@@ -154,6 +154,8 @@ Modes:
   - `POST /api/cache/refresh?mode=purge`
   - `POST /api/cache/refresh?mode=purge-and-refresh`
 - JSON body also supports `purge_all: true|false` when `mode` is omitted.
+- Cache rows are site-scoped by default (`app-shell:<collection>:<site_key>:<slug-or-all>`), so internal/external `home` pages do not collide.
+- Optional `DIRECTUS_CACHE_KEY` supports tokens: `{collection}`, `{site_key}` (or `{site}`), `{slug}`, `{scope}`.
 
 ## Scheduled Refresh Worker (Optional)
 

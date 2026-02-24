@@ -53,6 +53,7 @@ export default async function HomePage() {
         data-source={content.source}
         data-cache-state={content.cacheState}
         data-cache-key={content.cacheKey}
+        data-content-hash={content.contentHash ?? ""}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
     </>

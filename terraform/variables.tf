@@ -546,6 +546,41 @@ variable "app_google_ads_client_id" {
   nullable    = false
 }
 
+variable "app_html_cache_control" {
+  description = "Optional Cache-Control value applied to HTML/document responses."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_static_cache_control" {
+  description = "Optional Cache-Control value applied to static assets."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_content_version_check_enabled" {
+  description = "Enable browser-side content hash checks against /api/cache/version."
+  type        = string
+  default     = "true"
+  nullable    = false
+}
+
+variable "app_content_version_endpoint" {
+  description = "Endpoint used by the browser to read the latest content hash."
+  type        = string
+  default     = "/api/cache/version"
+  nullable    = false
+}
+
+variable "app_content_version_query_param" {
+  description = "Query parameter used when reloading to a newer content hash."
+  type        = string
+  default     = "cmsv"
+  nullable    = false
+}
+
 variable "cache_refresh_auth_jwks_url" {
   description = "JWKS URL used to verify bearer tokens for /api/cache/refresh. Leave empty to derive from DIRECTUS_AUTH_TOKEN_URL (same host/path family)."
   type        = string

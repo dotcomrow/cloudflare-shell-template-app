@@ -87,6 +87,7 @@ export type AppShellContent = {
   renderedCss?: string;
   layoutTemplateKey?: string;
   themePackageKey?: string;
+  contentHash?: string;
   fetchedAt: string;
   error?: string;
   source: "cache" | "origin";
@@ -95,9 +96,17 @@ export type AppShellContent = {
   expiresAt?: string;
 };
 
+export type AppShellCacheVersion = {
+  cacheKey: string;
+  contentHash: string | null;
+  fetchedAt?: string;
+  cacheState: AppShellContent["cacheState"];
+};
+
 export type AppShellCacheRefreshResult = {
   ok: boolean;
   cacheKey: string;
+  contentHash?: string;
   fetchedAt: string;
   expiresAt?: string;
   purgedEntries?: number;

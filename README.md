@@ -9,6 +9,8 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 3. Runtime GraphQL calls use OAuth client-credentials to obtain a bearer token.
 4. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh from origin.
 5. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
+6. HTML and static asset cache headers are set in `src/middleware.ts`.
+7. Browser clients call `GET /api/cache/version` and reload only when `contentHash` changes.
 
 Homepage origin query uses GraphQL read-items mutations generated from:
 
@@ -17,6 +19,15 @@ Homepage origin query uses GraphQL read-items mutations generated from:
 
 The shell fetches the page row, resolves `layout_template_key`, fetches the template HTML/CSS,
 renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directly.
+
+## Browser Cache Versioning
+
+- HTML responses default to `Cache-Control: public, max-age=31536000, immutable`.
+- Static assets default to `Cache-Control: public, max-age=31536000, immutable`.
+- API routes default to `Cache-Control: no-store, no-cache, must-revalidate`.
+- The page includes a content hash (`data-content-hash`) and checks `/api/cache/version`.
+- If the hash changes after a Directus refresh/deploy, the client reloads with `?cmsv=<hash>`.
+- If the hash is unchanged, the browser keeps using cached content.
 
 ## Deployment Model
 
@@ -92,6 +103,11 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_monitoring_script_src` (optional URL)
 - `app_monitoring_script_inline` (optional inline JS)
 - `app_google_ads_client_id` (optional ads client id)
+- `app_html_cache_control` (optional override for HTML cache header)
+- `app_static_cache_control` (optional override for static asset cache header)
+- `app_content_version_check_enabled` (optional, default `true`)
+- `app_content_version_endpoint` (optional, default `/api/cache/version`)
+- `app_content_version_query_param` (optional, default `cmsv`)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)

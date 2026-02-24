@@ -46,6 +46,7 @@ import {
   renderLayoutTemplateHtml,
 } from "./directus/render";
 import type {
+  AppShellCacheVersion,
   AppShellCachePurgeResult,
   AppShellCacheRefreshOptions,
   AppShellCacheRefreshResult,
@@ -64,6 +65,7 @@ import type {
 } from "./directus/types";
 
 export type {
+  AppShellCacheVersion,
   AppShellCachePurgeResult,
   AppShellCacheRefreshResult,
   AppShellContent,
@@ -129,6 +131,32 @@ function logDebug(event: string, details?: Record<string, unknown>): void {
 
 function logError(event: string, error: unknown, details?: Record<string, unknown>): void {
   console.error(`[directus-cache] ${event}: ${stringifyError(error)}`, details ?? {});
+}
+
+function hashFnv1a(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = (hash + (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24)) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+function buildContentHash(
+  content: Pick<
+    AppShellContent,
+    "hero" | "sections" | "renderedHtml" | "renderedCss" | "layoutTemplateKey" | "themePackageKey"
+  >,
+): string {
+  const stablePayload = JSON.stringify({
+    hero: content.hero,
+    sections: content.sections,
+    renderedHtml: content.renderedHtml,
+    renderedCss: content.renderedCss ?? "",
+    layoutTemplateKey: content.layoutTemplateKey ?? "",
+    themePackageKey: content.themePackageKey ?? "",
+  });
+  return `v1-${hashFnv1a(stablePayload)}`;
 }
 
 function isTransientGraphQLErrorMessage(message: string): boolean {
@@ -1188,6 +1216,15 @@ async function fetchOriginContent(
     renderedCss = cssParts.join("\n\n");
   }
 
+  const contentHash = buildContentHash({
+    hero,
+    sections,
+    renderedHtml,
+    renderedCss,
+    layoutTemplateKey: layoutTemplateKey ?? undefined,
+    themePackageKey: themePackageKey ?? undefined,
+  });
+
   return {
     collection: queryConfig.collection,
     hero,
@@ -1196,6 +1233,7 @@ async function fetchOriginContent(
     renderedCss,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
+    contentHash,
     fetchedAt: new Date().toISOString(),
     source: "origin",
     cacheKey: cacheConfig.key,
@@ -1253,6 +1291,17 @@ function sanitizeCachedContent(
     typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
   const themePackageKey =
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
+  const contentHash =
+    typeof raw.contentHash === "string" && raw.contentHash.trim().length > 0
+      ? raw.contentHash
+      : buildContentHash({
+          hero,
+          sections,
+          renderedHtml,
+          renderedCss,
+          layoutTemplateKey,
+          themePackageKey,
+        });
 
   return {
     collection: queryConfig.collection,
@@ -1262,6 +1311,7 @@ function sanitizeCachedContent(
     renderedCss,
     layoutTemplateKey,
     themePackageKey,
+    contentHash,
     fetchedAt,
     source: "cache",
     cacheKey: cacheConfig.key,
@@ -1360,6 +1410,7 @@ export async function refreshAppShellCache(
     return {
       ok: true,
       cacheKey: cacheConfig.key,
+      contentHash: originContent.contentHash,
       fetchedAt: cacheTimestamps.fetchedAt,
       expiresAt: cacheTimestamps.expiresAt,
       purgedEntries,
@@ -1549,5 +1600,15 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
     ...content,
     cacheState: "hit-fresh",
     expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
+  };
+}
+
+export async function fetchAppShellCacheVersion(): Promise<AppShellCacheVersion> {
+  const content = await fetchAppShellContent();
+  return {
+    cacheKey: content.cacheKey,
+    contentHash: content.contentHash ?? null,
+    fetchedAt: content.fetchedAt,
+    cacheState: content.cacheState,
   };
 }

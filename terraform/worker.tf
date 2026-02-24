@@ -219,6 +219,31 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_HTML_CACHE_CONTROL"
+      text = var.app_html_cache_control
+    },
+    {
+      type = "plain_text"
+      name = "APP_STATIC_CACHE_CONTROL"
+      text = var.app_static_cache_control
+    },
+    {
+      type = "plain_text"
+      name = "APP_CONTENT_VERSION_CHECK_ENABLED"
+      text = var.app_content_version_check_enabled
+    },
+    {
+      type = "plain_text"
+      name = "APP_CONTENT_VERSION_ENDPOINT"
+      text = var.app_content_version_endpoint
+    },
+    {
+      type = "plain_text"
+      name = "APP_CONTENT_VERSION_QUERY_PARAM"
+      text = var.app_content_version_query_param
+    },
+    {
+      type = "plain_text"
       name = "CACHE_REFRESH_AUTH_ISSUER"
       text = var.cache_refresh_auth_issuer
     },

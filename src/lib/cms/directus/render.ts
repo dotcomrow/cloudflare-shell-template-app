@@ -89,6 +89,11 @@ function renderModulePlaceholder(section: AppShellSection): string | null {
 }
 
 function renderSectionHtml(section: AppShellSection): string {
+  const renderedHtml = asOptionalString(section.rendered_html);
+  if (renderedHtml && renderedHtml.trim()) {
+    return renderedHtml;
+  }
+
   const moduleHtml = renderModulePlaceholder(section);
   if (moduleHtml) {
     return moduleHtml;

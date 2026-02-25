@@ -37,6 +37,7 @@ import {
   RETRYABLE_GRAPHQL_STATUS_CODES,
   RETRYABLE_TOKEN_STATUS_CODES,
   RICH_TEXT_BLOCK_COLLECTION,
+  TEMPLATE_REF_BLOCK_COLLECTION,
   TOKEN_EXPIRY_SAFETY_SECONDS,
   identifierPattern,
 } from "./directus/constants";
@@ -798,6 +799,7 @@ function toPageBlockLink(value: Record<string, unknown>): PageBlockLink | null {
   const collection = asOptionalString(value.collection)?.trim();
   const item = asOptionalString(value.item)?.trim();
   const slotRaw = asOptionalString(value.slot)?.trim().toLowerCase();
+  const parentBlockId = asOptionalString(value.parent_block_id)?.trim();
 
   if (!collection || !item) {
     return null;
@@ -809,6 +811,7 @@ function toPageBlockLink(value: Record<string, unknown>): PageBlockLink | null {
     item,
     sort: asSortableNumber(value.sort, Number.MAX_SAFE_INTEGER),
     slot: slotRaw && slotRaw.length > 0 ? slotRaw : undefined,
+    parent_block_id: parentBlockId && parentBlockId.length > 0 ? parentBlockId : undefined,
   };
 }
 
@@ -895,11 +898,17 @@ function dedupeStrings(values: string[]): string[] {
 
 async function fetchSectionsFromBlockCollections(
   queryConfig: CmsQueryConfig,
+  layoutConfig: CmsLayoutConfig,
 ): Promise<{ hero: AppShellSection | null; sections: AppShellSection[] }> {
+  type RenderResult = {
+    hero: AppShellSection | null;
+    sections: AppShellSection[];
+  };
+
   const blockLinks = (
     await fetchCollectionRecordsPaged(
       PAGE_BLOCKS_COLLECTION,
-      ["id", "collection", "item", "sort", "slot", "site_key", "page_slug"],
+      ["id", "collection", "item", "sort", "slot", "parent_block_id", "site_key", "page_slug"],
       buildCollectionFilter(queryConfig, []),
       {
         pageSize: 200,
@@ -938,6 +947,12 @@ async function fetchSectionsFromBlockCollections(
       .map((block) => block.item),
   );
   const moduleIdSet = new Set(moduleIds);
+  const templateRefIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === TEMPLATE_REF_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const templateRefIdSet = new Set(templateRefIds);
 
   const richTextMap = new Map<string, Record<string, unknown>>();
   if (richTextIds.length > 0) {
@@ -1022,15 +1037,129 @@ async function fetchSectionsFromBlockCollections(
     });
   }
 
-  let hero: AppShellSection | null = null;
-  const sections: AppShellSection[] = [];
+  const templateRefMap = new Map<string, Record<string, unknown>>();
+  if (templateRefIds.length > 0) {
+    const templateRefRecords = await fetchCollectionRecordsPaged(
+      TEMPLATE_REF_BLOCK_COLLECTION,
+      [
+        "id",
+        "status",
+        "sort",
+        "name",
+        "template_key",
+        "site_key",
+        "page_slug",
+        "refresh_target",
+      ],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    templateRefRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && templateRefIdSet.has(id)) {
+        templateRefMap.set(id, record);
+      }
+    });
+  }
 
+  const blockById = new Map<string, PageBlockLink>();
   blockLinks.forEach((block) => {
+    blockById.set(block.id, block);
+  });
+
+  const childrenByParentId = new Map<string, PageBlockLink[]>();
+  const rootBlocks: PageBlockLink[] = [];
+  blockLinks.forEach((block) => {
+    const parentBlockId = block.parent_block_id;
+    if (parentBlockId && parentBlockId !== block.id && blockById.has(parentBlockId)) {
+      const siblings = childrenByParentId.get(parentBlockId) ?? [];
+      siblings.push(block);
+      childrenByParentId.set(parentBlockId, siblings);
+      return;
+    }
+    rootBlocks.push(block);
+  });
+
+  rootBlocks.sort((a, b) => {
+    if (a.sort !== b.sort) return a.sort - b.sort;
+    return a.id.localeCompare(b.id);
+  });
+  childrenByParentId.forEach((children) => {
+    children.sort((a, b) => {
+      if (a.sort !== b.sort) return a.sort - b.sort;
+      return a.id.localeCompare(b.id);
+    });
+  });
+
+  const layoutTemplateHtmlCache = new Map<string, string | null>();
+  const resolveLayoutTemplateHtmlForKey = async (templateKey: string): Promise<string | null> => {
+    const normalizedKey = templateKey.trim();
+    if (!normalizedKey) {
+      return null;
+    }
+
+    const cacheKey = `${queryConfig.siteKey}:${normalizedKey}`;
+    if (layoutTemplateHtmlCache.has(cacheKey)) {
+      return layoutTemplateHtmlCache.get(cacheKey) ?? null;
+    }
+
+    const templateRecord = await fetchLayoutTemplateRecord(layoutConfig, normalizedKey, queryConfig.siteKey);
+    const templateHtml = templateRecord
+      ? asOptionalString(templateRecord[layoutConfig.htmlField])?.trim() ?? ""
+      : "";
+    const resolvedHtml = templateHtml.length > 0 ? templateHtml : null;
+    layoutTemplateHtmlCache.set(cacheKey, resolvedHtml);
+    return resolvedHtml;
+  };
+
+  const mergeRenderResult = (
+    aggregate: RenderResult,
+    next: RenderResult,
+  ): RenderResult => {
+    const merged: RenderResult = {
+      hero: aggregate.hero,
+      sections: [...aggregate.sections],
+    };
+
+    if (next.hero) {
+      if (!merged.hero) {
+        merged.hero = next.hero;
+      } else {
+        merged.sections.push(next.hero);
+      }
+    }
+
+    if (next.sections.length > 0) {
+      merged.sections.push(...next.sections);
+    }
+    return merged;
+  };
+
+  const renderBlockTree = async (
+    block: PageBlockLink,
+    ancestorPath: Set<string>,
+  ): Promise<RenderResult> => {
+    if (ancestorPath.has(block.id)) {
+      logDebug("blocks_fallback_cycle_detected", {
+        blockId: block.id,
+        collection: block.collection,
+      });
+      return { hero: null, sections: [] };
+    }
+
+    const path = new Set(ancestorPath);
+    path.add(block.id);
     const configuredSlot = block.slot;
+
     if (block.collection === HERO_BLOCK_COLLECTION) {
       const record = heroMap.get(block.item);
       if (!record) {
-        return;
+        return { hero: null, sections: [] };
       }
 
       const sectionSlot = configuredSlot ?? "hero";
@@ -1044,53 +1173,107 @@ async function fetchSectionsFromBlockCollections(
         slot: sectionSlot,
       };
 
-      if (sectionSlot === "hero" && !hero) {
-        hero = heroSection;
-      } else {
-        sections.push(heroSection);
+      if (sectionSlot === "hero") {
+        return { hero: heroSection, sections: [] };
       }
-      return;
+      return { hero: null, sections: [heroSection] };
     }
 
     if (block.collection === RICH_TEXT_BLOCK_COLLECTION) {
       const record = richTextMap.get(block.item);
       if (!record) {
-        return;
+        return { hero: null, sections: [] };
       }
 
-      sections.push({
-        ...record,
-        id: asOptionalString(record.id) ?? block.item,
-        body: asOptionalString(record.body),
-        slot: configuredSlot ?? "main",
-      });
-      return;
+      return {
+        hero: null,
+        sections: [
+          {
+            ...record,
+            id: asOptionalString(record.id) ?? block.item,
+            body: asOptionalString(record.body),
+            slot: configuredSlot ?? "main",
+          },
+        ],
+      };
     }
 
     if (block.collection === MODULE_BLOCK_COLLECTION) {
       const record = moduleMap.get(block.item);
       if (!record) {
-        return;
+        return { hero: null, sections: [] };
       }
 
       const moduleKey = asOptionalString(record.module_key)?.trim();
       if (!moduleKey) {
-        return;
+        return { hero: null, sections: [] };
       }
 
       const parsedProps = parseJsonIfString(record.props_json);
       const moduleProps = isRecord(parsedProps) ? parsedProps : {};
-      sections.push({
+      return {
+        hero: null,
+        sections: [
+          {
+            ...record,
+            id: asOptionalString(record.id) ?? block.item,
+            module_key: moduleKey,
+            props_json: moduleProps,
+            slot: configuredSlot ?? "main",
+          },
+        ],
+      };
+    }
+
+    if (block.collection === TEMPLATE_REF_BLOCK_COLLECTION) {
+      const record = templateRefMap.get(block.item);
+      if (!record) {
+        return { hero: null, sections: [] };
+      }
+
+      const templateKey = asOptionalString(record.template_key)?.trim();
+      if (!templateKey) {
+        return { hero: null, sections: [] };
+      }
+
+      const children = childrenByParentId.get(block.id) ?? [];
+      let nestedResult: RenderResult = { hero: null, sections: [] };
+      for (const child of children) {
+        const childResult = await renderBlockTree(child, path);
+        nestedResult = mergeRenderResult(nestedResult, childResult);
+      }
+
+      const templateHtml = await resolveLayoutTemplateHtmlForKey(templateKey);
+      const nestedHtml = templateHtml
+        ? renderLayoutTemplateHtml(templateHtml, nestedResult.hero, nestedResult.sections)
+        : renderDefaultPageHtml(nestedResult.hero, nestedResult.sections);
+
+      const sectionSlot = configuredSlot ?? "main";
+      const templateSection: AppShellSection = {
         ...record,
         id: asOptionalString(record.id) ?? block.item,
-        module_key: moduleKey,
-        props_json: moduleProps,
-        slot: configuredSlot ?? "main",
-      });
-    }
-  });
+        title: asOptionalString(record.name) ?? templateKey,
+        template_key: templateKey,
+        rendered_html: nestedHtml,
+        slot: sectionSlot,
+      };
 
-  return { hero, sections };
+      if (sectionSlot === "hero") {
+        return { hero: templateSection, sections: [] };
+      }
+      return { hero: null, sections: [templateSection] };
+    }
+
+    return { hero: null, sections: [] };
+  };
+
+  let result: RenderResult = { hero: null, sections: [] };
+  for (const rootBlock of rootBlocks) {
+    const blockResult = await renderBlockTree(rootBlock, new Set<string>());
+    result = mergeRenderResult(result, blockResult);
+  }
+
+  return result;
 }
 
 async function fetchLayoutTemplateRecord(
@@ -1190,7 +1373,7 @@ async function fetchOriginContent(
 
   if (sections.length === 0) {
     try {
-      const fallbackBlocks = await fetchSectionsFromBlockCollections(queryConfig);
+      const fallbackBlocks = await fetchSectionsFromBlockCollections(queryConfig, layoutConfig);
       if (fallbackBlocks.hero) {
         hero = {
           ...pageHero,

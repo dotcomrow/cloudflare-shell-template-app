@@ -78,6 +78,8 @@ export type AppShellSection = {
   updated_at?: string;
   slot?: string;
   module_key?: string;
+  template_key?: string;
+  rendered_html?: string;
   props_json?: Record<string, unknown> | string;
   [key: string]: unknown;
 };
@@ -138,4 +140,5 @@ export type PageBlockLink = {
   item: string;
   sort: number;
   slot?: string;
+  parent_block_id?: string;
 };

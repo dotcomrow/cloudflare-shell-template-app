@@ -3,6 +3,7 @@ import {
   fetchAppShellOriginContent,
   type AppShellContent,
 } from "@lib/cms/directus";
+import CmsModuleHydrator from "./CmsModuleHydrator";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +57,7 @@ export default async function HomePage() {
         data-content-hash={content.contentHash ?? ""}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
+      <CmsModuleHydrator />
     </>
   );
 }

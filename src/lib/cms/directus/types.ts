@@ -76,6 +76,9 @@ export type AppShellSection = {
   cta_label?: string;
   cta_url?: string;
   updated_at?: string;
+  slot?: string;
+  module_key?: string;
+  props_json?: Record<string, unknown> | string;
   [key: string]: unknown;
 };
 

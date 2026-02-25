@@ -32,6 +32,7 @@ import {
   DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
   DEFAULT_USE_SLUG_FILTER,
   HERO_BLOCK_COLLECTION,
+  MODULE_BLOCK_COLLECTION,
   PAGE_BLOCKS_COLLECTION,
   RETRYABLE_GRAPHQL_STATUS_CODES,
   RETRYABLE_TOKEN_STATUS_CODES,
@@ -931,6 +932,12 @@ async function fetchSectionsFromBlockCollections(
       .map((block) => block.item),
   );
   const heroIdSet = new Set(heroIds);
+  const moduleIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === MODULE_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const moduleIdSet = new Set(moduleIds);
 
   const richTextMap = new Map<string, Record<string, unknown>>();
   if (richTextIds.length > 0) {
@@ -985,6 +992,36 @@ async function fetchSectionsFromBlockCollections(
     });
   }
 
+  const moduleMap = new Map<string, Record<string, unknown>>();
+  if (moduleIds.length > 0) {
+    const moduleRecords = await fetchCollectionRecordsPaged(
+      MODULE_BLOCK_COLLECTION,
+      [
+        "id",
+        "status",
+        "sort",
+        "module_key",
+        "props_json",
+        "site_key",
+        "page_slug",
+        "refresh_target",
+      ],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    moduleRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && moduleIdSet.has(id)) {
+        moduleMap.set(id, record);
+      }
+    });
+  }
+
   let hero: AppShellSection | null = null;
   const sections: AppShellSection[] = [];
 
@@ -1025,6 +1062,29 @@ async function fetchSectionsFromBlockCollections(
         ...record,
         id: asOptionalString(record.id) ?? block.item,
         body: asOptionalString(record.body),
+        slot: configuredSlot ?? "main",
+      });
+      return;
+    }
+
+    if (block.collection === MODULE_BLOCK_COLLECTION) {
+      const record = moduleMap.get(block.item);
+      if (!record) {
+        return;
+      }
+
+      const moduleKey = asOptionalString(record.module_key)?.trim();
+      if (!moduleKey) {
+        return;
+      }
+
+      const parsedProps = parseJsonIfString(record.props_json);
+      const moduleProps = isRecord(parsedProps) ? parsedProps : {};
+      sections.push({
+        ...record,
+        id: asOptionalString(record.id) ?? block.item,
+        module_key: moduleKey,
+        props_json: moduleProps,
         slot: configuredSlot ?? "main",
       });
     }

@@ -44,6 +44,7 @@ export const DEFAULT_DIRECTUS_TOKEN_URL =
 export const PAGE_BLOCKS_COLLECTION = "cms_page_blocks";
 export const RICH_TEXT_BLOCK_COLLECTION = "cms_block_rich_text";
 export const HERO_BLOCK_COLLECTION = "cms_block_hero";
+export const MODULE_BLOCK_COLLECTION = "cms_block_module";
 
 export const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;

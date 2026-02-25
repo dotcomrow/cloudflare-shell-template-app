@@ -24,6 +24,7 @@
   "dependencies": {
     "@capacitor/core": "^8.1.0",
     "@nextui-org/react": "^2.4.8",
+    "@radix-ui/react-select": "^2.2.6",
     "@reduxjs/toolkit": "^2.2.7",
     "drizzle-orm": "^0.35.3",
     "lodash": "^4.17.23",

@@ -1,5 +1,6 @@
 import { templateSlotPattern } from "./constants";
 import type { AppShellSection } from "./types";
+import { encodeModuleProps, normalizeModuleProps } from "../modules/contract";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -70,7 +71,29 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
+function normalizeModuleKeyForClass(moduleKey: string): string {
+  const normalized = moduleKey.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+  return normalized.replace(/^-+/, "").replace(/-+$/, "") || "module";
+}
+
+function renderModulePlaceholder(section: AppShellSection): string | null {
+  const moduleKey = asOptionalString(section.module_key)?.trim();
+  if (!moduleKey) {
+    return null;
+  }
+
+  const rawProps = parseJsonIfString(section.props_json);
+  const encodedProps = encodeModuleProps(normalizeModuleProps(rawProps));
+  const classKey = normalizeModuleKeyForClass(moduleKey);
+  return `<div class="cms-module-slot cms-module-slot--${escapeHtml(classKey)}" data-cms-module-key="${escapeHtml(moduleKey)}" data-cms-module-props="${escapeHtml(encodedProps)}"></div>`;
+}
+
 function renderSectionHtml(section: AppShellSection): string {
+  const moduleHtml = renderModulePlaceholder(section);
+  if (moduleHtml) {
+    return moduleHtml;
+  }
+
   const title =
     asOptionalString(section.title) ??
     asOptionalString(section.headline);

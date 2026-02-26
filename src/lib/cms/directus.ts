@@ -154,6 +154,8 @@ function buildContentHash(
     | "sections"
     | "renderedHtml"
     | "renderedCss"
+    | "themeCssLight"
+    | "themeCssDark"
     | "layoutTemplateKey"
     | "themePackageKey"
     | "themeMode"
@@ -164,6 +166,8 @@ function buildContentHash(
     sections: content.sections,
     renderedHtml: content.renderedHtml,
     renderedCss: content.renderedCss ?? "",
+    themeCssLight: content.themeCssLight ?? "",
+    themeCssDark: content.themeCssDark ?? "",
     layoutTemplateKey: content.layoutTemplateKey ?? "",
     themePackageKey: content.themePackageKey ?? "",
     themeMode: content.themeMode ?? "auto",
@@ -263,25 +267,6 @@ function normalizeThemeMode(value: unknown): "auto" | "light" | "dark" {
     return mode;
   }
   return "auto";
-}
-
-function indentCss(css: string): string {
-  return css
-    .split("\n")
-    .map((line) => (line.length > 0 ? `  ${line}` : line))
-    .join("\n");
-}
-
-function buildAutoThemeCss(lightCss: string, darkCss: string): string {
-  const light = lightCss.trim();
-  const dark = darkCss.trim();
-  if (!light) {
-    return dark;
-  }
-  if (!dark || dark === light) {
-    return light;
-  }
-  return `${light}\n\n@media (prefers-color-scheme: dark) {\n${indentCss(dark)}\n}`;
 }
 
 function parseJsonIfString(value: unknown): unknown {
@@ -1483,7 +1468,8 @@ async function fetchOriginContent(
   const themeMode = normalizeThemeMode(record[themeConfig.pageThemeModeField]);
   let renderedHtml = "";
   let layoutCss: string | undefined;
-  let themeCss: string | undefined;
+  let themeCssLight: string | undefined;
+  let themeCssDark: string | undefined;
   let renderedCss: string | undefined;
 
   if (layoutTemplateKey) {
@@ -1517,23 +1503,21 @@ async function fetchOriginContent(
       queryConfig.siteKey,
     );
     if (themeRecord) {
-      const lightCss =
+      const lightCssRaw =
         asOptionalString(themeRecord[themeConfig.cssLightField]) ??
         asOptionalString(themeRecord[themeConfig.cssField]) ??
         "";
-      const darkCss =
+      const darkCssRaw =
         asOptionalString(themeRecord[themeConfig.cssDarkField]) ??
         asOptionalString(themeRecord[themeConfig.cssField]) ??
-        lightCss;
-      if (themeMode === "light") {
-        themeCss = lightCss;
-      } else if (themeMode === "dark") {
-        themeCss = darkCss;
-      } else {
-        themeCss = buildAutoThemeCss(lightCss, darkCss);
-      }
+        lightCssRaw;
+
+      const lightCss = lightCssRaw.trim();
+      const darkCss = darkCssRaw.trim();
+      themeCssLight = lightCss || undefined;
+      themeCssDark = darkCss || (lightCss || undefined);
     }
-    if (!themeCss) {
+    if (!themeCssLight && !themeCssDark) {
       logDebug("theme_package_missing_or_invalid", {
         themePackageKey,
         themeMode,
@@ -1545,7 +1529,7 @@ async function fetchOriginContent(
   if (!renderedHtml) {
     renderedHtml = renderDefaultPageHtml(hero, sections);
   }
-  const cssParts = [layoutCss, themeCss]
+  const cssParts = [layoutCss]
     .map((value) => (typeof value === "string" ? value.trim() : ""))
     .filter((value) => value.length > 0);
   if (cssParts.length > 0) {
@@ -1557,6 +1541,8 @@ async function fetchOriginContent(
     sections,
     renderedHtml,
     renderedCss,
+    themeCssLight,
+    themeCssDark,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
@@ -1568,6 +1554,8 @@ async function fetchOriginContent(
     sections,
     renderedHtml,
     renderedCss,
+    themeCssLight,
+    themeCssDark,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
@@ -1625,6 +1613,8 @@ function sanitizeCachedContent(
   const fetchedAt = typeof raw.fetchedAt === "string" ? raw.fetchedAt : new Date().toISOString();
   const renderedHtml = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
   const renderedCss = typeof raw.renderedCss === "string" ? raw.renderedCss : undefined;
+  const themeCssLight = typeof raw.themeCssLight === "string" ? raw.themeCssLight : undefined;
+  const themeCssDark = typeof raw.themeCssDark === "string" ? raw.themeCssDark : undefined;
   const layoutTemplateKey =
     typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
   const themePackageKey =
@@ -1638,6 +1628,8 @@ function sanitizeCachedContent(
           sections,
           renderedHtml,
           renderedCss,
+          themeCssLight,
+          themeCssDark,
           layoutTemplateKey,
           themePackageKey,
           themeMode,
@@ -1649,6 +1641,8 @@ function sanitizeCachedContent(
     sections,
     renderedHtml,
     renderedCss,
+    themeCssLight,
+    themeCssDark,
     layoutTemplateKey,
     themePackageKey,
     themeMode,

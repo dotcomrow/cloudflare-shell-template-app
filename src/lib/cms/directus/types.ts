@@ -93,6 +93,8 @@ export type AppShellContent = {
   sections: AppShellSection[];
   renderedHtml: string;
   renderedCss?: string;
+  themeCssLight?: string;
+  themeCssDark?: string;
   layoutTemplateKey?: string;
   themePackageKey?: string;
   themeMode?: "auto" | "light" | "dark";

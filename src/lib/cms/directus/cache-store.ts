@@ -47,6 +47,8 @@ export async function writeCache(
     sections: content.sections,
     renderedHtml: content.renderedHtml,
     renderedCss: content.renderedCss,
+    themeCssLight: content.themeCssLight,
+    themeCssDark: content.themeCssDark,
     layoutTemplateKey: content.layoutTemplateKey,
     themePackageKey: content.themePackageKey,
     themeMode: content.themeMode,

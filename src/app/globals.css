@@ -37,6 +37,9 @@ body {
   --cms-ui-accent: var(--cms-accent, #2563eb);
   --shell-theme-selector-gutter: clamp(0.45rem, 2vw, 0.75rem);
   --shell-theme-selector-icon-size: clamp(2.2rem, 7vw, 2.5rem);
+  --shell-dock-header-reserve: calc(
+    var(--shell-theme-selector-icon-size) + (var(--shell-theme-selector-gutter) * 1.35)
+  );
 }
 
 img,
@@ -62,7 +65,7 @@ svg {
   position: fixed;
   top: calc(var(--shell-theme-selector-gutter) + env(safe-area-inset-top));
   right: calc(var(--shell-theme-selector-gutter) + env(safe-area-inset-right));
-  z-index: 2147483647;
+  z-index: 2147483400;
   display: flex;
   align-items: flex-start;
   gap: 0.4rem;
@@ -130,6 +133,15 @@ svg {
   flex-direction: row-reverse;
 }
 
+#cms-root[data-theme-switcher-position="top-right"] [data-slot="header"]::before,
+#cms-root[data-theme-switcher-position="top-left"] [data-slot="header"]::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: var(--shell-dock-header-reserve);
+  pointer-events: none;
+}
+
 .shell-widget-dock__toggle-shell {
   position: relative;
   width: var(--shell-theme-selector-icon-size);
@@ -141,13 +153,7 @@ svg {
 }
 
 .shell-widget-dock__toggle-shell::before {
-  content: "";
-  position: absolute;
-  inset: -0.62rem;
-  border-radius: 999px;
-  background: var(--cms-bg, #ffffff);
-  z-index: 0;
-  pointer-events: none;
+  content: none;
 }
 
 .shell-widget-dock__toggle {
@@ -302,6 +308,7 @@ svg {
   padding: 0.55rem 0.6rem;
   display: grid;
   gap: 0.35rem;
+  z-index: 2147483450;
 }
 
 .shell-widget-dock[data-position="top-left"] .shell-theme-selector-panel,
@@ -379,7 +386,7 @@ svg {
 }
 
 .shell-theme-selector__content {
-  z-index: 2147483000;
+  z-index: 2147483647;
   overflow: hidden;
   border: 1px solid var(--cms-ui-border);
   border-radius: 0.5rem;

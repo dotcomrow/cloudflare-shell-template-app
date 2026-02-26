@@ -89,7 +89,6 @@ export default async function HomePage() {
         data-content-hash={content.contentHash ?? ""}
         data-theme-mode-default={defaultThemeMode}
         data-theme-switcher-position={themeSwitcherPosition}
-        data-theme-switcher-open="false"
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
       <ThemeModeSelector

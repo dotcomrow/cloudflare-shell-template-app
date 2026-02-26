@@ -94,14 +94,6 @@ export default function ThemeModeSelector({
   }, [resolvedPosition]);
 
   useEffect(() => {
-    const root = document.getElementById("cms-root");
-    if (!root) {
-      return;
-    }
-    root.setAttribute("data-theme-switcher-open", open ? "true" : "false");
-  }, [open]);
-
-  useEffect(() => {
     const persisted = window.localStorage.getItem(STORAGE_KEY);
     const resolved =
       persisted === null ? normalizeThemeMode(defaultMode) : normalizeThemeMode(persisted);

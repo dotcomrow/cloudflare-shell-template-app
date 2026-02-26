@@ -26,13 +26,11 @@ body {
   --shell-theme-selector-gutter: 0.75rem;
   --shell-theme-selector-icon-size: 2.5rem;
   --shell-theme-selector-clearance-closed-inline: calc(
-    var(--shell-theme-selector-icon-size) + (var(--shell-theme-selector-gutter) * 2)
+    var(--shell-theme-selector-icon-size) + var(--shell-theme-selector-gutter)
   );
   --shell-theme-selector-clearance-closed-block: calc(
-    var(--shell-theme-selector-icon-size) + (var(--shell-theme-selector-gutter) * 2)
+    var(--shell-theme-selector-icon-size) + var(--shell-theme-selector-gutter)
   );
-  --shell-theme-selector-clearance-open-inline: min(17rem, 65vw);
-  --shell-theme-selector-clearance-open-block: clamp(8rem, 20vh, 13rem);
 }
 
 img,
@@ -50,7 +48,6 @@ svg {
   padding-right: calc(var(--cms-root-safe-right, 0px) + env(safe-area-inset-right));
   padding-bottom: calc(var(--cms-root-safe-bottom, 0px) + env(safe-area-inset-bottom));
   padding-left: calc(var(--cms-root-safe-left, 0px) + env(safe-area-inset-left));
-  transition: padding 140ms ease;
 }
 
 #cms-root[data-theme-switcher-position="top-right"] {
@@ -71,26 +68,6 @@ svg {
 #cms-root[data-theme-switcher-position="bottom-left"] {
   --cms-root-safe-bottom: var(--shell-theme-selector-clearance-closed-block);
   --cms-root-safe-left: var(--shell-theme-selector-clearance-closed-inline);
-}
-
-#cms-root[data-theme-switcher-position="top-right"][data-theme-switcher-open="true"] {
-  --cms-root-safe-top: var(--shell-theme-selector-clearance-open-block);
-  --cms-root-safe-right: var(--shell-theme-selector-clearance-open-inline);
-}
-
-#cms-root[data-theme-switcher-position="top-left"][data-theme-switcher-open="true"] {
-  --cms-root-safe-top: var(--shell-theme-selector-clearance-open-block);
-  --cms-root-safe-left: var(--shell-theme-selector-clearance-open-inline);
-}
-
-#cms-root[data-theme-switcher-position="bottom-right"][data-theme-switcher-open="true"] {
-  --cms-root-safe-bottom: var(--shell-theme-selector-clearance-open-block);
-  --cms-root-safe-right: var(--shell-theme-selector-clearance-open-inline);
-}
-
-#cms-root[data-theme-switcher-position="bottom-left"][data-theme-switcher-open="true"] {
-  --cms-root-safe-bottom: var(--shell-theme-selector-clearance-open-block);
-  --cms-root-safe-left: var(--shell-theme-selector-clearance-open-inline);
 }
 
 .cms-page-empty {

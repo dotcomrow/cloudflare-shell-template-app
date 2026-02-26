@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
-const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const DEFAULT_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate";
 const ASSET_FILE_PATTERN =

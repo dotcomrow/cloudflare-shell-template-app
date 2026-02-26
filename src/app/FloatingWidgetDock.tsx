@@ -8,6 +8,9 @@ export type WidgetDockDirection = "vertical" | "horizontal";
 
 const STORAGE_KEY = "suncoast:cms:widget-dock-open";
 const EVENT_NAME = "shell-widget-dock:set-notification-count";
+const WIDGET_ANIMATION_DURATION_MS = 220;
+
+type WidgetAnimationPhase = "open" | "opening" | "closing" | "closed";
 
 function normalizePosition(value: string | null | undefined): WidgetDockPosition {
   const normalized = (value ?? "").trim().toLowerCase();
@@ -55,6 +58,8 @@ export default function FloatingWidgetDock({
   const resolvedPosition = normalizePosition(position);
   const resolvedDirection = normalizeDirection(direction);
   const [open, setOpen] = useState(true);
+  const [widgetsVisible, setWidgetsVisible] = useState(true);
+  const [widgetAnimationPhase, setWidgetAnimationPhase] = useState<WidgetAnimationPhase>("open");
   const [notificationCount, setNotificationCount] = useState(0);
   const [languageTag, setLanguageTag] = useState("en");
   const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
@@ -81,13 +86,39 @@ export default function FloatingWidgetDock({
     const persisted = window.localStorage.getItem(STORAGE_KEY);
     if (persisted === "false") {
       setOpen(false);
+      setWidgetsVisible(false);
+      setWidgetAnimationPhase("closed");
       return;
     }
     setOpen(true);
+    setWidgetsVisible(true);
+    setWidgetAnimationPhase("open");
   }, []);
 
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEY, open ? "true" : "false");
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      setWidgetsVisible(true);
+      setWidgetAnimationPhase("opening");
+      const frame = window.requestAnimationFrame(() => {
+        setWidgetAnimationPhase("open");
+      });
+      return () => {
+        window.cancelAnimationFrame(frame);
+      };
+    }
+
+    setWidgetAnimationPhase("closing");
+    const timeout = window.setTimeout(() => {
+      setWidgetsVisible(false);
+      setWidgetAnimationPhase("closed");
+    }, WIDGET_ANIMATION_DURATION_MS);
+    return () => {
+      window.clearTimeout(timeout);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -143,7 +174,15 @@ export default function FloatingWidgetDock({
       <span id="shell-widget-dock-description" className="shell-visually-hidden">
         {uiText.dockDescription}
       </span>
-      {open ? <div className="shell-widget-dock__widgets">{children}</div> : null}
+      {widgetsVisible ? (
+        <div
+          className="shell-widget-dock__widgets"
+          data-phase={widgetAnimationPhase}
+          aria-hidden={open ? "false" : "true"}
+        >
+          {children}
+        </div>
+      ) : null}
     </div>
   );
 }

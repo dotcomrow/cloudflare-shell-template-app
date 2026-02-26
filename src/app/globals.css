@@ -153,10 +153,15 @@ svg {
 .shell-widget-dock__toggle::before {
   content: "";
   position: absolute;
-  inset: -0.32rem;
+  inset: -0.44rem;
   border-radius: 999px;
-  background: var(--cms-bg, #ffffff);
-  z-index: -1;
+  background: var(--cms-ui-surface);
+  opacity: 0.92;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  z-index: 1;
   pointer-events: none;
 }
 
@@ -168,6 +173,8 @@ svg {
 .shell-widget-dock__toggle-icon {
   width: 1.1rem;
   height: 1.1rem;
+  position: relative;
+  z-index: 2;
   transition: transform 180ms ease;
 }
 
@@ -191,6 +198,7 @@ svg {
   font-weight: 700;
   border: 1px solid var(--cms-ui-surface);
   display: none;
+  z-index: 3;
 }
 
 .shell-widget-dock__notification-anchor[data-count]:not([data-count=""]) {

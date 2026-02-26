@@ -37,8 +37,8 @@ body {
   --cms-ui-accent: var(--cms-accent, #2563eb);
   --shell-theme-selector-gutter: clamp(0.45rem, 2vw, 0.75rem);
   --shell-theme-selector-icon-size: clamp(2.2rem, 7vw, 2.5rem);
-  --shell-dock-header-reserve: calc(
-    var(--shell-theme-selector-icon-size) + (var(--shell-theme-selector-gutter) * 1.35)
+  --shell-dock-header-reserve-size: calc(
+    var(--shell-theme-selector-icon-size) + (var(--shell-theme-selector-gutter) * 0.9)
   );
 }
 
@@ -137,9 +137,19 @@ svg {
 #cms-root[data-theme-switcher-position="top-left"] [data-slot="header"]::before {
   content: "";
   display: block;
-  width: 100%;
-  height: var(--shell-dock-header-reserve);
+  width: var(--shell-dock-header-reserve-size);
+  height: var(--shell-dock-header-reserve-size);
   pointer-events: none;
+}
+
+#cms-root[data-theme-switcher-position="top-right"] [data-slot="header"]::before {
+  float: right;
+  margin-left: 0.5rem;
+}
+
+#cms-root[data-theme-switcher-position="top-left"] [data-slot="header"]::before {
+  float: left;
+  margin-right: 0.5rem;
 }
 
 .shell-widget-dock__toggle-shell {

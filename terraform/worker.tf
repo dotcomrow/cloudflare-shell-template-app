@@ -144,8 +144,23 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_PAGE_THEME_MODE_FIELD"
+      text = var.directus_page_theme_mode_field
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_THEME_KEY_FIELD"
       text = var.directus_theme_key_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_CSS_LIGHT_FIELD"
+      text = var.directus_theme_css_light_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_CSS_DARK_FIELD"
+      text = var.directus_theme_css_dark_field
     },
     {
       type = "plain_text"

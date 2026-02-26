@@ -58,7 +58,10 @@ export type CmsThemeConfig = {
   collection: string;
   fields: string[];
   pageThemeField: string;
+  pageThemeModeField: string;
   themeKeyField: string;
+  cssLightField: string;
+  cssDarkField: string;
   cssField: string;
 };
 
@@ -92,6 +95,7 @@ export type AppShellContent = {
   renderedCss?: string;
   layoutTemplateKey?: string;
   themePackageKey?: string;
+  themeMode?: "auto" | "light" | "dark";
   contentHash?: string;
   fetchedAt: string;
   error?: string;

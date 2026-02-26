@@ -356,7 +356,7 @@ variable "directus_content_collection" {
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,blocks"
+  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,blocks"
   nullable    = false
 }
 
@@ -412,7 +412,7 @@ variable "directus_theme_collection" {
 variable "directus_theme_fields" {
   description = "Comma-separated theme package fields requested through GraphQL."
   type        = string
-  default     = "id,theme_key,status,site_key,css"
+  default     = "id,theme_key,status,site_key,css_light,css_dark,css"
   nullable    = false
 }
 
@@ -423,10 +423,31 @@ variable "directus_page_theme_field" {
   nullable    = false
 }
 
+variable "directus_page_theme_mode_field" {
+  description = "Field on the page collection that selects theme variant mode (auto/light/dark)."
+  type        = string
+  default     = "theme_mode"
+  nullable    = false
+}
+
 variable "directus_theme_key_field" {
   description = "Field on the theme collection that stores the theme key."
   type        = string
   default     = "theme_key"
+  nullable    = false
+}
+
+variable "directus_theme_css_light_field" {
+  description = "Field on the theme collection that stores light-mode CSS."
+  type        = string
+  default     = "css_light"
+  nullable    = false
+}
+
+variable "directus_theme_css_dark_field" {
+  description = "Field on the theme collection that stores dark-mode CSS."
+  type        = string
+  default     = "css_dark"
   nullable    = false
 }
 

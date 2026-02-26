@@ -20,12 +20,15 @@ import {
   DEFAULT_LOCAL_FALLBACK_ENDPOINT,
   DEFAULT_PAGE_LAYOUT_FIELD,
   DEFAULT_PAGE_THEME_FIELD,
+  DEFAULT_PAGE_THEME_MODE_FIELD,
   DEFAULT_SERVICE_BINDING_ENDPOINT,
   DEFAULT_SITE_KEY,
   DEFAULT_SLUG,
   DEFAULT_SLUG_FIELD,
   DEFAULT_THEME_COLLECTION,
+  DEFAULT_THEME_CSS_DARK_FIELD,
   DEFAULT_THEME_CSS_FIELD,
+  DEFAULT_THEME_CSS_LIGHT_FIELD,
   DEFAULT_THEME_FIELDS,
   DEFAULT_THEME_KEY_FIELD,
   DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
@@ -147,7 +150,13 @@ function hashFnv1a(value: string): string {
 function buildContentHash(
   content: Pick<
     AppShellContent,
-    "hero" | "sections" | "renderedHtml" | "renderedCss" | "layoutTemplateKey" | "themePackageKey"
+    | "hero"
+    | "sections"
+    | "renderedHtml"
+    | "renderedCss"
+    | "layoutTemplateKey"
+    | "themePackageKey"
+    | "themeMode"
   >,
 ): string {
   const stablePayload = JSON.stringify({
@@ -157,6 +166,7 @@ function buildContentHash(
     renderedCss: content.renderedCss ?? "",
     layoutTemplateKey: content.layoutTemplateKey ?? "",
     themePackageKey: content.themePackageKey ?? "",
+    themeMode: content.themeMode ?? "auto",
   });
   return `v1-${hashFnv1a(stablePayload)}`;
 }
@@ -247,6 +257,33 @@ function asOptionalString(value: unknown): string | undefined {
   return undefined;
 }
 
+function normalizeThemeMode(value: unknown): "auto" | "light" | "dark" {
+  const mode = asOptionalString(value)?.trim().toLowerCase();
+  if (mode === "light" || mode === "dark") {
+    return mode;
+  }
+  return "auto";
+}
+
+function indentCss(css: string): string {
+  return css
+    .split("\n")
+    .map((line) => (line.length > 0 ? `  ${line}` : line))
+    .join("\n");
+}
+
+function buildAutoThemeCss(lightCss: string, darkCss: string): string {
+  const light = lightCss.trim();
+  const dark = darkCss.trim();
+  if (!light) {
+    return dark;
+  }
+  if (!dark || dark === light) {
+    return light;
+  }
+  return `${light}\n\n@media (prefers-color-scheme: dark) {\n${indentCss(dark)}\n}`;
+}
+
 function parseJsonIfString(value: unknown): unknown {
   if (typeof value !== "string") {
     return value;
@@ -319,9 +356,21 @@ function readThemeConfig(): CmsThemeConfig {
       process.env.DIRECTUS_PAGE_THEME_FIELD,
       DEFAULT_PAGE_THEME_FIELD,
     ),
+    pageThemeModeField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_THEME_MODE_FIELD,
+      DEFAULT_PAGE_THEME_MODE_FIELD,
+    ),
     themeKeyField: sanitizeIdentifier(
       process.env.DIRECTUS_THEME_KEY_FIELD,
       DEFAULT_THEME_KEY_FIELD,
+    ),
+    cssLightField: sanitizeIdentifier(
+      process.env.DIRECTUS_THEME_CSS_LIGHT_FIELD,
+      DEFAULT_THEME_CSS_LIGHT_FIELD,
+    ),
+    cssDarkField: sanitizeIdentifier(
+      process.env.DIRECTUS_THEME_CSS_DARK_FIELD,
+      DEFAULT_THEME_CSS_DARK_FIELD,
     ),
     cssField: sanitizeIdentifier(process.env.DIRECTUS_THEME_CSS_FIELD, DEFAULT_THEME_CSS_FIELD),
   };
@@ -1368,6 +1417,7 @@ async function fetchOriginContent(
     ...queryConfig.fields,
     layoutConfig.pageLayoutField,
     themeConfig.pageThemeField,
+    themeConfig.pageThemeModeField,
   ]);
   const data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
     input: buildReadItemsInput(pageFields, buildHomepageFilter(queryConfig), {
@@ -1430,6 +1480,7 @@ async function fetchOriginContent(
 
   const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
   const themePackageKey = asOptionalString(record[themeConfig.pageThemeField]);
+  const themeMode = normalizeThemeMode(record[themeConfig.pageThemeModeField]);
   let renderedHtml = "";
   let layoutCss: string | undefined;
   let themeCss: string | undefined;
@@ -1465,12 +1516,27 @@ async function fetchOriginContent(
       themePackageKey,
       queryConfig.siteKey,
     );
-    themeCss = themeRecord
-      ? asOptionalString(themeRecord[themeConfig.cssField])
-      : undefined;
+    if (themeRecord) {
+      const lightCss =
+        asOptionalString(themeRecord[themeConfig.cssLightField]) ??
+        asOptionalString(themeRecord[themeConfig.cssField]) ??
+        "";
+      const darkCss =
+        asOptionalString(themeRecord[themeConfig.cssDarkField]) ??
+        asOptionalString(themeRecord[themeConfig.cssField]) ??
+        lightCss;
+      if (themeMode === "light") {
+        themeCss = lightCss;
+      } else if (themeMode === "dark") {
+        themeCss = darkCss;
+      } else {
+        themeCss = buildAutoThemeCss(lightCss, darkCss);
+      }
+    }
     if (!themeCss) {
       logDebug("theme_package_missing_or_invalid", {
         themePackageKey,
+        themeMode,
         siteKey: queryConfig.siteKey,
       });
     }
@@ -1493,6 +1559,7 @@ async function fetchOriginContent(
     renderedCss,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
+    themeMode,
   });
 
   return {
@@ -1503,6 +1570,7 @@ async function fetchOriginContent(
     renderedCss,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
+    themeMode,
     contentHash,
     fetchedAt: new Date().toISOString(),
     source: "origin",
@@ -1561,6 +1629,7 @@ function sanitizeCachedContent(
     typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
   const themePackageKey =
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
+  const themeMode = normalizeThemeMode(raw.themeMode);
   const contentHash =
     typeof raw.contentHash === "string" && raw.contentHash.trim().length > 0
       ? raw.contentHash
@@ -1571,6 +1640,7 @@ function sanitizeCachedContent(
           renderedCss,
           layoutTemplateKey,
           themePackageKey,
+          themeMode,
         });
 
   return {
@@ -1581,6 +1651,7 @@ function sanitizeCachedContent(
     renderedCss,
     layoutTemplateKey,
     themePackageKey,
+    themeMode,
     contentHash,
     fetchedAt,
     source: "cache",

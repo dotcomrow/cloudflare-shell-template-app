@@ -9,6 +9,7 @@ export const DEFAULT_FIELDS = [
   "seo_description",
   "layout_template_key",
   "theme_package_key",
+  "theme_mode",
   "blocks",
 ];
 export const DEFAULT_LAYOUT_COLLECTION = "cms_layout_templates";
@@ -18,9 +19,12 @@ export const DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD = "template_key";
 export const DEFAULT_LAYOUT_HTML_FIELD = "html";
 export const DEFAULT_LAYOUT_CSS_FIELD = "css";
 export const DEFAULT_THEME_COLLECTION = "cms_theme_packages";
-export const DEFAULT_THEME_FIELDS = ["id", "theme_key", "status", "site_key", "css"];
+export const DEFAULT_THEME_FIELDS = ["id", "theme_key", "status", "site_key", "css_light", "css_dark", "css"];
 export const DEFAULT_PAGE_THEME_FIELD = "theme_package_key";
+export const DEFAULT_PAGE_THEME_MODE_FIELD = "theme_mode";
 export const DEFAULT_THEME_KEY_FIELD = "theme_key";
+export const DEFAULT_THEME_CSS_LIGHT_FIELD = "css_light";
+export const DEFAULT_THEME_CSS_DARK_FIELD = "css_dark";
 export const DEFAULT_THEME_CSS_FIELD = "css";
 export const DEFAULT_SLUG = "home";
 export const DEFAULT_SLUG_FIELD = "slug";

@@ -16,6 +16,18 @@ body {
   color: var(--cms-text, #111111);
 }
 
+.shell-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 :root {
   --cms-ui-surface: var(--cms-surface, #ffffff);
   --cms-ui-elevated: var(--cms-elevated, #eff6ff);

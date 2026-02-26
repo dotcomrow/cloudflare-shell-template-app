@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
 
 export type WidgetDockPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 export type WidgetDockDirection = "vertical" | "horizontal";
@@ -55,6 +56,13 @@ export default function FloatingWidgetDock({
   const resolvedDirection = normalizeDirection(direction);
   const [open, setOpen] = useState(true);
   const [notificationCount, setNotificationCount] = useState(0);
+  const [languageTag, setLanguageTag] = useState("en");
+  const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
+  const toggleLabel = open ? uiText.dockToggleCollapse : uiText.dockToggleExpand;
+  const notificationLabel =
+    notificationCount > 0
+      ? formatShellUiText(uiText.dockNotificationsCount, { count: notificationCount })
+      : uiText.dockNotificationsNone;
   const badgeLabel = useMemo(() => {
     if (notificationCount <= 0) {
       return "";
@@ -64,6 +72,10 @@ export default function FloatingWidgetDock({
     }
     return String(notificationCount);
   }, [notificationCount]);
+
+  useEffect(() => {
+    setLanguageTag(getBrowserLanguageTag());
+  }, []);
 
   useEffect(() => {
     const persisted = window.localStorage.getItem(STORAGE_KEY);
@@ -99,8 +111,10 @@ export default function FloatingWidgetDock({
       <button
         type="button"
         className="shell-widget-dock__toggle"
-        aria-label={open ? "Collapse widget dock" : "Expand widget dock"}
+        aria-label={toggleLabel}
+        aria-describedby="shell-widget-dock-description"
         aria-expanded={open}
+        title={toggleLabel}
         onClick={() => setOpen((current) => !current)}
       >
         <svg
@@ -119,12 +133,16 @@ export default function FloatingWidgetDock({
           id="shell-widget-dock-notification-anchor"
           className="shell-widget-dock__notification-anchor"
           data-count={badgeLabel}
-          aria-label={notificationCount > 0 ? `${notificationCount} notifications` : "No notifications"}
+          aria-label={notificationLabel}
+          title={notificationLabel}
           aria-live="polite"
         >
           {badgeLabel}
         </span>
       </button>
+      <span id="shell-widget-dock-description" className="shell-visually-hidden">
+        {uiText.dockDescription}
+      </span>
       {open ? <div className="shell-widget-dock__widgets">{children}</div> : null}
     </div>
   );

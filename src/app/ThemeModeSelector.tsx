@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import * as Select from "@radix-ui/react-select";
+import { getBrowserLanguageTag, getShellUiText } from "./shellUiText";
 
 type ThemeMode = "auto" | "light" | "dark";
 
@@ -67,6 +68,13 @@ export default function ThemeModeSelector({
 }) {
   const [mode, setMode] = useState<ThemeMode>(normalizeThemeMode(defaultMode));
   const [open, setOpen] = useState(false);
+  const [languageTag, setLanguageTag] = useState("en");
+  const uiText = getShellUiText(languageTag);
+  const toggleLabel = open ? uiText.themeToggleClose : uiText.themeToggleOpen;
+
+  useEffect(() => {
+    setLanguageTag(getBrowserLanguageTag());
+  }, []);
 
   useEffect(() => {
     const persisted = window.localStorage.getItem(STORAGE_KEY);
@@ -110,9 +118,10 @@ export default function ThemeModeSelector({
       <button
         type="button"
         className="shell-theme-selector-toggle"
-        aria-label="Theme options"
+        aria-label={toggleLabel}
         aria-expanded={open}
         aria-controls="shell-theme-selector-panel"
+        title={toggleLabel}
         onClick={() => setOpen((current) => !current)}
       >
         <svg
@@ -138,21 +147,25 @@ export default function ThemeModeSelector({
         <div id="shell-theme-selector-panel" className="shell-theme-selector-panel">
           <div className="shell-theme-selector-panel__header">
             <label className="shell-theme-selector__label" htmlFor="shell-theme-selector-trigger">
-              Theme
+              {uiText.themePanelLabel}
             </label>
             <button
               type="button"
               className="shell-theme-selector-panel__close"
+              aria-label={uiText.themePanelClose}
+              title={uiText.themePanelClose}
               onClick={() => setOpen(false)}
             >
-              Close
+              {uiText.themePanelClose}
             </button>
           </div>
           <Select.Root value={mode} onValueChange={handleModeChange} disabled={!enabled}>
             <Select.Trigger
               id="shell-theme-selector-trigger"
               className="shell-theme-selector__trigger"
-              aria-label="Theme mode"
+              aria-label={uiText.themeSelectLabel}
+              aria-describedby="shell-theme-selector-help"
+              title={uiText.themeSelectLabel}
             >
               <Select.Value />
               <Select.Icon className="shell-theme-selector__icon">v</Select.Icon>
@@ -161,20 +174,23 @@ export default function ThemeModeSelector({
               <Select.Content className="shell-theme-selector__content" position="popper" sideOffset={6}>
                 <Select.Viewport className="shell-theme-selector__viewport">
                   <Select.Item className="shell-theme-selector__item" value="auto">
-                    <Select.ItemText>Auto (System)</Select.ItemText>
+                    <Select.ItemText>{uiText.themeOptionAuto}</Select.ItemText>
                   </Select.Item>
                   <Select.Item className="shell-theme-selector__item" value="light">
-                    <Select.ItemText>Light</Select.ItemText>
+                    <Select.ItemText>{uiText.themeOptionLight}</Select.ItemText>
                   </Select.Item>
                   <Select.Item className="shell-theme-selector__item" value="dark">
-                    <Select.ItemText>Dark</Select.ItemText>
+                    <Select.ItemText>{uiText.themeOptionDark}</Select.ItemText>
                   </Select.Item>
                 </Select.Viewport>
               </Select.Content>
             </Select.Portal>
           </Select.Root>
+          <p id="shell-theme-selector-help" className="shell-theme-selector__hint">
+            {uiText.themeHelpText}
+          </p>
           {!enabled ? (
-            <p className="shell-theme-selector__hint">Theme package missing light/dark variants.</p>
+            <p className="shell-theme-selector__hint">{uiText.themeMissingVariantsHint}</p>
           ) : null}
         </div>
       ) : null}

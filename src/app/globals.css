@@ -12,8 +12,17 @@ body {
 
 body {
   min-height: 100svh;
-  background: #ffffff;
-  color: #111111;
+  background: var(--cms-bg, #ffffff);
+  color: var(--cms-text, #111111);
+}
+
+:root {
+  --cms-ui-surface: var(--cms-surface, #ffffff);
+  --cms-ui-elevated: var(--cms-elevated, #eff6ff);
+  --cms-ui-border: var(--cms-border, #d1d5db);
+  --cms-ui-text: var(--cms-text, #0f172a);
+  --cms-ui-muted: var(--cms-muted, #64748b);
+  --cms-ui-accent: var(--cms-accent, #2563eb);
 }
 
 img,
@@ -40,20 +49,75 @@ svg {
   right: 0.75rem;
   z-index: 2147482000;
   display: grid;
-  gap: 0.3rem;
+  justify-items: end;
+}
+
+.shell-theme-selector-toggle {
+  all: unset;
+  box-sizing: border-box;
+  width: 2.5rem;
+  height: 2.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--cms-ui-border);
+  border-radius: 999px;
+  background: var(--cms-ui-surface);
+  color: var(--cms-ui-text);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+}
+
+.shell-theme-selector-toggle:focus-visible {
+  outline: 2px solid var(--cms-ui-accent);
+  outline-offset: 2px;
+}
+
+.shell-theme-selector-toggle__icon {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.shell-theme-selector-panel {
+  margin-top: 0.5rem;
   width: min(15rem, calc(100vw - 1.5rem));
-  border: 1px solid rgba(148, 163, 184, 0.45);
+  border: 1px solid var(--cms-ui-border);
   border-radius: 0.625rem;
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--cms-ui-surface);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.15);
   backdrop-filter: blur(8px);
   padding: 0.55rem 0.6rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.shell-theme-selector-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.shell-theme-selector-panel__close {
+  all: unset;
+  box-sizing: border-box;
+  border: 1px solid var(--cms-ui-border);
+  border-radius: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  color: var(--cms-ui-muted);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.shell-theme-selector-panel__close:focus-visible {
+  outline: 2px solid var(--cms-ui-accent);
+  outline-offset: 2px;
 }
 
 .shell-theme-selector__label {
   font-size: 0.75rem;
   font-weight: 600;
-  color: #334155;
+  color: var(--cms-ui-text);
 }
 
 .shell-theme-selector__trigger {
@@ -65,9 +129,9 @@ svg {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #0f172a;
+  border: 1px solid var(--cms-ui-border);
+  background: var(--cms-ui-surface);
+  color: var(--cms-ui-text);
   border-radius: 0.5rem;
   padding: 0.35rem 0.6rem;
   font-size: 0.85rem;
@@ -75,7 +139,7 @@ svg {
 }
 
 .shell-theme-selector__trigger:focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--cms-ui-accent);
   outline-offset: 2px;
 }
 
@@ -85,16 +149,16 @@ svg {
 }
 
 .shell-theme-selector__icon {
-  color: #64748b;
+  color: var(--cms-ui-muted);
   font-size: 0.7rem;
 }
 
 .shell-theme-selector__content {
   z-index: 2147483000;
   overflow: hidden;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--cms-ui-border);
   border-radius: 0.5rem;
-  background: #ffffff;
+  background: var(--cms-ui-surface);
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.2);
 }
 
@@ -110,20 +174,20 @@ svg {
   align-items: center;
   border-radius: 0.375rem;
   padding: 0.35rem 0.6rem;
-  color: #0f172a;
+  color: var(--cms-ui-text);
   font-size: 0.85rem;
   cursor: pointer;
 }
 
 .shell-theme-selector__item[data-highlighted] {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--cms-ui-elevated);
+  color: var(--cms-ui-accent);
 }
 
 .shell-theme-selector__hint {
   margin: 0;
   font-size: 0.73rem;
-  color: #64748b;
+  color: var(--cms-ui-muted);
 }
 
 .cms-module-slot {
@@ -139,7 +203,7 @@ svg {
 .cms-module-radix-select__label {
   font-size: 0.875rem;
   font-weight: 600;
-  color: #111827;
+  color: var(--cms-ui-text);
 }
 
 .cms-module-radix-select__trigger {
@@ -151,30 +215,30 @@ svg {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  border: 1px solid #d1d5db;
-  background: #ffffff;
-  color: #111827;
+  border: 1px solid var(--cms-ui-border);
+  background: var(--cms-ui-surface);
+  color: var(--cms-ui-text);
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
   cursor: pointer;
 }
 
 .cms-module-radix-select__trigger:focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--cms-ui-accent);
   outline-offset: 2px;
 }
 
 .cms-module-radix-select__icon {
-  color: #4b5563;
+  color: var(--cms-ui-muted);
   font-size: 0.75rem;
 }
 
 .cms-module-radix-select__content {
   z-index: 10000;
   overflow: hidden;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--cms-ui-border);
   border-radius: 0.5rem;
-  background: #ffffff;
+  background: var(--cms-ui-surface);
   box-shadow: 0 12px 40px rgba(15, 23, 42, 0.18);
 }
 
@@ -190,20 +254,20 @@ svg {
   align-items: center;
   border-radius: 0.375rem;
   padding: 0.375rem 0.625rem;
-  color: #111827;
+  color: var(--cms-ui-text);
   font-size: 0.9375rem;
   cursor: pointer;
 }
 
 .cms-module-radix-select__item[data-highlighted] {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--cms-ui-elevated);
+  color: var(--cms-ui-accent);
 }
 
 .cms-module-radix-select__description {
   margin: 0;
   font-size: 0.8125rem;
-  color: #6b7280;
+  color: var(--cms-ui-muted);
 }
 
 .cms-radix-select--sm .cms-module-radix-select__trigger {
@@ -240,29 +304,29 @@ svg {
   margin: 0;
   font-size: 0.9rem;
   font-weight: 600;
-  color: #111827;
+  color: var(--cms-ui-text);
 }
 
 .cms-module-radix-switch__root {
   width: 2.75rem;
   height: 1.5rem;
   border-radius: 999px;
-  border: 1px solid #cbd5e1;
-  background: #e2e8f0;
+  border: 1px solid var(--cms-ui-border);
+  background: var(--cms-ui-elevated);
   position: relative;
   transition: background 120ms ease;
 }
 
 .cms-module-radix-switch__root[data-state="checked"] {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+  background: var(--cms-ui-accent);
+  border-color: var(--cms-ui-accent);
 }
 
 .cms-module-radix-switch__thumb {
   display: block;
   width: 1.125rem;
   height: 1.125rem;
-  background: #ffffff;
+  background: var(--cms-ui-surface);
   border-radius: 50%;
   transform: translateX(2px);
   transition: transform 120ms ease;
@@ -304,7 +368,7 @@ svg {
 .cms-module-radix-checkbox__hint {
   margin: 0;
   font-size: 0.8125rem;
-  color: #64748b;
+  color: var(--cms-ui-muted);
 }
 
 .cms-module-radix-checkbox__root {
@@ -313,15 +377,15 @@ svg {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid #94a3b8;
+  border: 1px solid var(--cms-ui-border);
   border-radius: 0.25rem;
-  background: #ffffff;
-  color: #1d4ed8;
+  background: var(--cms-ui-surface);
+  color: var(--cms-ui-accent);
 }
 
 .cms-module-radix-checkbox__root[data-state="checked"] {
-  border-color: #1d4ed8;
-  background: #eff6ff;
+  border-color: var(--cms-ui-accent);
+  background: var(--cms-ui-elevated);
 }
 
 .cms-module-radix-checkbox__indicator {
@@ -332,7 +396,7 @@ svg {
 .cms-module-radix-tabs__list {
   display: inline-flex;
   gap: 0.375rem;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--cms-ui-border);
   padding-bottom: 0.375rem;
 }
 
@@ -340,32 +404,32 @@ svg {
   all: unset;
   box-sizing: border-box;
   font-size: 0.875rem;
-  color: #475569;
+  color: var(--cms-ui-muted);
   border-radius: 0.375rem;
   padding: 0.25rem 0.625rem;
   cursor: pointer;
 }
 
 .cms-module-radix-tabs__trigger[data-state="active"] {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--cms-ui-elevated);
+  color: var(--cms-ui-accent);
   font-weight: 600;
 }
 
 .cms-module-radix-tabs__content {
   padding: 0.5rem 0;
-  color: #0f172a;
+  color: var(--cms-ui-text);
   font-size: 0.9375rem;
 }
 
 .cms-module-radix-accordion__root {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--cms-ui-border);
   border-radius: 0.5rem;
   overflow: hidden;
 }
 
 .cms-module-radix-accordion__item + .cms-module-radix-accordion__item {
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--cms-ui-border);
 }
 
 .cms-module-radix-accordion__trigger {
@@ -376,7 +440,7 @@ svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #0f172a;
+  color: var(--cms-ui-text);
   cursor: pointer;
   font-size: 0.9rem;
   font-weight: 600;
@@ -384,6 +448,6 @@ svg {
 
 .cms-module-radix-accordion__content {
   padding: 0 0.75rem 0.75rem;
-  color: #334155;
+  color: var(--cms-ui-muted);
   font-size: 0.875rem;
 }

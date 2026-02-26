@@ -66,6 +66,7 @@ export default function ThemeModeSelector({
   enabled: boolean;
 }) {
   const [mode, setMode] = useState<ThemeMode>(normalizeThemeMode(defaultMode));
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     const persisted = window.localStorage.getItem(STORAGE_KEY);
@@ -85,38 +86,93 @@ export default function ThemeModeSelector({
     applyThemeMode(nextMode);
   };
 
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [open]);
+
   return (
-    <div className="shell-theme-selector" data-enabled={enabled ? "true" : "false"}>
-      <label className="shell-theme-selector__label" htmlFor="shell-theme-selector-trigger">
-        Theme
-      </label>
-      <Select.Root value={mode} onValueChange={handleModeChange} disabled={!enabled}>
-        <Select.Trigger
-          id="shell-theme-selector-trigger"
-          className="shell-theme-selector__trigger"
-          aria-label="Theme mode"
+    <div className="shell-theme-selector" data-enabled={enabled ? "true" : "false"} data-open={open ? "true" : "false"}>
+      <button
+        type="button"
+        className="shell-theme-selector-toggle"
+        aria-label="Theme options"
+        aria-expanded={open}
+        aria-controls="shell-theme-selector-panel"
+        onClick={() => setOpen((current) => !current)}
+      >
+        <svg
+          className="shell-theme-selector-toggle__icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
         >
-          <Select.Value />
-          <Select.Icon className="shell-theme-selector__icon">▾</Select.Icon>
-        </Select.Trigger>
-        <Select.Portal>
-          <Select.Content className="shell-theme-selector__content" position="popper" sideOffset={6}>
-            <Select.Viewport className="shell-theme-selector__viewport">
-              <Select.Item className="shell-theme-selector__item" value="auto">
-                <Select.ItemText>Auto (System)</Select.ItemText>
-              </Select.Item>
-              <Select.Item className="shell-theme-selector__item" value="light">
-                <Select.ItemText>Light</Select.ItemText>
-              </Select.Item>
-              <Select.Item className="shell-theme-selector__item" value="dark">
-                <Select.ItemText>Dark</Select.ItemText>
-              </Select.Item>
-            </Select.Viewport>
-          </Select.Content>
-        </Select.Portal>
-      </Select.Root>
-      {!enabled ? (
-        <p className="shell-theme-selector__hint">Theme package missing light/dark variants.</p>
+          <path
+            d="M12 3a9 9 0 1 0 9 9c0-.55-.45-1-1-1h-2.2a2.8 2.8 0 0 1-2.8-2.8V6a1 1 0 0 0-1-1h-2z"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="7.5" cy="9" r="1.2" fill="currentColor" />
+          <circle cx="9.5" cy="14.5" r="1" fill="currentColor" />
+          <circle cx="14.5" cy="14.5" r="1" fill="currentColor" />
+        </svg>
+      </button>
+      {open ? (
+        <div id="shell-theme-selector-panel" className="shell-theme-selector-panel">
+          <div className="shell-theme-selector-panel__header">
+            <label className="shell-theme-selector__label" htmlFor="shell-theme-selector-trigger">
+              Theme
+            </label>
+            <button
+              type="button"
+              className="shell-theme-selector-panel__close"
+              onClick={() => setOpen(false)}
+            >
+              Close
+            </button>
+          </div>
+          <Select.Root value={mode} onValueChange={handleModeChange} disabled={!enabled}>
+            <Select.Trigger
+              id="shell-theme-selector-trigger"
+              className="shell-theme-selector__trigger"
+              aria-label="Theme mode"
+            >
+              <Select.Value />
+              <Select.Icon className="shell-theme-selector__icon">v</Select.Icon>
+            </Select.Trigger>
+            <Select.Portal>
+              <Select.Content className="shell-theme-selector__content" position="popper" sideOffset={6}>
+                <Select.Viewport className="shell-theme-selector__viewport">
+                  <Select.Item className="shell-theme-selector__item" value="auto">
+                    <Select.ItemText>Auto (System)</Select.ItemText>
+                  </Select.Item>
+                  <Select.Item className="shell-theme-selector__item" value="light">
+                    <Select.ItemText>Light</Select.ItemText>
+                  </Select.Item>
+                  <Select.Item className="shell-theme-selector__item" value="dark">
+                    <Select.ItemText>Dark</Select.ItemText>
+                  </Select.Item>
+                </Select.Viewport>
+              </Select.Content>
+            </Select.Portal>
+          </Select.Root>
+          {!enabled ? (
+            <p className="shell-theme-selector__hint">Theme package missing light/dark variants.</p>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

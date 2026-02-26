@@ -146,7 +146,7 @@ async function authorized(request: NextRequest): Promise<AuthResult> {
   return { ok: true };
 }
 
-async function handleRefresh(request: NextRequest) {
+export async function handleRefresh(request: NextRequest) {
   const auth = await authorized(request);
   if (!auth.ok) {
     const body: Record<string, unknown> = {

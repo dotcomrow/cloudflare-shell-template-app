@@ -132,8 +132,8 @@ svg {
 
 .shell-widget-dock__toggle-shell {
   position: relative;
-  width: calc(var(--shell-theme-selector-icon-size) + 0.4rem);
-  height: calc(var(--shell-theme-selector-icon-size) + 0.4rem);
+  width: var(--shell-theme-selector-icon-size);
+  height: var(--shell-theme-selector-icon-size);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -143,7 +143,7 @@ svg {
 .shell-widget-dock__toggle-shell::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -0.62rem;
   border-radius: 999px;
   background: var(--cms-bg, #ffffff);
   z-index: 0;

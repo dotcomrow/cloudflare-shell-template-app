@@ -590,6 +590,27 @@ function buildHomepageFilter(config: CmsQueryConfig): Record<string, unknown> {
   return { _and: filterClauses };
 }
 
+function shouldBypassGraphQLHttpCache(): boolean {
+  return asBoolean(process.env.DIRECTUS_GRAPHQL_HTTP_CACHE_BUST, true);
+}
+
+function buildGraphQLRequestTarget(baseTarget: string, attempt: number): string {
+  if (!shouldBypassGraphQLHttpCache()) {
+    return baseTarget;
+  }
+
+  try {
+    const parsedTarget = new URL(baseTarget);
+    parsedTarget.searchParams.set(
+      "_cmsv",
+      `${Date.now()}-${attempt}-${Math.random().toString(36).slice(2, 8)}`,
+    );
+    return parsedTarget.toString();
+  } catch {
+    return baseTarget;
+  }
+}
+
 async function executeGraphQL<TData>(
   query: string,
   variables: Record<string, unknown>,
@@ -616,9 +637,15 @@ async function executeGraphQL<TData>(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const authHeaders = await buildHeaders();
+    const requestTarget = buildGraphQLRequestTarget(target, attempt);
     const requestInit: RequestInit = {
       method: "POST",
-      headers: authHeaders.headers,
+      headers: {
+        ...authHeaders.headers,
+        "cache-control": "no-cache, no-store, max-age=0",
+        pragma: "no-cache",
+        "x-cms-cache-bust": `${Date.now()}-${attempt}`,
+      },
       body: JSON.stringify({ query, variables }),
       cache: "no-store",
     };
@@ -627,7 +654,7 @@ async function executeGraphQL<TData>(
       attempt,
       maxAttempts,
       hasServiceBinding: Boolean(serviceBinding),
-      target,
+      target: requestTarget,
       authMode: authHeaders.authMode,
       hasAuthorizationHeader: authHeaders.authMode === "bearer",
       hasClientHeaders: authHeaders.hasClientHeaders,
@@ -636,14 +663,14 @@ async function executeGraphQL<TData>(
     let response: Response;
     try {
       response = serviceBinding
-        ? await serviceBinding.fetch(serviceBindingTarget, requestInit)
-        : await fetch(fallbackTarget, requestInit);
+        ? await serviceBinding.fetch(requestTarget, requestInit)
+        : await fetch(requestTarget, requestInit);
     } catch (error) {
       const retryable = attempt < maxAttempts;
       logError("graphql_request_transport_failed", error, {
         attempt,
         maxAttempts,
-        target,
+        target: requestTarget,
         retryable,
       });
       if (retryable) {
@@ -673,7 +700,7 @@ async function executeGraphQL<TData>(
         status: response.status,
         attempt,
         maxAttempts,
-        target,
+        target: requestTarget,
         retryable,
       });
       if (retryable) {
@@ -691,7 +718,7 @@ async function executeGraphQL<TData>(
       logError("graphql_response_parse_failed", error, {
         attempt,
         maxAttempts,
-        target,
+        target: requestTarget,
         retryable,
       });
       if (retryable) {

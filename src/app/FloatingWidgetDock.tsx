@@ -139,38 +139,40 @@ export default function FloatingWidgetDock({
       data-direction={resolvedDirection}
       data-open={open ? "true" : "false"}
     >
-      <button
-        type="button"
-        className="shell-widget-dock__toggle"
-        aria-label={toggleLabel}
-        aria-describedby="shell-widget-dock-description"
-        aria-expanded={open}
-        title={toggleLabel}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <svg
-          className="shell-widget-dock__toggle-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
+      <div className="shell-widget-dock__toggle-shell">
+        <button
+          type="button"
+          className="shell-widget-dock__toggle"
+          aria-label={toggleLabel}
+          aria-describedby="shell-widget-dock-description"
+          aria-expanded={open}
+          title={toggleLabel}
+          onClick={() => setOpen((current) => !current)}
         >
-          <rect x="4" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-          <rect x="14" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-          <rect x="4" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-          <rect x="14" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-        </svg>
-        <span
-          id="shell-widget-dock-notification-anchor"
-          className="shell-widget-dock__notification-anchor"
-          data-count={badgeLabel}
-          aria-label={notificationLabel}
-          title={notificationLabel}
-          aria-live="polite"
-        >
-          {badgeLabel}
-        </span>
-      </button>
+          <svg
+            className="shell-widget-dock__toggle-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <rect x="4" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="14" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="4" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="14" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+          </svg>
+          <span
+            id="shell-widget-dock-notification-anchor"
+            className="shell-widget-dock__notification-anchor"
+            data-count={badgeLabel}
+            aria-label={notificationLabel}
+            title={notificationLabel}
+            aria-live="polite"
+          >
+            {badgeLabel}
+          </span>
+        </button>
+      </div>
       <span id="shell-widget-dock-description" className="shell-visually-hidden">
         {uiText.dockDescription}
       </span>

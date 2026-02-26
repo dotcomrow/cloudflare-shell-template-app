@@ -130,6 +130,21 @@ svg {
   flex-direction: row-reverse;
 }
 
+.shell-widget-dock__toggle-shell {
+  width: calc(var(--shell-theme-selector-icon-size) + 1rem);
+  height: calc(var(--shell-theme-selector-icon-size) + 1rem);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--cms-ui-elevated, #eff6ff);
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  box-shadow:
+    0 2px 10px rgba(15, 23, 42, 0.1),
+    0 0 0 0.2rem var(--cms-bg, #ffffff);
+  pointer-events: auto;
+}
+
 .shell-widget-dock__toggle {
   all: unset;
   box-sizing: border-box;
@@ -145,18 +160,7 @@ svg {
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
   cursor: pointer;
   position: relative;
-  isolation: isolate;
   pointer-events: auto;
-}
-
-.shell-widget-dock__toggle::before {
-  content: "";
-  position: absolute;
-  inset: -0.58rem;
-  border-radius: 999px;
-  background: var(--cms-bg, #ffffff);
-  z-index: -1;
-  pointer-events: none;
 }
 
 .shell-widget-dock__toggle:focus-visible {

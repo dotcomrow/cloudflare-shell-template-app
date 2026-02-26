@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
 
 export type WidgetDockPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
@@ -62,6 +63,7 @@ export default function FloatingWidgetDock({
   const [widgetAnimationPhase, setWidgetAnimationPhase] = useState<WidgetAnimationPhase>("open");
   const [notificationCount, setNotificationCount] = useState(0);
   const [languageTag, setLanguageTag] = useState("en");
+  const [portalReady, setPortalReady] = useState(false);
   const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
   const toggleLabel = open ? uiText.dockToggleCollapse : uiText.dockToggleExpand;
   const notificationLabel =
@@ -80,6 +82,7 @@ export default function FloatingWidgetDock({
 
   useEffect(() => {
     setLanguageTag(getBrowserLanguageTag());
+    setPortalReady(true);
   }, []);
 
   useEffect(() => {
@@ -132,7 +135,7 @@ export default function FloatingWidgetDock({
     };
   }, []);
 
-  return (
+  const dock = (
     <div
       className="shell-widget-dock"
       data-position={resolvedPosition}
@@ -187,4 +190,10 @@ export default function FloatingWidgetDock({
       ) : null}
     </div>
   );
+
+  if (!portalReady || typeof document === "undefined") {
+    return null;
+  }
+
+  return createPortal(dock, document.body);
 }

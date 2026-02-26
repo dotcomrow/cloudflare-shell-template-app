@@ -356,7 +356,7 @@ variable "directus_content_collection" {
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,blocks"
+  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,theme_switcher_position,blocks"
   nullable    = false
 }
 
@@ -427,6 +427,13 @@ variable "directus_page_theme_mode_field" {
   description = "Field on the page collection that selects theme variant mode (auto/light/dark)."
   type        = string
   default     = "theme_mode"
+  nullable    = false
+}
+
+variable "directus_page_theme_switcher_position_field" {
+  description = "Field on the page collection that controls theme selector anchor position (top-right/top-left/bottom-right/bottom-left)."
+  type        = string
+  default     = "theme_switcher_position"
   nullable    = false
 }
 

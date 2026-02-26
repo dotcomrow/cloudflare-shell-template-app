@@ -21,6 +21,7 @@ import {
   DEFAULT_PAGE_LAYOUT_FIELD,
   DEFAULT_PAGE_THEME_FIELD,
   DEFAULT_PAGE_THEME_MODE_FIELD,
+  DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
   DEFAULT_SERVICE_BINDING_ENDPOINT,
   DEFAULT_SITE_KEY,
   DEFAULT_SLUG,
@@ -159,6 +160,7 @@ function buildContentHash(
     | "layoutTemplateKey"
     | "themePackageKey"
     | "themeMode"
+    | "themeSwitcherPosition"
   >,
 ): string {
   const stablePayload = JSON.stringify({
@@ -171,6 +173,7 @@ function buildContentHash(
     layoutTemplateKey: content.layoutTemplateKey ?? "",
     themePackageKey: content.themePackageKey ?? "",
     themeMode: content.themeMode ?? "auto",
+    themeSwitcherPosition: content.themeSwitcherPosition ?? "top-right",
   });
   return `v1-${hashFnv1a(stablePayload)}`;
 }
@@ -269,6 +272,21 @@ function normalizeThemeMode(value: unknown): "auto" | "light" | "dark" {
   return "auto";
 }
 
+function normalizeThemeSwitcherPosition(
+  value: unknown,
+): "top-right" | "top-left" | "bottom-right" | "bottom-left" {
+  const position = asOptionalString(value)?.trim().toLowerCase();
+  if (
+    position === "top-right" ||
+    position === "top-left" ||
+    position === "bottom-right" ||
+    position === "bottom-left"
+  ) {
+    return position;
+  }
+  return "top-right";
+}
+
 function parseJsonIfString(value: unknown): unknown {
   if (typeof value !== "string") {
     return value;
@@ -344,6 +362,10 @@ function readThemeConfig(): CmsThemeConfig {
     pageThemeModeField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_THEME_MODE_FIELD,
       DEFAULT_PAGE_THEME_MODE_FIELD,
+    ),
+    pageThemeSwitcherPositionField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_THEME_SWITCHER_POSITION_FIELD,
+      DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
     ),
     themeKeyField: sanitizeIdentifier(
       process.env.DIRECTUS_THEME_KEY_FIELD,
@@ -1403,6 +1425,7 @@ async function fetchOriginContent(
     layoutConfig.pageLayoutField,
     themeConfig.pageThemeField,
     themeConfig.pageThemeModeField,
+    themeConfig.pageThemeSwitcherPositionField,
   ]);
   const data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
     input: buildReadItemsInput(pageFields, buildHomepageFilter(queryConfig), {
@@ -1466,6 +1489,9 @@ async function fetchOriginContent(
   const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
   const themePackageKey = asOptionalString(record[themeConfig.pageThemeField]);
   const themeMode = normalizeThemeMode(record[themeConfig.pageThemeModeField]);
+  const themeSwitcherPosition = normalizeThemeSwitcherPosition(
+    record[themeConfig.pageThemeSwitcherPositionField],
+  );
   let renderedHtml = "";
   let layoutCss: string | undefined;
   let themeCssLight: string | undefined;
@@ -1546,6 +1572,7 @@ async function fetchOriginContent(
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
+    themeSwitcherPosition,
   });
 
   return {
@@ -1559,6 +1586,7 @@ async function fetchOriginContent(
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
+    themeSwitcherPosition,
     contentHash,
     fetchedAt: new Date().toISOString(),
     source: "origin",
@@ -1620,6 +1648,7 @@ function sanitizeCachedContent(
   const themePackageKey =
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
   const themeMode = normalizeThemeMode(raw.themeMode);
+  const themeSwitcherPosition = normalizeThemeSwitcherPosition(raw.themeSwitcherPosition);
   const contentHash =
     typeof raw.contentHash === "string" && raw.contentHash.trim().length > 0
       ? raw.contentHash
@@ -1633,6 +1662,7 @@ function sanitizeCachedContent(
           layoutTemplateKey,
           themePackageKey,
           themeMode,
+          themeSwitcherPosition,
         });
 
   return {
@@ -1646,6 +1676,7 @@ function sanitizeCachedContent(
     layoutTemplateKey,
     themePackageKey,
     themeMode,
+    themeSwitcherPosition,
     contentHash,
     fetchedAt,
     source: "cache",

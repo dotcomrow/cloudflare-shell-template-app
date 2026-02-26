@@ -10,6 +10,7 @@ export const DEFAULT_FIELDS = [
   "layout_template_key",
   "theme_package_key",
   "theme_mode",
+  "theme_switcher_position",
   "blocks",
 ];
 export const DEFAULT_LAYOUT_COLLECTION = "cms_layout_templates";
@@ -22,6 +23,7 @@ export const DEFAULT_THEME_COLLECTION = "cms_theme_packages";
 export const DEFAULT_THEME_FIELDS = ["id", "theme_key", "status", "site_key", "css_light", "css_dark", "css"];
 export const DEFAULT_PAGE_THEME_FIELD = "theme_package_key";
 export const DEFAULT_PAGE_THEME_MODE_FIELD = "theme_mode";
+export const DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD = "theme_switcher_position";
 export const DEFAULT_THEME_KEY_FIELD = "theme_key";
 export const DEFAULT_THEME_CSS_LIGHT_FIELD = "css_light";
 export const DEFAULT_THEME_CSS_DARK_FIELD = "css_dark";

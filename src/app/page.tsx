@@ -58,6 +58,7 @@ export default async function HomePage() {
       ? content.renderedHtml
       : `<main class="cms-page cms-page-empty"><p>${escapeHtml(content.error ?? "No CMS HTML content is available yet.")}</p></main>`;
   const defaultThemeMode = content.themeMode ?? "auto";
+  const themeSwitcherPosition = content.themeSwitcherPosition ?? "top-right";
   const themeStyleMedia = resolveThemeStyleMedia(defaultThemeMode);
   const hasThemeStyles = Boolean(content.themeCssLight || content.themeCssDark);
 
@@ -87,9 +88,15 @@ export default async function HomePage() {
         data-cache-key={content.cacheKey}
         data-content-hash={content.contentHash ?? ""}
         data-theme-mode-default={defaultThemeMode}
+        data-theme-switcher-position={themeSwitcherPosition}
+        data-theme-switcher-open="false"
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
-      <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
+      <ThemeModeSelector
+        defaultMode={defaultThemeMode}
+        position={themeSwitcherPosition}
+        enabled={hasThemeStyles}
+      />
       <CmsModuleHydrator />
     </>
   );

@@ -52,6 +52,7 @@ export async function writeCache(
     layoutTemplateKey: content.layoutTemplateKey,
     themePackageKey: content.themePackageKey,
     themeMode: content.themeMode,
+    themeSwitcherPosition: content.themeSwitcherPosition,
     contentHash: content.contentHash,
     fetchedAt: content.fetchedAt,
   });

@@ -1,0 +1,131 @@
+"use client";
+
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+
+export type WidgetDockPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
+export type WidgetDockDirection = "vertical" | "horizontal";
+
+const STORAGE_KEY = "suncoast:cms:widget-dock-open";
+const EVENT_NAME = "shell-widget-dock:set-notification-count";
+
+function normalizePosition(value: string | null | undefined): WidgetDockPosition {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (
+    normalized === "top-right" ||
+    normalized === "top-left" ||
+    normalized === "bottom-right" ||
+    normalized === "bottom-left"
+  ) {
+    return normalized;
+  }
+  return "top-right";
+}
+
+function normalizeDirection(value: string | null | undefined): WidgetDockDirection {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (normalized === "horizontal") {
+    return "horizontal";
+  }
+  return "vertical";
+}
+
+function normalizeNotificationCount(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, Math.floor(value));
+  }
+  if (typeof value === "string") {
+    const parsed = Number.parseInt(value, 10);
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, parsed);
+    }
+  }
+  return 0;
+}
+
+export default function FloatingWidgetDock({
+  position,
+  direction,
+  children,
+}: {
+  position: string | null | undefined;
+  direction: string | null | undefined;
+  children: ReactNode;
+}) {
+  const resolvedPosition = normalizePosition(position);
+  const resolvedDirection = normalizeDirection(direction);
+  const [open, setOpen] = useState(true);
+  const [notificationCount, setNotificationCount] = useState(0);
+  const badgeLabel = useMemo(() => {
+    if (notificationCount <= 0) {
+      return "";
+    }
+    if (notificationCount > 99) {
+      return "99+";
+    }
+    return String(notificationCount);
+  }, [notificationCount]);
+
+  useEffect(() => {
+    const persisted = window.localStorage.getItem(STORAGE_KEY);
+    if (persisted === "false") {
+      setOpen(false);
+      return;
+    }
+    setOpen(true);
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEY, open ? "true" : "false");
+  }, [open]);
+
+  useEffect(() => {
+    const handleNotificationUpdate = (event: Event) => {
+      const customEvent = event as CustomEvent<{ count?: number | string }>;
+      setNotificationCount(normalizeNotificationCount(customEvent.detail?.count));
+    };
+    window.addEventListener(EVENT_NAME, handleNotificationUpdate as EventListener);
+    return () => {
+      window.removeEventListener(EVENT_NAME, handleNotificationUpdate as EventListener);
+    };
+  }, []);
+
+  return (
+    <div
+      className="shell-widget-dock"
+      data-position={resolvedPosition}
+      data-direction={resolvedDirection}
+      data-open={open ? "true" : "false"}
+    >
+      <button
+        type="button"
+        className="shell-widget-dock__toggle"
+        aria-label={open ? "Collapse widget dock" : "Expand widget dock"}
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <svg
+          className="shell-widget-dock__toggle-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+        >
+          <rect x="4" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+          <rect x="14" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+          <rect x="4" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+          <rect x="14" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+        </svg>
+        <span
+          id="shell-widget-dock-notification-anchor"
+          className="shell-widget-dock__notification-anchor"
+          data-count={badgeLabel}
+          aria-label={notificationCount > 0 ? `${notificationCount} notifications` : "No notifications"}
+          aria-live="polite"
+        >
+          {badgeLabel}
+        </span>
+      </button>
+      {open ? <div className="shell-widget-dock__widgets">{children}</div> : null}
+    </div>
+  );
+}

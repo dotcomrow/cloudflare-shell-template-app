@@ -103,6 +103,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_page_theme_field` (default `theme_package_key`)
 - `directus_page_theme_mode_field` (default `theme_mode`)
 - `directus_page_theme_switcher_position_field` (default `theme_switcher_position`)
+- `directus_page_theme_switcher_dock_direction_field` (default `theme_switcher_dock_direction`)
 - `app_monitoring_script_src` (optional URL)
 - `app_monitoring_script_inline` (optional inline JS)
 - `app_google_ads_client_id` (optional ads client id)

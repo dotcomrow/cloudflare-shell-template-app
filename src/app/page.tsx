@@ -4,6 +4,7 @@ import {
   type AppShellContent,
 } from "@lib/cms/directus";
 import CmsModuleHydrator from "./CmsModuleHydrator";
+import FloatingWidgetDock from "./FloatingWidgetDock";
 import ThemeModeSelector from "./ThemeModeSelector";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +60,7 @@ export default async function HomePage() {
       : `<main class="cms-page cms-page-empty"><p>${escapeHtml(content.error ?? "No CMS HTML content is available yet.")}</p></main>`;
   const defaultThemeMode = content.themeMode ?? "auto";
   const themeSwitcherPosition = content.themeSwitcherPosition ?? "top-right";
+  const themeSwitcherDockDirection = content.themeSwitcherDockDirection ?? "vertical";
   const themeStyleMedia = resolveThemeStyleMedia(defaultThemeMode);
   const hasThemeStyles = Boolean(content.themeCssLight || content.themeCssDark);
 
@@ -89,13 +91,12 @@ export default async function HomePage() {
         data-content-hash={content.contentHash ?? ""}
         data-theme-mode-default={defaultThemeMode}
         data-theme-switcher-position={themeSwitcherPosition}
+        data-theme-switcher-dock-direction={themeSwitcherDockDirection}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
-      <ThemeModeSelector
-        defaultMode={defaultThemeMode}
-        position={themeSwitcherPosition}
-        enabled={hasThemeStyles}
-      />
+      <FloatingWidgetDock position={themeSwitcherPosition} direction={themeSwitcherDockDirection}>
+        <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
+      </FloatingWidgetDock>
       <CmsModuleHydrator />
     </>
   );

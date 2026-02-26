@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import * as Select from "@radix-ui/react-select";
 
 type ThemeMode = "auto" | "light" | "dark";
-type ThemeSwitcherPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 
 const STORAGE_KEY = "suncoast:cms:theme-mode";
 const LIGHT_STYLE_ID = "cms-theme-css-light";
@@ -26,19 +25,6 @@ function resolveThemeMedia(mode: ThemeMode): { light: string; dark: string } {
     return { light: "not all", dark: "all" };
   }
   return { light: "all", dark: "(prefers-color-scheme: dark)" };
-}
-
-function normalizeThemeSwitcherPosition(value: string | null | undefined): ThemeSwitcherPosition {
-  const normalized = (value ?? "").trim().toLowerCase();
-  if (
-    normalized === "top-right" ||
-    normalized === "top-left" ||
-    normalized === "bottom-right" ||
-    normalized === "bottom-left"
-  ) {
-    return normalized;
-  }
-  return "top-right";
 }
 
 function applyThemeMode(mode: ThemeMode): void {
@@ -74,24 +60,13 @@ function applyThemeMode(mode: ThemeMode): void {
 
 export default function ThemeModeSelector({
   defaultMode,
-  position,
   enabled,
 }: {
   defaultMode: ThemeMode;
-  position: ThemeSwitcherPosition;
   enabled: boolean;
 }) {
   const [mode, setMode] = useState<ThemeMode>(normalizeThemeMode(defaultMode));
   const [open, setOpen] = useState(false);
-  const resolvedPosition = normalizeThemeSwitcherPosition(position);
-
-  useEffect(() => {
-    const root = document.getElementById("cms-root");
-    if (!root) {
-      return;
-    }
-    root.setAttribute("data-theme-switcher-position", resolvedPosition);
-  }, [resolvedPosition]);
 
   useEffect(() => {
     const persisted = window.localStorage.getItem(STORAGE_KEY);
@@ -131,7 +106,6 @@ export default function ThemeModeSelector({
       className="shell-theme-selector"
       data-enabled={enabled ? "true" : "false"}
       data-open={open ? "true" : "false"}
-      data-position={resolvedPosition}
     >
       <button
         type="button"

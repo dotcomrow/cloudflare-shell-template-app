@@ -60,6 +60,7 @@ export type CmsThemeConfig = {
   pageThemeField: string;
   pageThemeModeField: string;
   pageThemeSwitcherPositionField: string;
+  pageThemeSwitcherDockDirectionField: string;
   themeKeyField: string;
   cssLightField: string;
   cssDarkField: string;
@@ -100,6 +101,7 @@ export type AppShellContent = {
   themePackageKey?: string;
   themeMode?: "auto" | "light" | "dark";
   themeSwitcherPosition?: "top-right" | "top-left" | "bottom-right" | "bottom-left";
+  themeSwitcherDockDirection?: "vertical" | "horizontal";
   contentHash?: string;
   fetchedAt: string;
   error?: string;

@@ -154,6 +154,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD"
+      text = var.directus_page_theme_switcher_dock_direction_field
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_THEME_KEY_FIELD"
       text = var.directus_theme_key_field
     },

@@ -21,6 +21,7 @@ import {
   DEFAULT_PAGE_LAYOUT_FIELD,
   DEFAULT_PAGE_THEME_FIELD,
   DEFAULT_PAGE_THEME_MODE_FIELD,
+  DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
   DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
   DEFAULT_SERVICE_BINDING_ENDPOINT,
   DEFAULT_SITE_KEY,
@@ -161,6 +162,7 @@ function buildContentHash(
     | "themePackageKey"
     | "themeMode"
     | "themeSwitcherPosition"
+    | "themeSwitcherDockDirection"
   >,
 ): string {
   const stablePayload = JSON.stringify({
@@ -174,6 +176,7 @@ function buildContentHash(
     themePackageKey: content.themePackageKey ?? "",
     themeMode: content.themeMode ?? "auto",
     themeSwitcherPosition: content.themeSwitcherPosition ?? "top-right",
+    themeSwitcherDockDirection: content.themeSwitcherDockDirection ?? "vertical",
   });
   return `v1-${hashFnv1a(stablePayload)}`;
 }
@@ -287,6 +290,14 @@ function normalizeThemeSwitcherPosition(
   return "top-right";
 }
 
+function normalizeThemeSwitcherDockDirection(value: unknown): "vertical" | "horizontal" {
+  const direction = asOptionalString(value)?.trim().toLowerCase();
+  if (direction === "horizontal") {
+    return "horizontal";
+  }
+  return "vertical";
+}
+
 function parseJsonIfString(value: unknown): unknown {
   if (typeof value !== "string") {
     return value;
@@ -366,6 +377,10 @@ function readThemeConfig(): CmsThemeConfig {
     pageThemeSwitcherPositionField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_THEME_SWITCHER_POSITION_FIELD,
       DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
+    ),
+    pageThemeSwitcherDockDirectionField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
+      DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
     ),
     themeKeyField: sanitizeIdentifier(
       process.env.DIRECTUS_THEME_KEY_FIELD,
@@ -1426,6 +1441,7 @@ async function fetchOriginContent(
     themeConfig.pageThemeField,
     themeConfig.pageThemeModeField,
     themeConfig.pageThemeSwitcherPositionField,
+    themeConfig.pageThemeSwitcherDockDirectionField,
   ]);
   const data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
     input: buildReadItemsInput(pageFields, buildHomepageFilter(queryConfig), {
@@ -1491,6 +1507,9 @@ async function fetchOriginContent(
   const themeMode = normalizeThemeMode(record[themeConfig.pageThemeModeField]);
   const themeSwitcherPosition = normalizeThemeSwitcherPosition(
     record[themeConfig.pageThemeSwitcherPositionField],
+  );
+  const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
+    record[themeConfig.pageThemeSwitcherDockDirectionField],
   );
   let renderedHtml = "";
   let layoutCss: string | undefined;
@@ -1573,6 +1592,7 @@ async function fetchOriginContent(
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
     themeSwitcherPosition,
+    themeSwitcherDockDirection,
   });
 
   return {
@@ -1587,6 +1607,7 @@ async function fetchOriginContent(
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
     themeSwitcherPosition,
+    themeSwitcherDockDirection,
     contentHash,
     fetchedAt: new Date().toISOString(),
     source: "origin",
@@ -1649,6 +1670,9 @@ function sanitizeCachedContent(
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
   const themeMode = normalizeThemeMode(raw.themeMode);
   const themeSwitcherPosition = normalizeThemeSwitcherPosition(raw.themeSwitcherPosition);
+  const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
+    raw.themeSwitcherDockDirection,
+  );
   const contentHash =
     typeof raw.contentHash === "string" && raw.contentHash.trim().length > 0
       ? raw.contentHash
@@ -1663,6 +1687,7 @@ function sanitizeCachedContent(
           themePackageKey,
           themeMode,
           themeSwitcherPosition,
+          themeSwitcherDockDirection,
         });
 
   return {
@@ -1677,6 +1702,7 @@ function sanitizeCachedContent(
     themePackageKey,
     themeMode,
     themeSwitcherPosition,
+    themeSwitcherDockDirection,
     contentHash,
     fetchedAt,
     source: "cache",

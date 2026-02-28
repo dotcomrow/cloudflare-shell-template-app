@@ -356,7 +356,7 @@ variable "directus_content_collection" {
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,theme_switcher_position,theme_switcher_dock_direction,blocks"
+  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,theme_switcher_position,theme_switcher_dock_direction,analytics_google_measurement_id,analytics_openobserve_rum_script_url,analytics_openobserve_rum_config,blocks"
   nullable    = false
 }
 
@@ -441,6 +441,27 @@ variable "directus_page_theme_switcher_dock_direction_field" {
   description = "Field on the page collection that controls floating widget dock direction (vertical/horizontal)."
   type        = string
   default     = "theme_switcher_dock_direction"
+  nullable    = false
+}
+
+variable "directus_page_ga_measurement_id_field" {
+  description = "Field on the page collection that stores the Google Analytics 4 measurement id."
+  type        = string
+  default     = "analytics_google_measurement_id"
+  nullable    = false
+}
+
+variable "directus_page_openobserve_rum_script_url_field" {
+  description = "Field on the page collection that stores the OpenObserve RUM browser script URL."
+  type        = string
+  default     = "analytics_openobserve_rum_script_url"
+  nullable    = false
+}
+
+variable "directus_page_openobserve_rum_config_field" {
+  description = "Field on the page collection that stores OpenObserve RUM init JSON configuration."
+  type        = string
+  default     = "analytics_openobserve_rum_config"
   nullable    = false
 }
 

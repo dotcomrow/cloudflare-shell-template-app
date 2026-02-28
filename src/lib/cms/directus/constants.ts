@@ -12,6 +12,9 @@ export const DEFAULT_FIELDS = [
   "theme_mode",
   "theme_switcher_position",
   "theme_switcher_dock_direction",
+  "analytics_google_measurement_id",
+  "analytics_openobserve_rum_script_url",
+  "analytics_openobserve_rum_config",
   "blocks",
 ];
 export const DEFAULT_LAYOUT_COLLECTION = "cms_layout_templates";
@@ -26,6 +29,10 @@ export const DEFAULT_PAGE_THEME_FIELD = "theme_package_key";
 export const DEFAULT_PAGE_THEME_MODE_FIELD = "theme_mode";
 export const DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD = "theme_switcher_position";
 export const DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD = "theme_switcher_dock_direction";
+export const DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD = "analytics_google_measurement_id";
+export const DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD =
+  "analytics_openobserve_rum_script_url";
+export const DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD = "analytics_openobserve_rum_config";
 export const DEFAULT_THEME_KEY_FIELD = "theme_key";
 export const DEFAULT_THEME_CSS_LIGHT_FIELD = "css_light";
 export const DEFAULT_THEME_CSS_DARK_FIELD = "css_dark";

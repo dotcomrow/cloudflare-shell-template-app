@@ -159,6 +159,21 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_PAGE_GA_MEASUREMENT_ID_FIELD"
+      text = var.directus_page_ga_measurement_id_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD"
+      text = var.directus_page_openobserve_rum_script_url_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD"
+      text = var.directus_page_openobserve_rum_config_field
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_THEME_KEY_FIELD"
       text = var.directus_theme_key_field
     },

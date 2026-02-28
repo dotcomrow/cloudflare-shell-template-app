@@ -67,6 +67,12 @@ export type CmsThemeConfig = {
   cssField: string;
 };
 
+export type CmsAnalyticsConfig = {
+  pageGaMeasurementIdField: string;
+  pageOpenObserveRumScriptUrlField: string;
+  pageOpenObserveRumConfigField: string;
+};
+
 export type CmsCacheConfig = {
   key: string;
   ttlSeconds: number;
@@ -102,6 +108,9 @@ export type AppShellContent = {
   themeMode?: "auto" | "light" | "dark";
   themeSwitcherPosition?: "top-right" | "top-left" | "bottom-right" | "bottom-left";
   themeSwitcherDockDirection?: "vertical" | "horizontal";
+  analyticsGoogleMeasurementId?: string;
+  analyticsOpenObserveRumScriptUrl?: string;
+  analyticsOpenObserveRumConfig?: Record<string, unknown>;
   contentHash?: string;
   fetchedAt: string;
   error?: string;

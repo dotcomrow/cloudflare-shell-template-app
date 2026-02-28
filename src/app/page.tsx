@@ -3,6 +3,7 @@ import {
   fetchAppShellOriginContent,
   type AppShellContent,
 } from "@lib/cms/directus";
+import Script from "next/script";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
 import ThemeModeSelector from "./ThemeModeSelector";
@@ -45,6 +46,82 @@ function resolveThemeStyleMedia(mode: "auto" | "light" | "dark"): {
   return { light: "all", dark: "(prefers-color-scheme: dark)" };
 }
 
+function buildGoogleAnalyticsBootstrapScript(measurementId: string): string {
+  const measurementIdJson = JSON.stringify(measurementId);
+  return `window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', ${measurementIdJson});`;
+}
+
+function buildOpenObserveRumInitScript(config: Record<string, unknown>): string {
+  const configJson = JSON.stringify(config ?? {});
+  return `(function () {
+  var rawConfig = ${configJson};
+  var config = (rawConfig && typeof rawConfig === "object") ? rawConfig : {};
+  var initPath = typeof config.__initPath === "string" && config.__initPath.trim().length > 0
+    ? config.__initPath.trim()
+    : "openobserveRum.init";
+  var payload = Object.assign({}, config);
+  delete payload.__initPath;
+
+  function resolvePath(path) {
+    var cursor = window;
+    var segments = String(path || "").split(".");
+    for (var i = 0; i < segments.length; i += 1) {
+      var segment = segments[i];
+      if (!segment) return undefined;
+      cursor = cursor ? cursor[segment] : undefined;
+    }
+    return cursor;
+  }
+
+  function resolveInit() {
+    var candidates = [
+      initPath,
+      "openobserveRum.init",
+      "openobserve.init",
+      "OpenObserve.init",
+      "O2Rum.init"
+    ];
+
+    for (var i = 0; i < candidates.length; i += 1) {
+      var fn = resolvePath(candidates[i]);
+      if (typeof fn === "function") {
+        return fn;
+      }
+    }
+    return undefined;
+  }
+
+  function attemptInit() {
+    var initFn = resolveInit();
+    if (typeof initFn !== "function") {
+      return false;
+    }
+    try {
+      initFn(payload);
+    } catch (_error) {
+      return true;
+    }
+    return true;
+  }
+
+  if (attemptInit()) {
+    return;
+  }
+
+  var attempts = 0;
+  var maxAttempts = 60;
+  var intervalId = setInterval(function () {
+    attempts += 1;
+    if (attemptInit() || attempts >= maxAttempts) {
+      clearInterval(intervalId);
+    }
+  }, 250);
+})();`;
+}
+
 export default async function HomePage() {
   const cachedContent = await fetchAppShellContent();
 
@@ -63,6 +140,16 @@ export default async function HomePage() {
   const themeSwitcherDockDirection = content.themeSwitcherDockDirection ?? "vertical";
   const themeStyleMedia = resolveThemeStyleMedia(defaultThemeMode);
   const hasThemeStyles = Boolean(content.themeCssLight || content.themeCssDark);
+  const gaMeasurementId = content.analyticsGoogleMeasurementId ?? "";
+  const gaBootstrapScript = gaMeasurementId
+    ? buildGoogleAnalyticsBootstrapScript(gaMeasurementId)
+    : "";
+  const openObserveRumScriptUrl = content.analyticsOpenObserveRumScriptUrl ?? "";
+  const openObserveRumConfig = content.analyticsOpenObserveRumConfig;
+  const openObserveRumInitScript =
+    openObserveRumScriptUrl && openObserveRumConfig
+      ? buildOpenObserveRumInitScript(openObserveRumConfig)
+      : "";
 
   return (
     <>
@@ -98,6 +185,36 @@ export default async function HomePage() {
         <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
       </FloatingWidgetDock>
       <CmsModuleHydrator />
+      {gaMeasurementId ? (
+        <>
+          <Script
+            id="cms-ga-src"
+            strategy="afterInteractive"
+            src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaMeasurementId)}`}
+          />
+          {gaBootstrapScript ? (
+            <Script
+              id="cms-ga-bootstrap"
+              strategy="afterInteractive"
+              dangerouslySetInnerHTML={{ __html: gaBootstrapScript }}
+            />
+          ) : null}
+        </>
+      ) : null}
+      {openObserveRumScriptUrl ? (
+        <Script
+          id="cms-openobserve-rum-src"
+          strategy="afterInteractive"
+          src={openObserveRumScriptUrl}
+        />
+      ) : null}
+      {openObserveRumInitScript ? (
+        <Script
+          id="cms-openobserve-rum-init"
+          strategy="afterInteractive"
+          dangerouslySetInnerHTML={{ __html: openObserveRumInitScript }}
+        />
+      ) : null}
     </>
   );
 }

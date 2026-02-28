@@ -18,7 +18,10 @@ import {
   DEFAULT_LAYOUT_HTML_FIELD,
   DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD,
   DEFAULT_LOCAL_FALLBACK_ENDPOINT,
+  DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD,
   DEFAULT_PAGE_LAYOUT_FIELD,
+  DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
+  DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
   DEFAULT_PAGE_THEME_FIELD,
   DEFAULT_PAGE_THEME_MODE_FIELD,
   DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
@@ -59,6 +62,7 @@ import type {
   AppShellCacheRefreshResult,
   AppShellContent,
   AppShellSection,
+  CmsAnalyticsConfig,
   CmsCacheConfig,
   CmsLayoutConfig,
   CmsQueryConfig,
@@ -163,6 +167,9 @@ function buildContentHash(
     | "themeMode"
     | "themeSwitcherPosition"
     | "themeSwitcherDockDirection"
+    | "analyticsGoogleMeasurementId"
+    | "analyticsOpenObserveRumScriptUrl"
+    | "analyticsOpenObserveRumConfig"
   >,
 ): string {
   const stablePayload = JSON.stringify({
@@ -177,6 +184,9 @@ function buildContentHash(
     themeMode: content.themeMode ?? "auto",
     themeSwitcherPosition: content.themeSwitcherPosition ?? "top-right",
     themeSwitcherDockDirection: content.themeSwitcherDockDirection ?? "vertical",
+    analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId ?? "",
+    analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl ?? "",
+    analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig ?? {},
   });
   return `v1-${hashFnv1a(stablePayload)}`;
 }
@@ -298,6 +308,36 @@ function normalizeThemeSwitcherDockDirection(value: unknown): "vertical" | "hori
   return "vertical";
 }
 
+function normalizeGaMeasurementId(value: unknown): string | undefined {
+  const candidate = asOptionalString(value)?.trim();
+  if (!candidate) {
+    return undefined;
+  }
+  if (!/^G-[A-Za-z0-9_-]{4,32}$/.test(candidate)) {
+    return undefined;
+  }
+  return candidate;
+}
+
+function normalizeOpenObserveRumScriptUrl(value: unknown): string | undefined {
+  const candidate = asOptionalString(value)?.trim();
+  if (!candidate) {
+    return undefined;
+  }
+  if (!/^https?:\/\//i.test(candidate)) {
+    return undefined;
+  }
+  return candidate;
+}
+
+function normalizeOpenObserveRumConfig(value: unknown): Record<string, unknown> | undefined {
+  const parsed = parseJsonIfString(value);
+  if (!isRecord(parsed)) {
+    return undefined;
+  }
+  return parsed;
+}
+
 function parseJsonIfString(value: unknown): unknown {
   if (typeof value !== "string") {
     return value;
@@ -395,6 +435,23 @@ function readThemeConfig(): CmsThemeConfig {
       DEFAULT_THEME_CSS_DARK_FIELD,
     ),
     cssField: sanitizeIdentifier(process.env.DIRECTUS_THEME_CSS_FIELD, DEFAULT_THEME_CSS_FIELD),
+  };
+}
+
+function readAnalyticsConfig(): CmsAnalyticsConfig {
+  return {
+    pageGaMeasurementIdField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_GA_MEASUREMENT_ID_FIELD,
+      DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD,
+    ),
+    pageOpenObserveRumScriptUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
+      DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
+    ),
+    pageOpenObserveRumConfigField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
+      DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
+    ),
   };
 }
 
@@ -1428,6 +1485,7 @@ async function fetchOriginContent(
 ): Promise<AppShellContent> {
   const layoutConfig = readLayoutConfig();
   const themeConfig = readThemeConfig();
+  const analyticsConfig = readAnalyticsConfig();
   logDebug("origin_fetch_start", {
     collection: queryConfig.collection,
     slug: queryConfig.slug,
@@ -1442,6 +1500,9 @@ async function fetchOriginContent(
     themeConfig.pageThemeModeField,
     themeConfig.pageThemeSwitcherPositionField,
     themeConfig.pageThemeSwitcherDockDirectionField,
+    analyticsConfig.pageGaMeasurementIdField,
+    analyticsConfig.pageOpenObserveRumScriptUrlField,
+    analyticsConfig.pageOpenObserveRumConfigField,
   ]);
   const data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
     input: buildReadItemsInput(pageFields, buildHomepageFilter(queryConfig), {
@@ -1510,6 +1571,15 @@ async function fetchOriginContent(
   );
   const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
     record[themeConfig.pageThemeSwitcherDockDirectionField],
+  );
+  const analyticsGoogleMeasurementId = normalizeGaMeasurementId(
+    record[analyticsConfig.pageGaMeasurementIdField],
+  );
+  const analyticsOpenObserveRumScriptUrl = normalizeOpenObserveRumScriptUrl(
+    record[analyticsConfig.pageOpenObserveRumScriptUrlField],
+  );
+  const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
+    record[analyticsConfig.pageOpenObserveRumConfigField],
   );
   let renderedHtml = "";
   let layoutCss: string | undefined;
@@ -1593,6 +1663,9 @@ async function fetchOriginContent(
     themeMode,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
+    analyticsGoogleMeasurementId,
+    analyticsOpenObserveRumScriptUrl,
+    analyticsOpenObserveRumConfig,
   });
 
   return {
@@ -1608,6 +1681,9 @@ async function fetchOriginContent(
     themeMode,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
+    analyticsGoogleMeasurementId,
+    analyticsOpenObserveRumScriptUrl,
+    analyticsOpenObserveRumConfig,
     contentHash,
     fetchedAt: new Date().toISOString(),
     source: "origin",
@@ -1673,6 +1749,13 @@ function sanitizeCachedContent(
   const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
     raw.themeSwitcherDockDirection,
   );
+  const analyticsGoogleMeasurementId = normalizeGaMeasurementId(raw.analyticsGoogleMeasurementId);
+  const analyticsOpenObserveRumScriptUrl = normalizeOpenObserveRumScriptUrl(
+    raw.analyticsOpenObserveRumScriptUrl,
+  );
+  const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
+    raw.analyticsOpenObserveRumConfig,
+  );
   const contentHash =
     typeof raw.contentHash === "string" && raw.contentHash.trim().length > 0
       ? raw.contentHash
@@ -1688,6 +1771,9 @@ function sanitizeCachedContent(
           themeMode,
           themeSwitcherPosition,
           themeSwitcherDockDirection,
+          analyticsGoogleMeasurementId,
+          analyticsOpenObserveRumScriptUrl,
+          analyticsOpenObserveRumConfig,
         });
 
   return {
@@ -1703,6 +1789,9 @@ function sanitizeCachedContent(
     themeMode,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
+    analyticsGoogleMeasurementId,
+    analyticsOpenObserveRumScriptUrl,
+    analyticsOpenObserveRumConfig,
     contentHash,
     fetchedAt,
     source: "cache",

@@ -1493,7 +1493,7 @@ async function fetchOriginContent(
   });
 
   const pageMutation = buildReadItemsMutation(queryConfig.collection);
-  const pageFields = dedupeStrings([
+  const requestedPageFields = dedupeStrings([
     ...queryConfig.fields,
     layoutConfig.pageLayoutField,
     themeConfig.pageThemeField,
@@ -1504,11 +1504,40 @@ async function fetchOriginContent(
     analyticsConfig.pageOpenObserveRumScriptUrlField,
     analyticsConfig.pageOpenObserveRumConfigField,
   ]);
-  const data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
-    input: buildReadItemsInput(pageFields, buildHomepageFilter(queryConfig), {
-      limit: 1,
-    }),
-  });
+  const fallbackPageFields = dedupeStrings(
+    requestedPageFields.filter((field) => field !== "blocks"),
+  );
+
+  let data: Record<string, unknown>;
+  try {
+    data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
+      input: buildReadItemsInput(requestedPageFields, buildHomepageFilter(queryConfig), {
+        limit: 1,
+      }),
+    });
+  } catch (error) {
+    const retriableWithoutBlocks =
+      requestedPageFields.includes("blocks") &&
+      fallbackPageFields.length > 0 &&
+      fallbackPageFields.length < requestedPageFields.length;
+
+    if (!retriableWithoutBlocks) {
+      throw error;
+    }
+
+    logError("origin_page_query_with_blocks_failed", error, {
+      cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
+      siteKey: queryConfig.siteKey,
+      retryingWithoutBlocks: true,
+    });
+
+    data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
+      input: buildReadItemsInput(fallbackPageFields, buildHomepageFilter(queryConfig), {
+        limit: 1,
+      }),
+    });
+  }
   const pageRecords = extractRecordsFromPayload(data, pageMutation.fieldName);
   const record = pageRecords[0] ?? null;
 

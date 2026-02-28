@@ -54,6 +54,9 @@ export async function writeCache(
     themeMode: content.themeMode,
     themeSwitcherPosition: content.themeSwitcherPosition,
     themeSwitcherDockDirection: content.themeSwitcherDockDirection,
+    analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId,
+    analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl,
+    analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig,
     contentHash: content.contentHash,
     fetchedAt: content.fetchedAt,
   });

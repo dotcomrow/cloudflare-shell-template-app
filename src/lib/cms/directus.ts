@@ -305,6 +305,252 @@ function asOptionalString(value: unknown): string | undefined {
   return undefined;
 }
 
+const ASSET_EXTENSION_PATTERN =
+  /\.(?:png|apng|jpg|jpeg|gif|webp|svg|avif|ico|bmp|tif|tiff|heic|heif|css)(?:$|[?#])/i;
+const ASSET_PATH_PATTERN = /\/assets\/[^?\s"'`<>)]+/i;
+const HTML_ASSET_ATTRIBUTE_PATTERN = /\b(?:src|href|poster)\s*=\s*["']([^"']+)["']/gi;
+const HTML_SRCSET_ATTRIBUTE_PATTERN = /\bsrcset\s*=\s*["']([^"']+)["']/gi;
+const CSS_URL_PATTERN = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+const IMAGE_KEY_PATTERN = /(image|icon|logo|avatar|thumbnail|sprite|background|poster|favicon)/i;
+
+function readAssetPrewarmEnabled(): boolean {
+  return asBoolean(process.env.DIRECTUS_CACHE_PREWARM_ASSETS, true);
+}
+
+function readAssetPrewarmLimit(): number {
+  return Math.min(
+    200,
+    asPositiveInteger(process.env.DIRECTUS_CACHE_PREWARM_MAX_ASSETS, 64),
+  );
+}
+
+function readAssetPrewarmConcurrency(): number {
+  return Math.min(
+    16,
+    asPositiveInteger(process.env.DIRECTUS_CACHE_PREWARM_CONCURRENCY, 4),
+  );
+}
+
+function readAssetPrewarmTimeoutMs(): number {
+  return Math.min(
+    30000,
+    asPositiveInteger(process.env.DIRECTUS_CACHE_PREWARM_TIMEOUT_MS, 8000),
+  );
+}
+
+function normalizePotentialAssetUrl(value: string): string {
+  return value.trim().replace(/^['"]+|['"]+$/g, "");
+}
+
+function looksLikeAssetReference(value: string): boolean {
+  const normalized = normalizePotentialAssetUrl(value);
+  if (!normalized) {
+    return false;
+  }
+
+  const lower = normalized.toLowerCase();
+  if (
+    lower.startsWith("data:") ||
+    lower.startsWith("javascript:") ||
+    lower.startsWith("mailto:") ||
+    lower.startsWith("tel:")
+  ) {
+    return false;
+  }
+
+  return ASSET_PATH_PATTERN.test(normalized) || ASSET_EXTENSION_PATTERN.test(normalized);
+}
+
+function resolveAssetUrlForPrewarm(value: string, assetBaseUrl: string): string | null {
+  const normalized = normalizePotentialAssetUrl(value);
+  if (!normalized) {
+    return null;
+  }
+
+  if (/^https?:\/\//i.test(normalized)) {
+    return normalized;
+  }
+
+  if (normalized.startsWith("//")) {
+    return `https:${normalized}`;
+  }
+
+  if (normalized.startsWith("/")) {
+    if (!assetBaseUrl) {
+      return null;
+    }
+    try {
+      return new URL(normalized, assetBaseUrl).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function collectAssetUrlsFromText(text: string, sink: Set<string>): void {
+  if (!text) {
+    return;
+  }
+
+  for (const pattern of [HTML_ASSET_ATTRIBUTE_PATTERN, HTML_SRCSET_ATTRIBUTE_PATTERN]) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text)) !== null) {
+      const rawValue = normalizePotentialAssetUrl(match[1] ?? "");
+      if (!rawValue) {
+        continue;
+      }
+
+      if (pattern === HTML_SRCSET_ATTRIBUTE_PATTERN) {
+        rawValue
+          .split(",")
+          .map((entry) => normalizePotentialAssetUrl(entry.split(/\s+/)[0] ?? ""))
+          .filter((entry) => looksLikeAssetReference(entry))
+          .forEach((entry) => sink.add(entry));
+        continue;
+      }
+
+      if (looksLikeAssetReference(rawValue)) {
+        sink.add(rawValue);
+      }
+    }
+  }
+
+  CSS_URL_PATTERN.lastIndex = 0;
+  let cssMatch: RegExpExecArray | null;
+  while ((cssMatch = CSS_URL_PATTERN.exec(text)) !== null) {
+    const rawValue = normalizePotentialAssetUrl(cssMatch[2] ?? "");
+    if (looksLikeAssetReference(rawValue)) {
+      sink.add(rawValue);
+    }
+  }
+}
+
+function collectAssetUrlsFromUnknown(
+  value: unknown,
+  sink: Set<string>,
+  keyHint = "",
+): void {
+  if (typeof value === "string") {
+    const normalized = normalizePotentialAssetUrl(value);
+    if (!normalized) {
+      return;
+    }
+    if (looksLikeAssetReference(normalized) || IMAGE_KEY_PATTERN.test(keyHint)) {
+      sink.add(normalized);
+    }
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach((entry) => collectAssetUrlsFromUnknown(entry, sink, keyHint));
+    return;
+  }
+
+  if (!isRecord(value)) {
+    return;
+  }
+
+  Object.entries(value).forEach(([key, nextValue]) => {
+    collectAssetUrlsFromUnknown(nextValue, sink, key);
+  });
+}
+
+function collectCacheWarmAssetUrls(content: AppShellContent): string[] {
+  const urls = new Set<string>();
+
+  [
+    content.headIconUrl,
+    content.headAppleTouchIconUrl,
+    content.headManifestUrl,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .forEach((value) => {
+      if (looksLikeAssetReference(value)) {
+        urls.add(normalizePotentialAssetUrl(value));
+      }
+    });
+
+  collectAssetUrlsFromUnknown(content.hero, urls, "hero");
+  collectAssetUrlsFromUnknown(content.sections, urls, "sections");
+  collectAssetUrlsFromText(content.renderedHtml ?? "", urls);
+  collectAssetUrlsFromText(content.renderedCss ?? "", urls);
+  collectAssetUrlsFromText(content.themeCssLight ?? "", urls);
+  collectAssetUrlsFromText(content.themeCssDark ?? "", urls);
+
+  return Array.from(urls);
+}
+
+async function prewarmAssetUrls(
+  content: AppShellContent,
+  options: { assetBaseUrl?: string } = {},
+): Promise<{ discovered: number; prewarmed: number; failed: number }> {
+  if (!readAssetPrewarmEnabled()) {
+    return { discovered: 0, prewarmed: 0, failed: 0 };
+  }
+
+  const baseUrl = (options.assetBaseUrl ?? "").trim();
+  const limit = readAssetPrewarmLimit();
+  const timeoutMs = readAssetPrewarmTimeoutMs();
+  const concurrency = readAssetPrewarmConcurrency();
+  const candidates = collectCacheWarmAssetUrls(content)
+    .map((url) => resolveAssetUrlForPrewarm(url, baseUrl))
+    .filter((url): url is string => Boolean(url))
+    .slice(0, limit);
+
+  if (candidates.length === 0) {
+    return { discovered: 0, prewarmed: 0, failed: 0 };
+  }
+
+  let cursor = 0;
+  let prewarmed = 0;
+  let failed = 0;
+
+  const workers = Array.from({ length: Math.min(concurrency, candidates.length) }, async () => {
+    while (true) {
+      const currentIndex = cursor;
+      cursor += 1;
+      if (currentIndex >= candidates.length) {
+        return;
+      }
+
+      const target = candidates[currentIndex];
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        const response = await fetch(target, {
+          method: "GET",
+          redirect: "follow",
+          signal: controller.signal,
+          headers: {
+            accept: "image/*,text/css,*/*;q=0.8",
+          },
+        });
+        if (response.ok || response.status === 304) {
+          prewarmed += 1;
+        } else {
+          failed += 1;
+        }
+        response.body?.cancel().catch(() => undefined);
+      } catch {
+        failed += 1;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  });
+
+  await Promise.all(workers);
+  return {
+    discovered: candidates.length,
+    prewarmed,
+    failed,
+  };
+}
+
 function normalizeThemeMode(value: unknown): "auto" | "light" | "dark" {
   const mode = asOptionalString(value)?.trim().toLowerCase();
   if (mode === "light" || mode === "dark") {
@@ -1239,6 +1485,7 @@ async function fetchSectionsFromBlockCollections(
         "sort",
         "headline",
         "subheadline",
+        "background_image",
         "cta_label",
         "cta_url",
         "site_key",
@@ -1422,6 +1669,7 @@ async function fetchSectionsFromBlockCollections(
         id: asOptionalString(record.id) ?? block.item,
         title: asOptionalString(record.headline),
         subtitle: asOptionalString(record.subheadline),
+        background_image: asOptionalString(record.background_image),
         cta_label: asOptionalString(record.cta_label),
         cta_url: asOptionalString(record.cta_url),
         slot: sectionSlot,
@@ -2047,7 +2295,11 @@ export async function refreshAppShellCache(
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
   const purgeAll = options.purgeAll === true;
+  const assetBaseUrl = (options.assetBaseUrl ?? "").trim();
   let purgedEntries: number | undefined;
+  let assetsDiscovered: number | undefined;
+  let assetsPrewarmed: number | undefined;
+  let assetsFailed: number | undefined;
   const mode: AppShellCacheRefreshResult["mode"] = purgeAll
     ? "purge-and-refresh"
     : "refresh";
@@ -2081,16 +2333,26 @@ export async function refreshAppShellCache(
       originContent,
       cacheConfig.ttlSeconds,
     );
+    const prewarmResult = await prewarmAssetUrls(originContent, { assetBaseUrl });
+    assetsDiscovered = prewarmResult.discovered;
+    assetsPrewarmed = prewarmResult.prewarmed;
+    assetsFailed = prewarmResult.failed;
 
     logDebug("refresh_success", {
       cacheKey: cacheConfig.key,
       fetchedAt: cacheTimestamps.fetchedAt,
       expiresAt: cacheTimestamps.expiresAt,
+      assetsDiscovered,
+      assetsPrewarmed,
+      assetsFailed,
     });
     return {
       ok: true,
       cacheKey: cacheConfig.key,
       contentHash: originContent.contentHash,
+      assetsDiscovered,
+      assetsPrewarmed,
+      assetsFailed,
       fetchedAt: cacheTimestamps.fetchedAt,
       expiresAt: cacheTimestamps.expiresAt,
       purgedEntries,

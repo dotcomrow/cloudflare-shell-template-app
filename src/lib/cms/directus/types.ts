@@ -152,6 +152,9 @@ export type AppShellCacheRefreshResult = {
   ok: boolean;
   cacheKey: string;
   contentHash?: string;
+  assetsDiscovered?: number;
+  assetsPrewarmed?: number;
+  assetsFailed?: number;
   fetchedAt: string;
   expiresAt?: string;
   purgedEntries?: number;
@@ -172,6 +175,7 @@ export type AppShellCachePurgeResult = {
 
 export type AppShellCacheRefreshOptions = {
   purgeAll?: boolean;
+  assetBaseUrl?: string;
 };
 
 export type PageBlockLink = {

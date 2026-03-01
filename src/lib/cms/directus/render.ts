@@ -106,8 +106,15 @@ function renderSectionHtml(section: AppShellSection): string {
   const body = asOptionalString(section.body);
   const ctaUrl = asOptionalString(section.cta_url);
   const ctaLabel = asOptionalString(section.cta_label) ?? "Learn more";
+  const imageUrl = asOptionalString(section.image_url) ?? asOptionalString(section.background_image);
+  const imageAlt = asOptionalString(section.image_alt) ?? title ?? "Section image";
 
   const parts: string[] = ['<article class="cms-section">'];
+  if (imageUrl) {
+    parts.push(
+      `<p class="cms-section-media"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(imageAlt)}" loading="lazy" decoding="async"/></p>`,
+    );
+  }
   if (title) {
     parts.push(`<h2>${escapeHtml(title)}</h2>`);
   }
@@ -142,8 +149,15 @@ function renderHeroHtml(hero: AppShellSection | null): string {
   const title = asOptionalString(hero.title) ?? "Home";
   const subtitle = asOptionalString(hero.subtitle);
   const body = asOptionalString(hero.body);
+  const imageUrl = asOptionalString(hero.image_url) ?? asOptionalString(hero.background_image);
+  const imageAlt = asOptionalString(hero.image_alt) ?? title;
 
   const parts: string[] = ['<section class="cms-hero">'];
+  if (imageUrl) {
+    parts.push(
+      `<div class="cms-hero-media"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(imageAlt)}" loading="eager" decoding="async"/></div>`,
+    );
+  }
   parts.push(`<h1>${escapeHtml(title)}</h1>`);
   if (subtitle) {
     parts.push(`<p class="cms-hero-subtitle">${escapeHtml(subtitle)}</p>`);

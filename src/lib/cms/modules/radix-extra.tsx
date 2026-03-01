@@ -321,6 +321,67 @@ function RadixAspectRatioWidget({ props }: { props: RadixAspectRatioProps }) {
   );
 }
 
+type RadixImageProps = {
+  imageUrl: string;
+  alt: string;
+  caption: string;
+  objectFit: "cover" | "contain" | "fill";
+  loading: "lazy" | "eager";
+  width: number;
+  height: number;
+};
+
+function resolveImageProps(rawProps: unknown): RadixImageProps {
+  const parsed = normalizeModuleProps(rawProps);
+  const objectFit = asString(parsed.objectFit).trim().toLowerCase();
+  const loading = asString(parsed.loading).trim().toLowerCase();
+  return {
+    imageUrl:
+      asString(parsed.imageUrl).trim() ||
+      asString(parsed.src).trim() ||
+      "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=1200",
+    alt: asString(parsed.alt).trim() || "CMS image",
+    caption: asString(parsed.caption).trim(),
+    objectFit:
+      objectFit === "contain" || objectFit === "fill" || objectFit === "cover"
+        ? objectFit
+        : "cover",
+    loading: loading === "eager" ? "eager" : "lazy",
+    width: Math.max(64, Math.min(1920, Math.round(asNumber(parsed.width, 1200)))),
+    height: Math.max(64, Math.min(1920, Math.round(asNumber(parsed.height, 675)))),
+  };
+}
+
+function RadixImageWidget({ props }: { props: RadixImageProps }) {
+  return (
+    <section style={surfaceStyle}>
+      <figure style={{ margin: 0, display: "grid", gap: "0.35rem" }}>
+        <img
+          src={props.imageUrl}
+          alt={props.alt}
+          loading={props.loading}
+          width={props.width}
+          height={props.height}
+          style={{
+            width: "100%",
+            maxWidth: "100%",
+            height: "auto",
+            objectFit: props.objectFit,
+            borderRadius: "0.5rem",
+            border: "1px solid var(--cms-ui-border)",
+            background: "var(--cms-ui-elevated)",
+          }}
+        />
+        {props.caption ? (
+          <figcaption style={{ margin: 0, color: "var(--cms-ui-muted)", fontSize: "0.82rem" }}>
+            {props.caption}
+          </figcaption>
+        ) : null}
+      </figure>
+    </section>
+  );
+}
+
 type RadixAvatarProps = {
   name: string;
   imageUrl: string;
@@ -1182,6 +1243,12 @@ export const radixExtraModules: CmsModuleDefinition[] = [
     componentType: "media.aspect-ratio",
     resolveProps: resolveAspectRatioProps,
     render: (props) => <RadixAspectRatioWidget props={props} />,
+  }),
+  defineModule({
+    moduleKey: "radix-image",
+    componentType: "media.image",
+    resolveProps: resolveImageProps,
+    render: (props) => <RadixImageWidget props={props} />,
   }),
   defineModule({
     moduleKey: "radix-avatar",

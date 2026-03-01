@@ -179,6 +179,7 @@ export async function handleRefreshRequest(request: NextRequest) {
     DEFAULT_REFRESH_RETRY_BASE_MS,
     10000,
   );
+  const assetBaseUrl = request.nextUrl.origin;
 
   let lastResult:
     | Awaited<ReturnType<typeof refreshAppShellCache>>
@@ -187,8 +188,8 @@ export async function handleRefreshRequest(request: NextRequest) {
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const result =
       mode === "purge-and-refresh"
-        ? await refreshAppShellCache({ purgeAll: true })
-        : await refreshAppShellCache();
+        ? await refreshAppShellCache({ purgeAll: true, assetBaseUrl })
+        : await refreshAppShellCache({ assetBaseUrl });
 
     if (result.ok) {
       return NextResponse.json(result, { status: 200 });

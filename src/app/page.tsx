@@ -3,12 +3,22 @@ import {
   fetchAppShellOriginContent,
   type AppShellContent,
 } from "@lib/cms/directus";
+import type { Metadata, Viewport } from "next";
 import Script from "next/script";
+import { cache } from "react";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
 import ThemeModeSelector from "./ThemeModeSelector";
 
 export const dynamic = "force-dynamic";
+
+const DEFAULT_HEAD_TITLE = "Suncoast Home";
+const DEFAULT_HEAD_DESCRIPTION = "CMS-driven app shell that renders Directus HTML through GraphQL.";
+const DEFAULT_HEAD_THEME_COLOR = "#ffffff";
+const DEFAULT_HEAD_MANIFEST_URL = "/manifest.json";
+const DEFAULT_HEAD_ICON_URL = "/favicon-32x32.png";
+const DEFAULT_HEAD_APPLE_TOUCH_ICON_URL = "/apple-touch-icon.png";
+const DEFAULT_HEAD_GENERATOR = "Next.js";
 
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
@@ -122,14 +132,53 @@ function buildOpenObserveRumInitScript(config: Record<string, unknown>): string 
 })();`;
 }
 
-export default async function HomePage() {
+const resolvePageContent = cache(async (): Promise<AppShellContent> => {
   const cachedContent = await fetchAppShellContent();
-
   const shouldUseOriginFallback =
     allowRuntimeOriginFallback() && !hasRenderableContent(cachedContent);
-  const content = shouldUseOriginFallback
-    ? await fetchAppShellOriginContent()
-    : cachedContent;
+  if (shouldUseOriginFallback) {
+    return fetchAppShellOriginContent();
+  }
+  return cachedContent;
+});
+
+export async function generateMetadata(): Promise<Metadata> {
+  const content = await resolvePageContent();
+
+  const metadata: Metadata = {
+    title: content.headTitle ?? DEFAULT_HEAD_TITLE,
+    description: content.headDescription ?? DEFAULT_HEAD_DESCRIPTION,
+    generator: content.headGenerator ?? DEFAULT_HEAD_GENERATOR,
+    manifest: content.headManifestUrl ?? DEFAULT_HEAD_MANIFEST_URL,
+  };
+
+  metadata.icons = {
+    icon: [{ url: content.headIconUrl ?? DEFAULT_HEAD_ICON_URL }],
+    apple: [{ url: content.headAppleTouchIconUrl ?? DEFAULT_HEAD_APPLE_TOUCH_ICON_URL }],
+  };
+
+  if (content.headCanonicalUrl) {
+    metadata.alternates = { canonical: content.headCanonicalUrl };
+  }
+  if (content.headRobots) {
+    metadata.robots = content.headRobots;
+  }
+
+  return metadata;
+}
+
+export async function generateViewport(): Promise<Viewport> {
+  const content = await resolvePageContent();
+  return {
+    width: "device-width",
+    initialScale: 1,
+    viewportFit: "cover",
+    themeColor: content.headThemeColor ?? DEFAULT_HEAD_THEME_COLOR,
+  };
+}
+
+export default async function HomePage() {
+  const content = await resolvePageContent();
 
   const renderedHtml =
     content.renderedHtml.trim().length > 0

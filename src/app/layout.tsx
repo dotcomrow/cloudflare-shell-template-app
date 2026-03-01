@@ -1,24 +1,5 @@
-import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
-
-export const metadata: Metadata = {
-  title: "Suncoast Home",
-  description: "CMS-driven app shell that renders Directus HTML through GraphQL.",
-  generator: "Next.js",
-  manifest: "/manifest.json",
-  icons: [
-    { rel: "apple-touch-icon", url: "/apple-touch-icon.png" },
-    { rel: "icon", url: "/favicon-32x32.png" },
-  ],
-};
-
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  viewportFit: "cover",
-  themeColor: "#ffffff",
-};
 
 function asEnabled(value: string | undefined, fallback: boolean): boolean {
   if (!value) {

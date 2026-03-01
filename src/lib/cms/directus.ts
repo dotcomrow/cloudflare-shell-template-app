@@ -19,6 +19,15 @@ import {
   DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD,
   DEFAULT_LOCAL_FALLBACK_ENDPOINT,
   DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD,
+  DEFAULT_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
+  DEFAULT_PAGE_HEAD_CANONICAL_URL_FIELD,
+  DEFAULT_PAGE_HEAD_DESCRIPTION_FIELD,
+  DEFAULT_PAGE_HEAD_GENERATOR_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_URL_FIELD,
+  DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ROBOTS_FIELD,
+  DEFAULT_PAGE_HEAD_THEME_COLOR_FIELD,
+  DEFAULT_PAGE_HEAD_TITLE_FIELD,
   DEFAULT_PAGE_LAYOUT_FIELD,
   DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
   DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
@@ -64,6 +73,7 @@ import type {
   AppShellSection,
   CmsAnalyticsConfig,
   CmsCacheConfig,
+  CmsHeadConfig,
   CmsLayoutConfig,
   CmsQueryConfig,
   CmsThemeConfig,
@@ -170,6 +180,15 @@ function buildContentHash(
     | "analyticsGoogleMeasurementId"
     | "analyticsOpenObserveRumScriptUrl"
     | "analyticsOpenObserveRumConfig"
+    | "headTitle"
+    | "headDescription"
+    | "headThemeColor"
+    | "headManifestUrl"
+    | "headIconUrl"
+    | "headAppleTouchIconUrl"
+    | "headCanonicalUrl"
+    | "headRobots"
+    | "headGenerator"
   >,
 ): string {
   const stablePayload = JSON.stringify({
@@ -187,6 +206,15 @@ function buildContentHash(
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId ?? "",
     analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl ?? "",
     analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig ?? {},
+    headTitle: content.headTitle ?? "",
+    headDescription: content.headDescription ?? "",
+    headThemeColor: content.headThemeColor ?? "",
+    headManifestUrl: content.headManifestUrl ?? "",
+    headIconUrl: content.headIconUrl ?? "",
+    headAppleTouchIconUrl: content.headAppleTouchIconUrl ?? "",
+    headCanonicalUrl: content.headCanonicalUrl ?? "",
+    headRobots: content.headRobots ?? "",
+    headGenerator: content.headGenerator ?? "",
   });
   return `v1-${hashFnv1a(stablePayload)}`;
 }
@@ -338,6 +366,36 @@ function normalizeOpenObserveRumConfig(value: unknown): Record<string, unknown> 
   return parsed;
 }
 
+function normalizeTrimmedString(value: unknown): string | undefined {
+  const candidate = asOptionalString(value)?.trim();
+  return candidate && candidate.length > 0 ? candidate : undefined;
+}
+
+function normalizeThemeColor(value: unknown): string | undefined {
+  const candidate = normalizeTrimmedString(value)?.toLowerCase();
+  if (!candidate) {
+    return undefined;
+  }
+  if (!/^#[0-9a-f]{3}([0-9a-f]{3}|[0-9a-f]{5})?$/.test(candidate)) {
+    return undefined;
+  }
+  return candidate;
+}
+
+function normalizeHeadUrl(value: unknown): string | undefined {
+  const candidate = normalizeTrimmedString(value);
+  if (!candidate) {
+    return undefined;
+  }
+  if (candidate.startsWith("/")) {
+    return candidate;
+  }
+  if (/^https?:\/\//i.test(candidate)) {
+    return candidate;
+  }
+  return undefined;
+}
+
 function parseJsonIfString(value: unknown): unknown {
   if (typeof value !== "string") {
     return value;
@@ -451,6 +509,47 @@ function readAnalyticsConfig(): CmsAnalyticsConfig {
     pageOpenObserveRumConfigField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
       DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
+    ),
+  };
+}
+
+function readHeadConfig(): CmsHeadConfig {
+  return {
+    pageHeadTitleField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_TITLE_FIELD,
+      DEFAULT_PAGE_HEAD_TITLE_FIELD,
+    ),
+    pageHeadDescriptionField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_DESCRIPTION_FIELD,
+      DEFAULT_PAGE_HEAD_DESCRIPTION_FIELD,
+    ),
+    pageHeadThemeColorField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_THEME_COLOR_FIELD,
+      DEFAULT_PAGE_HEAD_THEME_COLOR_FIELD,
+    ),
+    pageHeadManifestUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MANIFEST_URL_FIELD,
+      DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
+    ),
+    pageHeadIconUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_URL_FIELD,
+    ),
+    pageHeadAppleTouchIconUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
+      DEFAULT_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
+    ),
+    pageHeadCanonicalUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_CANONICAL_URL_FIELD,
+      DEFAULT_PAGE_HEAD_CANONICAL_URL_FIELD,
+    ),
+    pageHeadRobotsField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ROBOTS_FIELD,
+      DEFAULT_PAGE_HEAD_ROBOTS_FIELD,
+    ),
+    pageHeadGeneratorField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_GENERATOR_FIELD,
+      DEFAULT_PAGE_HEAD_GENERATOR_FIELD,
     ),
   };
 }
@@ -1486,6 +1585,7 @@ async function fetchOriginContent(
   const layoutConfig = readLayoutConfig();
   const themeConfig = readThemeConfig();
   const analyticsConfig = readAnalyticsConfig();
+  const headConfig = readHeadConfig();
   logDebug("origin_fetch_start", {
     collection: queryConfig.collection,
     slug: queryConfig.slug,
@@ -1503,6 +1603,15 @@ async function fetchOriginContent(
     analyticsConfig.pageGaMeasurementIdField,
     analyticsConfig.pageOpenObserveRumScriptUrlField,
     analyticsConfig.pageOpenObserveRumConfigField,
+    headConfig.pageHeadTitleField,
+    headConfig.pageHeadDescriptionField,
+    headConfig.pageHeadThemeColorField,
+    headConfig.pageHeadManifestUrlField,
+    headConfig.pageHeadIconUrlField,
+    headConfig.pageHeadAppleTouchIconUrlField,
+    headConfig.pageHeadCanonicalUrlField,
+    headConfig.pageHeadRobotsField,
+    headConfig.pageHeadGeneratorField,
   ]);
   const fallbackPageFields = dedupeStrings(
     requestedPageFields.filter((field) => field !== "blocks"),
@@ -1610,6 +1719,22 @@ async function fetchOriginContent(
   const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
     record[analyticsConfig.pageOpenObserveRumConfigField],
   );
+  const headTitle =
+    normalizeTrimmedString(record[headConfig.pageHeadTitleField]) ??
+    normalizeTrimmedString(record.seo_title) ??
+    normalizeTrimmedString(record.title);
+  const headDescription =
+    normalizeTrimmedString(record[headConfig.pageHeadDescriptionField]) ??
+    normalizeTrimmedString(record.seo_description);
+  const headThemeColor = normalizeThemeColor(record[headConfig.pageHeadThemeColorField]);
+  const headManifestUrl = normalizeHeadUrl(record[headConfig.pageHeadManifestUrlField]);
+  const headIconUrl = normalizeHeadUrl(record[headConfig.pageHeadIconUrlField]);
+  const headAppleTouchIconUrl = normalizeHeadUrl(
+    record[headConfig.pageHeadAppleTouchIconUrlField],
+  );
+  const headCanonicalUrl = normalizeHeadUrl(record[headConfig.pageHeadCanonicalUrlField]);
+  const headRobots = normalizeTrimmedString(record[headConfig.pageHeadRobotsField]);
+  const headGenerator = normalizeTrimmedString(record[headConfig.pageHeadGeneratorField]);
   let renderedHtml = "";
   let layoutCss: string | undefined;
   let themeCssLight: string | undefined;
@@ -1695,6 +1820,15 @@ async function fetchOriginContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    headTitle,
+    headDescription,
+    headThemeColor,
+    headManifestUrl,
+    headIconUrl,
+    headAppleTouchIconUrl,
+    headCanonicalUrl,
+    headRobots,
+    headGenerator,
   });
 
   return {
@@ -1713,6 +1847,15 @@ async function fetchOriginContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    headTitle,
+    headDescription,
+    headThemeColor,
+    headManifestUrl,
+    headIconUrl,
+    headAppleTouchIconUrl,
+    headCanonicalUrl,
+    headRobots,
+    headGenerator,
     contentHash,
     fetchedAt: new Date().toISOString(),
     source: "origin",
@@ -1785,6 +1928,15 @@ function sanitizeCachedContent(
   const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
     raw.analyticsOpenObserveRumConfig,
   );
+  const headTitle = normalizeTrimmedString(raw.headTitle);
+  const headDescription = normalizeTrimmedString(raw.headDescription);
+  const headThemeColor = normalizeThemeColor(raw.headThemeColor);
+  const headManifestUrl = normalizeHeadUrl(raw.headManifestUrl);
+  const headIconUrl = normalizeHeadUrl(raw.headIconUrl);
+  const headAppleTouchIconUrl = normalizeHeadUrl(raw.headAppleTouchIconUrl);
+  const headCanonicalUrl = normalizeHeadUrl(raw.headCanonicalUrl);
+  const headRobots = normalizeTrimmedString(raw.headRobots);
+  const headGenerator = normalizeTrimmedString(raw.headGenerator);
   const contentHash =
     typeof raw.contentHash === "string" && raw.contentHash.trim().length > 0
       ? raw.contentHash
@@ -1803,6 +1955,15 @@ function sanitizeCachedContent(
           analyticsGoogleMeasurementId,
           analyticsOpenObserveRumScriptUrl,
           analyticsOpenObserveRumConfig,
+          headTitle,
+          headDescription,
+          headThemeColor,
+          headManifestUrl,
+          headIconUrl,
+          headAppleTouchIconUrl,
+          headCanonicalUrl,
+          headRobots,
+          headGenerator,
         });
 
   return {
@@ -1821,6 +1982,15 @@ function sanitizeCachedContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    headTitle,
+    headDescription,
+    headThemeColor,
+    headManifestUrl,
+    headIconUrl,
+    headAppleTouchIconUrl,
+    headCanonicalUrl,
+    headRobots,
+    headGenerator,
     contentHash,
     fetchedAt,
     source: "cache",

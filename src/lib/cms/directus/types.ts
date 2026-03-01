@@ -73,6 +73,18 @@ export type CmsAnalyticsConfig = {
   pageOpenObserveRumConfigField: string;
 };
 
+export type CmsHeadConfig = {
+  pageHeadTitleField: string;
+  pageHeadDescriptionField: string;
+  pageHeadThemeColorField: string;
+  pageHeadManifestUrlField: string;
+  pageHeadIconUrlField: string;
+  pageHeadAppleTouchIconUrlField: string;
+  pageHeadCanonicalUrlField: string;
+  pageHeadRobotsField: string;
+  pageHeadGeneratorField: string;
+};
+
 export type CmsCacheConfig = {
   key: string;
   ttlSeconds: number;
@@ -111,6 +123,15 @@ export type AppShellContent = {
   analyticsGoogleMeasurementId?: string;
   analyticsOpenObserveRumScriptUrl?: string;
   analyticsOpenObserveRumConfig?: Record<string, unknown>;
+  headTitle?: string;
+  headDescription?: string;
+  headThemeColor?: string;
+  headManifestUrl?: string;
+  headIconUrl?: string;
+  headAppleTouchIconUrl?: string;
+  headCanonicalUrl?: string;
+  headRobots?: string;
+  headGenerator?: string;
   contentHash?: string;
   fetchedAt: string;
   error?: string;

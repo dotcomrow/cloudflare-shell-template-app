@@ -235,5 +235,3 @@ npm run mobile:sync
 npm run mobile:open:ios
 npm run mobile:open:android
 ```
-
-

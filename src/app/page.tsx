@@ -15,9 +15,6 @@ export const dynamic = "force-dynamic";
 const DEFAULT_HEAD_TITLE = "Suncoast Home";
 const DEFAULT_HEAD_DESCRIPTION = "CMS-driven app shell that renders Directus HTML through GraphQL.";
 const DEFAULT_HEAD_THEME_COLOR = "#ffffff";
-const DEFAULT_HEAD_MANIFEST_URL = "/manifest.json";
-const DEFAULT_HEAD_ICON_URL = "/favicon-32x32.png";
-const DEFAULT_HEAD_APPLE_TOUCH_ICON_URL = "/apple-touch-icon.png";
 const DEFAULT_HEAD_GENERATOR = "Next.js";
 
 function hasRenderableContent(content: AppShellContent): boolean {
@@ -132,6 +129,125 @@ function buildOpenObserveRumInitScript(config: Record<string, unknown>): string 
 })();`;
 }
 
+function asNonEmptyString(value: string | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim();
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function inferIconMimeType(url: string): string | undefined {
+  const normalized = url.trim().toLowerCase();
+  if (normalized.endsWith(".svg") || normalized.includes(".svg?")) {
+    return "image/svg+xml";
+  }
+  if (normalized.endsWith(".ico") || normalized.includes(".ico?")) {
+    return "image/x-icon";
+  }
+  if (normalized.endsWith(".png") || normalized.includes(".png?")) {
+    return "image/png";
+  }
+  return undefined;
+}
+
+function deriveSizedIconUrl(url: string | undefined, size: number): string | undefined {
+  const source = asNonEmptyString(url);
+  if (!source) return undefined;
+  if (!/\/assets\/[^/?#]+/i.test(source)) {
+    return source;
+  }
+
+  const isAbsolute = /^https?:\/\//i.test(source);
+  try {
+    const parsed = new URL(source, "https://cms.local");
+    if (!parsed.searchParams.has("width")) parsed.searchParams.set("width", String(size));
+    if (!parsed.searchParams.has("height")) parsed.searchParams.set("height", String(size));
+    if (!parsed.searchParams.has("fit")) parsed.searchParams.set("fit", "cover");
+    if (isAbsolute) {
+      return parsed.toString();
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return source;
+  }
+}
+
+function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undefined {
+  type IconEntry = { url: string; sizes?: string; type?: string };
+  const iconEntries: IconEntry[] = [];
+  const pushIcon = (url: string | undefined, sizes?: string, type?: string) => {
+    const normalizedUrl = asNonEmptyString(url);
+    if (!normalizedUrl) return;
+    const resolvedType = type ?? inferIconMimeType(normalizedUrl);
+    const duplicate = iconEntries.some(
+      (entry) =>
+        entry.url === normalizedUrl &&
+        (entry.sizes ?? "") === (sizes ?? "") &&
+        (entry.type ?? "") === (resolvedType ?? ""),
+    );
+    if (duplicate) return;
+    iconEntries.push({
+      url: normalizedUrl,
+      ...(sizes ? { sizes } : {}),
+      ...(resolvedType ? { type: resolvedType } : {}),
+    });
+  };
+
+  const baseIconUrl = asNonEmptyString(content.headIconUrl);
+  const icon16 = asNonEmptyString(content.headIcon16Url) ?? deriveSizedIconUrl(baseIconUrl, 16);
+  const icon32 = asNonEmptyString(content.headIcon32Url) ?? deriveSizedIconUrl(baseIconUrl, 32);
+  const icon180 =
+    asNonEmptyString(content.headIcon180Url) ??
+    asNonEmptyString(content.headAppleTouchIconUrl) ??
+    deriveSizedIconUrl(baseIconUrl, 180);
+  const icon192 = asNonEmptyString(content.headIcon192Url) ?? deriveSizedIconUrl(baseIconUrl, 192);
+  const icon512 = asNonEmptyString(content.headIcon512Url) ?? deriveSizedIconUrl(baseIconUrl, 512);
+  const iconSvg = asNonEmptyString(content.headIconSvgUrl);
+  const shortcut = asNonEmptyString(content.headShortcutIconUrl) ?? baseIconUrl;
+  const maskIconUrl = asNonEmptyString(content.headMaskIconUrl);
+  const maskIconColor = asNonEmptyString(content.headMaskIconColor);
+
+  pushIcon(icon16, "16x16");
+  pushIcon(icon32, "32x32");
+  pushIcon(icon192, "192x192");
+  pushIcon(icon512, "512x512");
+  pushIcon(iconSvg, undefined, "image/svg+xml");
+  pushIcon(baseIconUrl);
+
+  const metadataIcons: NonNullable<Metadata["icons"]> = {};
+  if (iconEntries.length > 0) {
+    metadataIcons.icon = iconEntries;
+  }
+
+  if (shortcut) {
+    metadataIcons.shortcut = [{ url: shortcut, ...(inferIconMimeType(shortcut) ? { type: inferIconMimeType(shortcut) } : {}) }];
+  }
+
+  if (icon180) {
+    metadataIcons.apple = [{ url: icon180, sizes: "180x180", type: inferIconMimeType(icon180) }];
+  }
+
+  if (maskIconUrl) {
+    metadataIcons.other = [
+      {
+        rel: "mask-icon",
+        url: maskIconUrl,
+        ...(maskIconColor ? { color: maskIconColor } : {}),
+      },
+    ];
+  }
+
+  if (Object.keys(metadataIcons).length > 0) {
+    return metadataIcons;
+  }
+
+  // Force an explicit blank favicon when CMS icon fields are empty, so browsers
+  // don't fall back to stale/default /favicon.ico assets.
+  return {
+    icon: [{ url: "data:," }],
+    shortcut: [{ url: "data:," }],
+  };
+}
+
 const resolvePageContent = cache(async (): Promise<AppShellContent> => {
   const cachedContent = await fetchAppShellContent();
   const shouldUseOriginFallback =
@@ -149,13 +265,16 @@ export async function generateMetadata(): Promise<Metadata> {
     title: content.headTitle ?? DEFAULT_HEAD_TITLE,
     description: content.headDescription ?? DEFAULT_HEAD_DESCRIPTION,
     generator: content.headGenerator ?? DEFAULT_HEAD_GENERATOR,
-    manifest: content.headManifestUrl ?? DEFAULT_HEAD_MANIFEST_URL,
   };
 
-  metadata.icons = {
-    icon: [{ url: content.headIconUrl ?? DEFAULT_HEAD_ICON_URL }],
-    apple: [{ url: content.headAppleTouchIconUrl ?? DEFAULT_HEAD_APPLE_TOUCH_ICON_URL }],
-  };
+  if (content.headManifestUrl) {
+    metadata.manifest = content.headManifestUrl;
+  }
+
+  const metadataIcons = buildMetadataIcons(content);
+  if (metadataIcons) {
+    metadata.icons = metadataIcons;
+  }
 
   if (content.headCanonicalUrl) {
     metadata.alternates = { canonical: content.headCanonicalUrl };

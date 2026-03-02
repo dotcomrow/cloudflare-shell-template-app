@@ -23,9 +23,18 @@ import {
   DEFAULT_PAGE_HEAD_CANONICAL_URL_FIELD,
   DEFAULT_PAGE_HEAD_DESCRIPTION_FIELD,
   DEFAULT_PAGE_HEAD_GENERATOR_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_16_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_180_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_192_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_32_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_512_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_SVG_URL_FIELD,
   DEFAULT_PAGE_HEAD_ICON_URL_FIELD,
   DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
+  DEFAULT_PAGE_HEAD_MASK_ICON_COLOR_FIELD,
+  DEFAULT_PAGE_HEAD_MASK_ICON_URL_FIELD,
   DEFAULT_PAGE_HEAD_ROBOTS_FIELD,
+  DEFAULT_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD,
   DEFAULT_PAGE_HEAD_THEME_COLOR_FIELD,
   DEFAULT_PAGE_HEAD_TITLE_FIELD,
   DEFAULT_PAGE_LAYOUT_FIELD,
@@ -186,6 +195,15 @@ function buildContentHash(
     | "headManifestUrl"
     | "headIconUrl"
     | "headAppleTouchIconUrl"
+    | "headShortcutIconUrl"
+    | "headIconSvgUrl"
+    | "headIcon16Url"
+    | "headIcon32Url"
+    | "headIcon180Url"
+    | "headIcon192Url"
+    | "headIcon512Url"
+    | "headMaskIconUrl"
+    | "headMaskIconColor"
     | "headCanonicalUrl"
     | "headRobots"
     | "headGenerator"
@@ -212,6 +230,15 @@ function buildContentHash(
     headManifestUrl: content.headManifestUrl ?? "",
     headIconUrl: content.headIconUrl ?? "",
     headAppleTouchIconUrl: content.headAppleTouchIconUrl ?? "",
+    headShortcutIconUrl: content.headShortcutIconUrl ?? "",
+    headIconSvgUrl: content.headIconSvgUrl ?? "",
+    headIcon16Url: content.headIcon16Url ?? "",
+    headIcon32Url: content.headIcon32Url ?? "",
+    headIcon180Url: content.headIcon180Url ?? "",
+    headIcon192Url: content.headIcon192Url ?? "",
+    headIcon512Url: content.headIcon512Url ?? "",
+    headMaskIconUrl: content.headMaskIconUrl ?? "",
+    headMaskIconColor: content.headMaskIconColor ?? "",
     headCanonicalUrl: content.headCanonicalUrl ?? "",
     headRobots: content.headRobots ?? "",
     headGenerator: content.headGenerator ?? "",
@@ -464,6 +491,14 @@ function collectCacheWarmAssetUrls(content: AppShellContent): string[] {
   [
     content.headIconUrl,
     content.headAppleTouchIconUrl,
+    content.headShortcutIconUrl,
+    content.headIconSvgUrl,
+    content.headIcon16Url,
+    content.headIcon32Url,
+    content.headIcon180Url,
+    content.headIcon192Url,
+    content.headIcon512Url,
+    content.headMaskIconUrl,
     content.headManifestUrl,
   ]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
@@ -784,6 +819,42 @@ function readHeadConfig(): CmsHeadConfig {
     pageHeadAppleTouchIconUrlField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
       DEFAULT_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
+    ),
+    pageHeadShortcutIconUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD,
+      DEFAULT_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD,
+    ),
+    pageHeadIconSvgUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_SVG_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_SVG_URL_FIELD,
+    ),
+    pageHeadIcon16UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_16_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_16_URL_FIELD,
+    ),
+    pageHeadIcon32UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_32_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_32_URL_FIELD,
+    ),
+    pageHeadIcon180UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_180_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_180_URL_FIELD,
+    ),
+    pageHeadIcon192UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_192_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_192_URL_FIELD,
+    ),
+    pageHeadIcon512UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_512_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_512_URL_FIELD,
+    ),
+    pageHeadMaskIconUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MASK_ICON_URL_FIELD,
+      DEFAULT_PAGE_HEAD_MASK_ICON_URL_FIELD,
+    ),
+    pageHeadMaskIconColorField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MASK_ICON_COLOR_FIELD,
+      DEFAULT_PAGE_HEAD_MASK_ICON_COLOR_FIELD,
     ),
     pageHeadCanonicalUrlField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_HEAD_CANONICAL_URL_FIELD,
@@ -1857,6 +1928,15 @@ async function fetchOriginContent(
     headConfig.pageHeadManifestUrlField,
     headConfig.pageHeadIconUrlField,
     headConfig.pageHeadAppleTouchIconUrlField,
+    headConfig.pageHeadShortcutIconUrlField,
+    headConfig.pageHeadIconSvgUrlField,
+    headConfig.pageHeadIcon16UrlField,
+    headConfig.pageHeadIcon32UrlField,
+    headConfig.pageHeadIcon180UrlField,
+    headConfig.pageHeadIcon192UrlField,
+    headConfig.pageHeadIcon512UrlField,
+    headConfig.pageHeadMaskIconUrlField,
+    headConfig.pageHeadMaskIconColorField,
     headConfig.pageHeadCanonicalUrlField,
     headConfig.pageHeadRobotsField,
     headConfig.pageHeadGeneratorField,
@@ -1980,6 +2060,15 @@ async function fetchOriginContent(
   const headAppleTouchIconUrl = normalizeHeadUrl(
     record[headConfig.pageHeadAppleTouchIconUrlField],
   );
+  const headShortcutIconUrl = normalizeHeadUrl(record[headConfig.pageHeadShortcutIconUrlField]);
+  const headIconSvgUrl = normalizeHeadUrl(record[headConfig.pageHeadIconSvgUrlField]);
+  const headIcon16Url = normalizeHeadUrl(record[headConfig.pageHeadIcon16UrlField]);
+  const headIcon32Url = normalizeHeadUrl(record[headConfig.pageHeadIcon32UrlField]);
+  const headIcon180Url = normalizeHeadUrl(record[headConfig.pageHeadIcon180UrlField]);
+  const headIcon192Url = normalizeHeadUrl(record[headConfig.pageHeadIcon192UrlField]);
+  const headIcon512Url = normalizeHeadUrl(record[headConfig.pageHeadIcon512UrlField]);
+  const headMaskIconUrl = normalizeHeadUrl(record[headConfig.pageHeadMaskIconUrlField]);
+  const headMaskIconColor = normalizeThemeColor(record[headConfig.pageHeadMaskIconColorField]);
   const headCanonicalUrl = normalizeHeadUrl(record[headConfig.pageHeadCanonicalUrlField]);
   const headRobots = normalizeTrimmedString(record[headConfig.pageHeadRobotsField]);
   const headGenerator = normalizeTrimmedString(record[headConfig.pageHeadGeneratorField]);
@@ -2074,6 +2163,15 @@ async function fetchOriginContent(
     headManifestUrl,
     headIconUrl,
     headAppleTouchIconUrl,
+    headShortcutIconUrl,
+    headIconSvgUrl,
+    headIcon16Url,
+    headIcon32Url,
+    headIcon180Url,
+    headIcon192Url,
+    headIcon512Url,
+    headMaskIconUrl,
+    headMaskIconColor,
     headCanonicalUrl,
     headRobots,
     headGenerator,
@@ -2101,6 +2199,15 @@ async function fetchOriginContent(
     headManifestUrl,
     headIconUrl,
     headAppleTouchIconUrl,
+    headShortcutIconUrl,
+    headIconSvgUrl,
+    headIcon16Url,
+    headIcon32Url,
+    headIcon180Url,
+    headIcon192Url,
+    headIcon512Url,
+    headMaskIconUrl,
+    headMaskIconColor,
     headCanonicalUrl,
     headRobots,
     headGenerator,
@@ -2182,6 +2289,15 @@ function sanitizeCachedContent(
   const headManifestUrl = normalizeHeadUrl(raw.headManifestUrl);
   const headIconUrl = normalizeHeadUrl(raw.headIconUrl);
   const headAppleTouchIconUrl = normalizeHeadUrl(raw.headAppleTouchIconUrl);
+  const headShortcutIconUrl = normalizeHeadUrl(raw.headShortcutIconUrl);
+  const headIconSvgUrl = normalizeHeadUrl(raw.headIconSvgUrl);
+  const headIcon16Url = normalizeHeadUrl(raw.headIcon16Url);
+  const headIcon32Url = normalizeHeadUrl(raw.headIcon32Url);
+  const headIcon180Url = normalizeHeadUrl(raw.headIcon180Url);
+  const headIcon192Url = normalizeHeadUrl(raw.headIcon192Url);
+  const headIcon512Url = normalizeHeadUrl(raw.headIcon512Url);
+  const headMaskIconUrl = normalizeHeadUrl(raw.headMaskIconUrl);
+  const headMaskIconColor = normalizeThemeColor(raw.headMaskIconColor);
   const headCanonicalUrl = normalizeHeadUrl(raw.headCanonicalUrl);
   const headRobots = normalizeTrimmedString(raw.headRobots);
   const headGenerator = normalizeTrimmedString(raw.headGenerator);
@@ -2209,6 +2325,15 @@ function sanitizeCachedContent(
           headManifestUrl,
           headIconUrl,
           headAppleTouchIconUrl,
+          headShortcutIconUrl,
+          headIconSvgUrl,
+          headIcon16Url,
+          headIcon32Url,
+          headIcon180Url,
+          headIcon192Url,
+          headIcon512Url,
+          headMaskIconUrl,
+          headMaskIconColor,
           headCanonicalUrl,
           headRobots,
           headGenerator,
@@ -2236,6 +2361,15 @@ function sanitizeCachedContent(
     headManifestUrl,
     headIconUrl,
     headAppleTouchIconUrl,
+    headShortcutIconUrl,
+    headIconSvgUrl,
+    headIcon16Url,
+    headIcon32Url,
+    headIcon180Url,
+    headIcon192Url,
+    headIcon512Url,
+    headMaskIconUrl,
+    headMaskIconColor,
     headCanonicalUrl,
     headRobots,
     headGenerator,

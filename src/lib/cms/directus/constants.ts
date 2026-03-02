@@ -21,6 +21,15 @@ export const DEFAULT_FIELDS = [
   "head_manifest_url",
   "head_icon_url",
   "head_apple_touch_icon_url",
+  "head_icon_shortcut_url",
+  "head_icon_svg_url",
+  "head_icon_16_url",
+  "head_icon_32_url",
+  "head_icon_180_url",
+  "head_icon_192_url",
+  "head_icon_512_url",
+  "head_icon_mask_url",
+  "head_icon_mask_color",
   "head_canonical_url",
   "head_robots",
   "head_generator",
@@ -48,6 +57,15 @@ export const DEFAULT_PAGE_HEAD_THEME_COLOR_FIELD = "head_theme_color";
 export const DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD = "head_manifest_url";
 export const DEFAULT_PAGE_HEAD_ICON_URL_FIELD = "head_icon_url";
 export const DEFAULT_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD = "head_apple_touch_icon_url";
+export const DEFAULT_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD = "head_icon_shortcut_url";
+export const DEFAULT_PAGE_HEAD_ICON_SVG_URL_FIELD = "head_icon_svg_url";
+export const DEFAULT_PAGE_HEAD_ICON_16_URL_FIELD = "head_icon_16_url";
+export const DEFAULT_PAGE_HEAD_ICON_32_URL_FIELD = "head_icon_32_url";
+export const DEFAULT_PAGE_HEAD_ICON_180_URL_FIELD = "head_icon_180_url";
+export const DEFAULT_PAGE_HEAD_ICON_192_URL_FIELD = "head_icon_192_url";
+export const DEFAULT_PAGE_HEAD_ICON_512_URL_FIELD = "head_icon_512_url";
+export const DEFAULT_PAGE_HEAD_MASK_ICON_URL_FIELD = "head_icon_mask_url";
+export const DEFAULT_PAGE_HEAD_MASK_ICON_COLOR_FIELD = "head_icon_mask_color";
 export const DEFAULT_PAGE_HEAD_CANONICAL_URL_FIELD = "head_canonical_url";
 export const DEFAULT_PAGE_HEAD_ROBOTS_FIELD = "head_robots";
 export const DEFAULT_PAGE_HEAD_GENERATOR_FIELD = "head_generator";

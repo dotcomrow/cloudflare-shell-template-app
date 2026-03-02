@@ -2061,6 +2061,48 @@ async function fetchOriginContent(
   };
   let hero: AppShellSection = pageHero;
   let sections = extractHomepageSections(record.blocks);
+  const relationBlocksWereEmpty = sections.length === 0;
+  const hasMissingSlotContext = sections.some((section) => {
+    const slot = asOptionalString(section.slot)?.trim();
+    const region = asOptionalString(section.region)?.trim();
+    return !slot && !region;
+  });
+
+  if (sections.length === 0 || hasMissingSlotContext) {
+    try {
+      const graphBlocks = await fetchSectionsFromBlockCollections(queryConfig, layoutConfig);
+      if (graphBlocks.hero) {
+        hero = {
+          ...pageHero,
+          ...graphBlocks.hero,
+          title: asOptionalString(graphBlocks.hero.title) ?? pageHero.title,
+          subtitle: asOptionalString(graphBlocks.hero.subtitle) ?? pageHero.subtitle,
+          body: asOptionalString(graphBlocks.hero.body) ?? pageHero.body,
+        };
+      }
+      sections = graphBlocks.sections;
+      logDebug("origin_blocks_graph_fetch_used", {
+        cacheKey: cacheConfig.key,
+        reason:
+          relationBlocksWereEmpty
+            ? "empty-relation-blocks"
+            : hasMissingSlotContext
+              ? "missing-slot-context"
+              : "unknown",
+        sections: sections.length,
+        usedGraphHero: Boolean(graphBlocks.hero),
+      });
+    } catch (error) {
+      logError("origin_blocks_graph_fetch_failed", error, {
+        cacheKey: cacheConfig.key,
+        slug: queryConfig.slug,
+        siteKey: queryConfig.siteKey,
+      });
+      if (sections.length === 0) {
+        throw error;
+      }
+    }
+  }
 
   const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
   const themePackageKey = asOptionalString(record[themeConfig.pageThemeField]);

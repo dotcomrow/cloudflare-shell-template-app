@@ -70,7 +70,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "DIRECTUS_AUTH_TOKEN_URL"
-      text = var.directus_auth_token_url
+      text = local.directus_auth_token_url_effective
     },
     {
       type = "plain_text"
@@ -84,6 +84,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_ALLOW_CLIENT_HEADER_AUTH_FALLBACK"
+      text = var.directus_allow_client_header_auth_fallback
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CONTENT_COLLECTION"
       text = var.directus_content_collection
     },
@@ -94,6 +99,101 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_LAYOUT_COLLECTION"
+      text = var.directus_layout_collection
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_LAYOUT_FIELDS"
+      text = var.directus_layout_fields
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_LAYOUT_FIELD"
+      text = var.directus_page_layout_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_LAYOUT_TEMPLATE_KEY_FIELD"
+      text = var.directus_layout_template_key_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_LAYOUT_HTML_FIELD"
+      text = var.directus_layout_html_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_LAYOUT_CSS_FIELD"
+      text = var.directus_layout_css_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_COLLECTION"
+      text = var.directus_theme_collection
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_FIELDS"
+      text = var.directus_theme_fields
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_THEME_FIELD"
+      text = var.directus_page_theme_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_THEME_MODE_FIELD"
+      text = var.directus_page_theme_mode_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_THEME_SWITCHER_POSITION_FIELD"
+      text = var.directus_page_theme_switcher_position_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD"
+      text = var.directus_page_theme_switcher_dock_direction_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_GA_MEASUREMENT_ID_FIELD"
+      text = var.directus_page_ga_measurement_id_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD"
+      text = var.directus_page_openobserve_rum_script_url_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD"
+      text = var.directus_page_openobserve_rum_config_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_KEY_FIELD"
+      text = var.directus_theme_key_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_CSS_LIGHT_FIELD"
+      text = var.directus_theme_css_light_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_CSS_DARK_FIELD"
+      text = var.directus_theme_css_dark_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_THEME_CSS_FIELD"
+      text = var.directus_theme_css_field
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CONTENT_SLUG"
       text = var.directus_content_slug
     },
@@ -101,6 +201,11 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "DIRECTUS_CONTENT_SLUG_FIELD"
       text = var.directus_content_slug_field
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CONTENT_SITE_KEY"
+      text = var.directus_content_site_key
     },
     {
       type = "plain_text"
@@ -124,6 +229,61 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_CACHE_REFRESH_MODE_DEFAULT"
+      text = var.directus_cache_refresh_mode_default
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_MAX_ATTEMPTS"
+      text = tostring(var.cache_refresh_max_attempts)
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_RETRY_BASE_MS"
+      text = tostring(var.cache_refresh_retry_base_ms)
+    },
+    {
+      type = "plain_text"
+      name = "APP_MONITORING_SCRIPT_SRC"
+      text = var.app_monitoring_script_src
+    },
+    {
+      type = "plain_text"
+      name = "APP_MONITORING_SCRIPT_INLINE"
+      text = var.app_monitoring_script_inline
+    },
+    {
+      type = "plain_text"
+      name = "APP_GOOGLE_ADS_CLIENT_ID"
+      text = var.app_google_ads_client_id
+    },
+    {
+      type = "plain_text"
+      name = "APP_HTML_CACHE_CONTROL"
+      text = var.app_html_cache_control
+    },
+    {
+      type = "plain_text"
+      name = "APP_STATIC_CACHE_CONTROL"
+      text = var.app_static_cache_control
+    },
+    {
+      type = "plain_text"
+      name = "APP_CONTENT_VERSION_CHECK_ENABLED"
+      text = var.app_content_version_check_enabled
+    },
+    {
+      type = "plain_text"
+      name = "APP_CONTENT_VERSION_ENDPOINT"
+      text = var.app_content_version_endpoint
+    },
+    {
+      type = "plain_text"
+      name = "APP_CONTENT_VERSION_QUERY_PARAM"
+      text = var.app_content_version_query_param
+    },
+    {
+      type = "plain_text"
       name = "CACHE_REFRESH_AUTH_ISSUER"
       text = var.cache_refresh_auth_issuer
     },
@@ -136,6 +296,26 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "CACHE_REFRESH_AUTH_ALLOWED_CLIENTS"
       text = var.cache_refresh_auth_allowed_clients
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS"
+      text = tostring(var.cache_refresh_auth_jwks_timeout_ms)
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_FETCH_MAX_ATTEMPTS"
+      text = tostring(var.cache_refresh_auth_jwks_fetch_max_attempts)
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_FETCH_RETRY_BASE_MS"
+      text = tostring(var.cache_refresh_auth_jwks_fetch_retry_base_ms)
+    },
+    {
+      type = "plain_text"
+      name = "CACHE_REFRESH_AUTH_JWKS_STALE_MAX_AGE_MS"
+      text = tostring(var.cache_refresh_auth_jwks_stale_max_age_ms)
     },
     {
       type = "plain_text"
@@ -155,7 +335,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "secret_text"
       name = "CACHE_REFRESH_AUTH_JWKS_URL"
-      text = var.cache_refresh_auth_jwks_url
+      text = local.cache_refresh_auth_jwks_url_effective
     },
     {
       type = "secret_text"

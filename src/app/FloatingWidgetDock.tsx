@@ -1,0 +1,199 @@
+"use client";
+
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
+
+export type WidgetDockPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
+export type WidgetDockDirection = "vertical" | "horizontal";
+
+const STORAGE_KEY = "suncoast:cms:widget-dock-open";
+const EVENT_NAME = "shell-widget-dock:set-notification-count";
+const WIDGET_ANIMATION_DURATION_MS = 220;
+
+type WidgetAnimationPhase = "open" | "opening" | "closing" | "closed";
+
+function normalizePosition(value: string | null | undefined): WidgetDockPosition {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (
+    normalized === "top-right" ||
+    normalized === "top-left" ||
+    normalized === "bottom-right" ||
+    normalized === "bottom-left"
+  ) {
+    return normalized;
+  }
+  return "top-right";
+}
+
+function normalizeDirection(value: string | null | undefined): WidgetDockDirection {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (normalized === "horizontal") {
+    return "horizontal";
+  }
+  return "vertical";
+}
+
+function normalizeNotificationCount(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, Math.floor(value));
+  }
+  if (typeof value === "string") {
+    const parsed = Number.parseInt(value, 10);
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, parsed);
+    }
+  }
+  return 0;
+}
+
+export default function FloatingWidgetDock({
+  position,
+  direction,
+  children,
+}: {
+  position: string | null | undefined;
+  direction: string | null | undefined;
+  children: ReactNode;
+}) {
+  const resolvedPosition = normalizePosition(position);
+  const resolvedDirection = normalizeDirection(direction);
+  const [open, setOpen] = useState(true);
+  const [widgetsVisible, setWidgetsVisible] = useState(true);
+  const [widgetAnimationPhase, setWidgetAnimationPhase] = useState<WidgetAnimationPhase>("open");
+  const [notificationCount, setNotificationCount] = useState(0);
+  const [languageTag, setLanguageTag] = useState("en");
+  const [portalReady, setPortalReady] = useState(false);
+  const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
+  const toggleLabel = open ? uiText.dockToggleCollapse : uiText.dockToggleExpand;
+  const notificationLabel =
+    notificationCount > 0
+      ? formatShellUiText(uiText.dockNotificationsCount, { count: notificationCount })
+      : uiText.dockNotificationsNone;
+  const badgeLabel = useMemo(() => {
+    if (notificationCount <= 0) {
+      return "";
+    }
+    if (notificationCount > 99) {
+      return "99+";
+    }
+    return String(notificationCount);
+  }, [notificationCount]);
+
+  useEffect(() => {
+    setLanguageTag(getBrowserLanguageTag());
+    setPortalReady(true);
+  }, []);
+
+  useEffect(() => {
+    const persisted = window.localStorage.getItem(STORAGE_KEY);
+    if (persisted === "false") {
+      setOpen(false);
+      setWidgetsVisible(false);
+      setWidgetAnimationPhase("closed");
+      return;
+    }
+    setOpen(true);
+    setWidgetsVisible(true);
+    setWidgetAnimationPhase("open");
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEY, open ? "true" : "false");
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      setWidgetsVisible(true);
+      setWidgetAnimationPhase("opening");
+      const frame = window.requestAnimationFrame(() => {
+        setWidgetAnimationPhase("open");
+      });
+      return () => {
+        window.cancelAnimationFrame(frame);
+      };
+    }
+
+    setWidgetAnimationPhase("closing");
+    const timeout = window.setTimeout(() => {
+      setWidgetsVisible(false);
+      setWidgetAnimationPhase("closed");
+    }, WIDGET_ANIMATION_DURATION_MS);
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    const handleNotificationUpdate = (event: Event) => {
+      const customEvent = event as CustomEvent<{ count?: number | string }>;
+      setNotificationCount(normalizeNotificationCount(customEvent.detail?.count));
+    };
+    window.addEventListener(EVENT_NAME, handleNotificationUpdate as EventListener);
+    return () => {
+      window.removeEventListener(EVENT_NAME, handleNotificationUpdate as EventListener);
+    };
+  }, []);
+
+  const dock = (
+    <div
+      className="shell-widget-dock"
+      data-position={resolvedPosition}
+      data-direction={resolvedDirection}
+      data-open={open ? "true" : "false"}
+    >
+      <div className="shell-widget-dock__toggle-shell">
+        <button
+          type="button"
+          className="shell-widget-dock__toggle"
+          aria-label={toggleLabel}
+          aria-describedby="shell-widget-dock-description"
+          aria-expanded={open}
+          title={toggleLabel}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <svg
+            className="shell-widget-dock__toggle-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <rect x="4" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="14" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="4" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="14" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+          </svg>
+          <span
+            id="shell-widget-dock-notification-anchor"
+            className="shell-widget-dock__notification-anchor"
+            data-count={badgeLabel}
+            aria-label={notificationLabel}
+            title={notificationLabel}
+            aria-live="polite"
+          >
+            {badgeLabel}
+          </span>
+        </button>
+      </div>
+      <span id="shell-widget-dock-description" className="shell-visually-hidden">
+        {uiText.dockDescription}
+      </span>
+      {widgetsVisible ? (
+        <div
+          className="shell-widget-dock__widgets"
+          data-phase={widgetAnimationPhase}
+          aria-hidden={open ? "false" : "true"}
+        >
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  if (!portalReady || typeof document === "undefined") {
+    return null;
+  }
+
+  return createPortal(dock, document.body);
+}

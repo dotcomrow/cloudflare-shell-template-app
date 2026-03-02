@@ -87,3 +87,23 @@ output "worker_observability_invocation_logs_enabled" {
   value       = var.enable_worker_observability_invocation_logs
   description = "Whether Worker invocation logs are enabled by Terraform."
 }
+
+output "directus_auth_token_url_effective" {
+  value       = local.directus_auth_token_url_effective
+  description = "Token URL injected into the Worker (explicit variable or managed Keycloak tunnel hostname/path)."
+}
+
+output "cache_refresh_auth_jwks_url_effective" {
+  value       = local.cache_refresh_auth_jwks_url_effective
+  description = "JWKS URL injected into the Worker (explicit variable or derived from DIRECTUS_AUTH_TOKEN_URL)."
+}
+
+output "keycloak_auth_hostname" {
+  value       = local.keycloak_auth_hostname
+  description = "Keycloak auth hostname used for managed tunnel ingress/DNS."
+}
+
+output "keycloak_tunnel_owner_environment" {
+  value       = local.keycloak_tunnel_owner_environment
+  description = "Deployment environment that owns shared Keycloak tunnel resources."
+}

@@ -222,10 +222,107 @@ variable "directus_graphql_endpoint" {
 }
 
 variable "directus_auth_token_url" {
-  description = "OAuth token endpoint used to exchange DIRECTUS_CLIENT_ID/SECRET for bearer tokens."
+  description = "OAuth token endpoint used to exchange DIRECTUS_CLIENT_ID/SECRET for bearer tokens. Leave empty to use the managed Keycloak auth hostname + path."
   type        = string
-  default     = "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token"
+  default     = ""
   nullable    = false
+}
+
+variable "keycloak_auth_token_path" {
+  description = "Path appended to the managed Keycloak auth hostname when directus_auth_token_url is empty."
+  type        = string
+  default     = "/realms/external/protocol/openid-connect/token"
+  nullable    = false
+
+  validation {
+    condition     = startswith(var.keycloak_auth_token_path, "/")
+    error_message = "keycloak_auth_token_path must start with '/'."
+  }
+}
+
+variable "keycloak_auth_jwks_path" {
+  description = "Path appended to the managed Keycloak auth hostname when cache_refresh_auth_jwks_url is empty and token URL derivation is unavailable."
+  type        = string
+  default     = "/realms/external/protocol/openid-connect/certs"
+  nullable    = false
+
+  validation {
+    condition     = startswith(var.keycloak_auth_jwks_path, "/")
+    error_message = "keycloak_auth_jwks_path must start with '/'."
+  }
+}
+
+variable "manage_keycloak_auth_dns_record" {
+  description = "Whether Terraform should manage the proxied DNS record used by DIRECTUS_AUTH_TOKEN_URL through Cloudflare Tunnel."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "manage_keycloak_tunnel_config" {
+  description = "Whether Terraform should manage ingress rules on the existing Keycloak Cloudflare Tunnel."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.manage_keycloak_tunnel_config || var.manage_keycloak_auth_dns_record
+    error_message = "manage_keycloak_auth_dns_record must be true when manage_keycloak_tunnel_config is true."
+  }
+}
+
+variable "keycloak_tunnel_shared_owner_environment" {
+  description = "Deployment environment that owns shared Keycloak auth DNS+tunnel resources (preview or production)."
+  type        = string
+  default     = "preview"
+  nullable    = false
+
+  validation {
+    condition     = contains(["production", "preview"], lower(trimspace(var.keycloak_tunnel_shared_owner_environment)))
+    error_message = "keycloak_tunnel_shared_owner_environment must be one of: production, preview."
+  }
+}
+
+variable "keycloak_auth_dns_name" {
+  description = "Relative DNS name for the Keycloak auth host in this zone."
+  type        = string
+  default     = "auth-origin"
+  nullable    = false
+
+  validation {
+    condition     = length(trimspace(var.keycloak_auth_dns_name)) > 0
+    error_message = "keycloak_auth_dns_name must not be empty."
+  }
+}
+
+variable "keycloak_tunnel_id" {
+  description = "Cloudflare Tunnel UUID for Keycloak auth routing."
+  type        = string
+  default     = "47483fc8-1120-436a-a4d2-4ad1280f0e8c"
+  nullable    = false
+
+  validation {
+    condition = (
+      !var.manage_keycloak_auth_dns_record ||
+      can(regex("^[0-9a-fA-F-]{36}$", trimspace(var.keycloak_tunnel_id)))
+    )
+    error_message = "keycloak_tunnel_id must be a valid UUID when manage_keycloak_auth_dns_record is true."
+  }
+}
+
+variable "keycloak_tunnel_service" {
+  description = "Origin service URL used by the Keycloak tunnel ingress rule (example: http://keycloak.keycloak.svc.cluster.local:8080)."
+  type        = string
+  default     = "http://keycloak.keycloak.svc.cluster.local:8080"
+  nullable    = false
+
+  validation {
+    condition = (
+      !var.manage_keycloak_tunnel_config ||
+      can(regex("^https?://", trimspace(var.keycloak_tunnel_service)))
+    )
+    error_message = "keycloak_tunnel_service must start with http:// or https:// when manage_keycloak_tunnel_config is true."
+  }
 }
 
 variable "directus_auth_scope" {
@@ -242,17 +339,157 @@ variable "directus_auth_audience" {
   nullable    = false
 }
 
+variable "directus_allow_client_header_auth_fallback" {
+  description = "Set false to fail fast when bearer token fetch fails."
+  type        = string
+  default     = "false"
+  nullable    = false
+}
+
 variable "directus_content_collection" {
   description = "Directus collection name rendered in the app shell"
   type        = string
-  default     = "app_shell"
+  default     = "cms_pages"
   nullable    = false
 }
 
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,title,subtitle,body,cta_label,cta_url,updated_at,sort"
+  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,theme_switcher_position,theme_switcher_dock_direction,analytics_google_measurement_id,analytics_openobserve_rum_script_url,analytics_openobserve_rum_config,blocks"
+  nullable    = false
+}
+
+variable "directus_layout_collection" {
+  description = "Directus layout template collection used to render page HTML."
+  type        = string
+  default     = "cms_layout_templates"
+  nullable    = false
+}
+
+variable "directus_layout_fields" {
+  description = "Comma-separated layout template fields requested through GraphQL."
+  type        = string
+  default     = "id,template_key,status,site_key,html,css"
+  nullable    = false
+}
+
+variable "directus_page_layout_field" {
+  description = "Field on the page collection that references the layout template key."
+  type        = string
+  default     = "layout_template_key"
+  nullable    = false
+}
+
+variable "directus_layout_template_key_field" {
+  description = "Field on the layout collection that stores the template key."
+  type        = string
+  default     = "template_key"
+  nullable    = false
+}
+
+variable "directus_layout_html_field" {
+  description = "Field on the layout collection that stores layout HTML."
+  type        = string
+  default     = "html"
+  nullable    = false
+}
+
+variable "directus_layout_css_field" {
+  description = "Field on the layout collection that stores layout CSS."
+  type        = string
+  default     = "css"
+  nullable    = false
+}
+
+variable "directus_theme_collection" {
+  description = "Directus theme package collection used to render per-page CSS."
+  type        = string
+  default     = "cms_theme_packages"
+  nullable    = false
+}
+
+variable "directus_theme_fields" {
+  description = "Comma-separated theme package fields requested through GraphQL."
+  type        = string
+  default     = "id,theme_key,status,site_key,css_light,css_dark,css"
+  nullable    = false
+}
+
+variable "directus_page_theme_field" {
+  description = "Field on the page collection that references the theme package key."
+  type        = string
+  default     = "theme_package_key"
+  nullable    = false
+}
+
+variable "directus_page_theme_mode_field" {
+  description = "Field on the page collection that selects theme variant mode (auto/light/dark)."
+  type        = string
+  default     = "theme_mode"
+  nullable    = false
+}
+
+variable "directus_page_theme_switcher_position_field" {
+  description = "Field on the page collection that controls theme selector anchor position (top-right/top-left/bottom-right/bottom-left)."
+  type        = string
+  default     = "theme_switcher_position"
+  nullable    = false
+}
+
+variable "directus_page_theme_switcher_dock_direction_field" {
+  description = "Field on the page collection that controls floating widget dock direction (vertical/horizontal)."
+  type        = string
+  default     = "theme_switcher_dock_direction"
+  nullable    = false
+}
+
+variable "directus_page_ga_measurement_id_field" {
+  description = "Field on the page collection that stores the Google Analytics 4 measurement id."
+  type        = string
+  default     = "analytics_google_measurement_id"
+  nullable    = false
+}
+
+variable "directus_page_openobserve_rum_script_url_field" {
+  description = "Field on the page collection that stores the OpenObserve RUM browser script URL."
+  type        = string
+  default     = "analytics_openobserve_rum_script_url"
+  nullable    = false
+}
+
+variable "directus_page_openobserve_rum_config_field" {
+  description = "Field on the page collection that stores OpenObserve RUM init JSON configuration."
+  type        = string
+  default     = "analytics_openobserve_rum_config"
+  nullable    = false
+}
+
+variable "directus_theme_key_field" {
+  description = "Field on the theme collection that stores the theme key."
+  type        = string
+  default     = "theme_key"
+  nullable    = false
+}
+
+variable "directus_theme_css_light_field" {
+  description = "Field on the theme collection that stores light-mode CSS."
+  type        = string
+  default     = "css_light"
+  nullable    = false
+}
+
+variable "directus_theme_css_dark_field" {
+  description = "Field on the theme collection that stores dark-mode CSS."
+  type        = string
+  default     = "css_dark"
+  nullable    = false
+}
+
+variable "directus_theme_css_field" {
+  description = "Field on the theme collection that stores theme CSS."
+  type        = string
+  default     = "css"
   nullable    = false
 }
 
@@ -270,6 +507,13 @@ variable "directus_content_slug_field" {
   nullable    = false
 }
 
+variable "directus_content_site_key" {
+  description = "Site key value used to filter Directus content (site_key = value)."
+  type        = string
+  default     = "external"
+  nullable    = false
+}
+
 variable "directus_content_use_slug_filter" {
   description = "Set to false to disable slug filtering and return collection rows directly"
   type        = string
@@ -278,7 +522,7 @@ variable "directus_content_use_slug_filter" {
 }
 
 variable "directus_cache_key" {
-  description = "Optional explicit key used for the Directus app-shell cache row"
+  description = "Optional explicit key used for the Directus app-shell cache row. Supports tokens: {collection}, {site_key}, {site}, {slug}, {scope}."
   type        = string
   default     = ""
   nullable    = false
@@ -287,20 +531,116 @@ variable "directus_cache_key" {
 variable "directus_cache_ttl_seconds" {
   description = "How long cached content remains fresh in D1"
   type        = string
-  default     = "900"
+  default     = "3600"
   nullable    = false
 }
 
 variable "directus_cache_allow_runtime_refresh" {
   description = "Set false so user requests do not fetch Directus origin directly"
   type        = string
+  default     = "false"
+  nullable    = false
+}
+
+variable "directus_cache_refresh_mode_default" {
+  description = "Default mode for /api/cache/refresh when no mode is supplied: refresh, purge, or purge-and-refresh."
+  type        = string
+  default     = "purge-and-refresh"
+  nullable    = false
+
+  validation {
+    condition = contains(
+      ["refresh", "purge", "purge-and-refresh"],
+      lower(trimspace(var.directus_cache_refresh_mode_default)),
+    )
+    error_message = "directus_cache_refresh_mode_default must be one of: refresh, purge, purge-and-refresh."
+  }
+}
+
+variable "cache_refresh_max_attempts" {
+  description = "Maximum attempts the /api/cache/refresh endpoint will make when origin refresh fails with transient errors."
+  type        = number
+  default     = 6
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_max_attempts >= 1 && var.cache_refresh_max_attempts <= 20
+    error_message = "cache_refresh_max_attempts must be between 1 and 20."
+  }
+}
+
+variable "cache_refresh_retry_base_ms" {
+  description = "Base backoff (ms) between /api/cache/refresh retry attempts."
+  type        = number
+  default     = 750
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_retry_base_ms >= 50 && var.cache_refresh_retry_base_ms <= 10000
+    error_message = "cache_refresh_retry_base_ms must be between 50 and 10000."
+  }
+}
+
+variable "app_monitoring_script_src" {
+  description = "Optional monitoring script URL injected into the page layout."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_monitoring_script_inline" {
+  description = "Optional inline monitoring JavaScript injected into the page layout."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_google_ads_client_id" {
+  description = "Optional Google Ads client id (for adsbygoogle script injection)."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_html_cache_control" {
+  description = "Optional Cache-Control value applied to HTML/document responses."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_static_cache_control" {
+  description = "Optional Cache-Control value applied to static assets."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_content_version_check_enabled" {
+  description = "Enable browser-side content hash checks against /api/cache/version."
+  type        = string
   default     = "true"
   nullable    = false
 }
 
-variable "cache_refresh_auth_jwks_url" {
-  description = "JWKS URL used to verify bearer tokens for /api/cache/refresh"
+variable "app_content_version_endpoint" {
+  description = "Endpoint used by the browser to read the latest content hash."
   type        = string
+  default     = "/api/cache/version"
+  nullable    = false
+}
+
+variable "app_content_version_query_param" {
+  description = "Query parameter used when reloading to a newer content hash."
+  type        = string
+  default     = "cmsv"
+  nullable    = false
+}
+
+variable "cache_refresh_auth_jwks_url" {
+  description = "JWKS URL used to verify bearer tokens for /api/cache/refresh. Leave empty to derive from DIRECTUS_AUTH_TOKEN_URL (same host/path family)."
+  type        = string
+  default     = ""
   nullable    = false
 }
 
@@ -373,6 +713,54 @@ variable "cache_refresh_auth_allowed_clients" {
   type        = string
   default     = "cms-site-external,cms-site-internal"
   nullable    = false
+}
+
+variable "cache_refresh_auth_jwks_timeout_ms" {
+  description = "Timeout in milliseconds for JWKS fetches during /api/cache/refresh auth verification."
+  type        = number
+  default     = 12000
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_auth_jwks_timeout_ms >= 1000 && var.cache_refresh_auth_jwks_timeout_ms <= 60000
+    error_message = "cache_refresh_auth_jwks_timeout_ms must be between 1000 and 60000."
+  }
+}
+
+variable "cache_refresh_auth_jwks_fetch_max_attempts" {
+  description = "Maximum attempts per JWKS URL fetch during /api/cache/refresh auth verification."
+  type        = number
+  default     = 3
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_auth_jwks_fetch_max_attempts >= 1 && var.cache_refresh_auth_jwks_fetch_max_attempts <= 10
+    error_message = "cache_refresh_auth_jwks_fetch_max_attempts must be between 1 and 10."
+  }
+}
+
+variable "cache_refresh_auth_jwks_fetch_retry_base_ms" {
+  description = "Base backoff (ms) between JWKS fetch retries for /api/cache/refresh auth verification."
+  type        = number
+  default     = 400
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_auth_jwks_fetch_retry_base_ms >= 50 && var.cache_refresh_auth_jwks_fetch_retry_base_ms <= 10000
+    error_message = "cache_refresh_auth_jwks_fetch_retry_base_ms must be between 50 and 10000."
+  }
+}
+
+variable "cache_refresh_auth_jwks_stale_max_age_ms" {
+  description = "Maximum age (ms) for stale JWKS cache fallback when remote JWKS fetches fail."
+  type        = number
+  default     = 86400000
+  nullable    = false
+
+  validation {
+    condition     = var.cache_refresh_auth_jwks_stale_max_age_ms >= 60000 && var.cache_refresh_auth_jwks_stale_max_age_ms <= 604800000
+    error_message = "cache_refresh_auth_jwks_stale_max_age_ms must be between 60000 and 604800000."
+  }
 }
 
 variable GCP_LOGGING_PROJECT_ID {

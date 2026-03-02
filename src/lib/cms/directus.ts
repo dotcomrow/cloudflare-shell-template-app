@@ -1,111 +1,104 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import {
+  DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
+  DEFAULT_ALLOW_RUNTIME_REFRESH,
+  DEFAULT_CACHE_KEY_PREFIX,
+  DEFAULT_CACHE_SITE_SCOPE,
+  DEFAULT_CACHE_SLUG_SCOPE,
+  DEFAULT_CACHE_TTL_SECONDS,
+  DEFAULT_COLLECTION,
+  DEFAULT_DEBUG_LOGS,
+  DEFAULT_DIRECTUS_TOKEN_URL,
+  DEFAULT_FIELDS,
+  DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS,
+  DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS,
+  DEFAULT_LAYOUT_COLLECTION,
+  DEFAULT_LAYOUT_CSS_FIELD,
+  DEFAULT_LAYOUT_FIELDS,
+  DEFAULT_LAYOUT_HTML_FIELD,
+  DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD,
+  DEFAULT_LOCAL_FALLBACK_ENDPOINT,
+  DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD,
+  DEFAULT_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
+  DEFAULT_PAGE_HEAD_CANONICAL_URL_FIELD,
+  DEFAULT_PAGE_HEAD_DESCRIPTION_FIELD,
+  DEFAULT_PAGE_HEAD_GENERATOR_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_16_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_180_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_192_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_32_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_512_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_SVG_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ICON_URL_FIELD,
+  DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
+  DEFAULT_PAGE_HEAD_MASK_ICON_COLOR_FIELD,
+  DEFAULT_PAGE_HEAD_MASK_ICON_URL_FIELD,
+  DEFAULT_PAGE_HEAD_ROBOTS_FIELD,
+  DEFAULT_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD,
+  DEFAULT_PAGE_HEAD_THEME_COLOR_FIELD,
+  DEFAULT_PAGE_HEAD_TITLE_FIELD,
+  DEFAULT_PAGE_LAYOUT_FIELD,
+  DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
+  DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
+  DEFAULT_PAGE_THEME_FIELD,
+  DEFAULT_PAGE_THEME_MODE_FIELD,
+  DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
+  DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
+  DEFAULT_PAGE_WIDGET_DOCK_ENABLED_FIELD,
+  DEFAULT_SERVICE_BINDING_ENDPOINT,
+  DEFAULT_SLUG_FIELD,
+  DEFAULT_THEME_COLLECTION,
+  DEFAULT_THEME_CSS_DARK_FIELD,
+  DEFAULT_THEME_CSS_FIELD,
+  DEFAULT_THEME_CSS_LIGHT_FIELD,
+  DEFAULT_THEME_FIELDS,
+  DEFAULT_THEME_KEY_FIELD,
+  DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
+  DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
+  HERO_BLOCK_COLLECTION,
+  MODULE_BLOCK_COLLECTION,
+  PAGE_BLOCKS_COLLECTION,
+  RETRYABLE_GRAPHQL_STATUS_CODES,
+  RETRYABLE_TOKEN_STATUS_CODES,
+  RICH_TEXT_BLOCK_COLLECTION,
+  TEMPLATE_REF_BLOCK_COLLECTION,
+  TOKEN_EXPIRY_SAFETY_SECONDS,
+  identifierPattern,
+} from "./directus/constants";
+import { purgeCacheTable, readCache, writeCache } from "./directus/cache-store";
+import {
+  extractHomepageSections,
+  renderLayoutTemplateHtml,
+} from "./directus/render";
+import type {
+  AppShellCacheVersion,
+  AppShellCachePurgeResult,
+  AppShellCacheRefreshOptions,
+  AppShellCacheRefreshResult,
+  AppShellContent,
+  AppShellSection,
+  CmsAnalyticsConfig,
+  CmsCacheConfig,
+  CmsHeadConfig,
+  CmsLayoutConfig,
+  CmsQueryConfig,
+  CmsThemeConfig,
+  D1Database,
+  GraphQLPayload,
+  PageBlockLink,
+  RequestAuthMode,
+  ServiceBindingFetcher,
+  TokenPayload,
+} from "./directus/types";
 
-type GraphQLError = {
-  message: string;
-};
+export type {
+  AppShellCacheVersion,
+  AppShellCachePurgeResult,
+  AppShellCacheRefreshResult,
+  AppShellContent,
+  AppShellSection,
+} from "./directus/types";
 
-type GraphQLPayload<TData> = {
-  data?: TData;
-  errors?: GraphQLError[];
-};
-
-type TokenPayload = {
-  access_token?: string;
-  token_type?: string;
-  expires_in?: number;
-};
-
-type D1PreparedStatement = {
-  bind: (...values: unknown[]) => D1PreparedStatement;
-  first: <TRow = unknown>() => Promise<TRow | null>;
-  run: () => Promise<unknown>;
-};
-
-type D1Database = {
-  exec: (query: string) => Promise<unknown>;
-  prepare: (query: string) => D1PreparedStatement;
-};
-
-type ServiceBindingFetcher = {
-  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-};
-
-type CacheRow = {
-  payload: string;
-  fetched_at: number;
-  expires_at: number;
-};
-
-type CmsQueryConfig = {
-  collection: string;
-  fields: string[];
-  slug: string;
-  slugField: string;
-  useSlugFilter: boolean;
-};
-
-type CmsCacheConfig = {
-  key: string;
-  ttlSeconds: number;
-  allowRuntimeRefresh: boolean;
-};
-
-export type AppShellSection = {
-  id?: string | number;
-  title?: string;
-  subtitle?: string;
-  body?: string;
-  cta_label?: string;
-  cta_url?: string;
-  updated_at?: string;
-  [key: string]: unknown;
-};
-
-export type AppShellContent = {
-  collection: string;
-  hero: AppShellSection | null;
-  sections: AppShellSection[];
-  fetchedAt: string;
-  error?: string;
-  source: "cache" | "origin";
-  cacheKey: string;
-  cacheState: "hit-fresh" | "hit-stale" | "miss" | "origin";
-  expiresAt?: string;
-};
-
-export type AppShellCacheRefreshResult = {
-  ok: boolean;
-  cacheKey: string;
-  fetchedAt: string;
-  expiresAt?: string;
-  error?: string;
-  source: "origin";
-};
-
-const DEFAULT_COLLECTION = "app_shell";
-const DEFAULT_FIELDS = [
-  "id",
-  "title",
-  "subtitle",
-  "body",
-  "cta_label",
-  "cta_url",
-  "updated_at",
-  "sort",
-];
-const DEFAULT_SLUG = "home";
-const DEFAULT_SLUG_FIELD = "slug";
-const DEFAULT_USE_SLUG_FILTER = true;
-const DEFAULT_CACHE_TTL_SECONDS = 900;
-const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
-const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
-const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
-const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
-const DEFAULT_DIRECTUS_TOKEN_URL =
-  "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
-
-const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -127,6 +120,25 @@ function asBoolean(value: string | undefined, fallback: boolean): boolean {
   return fallback;
 }
 
+function requireNonEmptyEnv(name: string): string {
+  const value = process.env[name];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(`Missing required environment variable '${name}'.`);
+  }
+  return value.trim();
+}
+
+function requireBooleanEnv(name: string): boolean {
+  const value = requireNonEmptyEnv(name).toLowerCase();
+  if (["1", "true", "yes", "on"].includes(value)) {
+    return true;
+  }
+  if (["0", "false", "no", "off"].includes(value)) {
+    return false;
+  }
+  throw new Error(`Invalid boolean for environment variable '${name}'.`);
+}
+
 function asPositiveInteger(value: string | undefined, fallback: number): number {
   if (!value) {
     return fallback;
@@ -139,6 +151,141 @@ function asPositiveInteger(value: string | undefined, fallback: number): number 
   return parsed;
 }
 
+function stringifyError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return typeof error === "string" ? error : "Unknown error";
+}
+
+function isDebugLogsEnabled(): boolean {
+  return asBoolean(process.env.DIRECTUS_DEBUG_LOGS, DEFAULT_DEBUG_LOGS);
+}
+
+function logDebug(event: string, details?: Record<string, unknown>): void {
+  if (!isDebugLogsEnabled()) {
+    return;
+  }
+
+  if (details) {
+    console.log(`[directus-cache] ${event}`, details);
+    return;
+  }
+
+  console.log(`[directus-cache] ${event}`);
+}
+
+function logError(event: string, error: unknown, details?: Record<string, unknown>): void {
+  console.error(`[directus-cache] ${event}: ${stringifyError(error)}`, details ?? {});
+}
+
+function hashFnv1a(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = (hash + (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24)) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+function buildContentHash(
+  content: Pick<
+    AppShellContent,
+    | "hero"
+    | "sections"
+    | "renderedHtml"
+    | "renderedCss"
+    | "themeCssLight"
+    | "themeCssDark"
+    | "layoutTemplateKey"
+    | "themePackageKey"
+    | "themeMode"
+    | "widgetDockEnabled"
+    | "themeSwitcherPosition"
+    | "themeSwitcherDockDirection"
+    | "analyticsGoogleMeasurementId"
+    | "analyticsOpenObserveRumScriptUrl"
+    | "analyticsOpenObserveRumConfig"
+    | "headTitle"
+    | "headDescription"
+    | "headThemeColor"
+    | "headManifestUrl"
+    | "headIconUrl"
+    | "headAppleTouchIconUrl"
+    | "headShortcutIconUrl"
+    | "headIconSvgUrl"
+    | "headIcon16Url"
+    | "headIcon32Url"
+    | "headIcon180Url"
+    | "headIcon192Url"
+    | "headIcon512Url"
+    | "headMaskIconUrl"
+    | "headMaskIconColor"
+    | "headCanonicalUrl"
+    | "headRobots"
+    | "headGenerator"
+  >,
+): string {
+  const stablePayload = JSON.stringify({
+    hero: content.hero,
+    sections: content.sections,
+    renderedHtml: content.renderedHtml,
+    renderedCss: content.renderedCss ?? "",
+    themeCssLight: content.themeCssLight ?? "",
+    themeCssDark: content.themeCssDark ?? "",
+    layoutTemplateKey: content.layoutTemplateKey ?? "",
+    themePackageKey: content.themePackageKey ?? "",
+    themeMode: content.themeMode ?? "",
+    widgetDockEnabled:
+      typeof content.widgetDockEnabled === "boolean" ? content.widgetDockEnabled : "",
+    themeSwitcherPosition: content.themeSwitcherPosition ?? "",
+    themeSwitcherDockDirection: content.themeSwitcherDockDirection ?? "",
+    analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId ?? "",
+    analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl ?? "",
+    analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig ?? {},
+    headTitle: content.headTitle ?? "",
+    headDescription: content.headDescription ?? "",
+    headThemeColor: content.headThemeColor ?? "",
+    headManifestUrl: content.headManifestUrl ?? "",
+    headIconUrl: content.headIconUrl ?? "",
+    headAppleTouchIconUrl: content.headAppleTouchIconUrl ?? "",
+    headShortcutIconUrl: content.headShortcutIconUrl ?? "",
+    headIconSvgUrl: content.headIconSvgUrl ?? "",
+    headIcon16Url: content.headIcon16Url ?? "",
+    headIcon32Url: content.headIcon32Url ?? "",
+    headIcon180Url: content.headIcon180Url ?? "",
+    headIcon192Url: content.headIcon192Url ?? "",
+    headIcon512Url: content.headIcon512Url ?? "",
+    headMaskIconUrl: content.headMaskIconUrl ?? "",
+    headMaskIconColor: content.headMaskIconColor ?? "",
+    headCanonicalUrl: content.headCanonicalUrl ?? "",
+    headRobots: content.headRobots ?? "",
+    headGenerator: content.headGenerator ?? "",
+  });
+  return `v1-${hashFnv1a(stablePayload)}`;
+}
+
+function isTransientGraphQLErrorMessage(message: string): boolean {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("mismatched_schema") ||
+    normalized.includes("catalog version mismatch") ||
+    normalized.includes("catalog snapshot") ||
+    normalized.includes("ddl occurred while processing") ||
+    normalized.includes("too many requests") ||
+    normalized.includes("rate limit") ||
+    normalized.includes("timeout") ||
+    normalized.includes("temporarily unavailable") ||
+    normalized.includes("connection reset") ||
+    normalized.includes("econnreset") ||
+    normalized.includes("http 5")
+  );
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function sanitizeIdentifier(value: string | undefined, fallback: string): string {
   if (!value) {
     return fallback;
@@ -147,14 +294,438 @@ function sanitizeIdentifier(value: string | undefined, fallback: string): string
   return identifierPattern.test(value) ? value : fallback;
 }
 
-function parseFields(csv: string | undefined): string[] {
+function sanitizeCacheKeySegment(value: string | undefined, fallback: string): string {
+  if (!value) {
+    return fallback;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return fallback;
+  }
+
+  const sanitized = normalized
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+/, "")
+    .replace(/-+$/, "");
+
+  return sanitized.length > 0 ? sanitized : fallback;
+}
+
+function resolveCacheKey(queryConfig: CmsQueryConfig, explicitKey: string): string {
+  const collectionScope = sanitizeCacheKeySegment(queryConfig.collection, DEFAULT_COLLECTION);
+  const siteScope = sanitizeCacheKeySegment(queryConfig.siteKey, DEFAULT_CACHE_SITE_SCOPE);
+  const slugScope = queryConfig.useSlugFilter
+    ? sanitizeCacheKeySegment(queryConfig.slug, DEFAULT_CACHE_SLUG_SCOPE)
+    : DEFAULT_CACHE_SLUG_SCOPE;
+
+  if (!explicitKey) {
+    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${slugScope}`;
+  }
+
+  return explicitKey
+    .replaceAll("{collection}", collectionScope)
+    .replaceAll("{site_key}", siteScope)
+    .replaceAll("{site}", siteScope)
+    .replaceAll("{slug}", slugScope)
+    .replaceAll("{scope}", `${siteScope}:${slugScope}`);
+}
+
+function parseFields(csv: string | undefined, fallback: string[] = DEFAULT_FIELDS): string[] {
   const rawFields = csv
     ?.split(",")
     .map((field) => field.trim())
     .filter((field) => field.length > 0) ?? [];
 
   const safeFields = rawFields.filter((field) => identifierPattern.test(field));
-  return safeFields.length > 0 ? safeFields : DEFAULT_FIELDS;
+  return safeFields.length > 0 ? safeFields : fallback;
+}
+
+function asOptionalString(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  return undefined;
+}
+
+const ASSET_EXTENSION_PATTERN =
+  /\.(?:png|apng|jpg|jpeg|gif|webp|svg|avif|ico|bmp|tif|tiff|heic|heif|css)(?:$|[?#])/i;
+const ASSET_PATH_PATTERN = /\/assets\/[^?\s"'`<>)]+/i;
+const HTML_ASSET_ATTRIBUTE_PATTERN = /\b(?:src|href|poster)\s*=\s*["']([^"']+)["']/gi;
+const HTML_SRCSET_ATTRIBUTE_PATTERN = /\bsrcset\s*=\s*["']([^"']+)["']/gi;
+const CSS_URL_PATTERN = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+const IMAGE_KEY_PATTERN = /(image|icon|logo|avatar|thumbnail|sprite|background|poster|favicon)/i;
+
+function readAssetPrewarmEnabled(): boolean {
+  return asBoolean(process.env.DIRECTUS_CACHE_PREWARM_ASSETS, true);
+}
+
+function readAssetPrewarmLimit(): number {
+  return Math.min(
+    200,
+    asPositiveInteger(process.env.DIRECTUS_CACHE_PREWARM_MAX_ASSETS, 64),
+  );
+}
+
+function readAssetPrewarmConcurrency(): number {
+  return Math.min(
+    16,
+    asPositiveInteger(process.env.DIRECTUS_CACHE_PREWARM_CONCURRENCY, 4),
+  );
+}
+
+function readAssetPrewarmTimeoutMs(): number {
+  return Math.min(
+    30000,
+    asPositiveInteger(process.env.DIRECTUS_CACHE_PREWARM_TIMEOUT_MS, 8000),
+  );
+}
+
+function normalizePotentialAssetUrl(value: string): string {
+  return value.trim().replace(/^['"]+|['"]+$/g, "");
+}
+
+function looksLikeAssetReference(value: string): boolean {
+  const normalized = normalizePotentialAssetUrl(value);
+  if (!normalized) {
+    return false;
+  }
+
+  const lower = normalized.toLowerCase();
+  if (
+    lower.startsWith("data:") ||
+    lower.startsWith("javascript:") ||
+    lower.startsWith("mailto:") ||
+    lower.startsWith("tel:")
+  ) {
+    return false;
+  }
+
+  return ASSET_PATH_PATTERN.test(normalized) || ASSET_EXTENSION_PATTERN.test(normalized);
+}
+
+function resolveAssetUrlForPrewarm(value: string, assetBaseUrl: string): string | null {
+  const normalized = normalizePotentialAssetUrl(value);
+  if (!normalized) {
+    return null;
+  }
+
+  if (/^https?:\/\//i.test(normalized)) {
+    return normalized;
+  }
+
+  if (normalized.startsWith("//")) {
+    return `https:${normalized}`;
+  }
+
+  if (normalized.startsWith("/")) {
+    if (!assetBaseUrl) {
+      return null;
+    }
+    try {
+      return new URL(normalized, assetBaseUrl).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function collectAssetUrlsFromText(text: string, sink: Set<string>): void {
+  if (!text) {
+    return;
+  }
+
+  for (const pattern of [HTML_ASSET_ATTRIBUTE_PATTERN, HTML_SRCSET_ATTRIBUTE_PATTERN]) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text)) !== null) {
+      const rawValue = normalizePotentialAssetUrl(match[1] ?? "");
+      if (!rawValue) {
+        continue;
+      }
+
+      if (pattern === HTML_SRCSET_ATTRIBUTE_PATTERN) {
+        rawValue
+          .split(",")
+          .map((entry) => normalizePotentialAssetUrl(entry.split(/\s+/)[0] ?? ""))
+          .filter((entry) => looksLikeAssetReference(entry))
+          .forEach((entry) => sink.add(entry));
+        continue;
+      }
+
+      if (looksLikeAssetReference(rawValue)) {
+        sink.add(rawValue);
+      }
+    }
+  }
+
+  CSS_URL_PATTERN.lastIndex = 0;
+  let cssMatch: RegExpExecArray | null;
+  while ((cssMatch = CSS_URL_PATTERN.exec(text)) !== null) {
+    const rawValue = normalizePotentialAssetUrl(cssMatch[2] ?? "");
+    if (looksLikeAssetReference(rawValue)) {
+      sink.add(rawValue);
+    }
+  }
+}
+
+function collectAssetUrlsFromUnknown(
+  value: unknown,
+  sink: Set<string>,
+  keyHint = "",
+): void {
+  if (typeof value === "string") {
+    const normalized = normalizePotentialAssetUrl(value);
+    if (!normalized) {
+      return;
+    }
+    if (looksLikeAssetReference(normalized) || IMAGE_KEY_PATTERN.test(keyHint)) {
+      sink.add(normalized);
+    }
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach((entry) => collectAssetUrlsFromUnknown(entry, sink, keyHint));
+    return;
+  }
+
+  if (!isRecord(value)) {
+    return;
+  }
+
+  Object.entries(value).forEach(([key, nextValue]) => {
+    collectAssetUrlsFromUnknown(nextValue, sink, key);
+  });
+}
+
+function collectCacheWarmAssetUrls(content: AppShellContent): string[] {
+  const urls = new Set<string>();
+
+  [
+    content.headIconUrl,
+    content.headAppleTouchIconUrl,
+    content.headShortcutIconUrl,
+    content.headIconSvgUrl,
+    content.headIcon16Url,
+    content.headIcon32Url,
+    content.headIcon180Url,
+    content.headIcon192Url,
+    content.headIcon512Url,
+    content.headMaskIconUrl,
+    content.headManifestUrl,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .forEach((value) => {
+      if (looksLikeAssetReference(value)) {
+        urls.add(normalizePotentialAssetUrl(value));
+      }
+    });
+
+  collectAssetUrlsFromUnknown(content.hero, urls, "hero");
+  collectAssetUrlsFromUnknown(content.sections, urls, "sections");
+  collectAssetUrlsFromText(content.renderedHtml ?? "", urls);
+  collectAssetUrlsFromText(content.renderedCss ?? "", urls);
+  collectAssetUrlsFromText(content.themeCssLight ?? "", urls);
+  collectAssetUrlsFromText(content.themeCssDark ?? "", urls);
+
+  return Array.from(urls);
+}
+
+async function prewarmAssetUrls(
+  content: AppShellContent,
+  options: { assetBaseUrl?: string } = {},
+): Promise<{ discovered: number; prewarmed: number; failed: number }> {
+  if (!readAssetPrewarmEnabled()) {
+    return { discovered: 0, prewarmed: 0, failed: 0 };
+  }
+
+  const baseUrl = (options.assetBaseUrl ?? "").trim();
+  const limit = readAssetPrewarmLimit();
+  const timeoutMs = readAssetPrewarmTimeoutMs();
+  const concurrency = readAssetPrewarmConcurrency();
+  const candidates = collectCacheWarmAssetUrls(content)
+    .map((url) => resolveAssetUrlForPrewarm(url, baseUrl))
+    .filter((url): url is string => Boolean(url))
+    .slice(0, limit);
+
+  if (candidates.length === 0) {
+    return { discovered: 0, prewarmed: 0, failed: 0 };
+  }
+
+  let cursor = 0;
+  let prewarmed = 0;
+  let failed = 0;
+
+  const workers = Array.from({ length: Math.min(concurrency, candidates.length) }, async () => {
+    while (true) {
+      const currentIndex = cursor;
+      cursor += 1;
+      if (currentIndex >= candidates.length) {
+        return;
+      }
+
+      const target = candidates[currentIndex];
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        const response = await fetch(target, {
+          method: "GET",
+          redirect: "follow",
+          signal: controller.signal,
+          headers: {
+            accept: "image/*,text/css,*/*;q=0.8",
+          },
+        });
+        if (response.ok || response.status === 304) {
+          prewarmed += 1;
+        } else {
+          failed += 1;
+        }
+        response.body?.cancel().catch(() => undefined);
+      } catch {
+        failed += 1;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  });
+
+  await Promise.all(workers);
+  return {
+    discovered: candidates.length,
+    prewarmed,
+    failed,
+  };
+}
+
+function normalizeThemeMode(value: unknown): "auto" | "light" | "dark" | undefined {
+  const mode = asOptionalString(value)?.trim().toLowerCase();
+  if (mode === "auto") {
+    return "auto";
+  }
+  if (mode === "light" || mode === "dark") {
+    return mode;
+  }
+  return undefined;
+}
+
+function normalizeWidgetDockEnabled(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  const normalized = asOptionalString(value)?.trim().toLowerCase();
+  if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
+    return true;
+  }
+  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
+    return false;
+  }
+  return undefined;
+}
+
+function normalizeThemeSwitcherPosition(
+  value: unknown,
+): "top-right" | "top-left" | "bottom-right" | "bottom-left" | undefined {
+  const position = asOptionalString(value)?.trim().toLowerCase();
+  if (
+    position === "top-right" ||
+    position === "top-left" ||
+    position === "bottom-right" ||
+    position === "bottom-left"
+  ) {
+    return position;
+  }
+  return undefined;
+}
+
+function normalizeThemeSwitcherDockDirection(value: unknown): "vertical" | "horizontal" | undefined {
+  const direction = asOptionalString(value)?.trim().toLowerCase();
+  if (direction === "vertical") {
+    return "vertical";
+  }
+  if (direction === "horizontal") {
+    return "horizontal";
+  }
+  return undefined;
+}
+
+function normalizeGaMeasurementId(value: unknown): string | undefined {
+  const candidate = asOptionalString(value)?.trim();
+  if (!candidate) {
+    return undefined;
+  }
+  if (!/^G-[A-Za-z0-9_-]{4,32}$/.test(candidate)) {
+    return undefined;
+  }
+  return candidate;
+}
+
+function normalizeOpenObserveRumScriptUrl(value: unknown): string | undefined {
+  const candidate = asOptionalString(value)?.trim();
+  if (!candidate) {
+    return undefined;
+  }
+  if (!/^https?:\/\//i.test(candidate)) {
+    return undefined;
+  }
+  return candidate;
+}
+
+function normalizeOpenObserveRumConfig(value: unknown): Record<string, unknown> | undefined {
+  const parsed = parseJsonIfString(value);
+  if (!isRecord(parsed)) {
+    return undefined;
+  }
+  return parsed;
+}
+
+function normalizeTrimmedString(value: unknown): string | undefined {
+  const candidate = asOptionalString(value)?.trim();
+  return candidate && candidate.length > 0 ? candidate : undefined;
+}
+
+function normalizeThemeColor(value: unknown): string | undefined {
+  const candidate = normalizeTrimmedString(value)?.toLowerCase();
+  if (!candidate) {
+    return undefined;
+  }
+  if (!/^#[0-9a-f]{3}([0-9a-f]{3}|[0-9a-f]{5})?$/.test(candidate)) {
+    return undefined;
+  }
+  return candidate;
+}
+
+function normalizeHeadUrl(value: unknown): string | undefined {
+  const candidate = normalizeTrimmedString(value);
+  if (!candidate) {
+    return undefined;
+  }
+  if (candidate.startsWith("/")) {
+    return candidate;
+  }
+  if (/^https?:\/\//i.test(candidate)) {
+    return candidate;
+  }
+  return undefined;
+}
+
+function parseJsonIfString(value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value;
+  }
+
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
 }
 
 function readQueryConfig(): CmsQueryConfig {
@@ -170,20 +741,179 @@ function readQueryConfig(): CmsQueryConfig {
   return {
     collection,
     fields: parseFields(process.env.DIRECTUS_CONTENT_FIELDS),
-    slug: process.env.DIRECTUS_CONTENT_SLUG ?? DEFAULT_SLUG,
+    slug: requireNonEmptyEnv("DIRECTUS_CONTENT_SLUG"),
     slugField,
-    useSlugFilter: asBoolean(
-      process.env.DIRECTUS_CONTENT_USE_SLUG_FILTER,
-      DEFAULT_USE_SLUG_FILTER,
+    siteKey: requireNonEmptyEnv("DIRECTUS_CONTENT_SITE_KEY"),
+    useSlugFilter: requireBooleanEnv("DIRECTUS_CONTENT_USE_SLUG_FILTER"),
+  };
+}
+
+function readLayoutConfig(): CmsLayoutConfig {
+  return {
+    collection: sanitizeIdentifier(
+      process.env.DIRECTUS_LAYOUT_COLLECTION,
+      DEFAULT_LAYOUT_COLLECTION,
+    ),
+    fields: parseFields(
+      process.env.DIRECTUS_LAYOUT_FIELDS ?? DEFAULT_LAYOUT_FIELDS.join(","),
+      DEFAULT_LAYOUT_FIELDS,
+    ),
+    pageLayoutField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_LAYOUT_FIELD,
+      DEFAULT_PAGE_LAYOUT_FIELD,
+    ),
+    templateKeyField: sanitizeIdentifier(
+      process.env.DIRECTUS_LAYOUT_TEMPLATE_KEY_FIELD,
+      DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD,
+    ),
+    htmlField: sanitizeIdentifier(process.env.DIRECTUS_LAYOUT_HTML_FIELD, DEFAULT_LAYOUT_HTML_FIELD),
+    cssField: sanitizeIdentifier(process.env.DIRECTUS_LAYOUT_CSS_FIELD, DEFAULT_LAYOUT_CSS_FIELD),
+  };
+}
+
+function readThemeConfig(): CmsThemeConfig {
+  return {
+    collection: sanitizeIdentifier(
+      process.env.DIRECTUS_THEME_COLLECTION,
+      DEFAULT_THEME_COLLECTION,
+    ),
+    fields: parseFields(
+      process.env.DIRECTUS_THEME_FIELDS ?? DEFAULT_THEME_FIELDS.join(","),
+      DEFAULT_THEME_FIELDS,
+    ),
+    pageThemeField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_THEME_FIELD,
+      DEFAULT_PAGE_THEME_FIELD,
+    ),
+    pageThemeModeField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_THEME_MODE_FIELD,
+      DEFAULT_PAGE_THEME_MODE_FIELD,
+    ),
+    pageWidgetDockEnabledField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_WIDGET_DOCK_ENABLED_FIELD,
+      DEFAULT_PAGE_WIDGET_DOCK_ENABLED_FIELD,
+    ),
+    pageThemeSwitcherPositionField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_THEME_SWITCHER_POSITION_FIELD,
+      DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
+    ),
+    pageThemeSwitcherDockDirectionField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
+      DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
+    ),
+    themeKeyField: sanitizeIdentifier(
+      process.env.DIRECTUS_THEME_KEY_FIELD,
+      DEFAULT_THEME_KEY_FIELD,
+    ),
+    cssLightField: sanitizeIdentifier(
+      process.env.DIRECTUS_THEME_CSS_LIGHT_FIELD,
+      DEFAULT_THEME_CSS_LIGHT_FIELD,
+    ),
+    cssDarkField: sanitizeIdentifier(
+      process.env.DIRECTUS_THEME_CSS_DARK_FIELD,
+      DEFAULT_THEME_CSS_DARK_FIELD,
+    ),
+    cssField: sanitizeIdentifier(process.env.DIRECTUS_THEME_CSS_FIELD, DEFAULT_THEME_CSS_FIELD),
+  };
+}
+
+function readAnalyticsConfig(): CmsAnalyticsConfig {
+  return {
+    pageGaMeasurementIdField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_GA_MEASUREMENT_ID_FIELD,
+      DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD,
+    ),
+    pageOpenObserveRumScriptUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
+      DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
+    ),
+    pageOpenObserveRumConfigField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
+      DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
+    ),
+  };
+}
+
+function readHeadConfig(): CmsHeadConfig {
+  return {
+    pageHeadTitleField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_TITLE_FIELD,
+      DEFAULT_PAGE_HEAD_TITLE_FIELD,
+    ),
+    pageHeadDescriptionField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_DESCRIPTION_FIELD,
+      DEFAULT_PAGE_HEAD_DESCRIPTION_FIELD,
+    ),
+    pageHeadThemeColorField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_THEME_COLOR_FIELD,
+      DEFAULT_PAGE_HEAD_THEME_COLOR_FIELD,
+    ),
+    pageHeadManifestUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MANIFEST_URL_FIELD,
+      DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
+    ),
+    pageHeadIconUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_URL_FIELD,
+    ),
+    pageHeadAppleTouchIconUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
+      DEFAULT_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
+    ),
+    pageHeadShortcutIconUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD,
+      DEFAULT_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD,
+    ),
+    pageHeadIconSvgUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_SVG_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_SVG_URL_FIELD,
+    ),
+    pageHeadIcon16UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_16_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_16_URL_FIELD,
+    ),
+    pageHeadIcon32UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_32_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_32_URL_FIELD,
+    ),
+    pageHeadIcon180UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_180_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_180_URL_FIELD,
+    ),
+    pageHeadIcon192UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_192_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_192_URL_FIELD,
+    ),
+    pageHeadIcon512UrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ICON_512_URL_FIELD,
+      DEFAULT_PAGE_HEAD_ICON_512_URL_FIELD,
+    ),
+    pageHeadMaskIconUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MASK_ICON_URL_FIELD,
+      DEFAULT_PAGE_HEAD_MASK_ICON_URL_FIELD,
+    ),
+    pageHeadMaskIconColorField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MASK_ICON_COLOR_FIELD,
+      DEFAULT_PAGE_HEAD_MASK_ICON_COLOR_FIELD,
+    ),
+    pageHeadCanonicalUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_CANONICAL_URL_FIELD,
+      DEFAULT_PAGE_HEAD_CANONICAL_URL_FIELD,
+    ),
+    pageHeadRobotsField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_ROBOTS_FIELD,
+      DEFAULT_PAGE_HEAD_ROBOTS_FIELD,
+    ),
+    pageHeadGeneratorField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_GENERATOR_FIELD,
+      DEFAULT_PAGE_HEAD_GENERATOR_FIELD,
     ),
   };
 }
 
 function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
   const explicitKey = (process.env.DIRECTUS_CACHE_KEY ?? "").trim();
-  const key = explicitKey
-    ? explicitKey
-    : `${DEFAULT_CACHE_KEY_PREFIX}:${queryConfig.collection}:${queryConfig.useSlugFilter ? queryConfig.slug : "all"}`;
+  const key = resolveCacheKey(queryConfig, explicitKey);
 
   return {
     key,
@@ -243,6 +973,7 @@ async function fetchDirectusAccessToken(): Promise<string> {
 
   const now = Math.floor(Date.now() / 1000);
   if (cachedAccessToken && now < cachedAccessToken.expiresAtEpoch) {
+    logDebug("token_cache_hit");
     return cachedAccessToken.token;
   }
 
@@ -254,6 +985,17 @@ async function fetchDirectusAccessToken(): Promise<string> {
 
   const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
   const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
+  const maxAttempts = Math.min(
+    5,
+    asPositiveInteger(
+      process.env.DIRECTUS_TOKEN_REQUEST_MAX_ATTEMPTS,
+      DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
+    ),
+  );
+  const retryBaseMs = asPositiveInteger(
+    process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
+    DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
+  );
   if (audience) {
     body.set("audience", audience);
   }
@@ -261,66 +1003,196 @@ async function fetchDirectusAccessToken(): Promise<string> {
     body.set("scope", scope);
   }
 
-  const response = await fetch(tokenUrl, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body,
-    cache: "no-store",
+  logDebug("token_request_start", {
+    tokenUrl,
+    hasAudience: Boolean(audience),
+    hasScope: Boolean(scope),
   });
 
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(
-      `Token request failed with HTTP ${response.status}: ${text || response.statusText}`,
-    );
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const response = await fetch(tokenUrl, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body,
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      const retryable =
+        attempt < maxAttempts && RETRYABLE_TOKEN_STATUS_CODES.has(response.status);
+
+      logError("token_request_failed", new Error(`HTTP ${response.status}`), {
+        status: response.status,
+        body: text.slice(0, 500),
+        tokenUrl,
+        attempt,
+        maxAttempts,
+        retryable,
+      });
+
+      if (retryable) {
+        const backoffMs = retryBaseMs * 2 ** (attempt - 1);
+        logDebug("token_request_retry_scheduled", {
+          nextAttempt: attempt + 1,
+          maxAttempts,
+          backoffMs,
+        });
+        await wait(backoffMs);
+        continue;
+      }
+
+      throw new Error(
+        `Token request failed with HTTP ${response.status}: ${text || response.statusText}`,
+      );
+    }
+
+    const payload = (await response.json()) as TokenPayload;
+    if (!payload.access_token) {
+      throw new Error("Token response did not include access_token.");
+    }
+
+    const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
+    cachedAccessToken = {
+      token: payload.access_token,
+      expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
+    };
+    logDebug("token_request_success", { expiresIn, attempt, maxAttempts });
+    return payload.access_token;
   }
 
-  const payload = (await response.json()) as TokenPayload;
-  if (!payload.access_token) {
-    throw new Error("Token response did not include access_token.");
-  }
-
-  const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
-  cachedAccessToken = {
-    token: payload.access_token,
-    expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
-  };
-
-  return payload.access_token;
+  throw new Error("Token request failed after retry attempts.");
 }
 
-async function buildHeaders(): Promise<HeadersInit> {
-  const clientId = process.env.DIRECTUS_CLIENT_ID ?? "";
-  const clientSecret = process.env.DIRECTUS_CLIENT_SECRET ?? "";
-  const accessToken = await fetchDirectusAccessToken();
+async function buildHeaders(): Promise<{
+  headers: HeadersInit;
+  authMode: RequestAuthMode;
+  hasClientHeaders: boolean;
+}> {
+  const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
+  const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
+  const allowClientHeaderAuthFallback = asBoolean(
+    process.env.DIRECTUS_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
+    DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
+  );
+
+  let accessToken: string | null = null;
+  try {
+    accessToken = await fetchDirectusAccessToken();
+  } catch (error) {
+    if (!allowClientHeaderAuthFallback || !clientId || !clientSecret) {
+      throw error;
+    }
+
+    logError("token_request_fallback_to_client_headers", error, {
+      allowClientHeaderAuthFallback,
+      hasClientId: Boolean(clientId),
+      hasClientSecret: Boolean(clientSecret),
+    });
+  }
 
   const headers: Record<string, string> = {
     "content-type": "application/json",
-    authorization: `Bearer ${accessToken}`,
   };
+  let authMode: RequestAuthMode = "none";
+
+  if (accessToken) {
+    headers.authorization = `Bearer ${accessToken}`;
+    authMode = "bearer";
+  }
 
   // Keep legacy pass-through headers for compatibility with existing proxy behavior.
   if (clientId && clientSecret) {
     headers["x-client-id"] = clientId;
     headers["x-client-secret"] = clientSecret;
+    if (authMode === "none") {
+      authMode = "client-headers-only";
+    }
   }
 
-  return headers;
+  return {
+    headers,
+    authMode,
+    hasClientHeaders: Boolean(clientId && clientSecret),
+  };
 }
 
-function buildCollectionQuery(config: CmsQueryConfig): string {
-  const variableDefinition = config.useSlugFilter ? "($slug: String!)" : "";
-  const filterClause = config.useSlugFilter
-    ? `(filter: { ${config.slugField}: { _eq: $slug } }, limit: 20, sort: ["sort"])`
-    : `(limit: 20, sort: ["sort"])`;
-
-  return `
-    query AppShellContent${variableDefinition} {
-      ${config.collection}${filterClause} {
-        ${config.fields.join("\n")}
+function buildReadItemsMutation(collection: string): { query: string; fieldName: string } {
+  const suffix = collection.replace(/_/g, "");
+  if (!identifierPattern.test(suffix)) {
+    throw new Error(`Invalid Directus collection name '${collection}'.`);
+  }
+  const fieldName = `gravitee_directus_api_readitems${suffix.toLowerCase()}`;
+  return {
+    fieldName,
+    query: `
+      mutation ReadItems($input: json!) {
+        ${fieldName}(input: $input)
       }
-    }
-  `;
+    `,
+  };
+}
+
+function buildReadItemsInput(
+  fields: string[],
+  filter: Record<string, unknown>,
+  options: {
+    limit?: number;
+    offset?: number;
+    sort?: string;
+  } = {},
+): Record<string, unknown> {
+  const limit = Math.max(1, Math.floor(options.limit ?? 1));
+  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+
+  const query: Record<string, string> = {
+    filter: JSON.stringify(filter),
+    limit: String(limit),
+    fields: fields.join(","),
+  };
+  if (offset > 0) {
+    query.offset = String(offset);
+  }
+  if (options.sort) {
+    query.sort = options.sort;
+  }
+
+  return {
+    query,
+  };
+}
+
+function buildHomepageFilter(config: CmsQueryConfig): Record<string, unknown> {
+  const filterClauses: Record<string, unknown>[] = [];
+  if (config.useSlugFilter) {
+    filterClauses.push({ [config.slugField]: { _eq: config.slug } });
+  }
+  filterClauses.push({ status: { _eq: "published" } });
+  if (config.siteKey) {
+    filterClauses.push({ site_key: { _eq: config.siteKey } });
+  }
+  return { _and: filterClauses };
+}
+
+function shouldBypassGraphQLHttpCache(): boolean {
+  return asBoolean(process.env.DIRECTUS_GRAPHQL_HTTP_CACHE_BUST, true);
+}
+
+function buildGraphQLRequestTarget(baseTarget: string, attempt: number): string {
+  if (!shouldBypassGraphQLHttpCache()) {
+    return baseTarget;
+  }
+
+  try {
+    const parsedTarget = new URL(baseTarget);
+    parsedTarget.searchParams.set(
+      "_cmsv",
+      `${Date.now()}-${attempt}-${Math.random().toString(36).slice(2, 8)}`,
+    );
+    return parsedTarget.toString();
+  } catch {
+    return baseTarget;
+  }
 }
 
 async function executeGraphQL<TData>(
@@ -332,58 +1204,1095 @@ async function executeGraphQL<TData>(
     configuredEndpoint || DEFAULT_SERVICE_BINDING_ENDPOINT;
   const fallbackTarget = configuredEndpoint || DEFAULT_LOCAL_FALLBACK_ENDPOINT;
   const serviceBinding = getGraphQLServiceBinding();
+  const target = serviceBinding ? serviceBindingTarget : fallbackTarget;
+  const maxAttempts = Math.min(
+    8,
+    asPositiveInteger(
+      process.env.DIRECTUS_GRAPHQL_REQUEST_MAX_ATTEMPTS,
+      DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS,
+    ),
+  );
+  const retryBaseMs = asPositiveInteger(
+    process.env.DIRECTUS_GRAPHQL_REQUEST_RETRY_BASE_MS,
+    DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS,
+  );
 
-  const requestInit: RequestInit = {
-    method: "POST",
-    headers: await buildHeaders(),
-    body: JSON.stringify({ query, variables }),
-    cache: "no-store",
-  };
+  let lastError: Error | null = null;
 
-  const response = serviceBinding
-    ? await serviceBinding.fetch(serviceBindingTarget, requestInit)
-    : await fetch(fallbackTarget, requestInit);
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const authHeaders = await buildHeaders();
+    const requestTarget = buildGraphQLRequestTarget(target, attempt);
+    const requestInit: RequestInit = {
+      method: "POST",
+      headers: {
+        ...authHeaders.headers,
+        "cache-control": "no-cache, no-store, max-age=0",
+        pragma: "no-cache",
+        "x-cms-cache-bust": `${Date.now()}-${attempt}`,
+      },
+      body: JSON.stringify({ query, variables }),
+      cache: "no-store",
+    };
 
-  if (!response.ok) {
-    throw new Error(`GraphQL request failed with HTTP ${response.status}.`);
+    logDebug("graphql_request_start", {
+      attempt,
+      maxAttempts,
+      hasServiceBinding: Boolean(serviceBinding),
+      target: requestTarget,
+      authMode: authHeaders.authMode,
+      hasAuthorizationHeader: authHeaders.authMode === "bearer",
+      hasClientHeaders: authHeaders.hasClientHeaders,
+    });
+
+    let response: Response;
+    try {
+      response = serviceBinding
+        ? await serviceBinding.fetch(requestTarget, requestInit)
+        : await fetch(requestTarget, requestInit);
+    } catch (error) {
+      const retryable = attempt < maxAttempts;
+      logError("graphql_request_transport_failed", error, {
+        attempt,
+        maxAttempts,
+        target: requestTarget,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error instanceof Error ? error : new Error(stringifyError(error));
+    }
+
+    logDebug("graphql_response_received", { status: response.status, attempt, maxAttempts });
+
+    if (!response.ok) {
+      const body = await response.text();
+      const retryableStatus = RETRYABLE_GRAPHQL_STATUS_CODES.has(response.status);
+      const retryable = retryableStatus && attempt < maxAttempts;
+
+      if (response.status === 401) {
+        // Force next attempt to mint a fresh token.
+        cachedAccessToken = null;
+      }
+
+      const error = new Error(
+        `GraphQL request failed with HTTP ${response.status}: ${body.slice(0, 400)}`,
+      );
+      lastError = error;
+      logError("graphql_request_failed", error, {
+        status: response.status,
+        attempt,
+        maxAttempts,
+        target: requestTarget,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error;
+    }
+
+    let payload: GraphQLPayload<TData>;
+    try {
+      payload = (await response.json()) as GraphQLPayload<TData>;
+    } catch (error) {
+      const retryable = attempt < maxAttempts;
+      logError("graphql_response_parse_failed", error, {
+        attempt,
+        maxAttempts,
+        target: requestTarget,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error instanceof Error ? error : new Error("GraphQL response JSON parse failed.");
+    }
+
+    if (payload.errors?.length) {
+      const message = payload.errors.map((entry) => entry.message).join("; ");
+      const retryableError = payload.errors.some((entry) =>
+        isTransientGraphQLErrorMessage(entry.message),
+      );
+      const retryable = retryableError && attempt < maxAttempts;
+      const error = new Error(message);
+      lastError = error;
+      logError("graphql_response_errors", error, {
+        attempt,
+        maxAttempts,
+        count: payload.errors.length,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error;
+    }
+
+    if (!payload.data) {
+      const error = new Error("GraphQL response did not include data.");
+      lastError = error;
+      const retryable = attempt < maxAttempts;
+      logError("graphql_response_missing_data", error, {
+        attempt,
+        maxAttempts,
+        retryable,
+      });
+      if (retryable) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      throw error;
+    }
+
+    return payload.data;
   }
 
-  const payload = (await response.json()) as GraphQLPayload<TData>;
-  if (payload.errors?.length) {
-    throw new Error(payload.errors.map((entry) => entry.message).join("; "));
-  }
-  if (!payload.data) {
-    throw new Error("GraphQL response did not include data.");
-  }
-
-  return payload.data;
+  throw lastError ?? new Error("GraphQL request failed after retry attempts.");
 }
 
-function parseCollectionRows(
-  payload: Record<string, unknown>,
-  collection: string,
-): AppShellSection[] {
-  const rows = payload[collection];
-  if (!Array.isArray(rows)) {
+function extractRecordsFromResult(rawResult: unknown): Record<string, unknown>[] {
+  const parsedResult = parseJsonIfString(rawResult);
+
+  if (Array.isArray(parsedResult)) {
+    return parsedResult.filter(isRecord);
+  }
+
+  if (!isRecord(parsedResult)) {
     return [];
   }
 
-  return rows.filter(isRecord) as AppShellSection[];
+  const data = parseJsonIfString(parsedResult.data);
+  if (Array.isArray(data)) {
+    return data.filter(isRecord);
+  }
+  if (isRecord(data)) {
+    return [data];
+  }
+
+  const result = parseJsonIfString(parsedResult.result);
+  if (Array.isArray(result)) {
+    return result.filter(isRecord);
+  }
+  if (isRecord(result)) {
+    return [result];
+  }
+
+  return [parsedResult];
+}
+
+function extractRecordsFromPayload(
+  payload: Record<string, unknown>,
+  fieldName: string,
+): Record<string, unknown>[] {
+  return extractRecordsFromResult(payload[fieldName]);
+}
+
+function asSortableNumber(value: unknown, fallback: number): number {
+  const text = asOptionalString(value);
+  if (!text) {
+    return fallback;
+  }
+
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+
+  return parsed;
+}
+
+function toPageBlockLink(value: Record<string, unknown>): PageBlockLink | null {
+  const collection = asOptionalString(value.collection)?.trim();
+  const item = asOptionalString(value.item)?.trim();
+  const slotRaw = asOptionalString(value.slot)?.trim().toLowerCase();
+  const parentBlockId = asOptionalString(value.parent_block_id)?.trim();
+
+  if (!collection || !item) {
+    return null;
+  }
+
+  return {
+    id: asOptionalString(value.id) ?? `${collection}:${item}`,
+    collection,
+    item,
+    sort: asSortableNumber(value.sort, Number.MAX_SAFE_INTEGER),
+    slot: slotRaw && slotRaw.length > 0 ? slotRaw : undefined,
+    parent_block_id: parentBlockId && parentBlockId.length > 0 ? parentBlockId : undefined,
+  };
+}
+
+function buildCollectionFilter(
+  queryConfig: CmsQueryConfig,
+  additionalClauses: Record<string, unknown>[],
+): Record<string, unknown> {
+  const clauses = [...additionalClauses];
+  if (queryConfig.siteKey) {
+    clauses.push({ site_key: { _eq: queryConfig.siteKey } });
+  }
+  if (queryConfig.useSlugFilter && queryConfig.slug) {
+    clauses.push({ page_slug: { _eq: queryConfig.slug } });
+  }
+  return { _and: clauses };
+}
+
+async function fetchSingleCollectionRecord(
+  collection: string,
+  fields: string[],
+  filter: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  const mutation = buildReadItemsMutation(collection);
+  const data = await executeGraphQL<Record<string, unknown>>(mutation.query, {
+    input: buildReadItemsInput(fields, filter, { limit: 1 }),
+  });
+  const records = extractRecordsFromPayload(data, mutation.fieldName);
+  return records[0] ?? null;
+}
+
+async function fetchCollectionRecords(
+  collection: string,
+  fields: string[],
+  filter: Record<string, unknown>,
+  options: {
+    limit?: number;
+    offset?: number;
+    sort?: string;
+  } = {},
+): Promise<Record<string, unknown>[]> {
+  const mutation = buildReadItemsMutation(collection);
+  const data = await executeGraphQL<Record<string, unknown>>(mutation.query, {
+    input: buildReadItemsInput(fields, filter, options),
+  });
+  return extractRecordsFromPayload(data, mutation.fieldName);
+}
+
+async function fetchCollectionRecordsPaged(
+  collection: string,
+  fields: string[],
+  filter: Record<string, unknown>,
+  options: {
+    pageSize?: number;
+    maxPages?: number;
+    sort?: string;
+  } = {},
+): Promise<Record<string, unknown>[]> {
+  const pageSize = Math.max(1, Math.min(500, Math.floor(options.pageSize ?? 200)));
+  const maxPages = Math.max(1, Math.min(200, Math.floor(options.maxPages ?? 50)));
+
+  const records: Record<string, unknown>[] = [];
+  let offset = 0;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const batch = await fetchCollectionRecords(collection, fields, filter, {
+      limit: pageSize,
+      offset,
+      sort: options.sort,
+    });
+    records.push(...batch);
+
+    if (batch.length < pageSize) {
+      break;
+    }
+    offset += batch.length;
+  }
+
+  return records;
+}
+
+function dedupeStrings(values: string[]): string[] {
+  return Array.from(new Set(values.filter((value) => value.length > 0)));
+}
+
+async function fetchSectionsFromBlockCollections(
+  queryConfig: CmsQueryConfig,
+  layoutConfig: CmsLayoutConfig,
+): Promise<{ hero: AppShellSection | null; sections: AppShellSection[] }> {
+  type RenderResult = {
+    hero: AppShellSection | null;
+    sections: AppShellSection[];
+  };
+
+  const blockLinks = (
+    await fetchCollectionRecordsPaged(
+      PAGE_BLOCKS_COLLECTION,
+      ["id", "collection", "item", "sort", "slot", "parent_block_id", "site_key", "page_slug"],
+      buildCollectionFilter(queryConfig, []),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    )
+  )
+    .map(toPageBlockLink)
+    .filter((block): block is PageBlockLink => block !== null)
+    .sort((a, b) => {
+      if (a.sort !== b.sort) {
+        return a.sort - b.sort;
+      }
+      return a.id.localeCompare(b.id);
+    });
+
+  if (blockLinks.length === 0) {
+    return { hero: null, sections: [] };
+  }
+
+  const richTextIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === RICH_TEXT_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const richTextIdSet = new Set(richTextIds);
+  const heroIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === HERO_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const heroIdSet = new Set(heroIds);
+  const moduleIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === MODULE_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const moduleIdSet = new Set(moduleIds);
+  const templateRefIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === TEMPLATE_REF_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const templateRefIdSet = new Set(templateRefIds);
+
+  const richTextMap = new Map<string, Record<string, unknown>>();
+  if (richTextIds.length > 0) {
+    const richTextRecords = await fetchCollectionRecordsPaged(
+      RICH_TEXT_BLOCK_COLLECTION,
+      ["id", "status", "sort", "body", "site_key", "page_slug", "refresh_target"],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    richTextRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && richTextIdSet.has(id)) {
+        richTextMap.set(id, record);
+      }
+    });
+  }
+
+  const heroMap = new Map<string, Record<string, unknown>>();
+  if (heroIds.length > 0) {
+    const heroRecords = await fetchCollectionRecordsPaged(
+      HERO_BLOCK_COLLECTION,
+      [
+        "id",
+        "status",
+        "sort",
+        "headline",
+        "subheadline",
+        "background_image",
+        "cta_label",
+        "cta_url",
+        "site_key",
+        "page_slug",
+        "refresh_target",
+      ],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    heroRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && heroIdSet.has(id)) {
+        heroMap.set(id, record);
+      }
+    });
+  }
+
+  const moduleMap = new Map<string, Record<string, unknown>>();
+  if (moduleIds.length > 0) {
+    const moduleRecords = await fetchCollectionRecordsPaged(
+      MODULE_BLOCK_COLLECTION,
+      [
+        "id",
+        "status",
+        "sort",
+        "module_key",
+        "props_json",
+        "site_key",
+        "page_slug",
+        "refresh_target",
+      ],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    moduleRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && moduleIdSet.has(id)) {
+        moduleMap.set(id, record);
+      }
+    });
+  }
+
+  const templateRefMap = new Map<string, Record<string, unknown>>();
+  if (templateRefIds.length > 0) {
+    const templateRefRecords = await fetchCollectionRecordsPaged(
+      TEMPLATE_REF_BLOCK_COLLECTION,
+      [
+        "id",
+        "status",
+        "sort",
+        "name",
+        "template_key",
+        "site_key",
+        "page_slug",
+        "refresh_target",
+      ],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    templateRefRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && templateRefIdSet.has(id)) {
+        templateRefMap.set(id, record);
+      }
+    });
+  }
+
+  const blockById = new Map<string, PageBlockLink>();
+  blockLinks.forEach((block) => {
+    blockById.set(block.id, block);
+  });
+
+  const childrenByParentId = new Map<string, PageBlockLink[]>();
+  const rootBlocks: PageBlockLink[] = [];
+  blockLinks.forEach((block) => {
+    const parentBlockId = block.parent_block_id;
+    if (parentBlockId && parentBlockId !== block.id && blockById.has(parentBlockId)) {
+      const siblings = childrenByParentId.get(parentBlockId) ?? [];
+      siblings.push(block);
+      childrenByParentId.set(parentBlockId, siblings);
+      return;
+    }
+    rootBlocks.push(block);
+  });
+
+  rootBlocks.sort((a, b) => {
+    if (a.sort !== b.sort) return a.sort - b.sort;
+    return a.id.localeCompare(b.id);
+  });
+  childrenByParentId.forEach((children) => {
+    children.sort((a, b) => {
+      if (a.sort !== b.sort) return a.sort - b.sort;
+      return a.id.localeCompare(b.id);
+    });
+  });
+
+  const layoutTemplateHtmlCache = new Map<string, string | null>();
+  const resolveLayoutTemplateHtmlForKey = async (templateKey: string): Promise<string | null> => {
+    const normalizedKey = templateKey.trim();
+    if (!normalizedKey) {
+      return null;
+    }
+
+    const cacheKey = `${queryConfig.siteKey}:${normalizedKey}`;
+    if (layoutTemplateHtmlCache.has(cacheKey)) {
+      return layoutTemplateHtmlCache.get(cacheKey) ?? null;
+    }
+
+    const templateRecord = await fetchLayoutTemplateRecord(layoutConfig, normalizedKey, queryConfig.siteKey);
+    const templateHtml = templateRecord
+      ? asOptionalString(templateRecord[layoutConfig.htmlField])?.trim() ?? ""
+      : "";
+    const resolvedHtml = templateHtml.length > 0 ? templateHtml : null;
+    layoutTemplateHtmlCache.set(cacheKey, resolvedHtml);
+    return resolvedHtml;
+  };
+
+  const mergeRenderResult = (
+    aggregate: RenderResult,
+    next: RenderResult,
+  ): RenderResult => {
+    const merged: RenderResult = {
+      hero: aggregate.hero,
+      sections: [...aggregate.sections],
+    };
+
+    if (next.hero) {
+      if (!merged.hero) {
+        merged.hero = next.hero;
+      } else {
+        merged.sections.push(next.hero);
+      }
+    }
+
+    if (next.sections.length > 0) {
+      merged.sections.push(...next.sections);
+    }
+    return merged;
+  };
+
+  const renderBlockTree = async (
+    block: PageBlockLink,
+    ancestorPath: Set<string>,
+  ): Promise<RenderResult> => {
+    if (ancestorPath.has(block.id)) {
+      logDebug("blocks_fallback_cycle_detected", {
+        blockId: block.id,
+        collection: block.collection,
+      });
+      return { hero: null, sections: [] };
+    }
+
+    const path = new Set(ancestorPath);
+    path.add(block.id);
+    const configuredSlot = block.slot;
+
+    if (block.collection === HERO_BLOCK_COLLECTION) {
+      const record = heroMap.get(block.item);
+      if (!record) {
+        return { hero: null, sections: [] };
+      }
+
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
+      }
+      const sectionSlot = configuredSlot;
+      const heroSection: AppShellSection = {
+        ...record,
+        id: asOptionalString(record.id) ?? block.item,
+        title: asOptionalString(record.headline),
+        subtitle: asOptionalString(record.subheadline),
+        background_image: asOptionalString(record.background_image),
+        cta_label: asOptionalString(record.cta_label),
+        cta_url: asOptionalString(record.cta_url),
+        slot: sectionSlot,
+      };
+
+      if (sectionSlot === "hero") {
+        return { hero: heroSection, sections: [] };
+      }
+      return { hero: null, sections: [heroSection] };
+    }
+
+    if (block.collection === RICH_TEXT_BLOCK_COLLECTION) {
+      const record = richTextMap.get(block.item);
+      if (!record) {
+        return { hero: null, sections: [] };
+      }
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
+      }
+
+      return {
+        hero: null,
+        sections: [
+          {
+            ...record,
+            id: asOptionalString(record.id) ?? block.item,
+            body: asOptionalString(record.body),
+            slot: configuredSlot,
+          },
+        ],
+      };
+    }
+
+    if (block.collection === MODULE_BLOCK_COLLECTION) {
+      const record = moduleMap.get(block.item);
+      if (!record) {
+        return { hero: null, sections: [] };
+      }
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
+      }
+
+      const moduleKey = asOptionalString(record.module_key)?.trim();
+      if (!moduleKey) {
+        return { hero: null, sections: [] };
+      }
+
+      const parsedProps = parseJsonIfString(record.props_json);
+      const moduleProps = isRecord(parsedProps) ? parsedProps : {};
+      return {
+        hero: null,
+        sections: [
+          {
+            ...record,
+            id: asOptionalString(record.id) ?? block.item,
+            module_key: moduleKey,
+            props_json: moduleProps,
+            slot: configuredSlot,
+          },
+        ],
+      };
+    }
+
+    if (block.collection === TEMPLATE_REF_BLOCK_COLLECTION) {
+      const record = templateRefMap.get(block.item);
+      if (!record) {
+        return { hero: null, sections: [] };
+      }
+
+      const templateKey = asOptionalString(record.template_key)?.trim();
+      if (!templateKey) {
+        return { hero: null, sections: [] };
+      }
+
+      const children = childrenByParentId.get(block.id) ?? [];
+      let nestedResult: RenderResult = { hero: null, sections: [] };
+      for (const child of children) {
+        const childResult = await renderBlockTree(child, path);
+        nestedResult = mergeRenderResult(nestedResult, childResult);
+      }
+
+      const templateHtml = await resolveLayoutTemplateHtmlForKey(templateKey);
+      if (!templateHtml) {
+        throw new Error(
+          `Layout template '${templateKey}' for block '${block.id}' is missing or has empty HTML.`,
+        );
+      }
+      const nestedHtml = renderLayoutTemplateHtml(
+        templateHtml,
+        nestedResult.hero,
+        nestedResult.sections,
+      );
+
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
+      }
+      const sectionSlot = configuredSlot;
+      const templateSection: AppShellSection = {
+        ...record,
+        id: asOptionalString(record.id) ?? block.item,
+        title: asOptionalString(record.name) ?? templateKey,
+        template_key: templateKey,
+        rendered_html: nestedHtml,
+        slot: sectionSlot,
+      };
+
+      if (sectionSlot === "hero") {
+        return { hero: templateSection, sections: [] };
+      }
+      return { hero: null, sections: [templateSection] };
+    }
+
+    return { hero: null, sections: [] };
+  };
+
+  let result: RenderResult = { hero: null, sections: [] };
+  for (const rootBlock of rootBlocks) {
+    const blockResult = await renderBlockTree(rootBlock, new Set<string>());
+    result = mergeRenderResult(result, blockResult);
+  }
+
+  return result;
+}
+
+async function fetchLayoutTemplateRecord(
+  layoutConfig: CmsLayoutConfig,
+  templateKey: string,
+  siteKey: string,
+): Promise<Record<string, unknown> | null> {
+  const baseClauses: Record<string, unknown>[] = [
+    { [layoutConfig.templateKeyField]: { _eq: templateKey } },
+    { status: { _eq: "published" } },
+  ];
+
+  if (siteKey) {
+    const siteSpecific = await fetchSingleCollectionRecord(layoutConfig.collection, layoutConfig.fields, {
+      _and: [...baseClauses, { site_key: { _eq: siteKey } }],
+    });
+    if (siteSpecific) {
+      return siteSpecific;
+    }
+  }
+
+  return fetchSingleCollectionRecord(layoutConfig.collection, layoutConfig.fields, {
+    _and: [...baseClauses, { site_key: { _null: true } }],
+  });
+}
+
+async function fetchThemePackageRecord(
+  themeConfig: CmsThemeConfig,
+  themeKey: string,
+  siteKey: string,
+): Promise<Record<string, unknown> | null> {
+  const baseClauses: Record<string, unknown>[] = [
+    { [themeConfig.themeKeyField]: { _eq: themeKey } },
+    { status: { _eq: "published" } },
+  ];
+
+  if (siteKey) {
+    const siteSpecific = await fetchSingleCollectionRecord(themeConfig.collection, themeConfig.fields, {
+      _and: [...baseClauses, { site_key: { _eq: siteKey } }],
+    });
+    if (siteSpecific) {
+      return siteSpecific;
+    }
+  }
+
+  return fetchSingleCollectionRecord(themeConfig.collection, themeConfig.fields, {
+    _and: [...baseClauses, { site_key: { _null: true } }],
+  });
 }
 
 async function fetchOriginContent(
   queryConfig: CmsQueryConfig,
   cacheConfig: CmsCacheConfig,
 ): Promise<AppShellContent> {
-  const query = buildCollectionQuery(queryConfig);
-  const variables = queryConfig.useSlugFilter ? { slug: queryConfig.slug } : {};
-  const data = await executeGraphQL<Record<string, unknown>>(query, variables);
-  const rows = parseCollectionRows(data, queryConfig.collection);
+  const layoutConfig = readLayoutConfig();
+  const themeConfig = readThemeConfig();
+  const analyticsConfig = readAnalyticsConfig();
+  const headConfig = readHeadConfig();
+  logDebug("origin_fetch_start", {
+    collection: queryConfig.collection,
+    slug: queryConfig.slug,
+    siteKey: queryConfig.siteKey,
+  });
+
+  const pageMutation = buildReadItemsMutation(queryConfig.collection);
+  const requestedPageFields = dedupeStrings([
+    ...queryConfig.fields,
+    "title",
+    "seo_title",
+    "seo_description",
+    layoutConfig.pageLayoutField,
+    themeConfig.pageThemeField,
+    themeConfig.pageThemeModeField,
+    themeConfig.pageWidgetDockEnabledField,
+    themeConfig.pageThemeSwitcherPositionField,
+    themeConfig.pageThemeSwitcherDockDirectionField,
+    analyticsConfig.pageGaMeasurementIdField,
+    analyticsConfig.pageOpenObserveRumScriptUrlField,
+    analyticsConfig.pageOpenObserveRumConfigField,
+    headConfig.pageHeadTitleField,
+    headConfig.pageHeadDescriptionField,
+    headConfig.pageHeadThemeColorField,
+    headConfig.pageHeadManifestUrlField,
+    headConfig.pageHeadIconUrlField,
+    headConfig.pageHeadAppleTouchIconUrlField,
+    headConfig.pageHeadShortcutIconUrlField,
+    headConfig.pageHeadIconSvgUrlField,
+    headConfig.pageHeadIcon16UrlField,
+    headConfig.pageHeadIcon32UrlField,
+    headConfig.pageHeadIcon180UrlField,
+    headConfig.pageHeadIcon192UrlField,
+    headConfig.pageHeadIcon512UrlField,
+    headConfig.pageHeadMaskIconUrlField,
+    headConfig.pageHeadMaskIconColorField,
+    headConfig.pageHeadCanonicalUrlField,
+    headConfig.pageHeadRobotsField,
+    headConfig.pageHeadGeneratorField,
+  ]);
+  const fallbackPageFields = dedupeStrings(
+    requestedPageFields.filter((field) => field !== "blocks"),
+  );
+
+  let data: Record<string, unknown>;
+  try {
+    data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
+      input: buildReadItemsInput(requestedPageFields, buildHomepageFilter(queryConfig), {
+        limit: 1,
+      }),
+    });
+  } catch (error) {
+    const retriableWithoutBlocks =
+      requestedPageFields.includes("blocks") &&
+      fallbackPageFields.length > 0 &&
+      fallbackPageFields.length < requestedPageFields.length;
+
+    if (!retriableWithoutBlocks) {
+      throw error;
+    }
+
+    logError("origin_page_query_with_blocks_failed", error, {
+      cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
+      siteKey: queryConfig.siteKey,
+      retryingWithoutBlocks: true,
+    });
+
+    data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
+      input: buildReadItemsInput(fallbackPageFields, buildHomepageFilter(queryConfig), {
+        limit: 1,
+      }),
+    });
+  }
+  const pageRecords = extractRecordsFromPayload(data, pageMutation.fieldName);
+  const record = pageRecords[0] ?? null;
+
+  if (!record) {
+    logDebug("origin_fetch_no_record", {
+      collection: queryConfig.collection,
+      slug: queryConfig.slug,
+      siteKey: queryConfig.siteKey,
+    });
+    throw new Error(`Homepage content not found for slug '${queryConfig.slug}'.`);
+  }
+
+  const pageHero: AppShellSection = {
+    id: asOptionalString(record.id),
+    slug: asOptionalString(record.slug),
+    title: asOptionalString(record.title),
+    subtitle: asOptionalString(record.seo_title),
+    body: asOptionalString(record.seo_description),
+    status: asOptionalString(record.status),
+    blocks: record.blocks,
+  };
+  let hero: AppShellSection = pageHero;
+  let sections = extractHomepageSections(record.blocks);
+  const relationBlocksWereEmpty = sections.length === 0;
+  const hasMissingSlotContext = sections.some((section) => {
+    const slot = asOptionalString(section.slot)?.trim();
+    const region = asOptionalString(section.region)?.trim();
+    return !slot && !region;
+  });
+
+  if (sections.length === 0 || hasMissingSlotContext) {
+    try {
+      const graphBlocks = await fetchSectionsFromBlockCollections(queryConfig, layoutConfig);
+      if (graphBlocks.hero) {
+        hero = {
+          ...pageHero,
+          ...graphBlocks.hero,
+          title: asOptionalString(graphBlocks.hero.title) ?? pageHero.title,
+          subtitle: asOptionalString(graphBlocks.hero.subtitle) ?? pageHero.subtitle,
+          body: asOptionalString(graphBlocks.hero.body) ?? pageHero.body,
+        };
+      }
+      sections = graphBlocks.sections;
+      logDebug("origin_blocks_graph_fetch_used", {
+        cacheKey: cacheConfig.key,
+        reason:
+          relationBlocksWereEmpty
+            ? "empty-relation-blocks"
+            : hasMissingSlotContext
+              ? "missing-slot-context"
+              : "unknown",
+        sections: sections.length,
+        usedGraphHero: Boolean(graphBlocks.hero),
+      });
+    } catch (error) {
+      logError("origin_blocks_graph_fetch_failed", error, {
+        cacheKey: cacheConfig.key,
+        slug: queryConfig.slug,
+        siteKey: queryConfig.siteKey,
+      });
+      if (sections.length === 0) {
+        throw error;
+      }
+    }
+  }
+
+  const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
+  const themePackageKey = asOptionalString(record[themeConfig.pageThemeField]);
+  const themeMode = normalizeThemeMode(record[themeConfig.pageThemeModeField]);
+  const widgetDockEnabled = normalizeWidgetDockEnabled(record[themeConfig.pageWidgetDockEnabledField]);
+  const themeSwitcherPosition = normalizeThemeSwitcherPosition(
+    record[themeConfig.pageThemeSwitcherPositionField],
+  );
+  const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
+    record[themeConfig.pageThemeSwitcherDockDirectionField],
+  );
+  if (!themeMode) {
+    throw new Error("Required page field 'theme_mode' is missing or invalid.");
+  }
+  if (!themeSwitcherPosition) {
+    throw new Error("Required page field 'theme_switcher_position' is missing or invalid.");
+  }
+  if (!themeSwitcherDockDirection) {
+    throw new Error("Required page field 'theme_switcher_dock_direction' is missing or invalid.");
+  }
+  if (widgetDockEnabled === undefined) {
+    throw new Error("Required page field 'widget_dock_enabled' is missing or invalid.");
+  }
+  const analyticsGoogleMeasurementId = normalizeGaMeasurementId(
+    record[analyticsConfig.pageGaMeasurementIdField],
+  );
+  const analyticsOpenObserveRumScriptUrl = normalizeOpenObserveRumScriptUrl(
+    record[analyticsConfig.pageOpenObserveRumScriptUrlField],
+  );
+  const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
+    record[analyticsConfig.pageOpenObserveRumConfigField],
+  );
+  const headTitle =
+    normalizeTrimmedString(record[headConfig.pageHeadTitleField]) ??
+    normalizeTrimmedString(record.seo_title) ??
+    normalizeTrimmedString(record.title);
+  const headDescription =
+    normalizeTrimmedString(record[headConfig.pageHeadDescriptionField]) ??
+    normalizeTrimmedString(record.seo_description);
+  const headThemeColor = normalizeThemeColor(record[headConfig.pageHeadThemeColorField]);
+  const headManifestUrl = normalizeHeadUrl(record[headConfig.pageHeadManifestUrlField]);
+  const headIconUrl = normalizeHeadUrl(record[headConfig.pageHeadIconUrlField]);
+  const headAppleTouchIconUrl = normalizeHeadUrl(
+    record[headConfig.pageHeadAppleTouchIconUrlField],
+  );
+  const headShortcutIconUrl = normalizeHeadUrl(record[headConfig.pageHeadShortcutIconUrlField]);
+  const headIconSvgUrl = normalizeHeadUrl(record[headConfig.pageHeadIconSvgUrlField]);
+  const headIcon16Url = normalizeHeadUrl(record[headConfig.pageHeadIcon16UrlField]);
+  const headIcon32Url = normalizeHeadUrl(record[headConfig.pageHeadIcon32UrlField]);
+  const headIcon180Url = normalizeHeadUrl(record[headConfig.pageHeadIcon180UrlField]);
+  const headIcon192Url = normalizeHeadUrl(record[headConfig.pageHeadIcon192UrlField]);
+  const headIcon512Url = normalizeHeadUrl(record[headConfig.pageHeadIcon512UrlField]);
+  const headMaskIconUrl = normalizeHeadUrl(record[headConfig.pageHeadMaskIconUrlField]);
+  const headMaskIconColor = normalizeThemeColor(record[headConfig.pageHeadMaskIconColorField]);
+  const headCanonicalUrl = normalizeHeadUrl(record[headConfig.pageHeadCanonicalUrlField]);
+  const headRobots = normalizeTrimmedString(record[headConfig.pageHeadRobotsField]);
+  const headGenerator = normalizeTrimmedString(record[headConfig.pageHeadGeneratorField]);
+  if (!layoutTemplateKey) {
+    throw new Error("Required page field 'layout_template_key' is missing.");
+  }
+  if (!themePackageKey) {
+    throw new Error("Required page field 'theme_package_key' is missing.");
+  }
+
+  let renderedHtml = "";
+  let layoutCss: string | undefined;
+  let themeCssLight: string | undefined;
+  let themeCssDark: string | undefined;
+  let renderedCss: string | undefined;
+
+  const templateRecord = await fetchLayoutTemplateRecord(
+    layoutConfig,
+    layoutTemplateKey,
+    queryConfig.siteKey,
+  );
+  if (!templateRecord) {
+    throw new Error(
+      `Layout template '${layoutTemplateKey}' was not found for site '${queryConfig.siteKey}'.`,
+    );
+  }
+  const templateHtml = asOptionalString(templateRecord[layoutConfig.htmlField]);
+  const templateCss = asOptionalString(templateRecord[layoutConfig.cssField]);
+  if (!templateHtml || templateHtml.trim().length === 0) {
+    throw new Error(`Layout template '${layoutTemplateKey}' is missing required HTML content.`);
+  }
+  renderedHtml = renderLayoutTemplateHtml(templateHtml, hero, sections);
+  layoutCss = templateCss;
+
+  const themeRecord = await fetchThemePackageRecord(
+    themeConfig,
+    themePackageKey,
+    queryConfig.siteKey,
+  );
+  if (!themeRecord) {
+    throw new Error(
+      `Theme package '${themePackageKey}' was not found for site '${queryConfig.siteKey}'.`,
+    );
+  }
+  const lightCssRaw =
+    asOptionalString(themeRecord[themeConfig.cssLightField]) ??
+    asOptionalString(themeRecord[themeConfig.cssField]) ??
+    "";
+  const darkCssRaw =
+    asOptionalString(themeRecord[themeConfig.cssDarkField]) ??
+    asOptionalString(themeRecord[themeConfig.cssField]) ??
+    lightCssRaw;
+
+  const lightCss = lightCssRaw.trim();
+  const darkCss = darkCssRaw.trim();
+  themeCssLight = lightCss || undefined;
+  themeCssDark = darkCss || (lightCss || undefined);
+  const cssParts = [layoutCss]
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => value.length > 0);
+  if (cssParts.length > 0) {
+    renderedCss = cssParts.join("\n\n");
+  }
+
+  const contentHash = buildContentHash({
+    hero,
+    sections,
+    renderedHtml,
+    renderedCss,
+    themeCssLight,
+    themeCssDark,
+    layoutTemplateKey: layoutTemplateKey ?? undefined,
+    themePackageKey: themePackageKey ?? undefined,
+    themeMode,
+    widgetDockEnabled,
+    themeSwitcherPosition,
+    themeSwitcherDockDirection,
+    analyticsGoogleMeasurementId,
+    analyticsOpenObserveRumScriptUrl,
+    analyticsOpenObserveRumConfig,
+    headTitle,
+    headDescription,
+    headThemeColor,
+    headManifestUrl,
+    headIconUrl,
+    headAppleTouchIconUrl,
+    headShortcutIconUrl,
+    headIconSvgUrl,
+    headIcon16Url,
+    headIcon32Url,
+    headIcon180Url,
+    headIcon192Url,
+    headIcon512Url,
+    headMaskIconUrl,
+    headMaskIconColor,
+    headCanonicalUrl,
+    headRobots,
+    headGenerator,
+  });
 
   return {
     collection: queryConfig.collection,
-    hero: rows[0] ?? null,
-    sections: rows.slice(1),
+    hero,
+    sections,
+    renderedHtml,
+    renderedCss,
+    themeCssLight,
+    themeCssDark,
+    layoutTemplateKey: layoutTemplateKey ?? undefined,
+    themePackageKey: themePackageKey ?? undefined,
+    themeMode,
+    widgetDockEnabled,
+    themeSwitcherPosition,
+    themeSwitcherDockDirection,
+    analyticsGoogleMeasurementId,
+    analyticsOpenObserveRumScriptUrl,
+    analyticsOpenObserveRumConfig,
+    headTitle,
+    headDescription,
+    headThemeColor,
+    headManifestUrl,
+    headIconUrl,
+    headAppleTouchIconUrl,
+    headShortcutIconUrl,
+    headIconSvgUrl,
+    headIcon16Url,
+    headIcon32Url,
+    headIcon180Url,
+    headIcon192Url,
+    headIcon512Url,
+    headMaskIconUrl,
+    headMaskIconColor,
+    headCanonicalUrl,
+    headRobots,
+    headGenerator,
+    contentHash,
     fetchedAt: new Date().toISOString(),
     source: "origin",
     cacheKey: cacheConfig.key,
@@ -398,10 +2307,16 @@ export async function fetchAppShellOriginContent(): Promise<AppShellContent> {
   try {
     return await fetchOriginContent(queryConfig, cacheConfig);
   } catch (error) {
+    logError("origin_fetch_failed", error, {
+      cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
+      siteKey: queryConfig.siteKey,
+    });
     return {
       collection: queryConfig.collection,
       hero: null,
       sections: [],
+      renderedHtml: "",
       fetchedAt: new Date().toISOString(),
       error: error instanceof Error ? error.message : "Unable to load content from origin.",
       source: "origin",
@@ -429,11 +2344,136 @@ function sanitizeCachedContent(
     : [];
 
   const fetchedAt = typeof raw.fetchedAt === "string" ? raw.fetchedAt : new Date().toISOString();
+  const renderedHtml = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
+  const renderedCss = typeof raw.renderedCss === "string" ? raw.renderedCss : undefined;
+  const themeCssLight = typeof raw.themeCssLight === "string" ? raw.themeCssLight : undefined;
+  const themeCssDark = typeof raw.themeCssDark === "string" ? raw.themeCssDark : undefined;
+  const layoutTemplateKey =
+    typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
+  const themePackageKey =
+    typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
+  const themeMode = normalizeThemeMode(raw.themeMode);
+  const widgetDockEnabled = normalizeWidgetDockEnabled(raw.widgetDockEnabled);
+  const themeSwitcherPosition = normalizeThemeSwitcherPosition(raw.themeSwitcherPosition);
+  const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
+    raw.themeSwitcherDockDirection,
+  );
+  if (!themeMode) {
+    throw new Error("Cached payload is missing required field 'themeMode'.");
+  }
+  if (!themeSwitcherPosition) {
+    throw new Error("Cached payload is missing required field 'themeSwitcherPosition'.");
+  }
+  if (!themeSwitcherDockDirection) {
+    throw new Error("Cached payload is missing required field 'themeSwitcherDockDirection'.");
+  }
+  if (widgetDockEnabled === undefined) {
+    throw new Error("Cached payload is missing required field 'widgetDockEnabled'.");
+  }
+  const analyticsGoogleMeasurementId = normalizeGaMeasurementId(raw.analyticsGoogleMeasurementId);
+  const analyticsOpenObserveRumScriptUrl = normalizeOpenObserveRumScriptUrl(
+    raw.analyticsOpenObserveRumScriptUrl,
+  );
+  const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
+    raw.analyticsOpenObserveRumConfig,
+  );
+  const legacyHeroTitle = hero ? normalizeTrimmedString(hero.title) : undefined;
+  const legacyHeroSubtitle = hero ? normalizeTrimmedString(hero.subtitle) : undefined;
+  const legacyHeroBody = hero ? normalizeTrimmedString(hero.body) : undefined;
+  const headTitle =
+    normalizeTrimmedString(raw.headTitle) ?? legacyHeroSubtitle ?? legacyHeroTitle;
+  const headDescription = normalizeTrimmedString(raw.headDescription) ?? legacyHeroBody;
+  const headThemeColor = normalizeThemeColor(raw.headThemeColor);
+  const headManifestUrl = normalizeHeadUrl(raw.headManifestUrl);
+  const headIconUrl = normalizeHeadUrl(raw.headIconUrl);
+  const headAppleTouchIconUrl = normalizeHeadUrl(raw.headAppleTouchIconUrl);
+  const headShortcutIconUrl = normalizeHeadUrl(raw.headShortcutIconUrl);
+  const headIconSvgUrl = normalizeHeadUrl(raw.headIconSvgUrl);
+  const headIcon16Url = normalizeHeadUrl(raw.headIcon16Url);
+  const headIcon32Url = normalizeHeadUrl(raw.headIcon32Url);
+  const headIcon180Url = normalizeHeadUrl(raw.headIcon180Url);
+  const headIcon192Url = normalizeHeadUrl(raw.headIcon192Url);
+  const headIcon512Url = normalizeHeadUrl(raw.headIcon512Url);
+  const headMaskIconUrl = normalizeHeadUrl(raw.headMaskIconUrl);
+  const headMaskIconColor = normalizeThemeColor(raw.headMaskIconColor);
+  const headCanonicalUrl = normalizeHeadUrl(raw.headCanonicalUrl);
+  const headRobots = normalizeTrimmedString(raw.headRobots);
+  const headGenerator = normalizeTrimmedString(raw.headGenerator);
+  const contentHash =
+    typeof raw.contentHash === "string" && raw.contentHash.trim().length > 0
+      ? raw.contentHash
+      : buildContentHash({
+          hero,
+          sections,
+          renderedHtml,
+          renderedCss,
+          themeCssLight,
+          themeCssDark,
+          layoutTemplateKey,
+          themePackageKey,
+          themeMode,
+          widgetDockEnabled,
+          themeSwitcherPosition,
+          themeSwitcherDockDirection,
+          analyticsGoogleMeasurementId,
+          analyticsOpenObserveRumScriptUrl,
+          analyticsOpenObserveRumConfig,
+          headTitle,
+          headDescription,
+          headThemeColor,
+          headManifestUrl,
+          headIconUrl,
+          headAppleTouchIconUrl,
+          headShortcutIconUrl,
+          headIconSvgUrl,
+          headIcon16Url,
+          headIcon32Url,
+          headIcon180Url,
+          headIcon192Url,
+          headIcon512Url,
+          headMaskIconUrl,
+          headMaskIconColor,
+          headCanonicalUrl,
+          headRobots,
+          headGenerator,
+        });
 
   return {
     collection: queryConfig.collection,
     hero,
     sections,
+    renderedHtml,
+    renderedCss,
+    themeCssLight,
+    themeCssDark,
+    layoutTemplateKey,
+    themePackageKey,
+    themeMode,
+    widgetDockEnabled,
+    themeSwitcherPosition,
+    themeSwitcherDockDirection,
+    analyticsGoogleMeasurementId,
+    analyticsOpenObserveRumScriptUrl,
+    analyticsOpenObserveRumConfig,
+    headTitle,
+    headDescription,
+    headThemeColor,
+    headManifestUrl,
+    headIconUrl,
+    headAppleTouchIconUrl,
+    headShortcutIconUrl,
+    headIconSvgUrl,
+    headIcon16Url,
+    headIcon32Url,
+    headIcon180Url,
+    headIcon192Url,
+    headIcon512Url,
+    headMaskIconUrl,
+    headMaskIconColor,
+    headCanonicalUrl,
+    headRobots,
+    headGenerator,
+    contentHash,
     fetchedAt,
     source: "cache",
     cacheKey: cacheConfig.key,
@@ -441,84 +2481,85 @@ function sanitizeCachedContent(
   };
 }
 
-async function ensureCacheTable(db: D1Database): Promise<void> {
-  await db
-    .prepare(`
-      CREATE TABLE IF NOT EXISTS cms_cache (
-        cache_key TEXT PRIMARY KEY,
-        payload TEXT NOT NULL,
-        fetched_at INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL
-      )
-    `)
-    .run();
-}
-
-async function readCache(db: D1Database, cacheKey: string): Promise<CacheRow | null> {
-  await ensureCacheTable(db);
-
-  return db
-    .prepare(`
-      SELECT payload, fetched_at, expires_at
-      FROM cms_cache
-      WHERE cache_key = ?1
-      LIMIT 1
-    `)
-    .bind(cacheKey)
-    .first<CacheRow>();
-}
-
-async function writeCache(
-  db: D1Database,
-  cacheKey: string,
-  content: AppShellContent,
-  ttlSeconds: number,
-): Promise<{ fetchedAt: string; expiresAt: string }> {
-  await ensureCacheTable(db);
-
-  const now = Math.floor(Date.now() / 1000);
-  const expiresAtEpoch = now + ttlSeconds;
-  const payload = JSON.stringify({
-    collection: content.collection,
-    hero: content.hero,
-    sections: content.sections,
-    fetchedAt: content.fetchedAt,
-  });
-
-  await db
-    .prepare(`
-      INSERT INTO cms_cache (cache_key, payload, fetched_at, expires_at)
-      VALUES (?1, ?2, ?3, ?4)
-      ON CONFLICT(cache_key) DO UPDATE SET
-        payload = excluded.payload,
-        fetched_at = excluded.fetched_at,
-        expires_at = excluded.expires_at
-    `)
-    .bind(cacheKey, payload, now, expiresAtEpoch)
-    .run();
-
-  return {
-    fetchedAt: new Date(now * 1000).toISOString(),
-    expiresAt: new Date(expiresAtEpoch * 1000).toISOString(),
-  };
-}
-
-export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult> {
+export async function purgeAppShellCache(): Promise<AppShellCachePurgeResult> {
   const queryConfig = readQueryConfig();
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
 
   if (!db) {
+    logDebug("purge_skipped_missing_cache_binding", { cacheKey: cacheConfig.key });
     return {
       ok: false,
       cacheKey: cacheConfig.key,
       fetchedAt: new Date().toISOString(),
+      mode: "purge",
+      error: "D1 CACHE binding is missing.",
+      source: "cache",
+    };
+  }
+
+  try {
+    const purgedEntries = await purgeCacheTable(db);
+    logDebug("purge_success", { cacheKey: cacheConfig.key, purgedEntries });
+    return {
+      ok: true,
+      cacheKey: cacheConfig.key,
+      fetchedAt: new Date().toISOString(),
+      purgedEntries,
+      mode: "purge",
+      source: "cache",
+    };
+  } catch (error) {
+    logError("purge_failed", error, { cacheKey: cacheConfig.key });
+    return {
+      ok: false,
+      cacheKey: cacheConfig.key,
+      fetchedAt: new Date().toISOString(),
+      mode: "purge",
+      error: error instanceof Error ? error.message : "Unknown purge error.",
+      source: "cache",
+    };
+  }
+}
+
+export async function refreshAppShellCache(
+  options: AppShellCacheRefreshOptions = {},
+): Promise<AppShellCacheRefreshResult> {
+  const queryConfig = readQueryConfig();
+  const cacheConfig = readCacheConfig(queryConfig);
+  const db = getCacheDatabase();
+  const purgeAll = options.purgeAll === true;
+  const assetBaseUrl = (options.assetBaseUrl ?? "").trim();
+  let purgedEntries: number | undefined;
+  let assetsDiscovered: number | undefined;
+  let assetsPrewarmed: number | undefined;
+  let assetsFailed: number | undefined;
+  const mode: AppShellCacheRefreshResult["mode"] = purgeAll
+    ? "purge-and-refresh"
+    : "refresh";
+
+  if (!db) {
+    logDebug("refresh_skipped_missing_cache_binding", { cacheKey: cacheConfig.key });
+    return {
+      ok: false,
+      cacheKey: cacheConfig.key,
+      fetchedAt: new Date().toISOString(),
+      mode,
       error: "D1 CACHE binding is missing.",
       source: "origin",
     };
   }
 
   try {
+    if (purgeAll) {
+      purgedEntries = await purgeCacheTable(db);
+      logDebug("refresh_purge_before_seed", {
+        cacheKey: cacheConfig.key,
+        purgedEntries,
+      });
+    }
+
+    logDebug("refresh_start", { cacheKey: cacheConfig.key, mode });
     const originContent = await fetchOriginContent(queryConfig, cacheConfig);
     const cacheTimestamps = await writeCache(
       db,
@@ -526,19 +2567,40 @@ export async function refreshAppShellCache(): Promise<AppShellCacheRefreshResult
       originContent,
       cacheConfig.ttlSeconds,
     );
+    const prewarmResult = await prewarmAssetUrls(originContent, { assetBaseUrl });
+    assetsDiscovered = prewarmResult.discovered;
+    assetsPrewarmed = prewarmResult.prewarmed;
+    assetsFailed = prewarmResult.failed;
 
-    return {
-      ok: true,
+    logDebug("refresh_success", {
       cacheKey: cacheConfig.key,
       fetchedAt: cacheTimestamps.fetchedAt,
       expiresAt: cacheTimestamps.expiresAt,
+      assetsDiscovered,
+      assetsPrewarmed,
+      assetsFailed,
+    });
+    return {
+      ok: true,
+      cacheKey: cacheConfig.key,
+      contentHash: originContent.contentHash,
+      assetsDiscovered,
+      assetsPrewarmed,
+      assetsFailed,
+      fetchedAt: cacheTimestamps.fetchedAt,
+      expiresAt: cacheTimestamps.expiresAt,
+      purgedEntries,
+      mode,
       source: "origin",
     };
   } catch (error) {
+    logError("refresh_failed", error, { cacheKey: cacheConfig.key });
     return {
       ok: false,
       cacheKey: cacheConfig.key,
       fetchedAt: new Date().toISOString(),
+      purgedEntries,
+      mode,
       error: error instanceof Error ? error.message : "Unknown refresh error.",
       source: "origin",
     };
@@ -554,6 +2616,7 @@ function cacheMissResponse(
     collection: queryConfig.collection,
     hero: null,
     sections: [],
+    renderedHtml: "",
     fetchedAt: new Date().toISOString(),
     error: reason,
     source: "cache",
@@ -566,6 +2629,11 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
   const queryConfig = readQueryConfig();
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
+  logDebug("content_fetch_start", {
+    cacheKey: cacheConfig.key,
+    allowRuntimeRefresh: cacheConfig.allowRuntimeRefresh,
+    hasCacheBinding: Boolean(db),
+  });
 
   if (!db) {
     if (!cacheConfig.allowRuntimeRefresh) {
@@ -579,6 +2647,9 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
     try {
       return await fetchOriginContent(queryConfig, cacheConfig);
     } catch (error) {
+      logError("content_fetch_origin_fallback_failed", error, {
+        cacheKey: cacheConfig.key,
+      });
       return cacheMissResponse(
         queryConfig,
         cacheConfig,
@@ -589,6 +2660,10 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
 
   const cached = await readCache(db, cacheConfig.key);
   const now = Math.floor(Date.now() / 1000);
+  logDebug("cache_lookup_result", {
+    cacheKey: cacheConfig.key,
+    hit: Boolean(cached),
+  });
 
   if (cached) {
     try {
@@ -600,6 +2675,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
       const stale = cached.expires_at <= now;
 
       if (!stale) {
+        logDebug("cache_hit_fresh", { cacheKey: cacheConfig.key });
         return {
           ...cachedContent,
           cacheState: "hit-fresh",
@@ -608,6 +2684,9 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
       }
 
       if (!cacheConfig.allowRuntimeRefresh) {
+        logDebug("cache_hit_stale_runtime_refresh_disabled", {
+          cacheKey: cacheConfig.key,
+        });
         return {
           ...cachedContent,
           cacheState: "hit-stale",
@@ -618,6 +2697,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
       }
 
       try {
+        logDebug("cache_hit_stale_refresh_attempt", { cacheKey: cacheConfig.key });
         const refreshed = await refreshAppShellCache();
         if (refreshed.ok) {
           const latest = await readCache(db, cacheConfig.key);
@@ -636,14 +2716,40 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
         }
       } catch {
         // keep stale cached payload as fallback
+        logDebug("cache_hit_stale_refresh_threw", { cacheKey: cacheConfig.key });
       }
 
+      logDebug("cache_hit_stale_fallback", { cacheKey: cacheConfig.key });
       return {
         ...cachedContent,
         cacheState: "hit-stale",
         expiresAt: new Date(cached.expires_at * 1000).toISOString(),
       };
     } catch (error) {
+      logError("cache_hit_parse_failed", error, { cacheKey: cacheConfig.key });
+      try {
+        logDebug("cache_hit_parse_failed_refresh_attempt", { cacheKey: cacheConfig.key });
+        const refreshed = await refreshAppShellCache();
+        if (refreshed.ok) {
+          const latest = await readCache(db, cacheConfig.key);
+          if (latest) {
+            const latestContent = sanitizeCachedContent(
+              JSON.parse(latest.payload),
+              queryConfig,
+              cacheConfig,
+            );
+            return {
+              ...latestContent,
+              cacheState: "hit-fresh",
+              expiresAt: new Date(latest.expires_at * 1000).toISOString(),
+            };
+          }
+        }
+      } catch (refreshError) {
+        logError("cache_hit_parse_failed_refresh_failed", refreshError, {
+          cacheKey: cacheConfig.key,
+        });
+      }
       return cacheMissResponse(
         queryConfig,
         cacheConfig,
@@ -653,6 +2759,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
   }
 
   if (!cacheConfig.allowRuntimeRefresh) {
+    logDebug("cache_miss_runtime_refresh_disabled", { cacheKey: cacheConfig.key });
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
@@ -662,6 +2769,10 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
 
   const refreshed = await refreshAppShellCache();
   if (!refreshed.ok) {
+    logDebug("cache_miss_refresh_failed", {
+      cacheKey: cacheConfig.key,
+      error: refreshed.error ?? "Unknown refresh error",
+    });
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
@@ -671,6 +2782,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
 
   const seeded = await readCache(db, cacheConfig.key);
   if (!seeded) {
+    logDebug("cache_miss_refresh_succeeded_but_no_row", { cacheKey: cacheConfig.key });
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
@@ -678,10 +2790,35 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
     );
   }
 
-  const content = sanitizeCachedContent(JSON.parse(seeded.payload), queryConfig, cacheConfig);
+  try {
+    const content = sanitizeCachedContent(JSON.parse(seeded.payload), queryConfig, cacheConfig);
+    logDebug("cache_miss_refresh_seeded", {
+      cacheKey: cacheConfig.key,
+      expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
+    });
+    return {
+      ...content,
+      cacheState: "hit-fresh",
+      expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
+    };
+  } catch (error) {
+    logError("cache_miss_refresh_seeded_parse_failed", error, {
+      cacheKey: cacheConfig.key,
+    });
+    return cacheMissResponse(
+      queryConfig,
+      cacheConfig,
+      error instanceof Error ? error.message : "Failed to parse refreshed cached payload.",
+    );
+  }
+}
+
+export async function fetchAppShellCacheVersion(): Promise<AppShellCacheVersion> {
+  const content = await fetchAppShellContent();
   return {
-    ...content,
-    cacheState: "hit-fresh",
-    expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
+    cacheKey: content.cacheKey,
+    contentHash: content.contentHash ?? null,
+    fetchedAt: content.fetchedAt,
+    cacheState: content.cacheState,
   };
 }

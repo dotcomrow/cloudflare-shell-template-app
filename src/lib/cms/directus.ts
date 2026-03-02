@@ -2685,6 +2685,29 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
       };
     } catch (error) {
       logError("cache_hit_parse_failed", error, { cacheKey: cacheConfig.key });
+      try {
+        logDebug("cache_hit_parse_failed_refresh_attempt", { cacheKey: cacheConfig.key });
+        const refreshed = await refreshAppShellCache();
+        if (refreshed.ok) {
+          const latest = await readCache(db, cacheConfig.key);
+          if (latest) {
+            const latestContent = sanitizeCachedContent(
+              JSON.parse(latest.payload),
+              queryConfig,
+              cacheConfig,
+            );
+            return {
+              ...latestContent,
+              cacheState: "hit-fresh",
+              expiresAt: new Date(latest.expires_at * 1000).toISOString(),
+            };
+          }
+        }
+      } catch (refreshError) {
+        logError("cache_hit_parse_failed_refresh_failed", refreshError, {
+          cacheKey: cacheConfig.key,
+        });
+      }
       return cacheMissResponse(
         queryConfig,
         cacheConfig,
@@ -2725,16 +2748,27 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
     );
   }
 
-  const content = sanitizeCachedContent(JSON.parse(seeded.payload), queryConfig, cacheConfig);
-  logDebug("cache_miss_refresh_seeded", {
-    cacheKey: cacheConfig.key,
-    expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
-  });
-  return {
-    ...content,
-    cacheState: "hit-fresh",
-    expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
-  };
+  try {
+    const content = sanitizeCachedContent(JSON.parse(seeded.payload), queryConfig, cacheConfig);
+    logDebug("cache_miss_refresh_seeded", {
+      cacheKey: cacheConfig.key,
+      expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
+    });
+    return {
+      ...content,
+      cacheState: "hit-fresh",
+      expiresAt: new Date(seeded.expires_at * 1000).toISOString(),
+    };
+  } catch (error) {
+    logError("cache_miss_refresh_seeded_parse_failed", error, {
+      cacheKey: cacheConfig.key,
+    });
+    return cacheMissResponse(
+      queryConfig,
+      cacheConfig,
+      error instanceof Error ? error.message : "Failed to parse refreshed cached payload.",
+    );
+  }
 }
 
 export async function fetchAppShellCacheVersion(): Promise<AppShellCacheVersion> {

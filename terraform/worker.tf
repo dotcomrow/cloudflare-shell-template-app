@@ -229,6 +229,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_CACHE_SEED_ON_MISS"
+      text = var.directus_cache_seed_on_miss
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CACHE_REFRESH_MODE_DEFAULT"
       text = var.directus_cache_refresh_mode_default
     },

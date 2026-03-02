@@ -99,6 +99,7 @@ export type CmsCacheConfig = {
   key: string;
   ttlSeconds: number;
   allowRuntimeRefresh: boolean;
+  seedOnMiss: boolean;
 };
 
 export type AppShellSection = {

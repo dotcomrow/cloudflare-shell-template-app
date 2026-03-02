@@ -7,10 +7,11 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 1. User requests read app-shell content from Cloudflare D1 (`CACHE` binding).
 2. Runtime GraphQL calls are made through the `GRAPHQL` service binding.
 3. Runtime GraphQL calls use OAuth client-credentials to obtain a bearer token.
-4. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh from origin.
-5. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
-6. HTML and static asset cache headers are set in `src/middleware.ts`.
-7. Browser clients call `GET /api/cache/version` and reload only when `contentHash` changes.
+4. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh stale cache entries from origin.
+5. `DIRECTUS_CACHE_SEED_ON_MISS` controls one-time bootstrap seeding when cache is empty (useful on first deploy).
+6. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
+7. HTML and static asset cache headers are set in `src/middleware.ts`.
+8. Browser clients call `GET /api/cache/version` and reload only when `contentHash` changes.
 
 Homepage origin query uses GraphQL read-items mutations generated from:
 
@@ -115,6 +116,8 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_content_version_check_enabled` (optional, default `true`)
 - `app_content_version_endpoint` (optional, default `/api/cache/version`)
 - `app_content_version_query_param` (optional, default `cmsv`)
+- `directus_cache_allow_runtime_refresh` (optional, default `false`)
+- `directus_cache_seed_on_miss` (optional, default `true`; allows first-request cache bootstrap)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)

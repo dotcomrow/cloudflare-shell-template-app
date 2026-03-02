@@ -81,6 +81,7 @@ export const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 export const DEFAULT_CACHE_SITE_SCOPE = "global";
 export const DEFAULT_CACHE_SLUG_SCOPE = "all";
 export const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
+export const DEFAULT_SEED_ON_MISS = true;
 export const DEFAULT_DEBUG_LOGS = true;
 export const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
 export const DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS = 250;

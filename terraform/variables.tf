@@ -542,6 +542,13 @@ variable "directus_cache_allow_runtime_refresh" {
   nullable    = false
 }
 
+variable "directus_cache_seed_on_miss" {
+  description = "When true, an empty D1 cache can self-seed from origin on the first request even if runtime refresh is disabled."
+  type        = string
+  default     = "true"
+  nullable    = false
+}
+
 variable "directus_cache_refresh_mode_default" {
   description = "Default mode for /api/cache/refresh when no mode is supplied: refresh, purge, or purge-and-refresh."
   type        = string

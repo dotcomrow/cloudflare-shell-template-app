@@ -53,6 +53,7 @@ import {
   DEFAULT_THEME_CSS_LIGHT_FIELD,
   DEFAULT_THEME_FIELDS,
   DEFAULT_THEME_KEY_FIELD,
+  DEFAULT_SEED_ON_MISS,
   DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
   DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
   HERO_BLOCK_COLLECTION,
@@ -924,6 +925,10 @@ function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
     allowRuntimeRefresh: asBoolean(
       process.env.DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH,
       DEFAULT_ALLOW_RUNTIME_REFRESH,
+    ),
+    seedOnMiss: asBoolean(
+      process.env.DIRECTUS_CACHE_SEED_ON_MISS,
+      DEFAULT_SEED_ON_MISS,
     ),
   };
 }
@@ -2632,6 +2637,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
   logDebug("content_fetch_start", {
     cacheKey: cacheConfig.key,
     allowRuntimeRefresh: cacheConfig.allowRuntimeRefresh,
+    seedOnMiss: cacheConfig.seedOnMiss,
     hasCacheBinding: Boolean(db),
   });
 
@@ -2758,12 +2764,12 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
     }
   }
 
-  if (!cacheConfig.allowRuntimeRefresh) {
+  if (!cacheConfig.allowRuntimeRefresh && !cacheConfig.seedOnMiss) {
     logDebug("cache_miss_runtime_refresh_disabled", { cacheKey: cacheConfig.key });
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
-      "Content cache is empty. Trigger /api/cache/refresh before serving users.",
+      "Content cache is empty. Trigger /api/cache/refresh before serving users or set DIRECTUS_CACHE_SEED_ON_MISS=true.",
     );
   }
 

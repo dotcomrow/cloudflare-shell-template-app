@@ -52,6 +52,7 @@ export async function writeCache(
     layoutTemplateKey: content.layoutTemplateKey,
     themePackageKey: content.themePackageKey,
     themeMode: content.themeMode,
+    widgetDockEnabled: content.widgetDockEnabled,
     themeSwitcherPosition: content.themeSwitcherPosition,
     themeSwitcherDockDirection: content.themeSwitcherDockDirection,
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId,

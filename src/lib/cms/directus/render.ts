@@ -105,9 +105,9 @@ function renderSectionHtml(section: AppShellSection): string {
   const subtitle = asOptionalString(section.subtitle) ?? asOptionalString(section.subheadline);
   const body = asOptionalString(section.body);
   const ctaUrl = asOptionalString(section.cta_url);
-  const ctaLabel = asOptionalString(section.cta_label) ?? "Learn more";
+  const ctaLabel = asOptionalString(section.cta_label);
   const imageUrl = asOptionalString(section.image_url) ?? asOptionalString(section.background_image);
-  const imageAlt = asOptionalString(section.image_alt) ?? title ?? "Section image";
+  const imageAlt = asOptionalString(section.image_alt) ?? title ?? "";
 
   const parts: string[] = ['<article class="cms-section">'];
   if (imageUrl) {
@@ -124,7 +124,7 @@ function renderSectionHtml(section: AppShellSection): string {
   if (body) {
     parts.push(`<div class="cms-section-body">${body}</div>`);
   }
-  if (ctaUrl) {
+  if (ctaUrl && ctaLabel) {
     parts.push(
       `<p class="cms-section-cta"><a href="${escapeHtml(ctaUrl)}">${escapeHtml(ctaLabel)}</a></p>`,
     );
@@ -133,12 +133,15 @@ function renderSectionHtml(section: AppShellSection): string {
   return parts.join("");
 }
 
-function resolveSlotName(section: AppShellSection): string {
-  const candidate = (asOptionalString(section.slot) ?? asOptionalString(section.region) ?? "main")
-    .trim()
+function resolveSlotName(section: AppShellSection): string | undefined {
+  const candidate = (asOptionalString(section.slot) ?? asOptionalString(section.region))
+    ?.trim()
     .toLowerCase();
 
-  return /^[a-z_][a-z0-9_-]*$/.test(candidate) ? candidate : "main";
+  if (!candidate) {
+    return undefined;
+  }
+  return /^[a-z_][a-z0-9_-]*$/.test(candidate) ? candidate : undefined;
 }
 
 function renderHeroHtml(hero: AppShellSection | null): string {
@@ -146,11 +149,11 @@ function renderHeroHtml(hero: AppShellSection | null): string {
     return "";
   }
 
-  const title = asOptionalString(hero.title) ?? "Home";
+  const title = asOptionalString(hero.title);
   const subtitle = asOptionalString(hero.subtitle);
   const body = asOptionalString(hero.body);
   const imageUrl = asOptionalString(hero.image_url) ?? asOptionalString(hero.background_image);
-  const imageAlt = asOptionalString(hero.image_alt) ?? title;
+  const imageAlt = asOptionalString(hero.image_alt) ?? title ?? "";
 
   const parts: string[] = ['<section class="cms-hero">'];
   if (imageUrl) {
@@ -158,7 +161,9 @@ function renderHeroHtml(hero: AppShellSection | null): string {
       `<div class="cms-hero-media"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(imageAlt)}" loading="eager" decoding="async"/></div>`,
     );
   }
-  parts.push(`<h1>${escapeHtml(title)}</h1>`);
+  if (title) {
+    parts.push(`<h1>${escapeHtml(title)}</h1>`);
+  }
   if (subtitle) {
     parts.push(`<p class="cms-hero-subtitle">${escapeHtml(subtitle)}</p>`);
   }
@@ -187,12 +192,12 @@ function buildSlotHtmlMap(
   }
 
   sections.forEach((section) => {
-    pushSlot(resolveSlotName(section), renderSectionHtml(section));
+    const slot = resolveSlotName(section);
+    if (!slot) {
+      return;
+    }
+    pushSlot(slot, renderSectionHtml(section));
   });
-
-  if (!slotMap.main) {
-    slotMap.main = [];
-  }
   if (!slotMap.hero && heroHtml) {
     slotMap.hero = [heroHtml];
   }

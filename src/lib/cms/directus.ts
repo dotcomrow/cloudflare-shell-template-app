@@ -44,9 +44,8 @@ import {
   DEFAULT_PAGE_THEME_MODE_FIELD,
   DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
   DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
+  DEFAULT_PAGE_WIDGET_DOCK_ENABLED_FIELD,
   DEFAULT_SERVICE_BINDING_ENDPOINT,
-  DEFAULT_SITE_KEY,
-  DEFAULT_SLUG,
   DEFAULT_SLUG_FIELD,
   DEFAULT_THEME_COLLECTION,
   DEFAULT_THEME_CSS_DARK_FIELD,
@@ -56,7 +55,6 @@ import {
   DEFAULT_THEME_KEY_FIELD,
   DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
   DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
-  DEFAULT_USE_SLUG_FILTER,
   HERO_BLOCK_COLLECTION,
   MODULE_BLOCK_COLLECTION,
   PAGE_BLOCKS_COLLECTION,
@@ -70,7 +68,6 @@ import {
 import { purgeCacheTable, readCache, writeCache } from "./directus/cache-store";
 import {
   extractHomepageSections,
-  renderDefaultPageHtml,
   renderLayoutTemplateHtml,
 } from "./directus/render";
 import type {
@@ -121,6 +118,25 @@ function asBoolean(value: string | undefined, fallback: boolean): boolean {
     return false;
   }
   return fallback;
+}
+
+function requireNonEmptyEnv(name: string): string {
+  const value = process.env[name];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(`Missing required environment variable '${name}'.`);
+  }
+  return value.trim();
+}
+
+function requireBooleanEnv(name: string): boolean {
+  const value = requireNonEmptyEnv(name).toLowerCase();
+  if (["1", "true", "yes", "on"].includes(value)) {
+    return true;
+  }
+  if (["0", "false", "no", "off"].includes(value)) {
+    return false;
+  }
+  throw new Error(`Invalid boolean for environment variable '${name}'.`);
 }
 
 function asPositiveInteger(value: string | undefined, fallback: number): number {
@@ -184,6 +200,7 @@ function buildContentHash(
     | "layoutTemplateKey"
     | "themePackageKey"
     | "themeMode"
+    | "widgetDockEnabled"
     | "themeSwitcherPosition"
     | "themeSwitcherDockDirection"
     | "analyticsGoogleMeasurementId"
@@ -218,9 +235,11 @@ function buildContentHash(
     themeCssDark: content.themeCssDark ?? "",
     layoutTemplateKey: content.layoutTemplateKey ?? "",
     themePackageKey: content.themePackageKey ?? "",
-    themeMode: content.themeMode ?? "auto",
-    themeSwitcherPosition: content.themeSwitcherPosition ?? "top-right",
-    themeSwitcherDockDirection: content.themeSwitcherDockDirection ?? "vertical",
+    themeMode: content.themeMode ?? "",
+    widgetDockEnabled:
+      typeof content.widgetDockEnabled === "boolean" ? content.widgetDockEnabled : "",
+    themeSwitcherPosition: content.themeSwitcherPosition ?? "",
+    themeSwitcherDockDirection: content.themeSwitcherDockDirection ?? "",
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId ?? "",
     analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl ?? "",
     analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig ?? {},
@@ -586,17 +605,34 @@ async function prewarmAssetUrls(
   };
 }
 
-function normalizeThemeMode(value: unknown): "auto" | "light" | "dark" {
+function normalizeThemeMode(value: unknown): "auto" | "light" | "dark" | undefined {
   const mode = asOptionalString(value)?.trim().toLowerCase();
+  if (mode === "auto") {
+    return "auto";
+  }
   if (mode === "light" || mode === "dark") {
     return mode;
   }
-  return "auto";
+  return undefined;
+}
+
+function normalizeWidgetDockEnabled(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  const normalized = asOptionalString(value)?.trim().toLowerCase();
+  if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
+    return true;
+  }
+  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
+    return false;
+  }
+  return undefined;
 }
 
 function normalizeThemeSwitcherPosition(
   value: unknown,
-): "top-right" | "top-left" | "bottom-right" | "bottom-left" {
+): "top-right" | "top-left" | "bottom-right" | "bottom-left" | undefined {
   const position = asOptionalString(value)?.trim().toLowerCase();
   if (
     position === "top-right" ||
@@ -606,15 +642,18 @@ function normalizeThemeSwitcherPosition(
   ) {
     return position;
   }
-  return "top-right";
+  return undefined;
 }
 
-function normalizeThemeSwitcherDockDirection(value: unknown): "vertical" | "horizontal" {
+function normalizeThemeSwitcherDockDirection(value: unknown): "vertical" | "horizontal" | undefined {
   const direction = asOptionalString(value)?.trim().toLowerCase();
+  if (direction === "vertical") {
+    return "vertical";
+  }
   if (direction === "horizontal") {
     return "horizontal";
   }
-  return "vertical";
+  return undefined;
 }
 
 function normalizeGaMeasurementId(value: unknown): string | undefined {
@@ -702,13 +741,10 @@ function readQueryConfig(): CmsQueryConfig {
   return {
     collection,
     fields: parseFields(process.env.DIRECTUS_CONTENT_FIELDS),
-    slug: process.env.DIRECTUS_CONTENT_SLUG ?? DEFAULT_SLUG,
+    slug: requireNonEmptyEnv("DIRECTUS_CONTENT_SLUG"),
     slugField,
-    siteKey: (process.env.DIRECTUS_CONTENT_SITE_KEY ?? DEFAULT_SITE_KEY).trim(),
-    useSlugFilter: asBoolean(
-      process.env.DIRECTUS_CONTENT_USE_SLUG_FILTER,
-      DEFAULT_USE_SLUG_FILTER,
-    ),
+    siteKey: requireNonEmptyEnv("DIRECTUS_CONTENT_SITE_KEY"),
+    useSlugFilter: requireBooleanEnv("DIRECTUS_CONTENT_USE_SLUG_FILTER"),
   };
 }
 
@@ -752,6 +788,10 @@ function readThemeConfig(): CmsThemeConfig {
     pageThemeModeField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_THEME_MODE_FIELD,
       DEFAULT_PAGE_THEME_MODE_FIELD,
+    ),
+    pageWidgetDockEnabledField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_WIDGET_DOCK_ENABLED_FIELD,
+      DEFAULT_PAGE_WIDGET_DOCK_ENABLED_FIELD,
     ),
     pageThemeSwitcherPositionField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_THEME_SWITCHER_POSITION_FIELD,
@@ -1734,7 +1774,10 @@ async function fetchSectionsFromBlockCollections(
         return { hero: null, sections: [] };
       }
 
-      const sectionSlot = configuredSlot ?? "hero";
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
+      }
+      const sectionSlot = configuredSlot;
       const heroSection: AppShellSection = {
         ...record,
         id: asOptionalString(record.id) ?? block.item,
@@ -1757,6 +1800,9 @@ async function fetchSectionsFromBlockCollections(
       if (!record) {
         return { hero: null, sections: [] };
       }
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
+      }
 
       return {
         hero: null,
@@ -1765,7 +1811,7 @@ async function fetchSectionsFromBlockCollections(
             ...record,
             id: asOptionalString(record.id) ?? block.item,
             body: asOptionalString(record.body),
-            slot: configuredSlot ?? "main",
+            slot: configuredSlot,
           },
         ],
       };
@@ -1775,6 +1821,9 @@ async function fetchSectionsFromBlockCollections(
       const record = moduleMap.get(block.item);
       if (!record) {
         return { hero: null, sections: [] };
+      }
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
       }
 
       const moduleKey = asOptionalString(record.module_key)?.trim();
@@ -1792,7 +1841,7 @@ async function fetchSectionsFromBlockCollections(
             id: asOptionalString(record.id) ?? block.item,
             module_key: moduleKey,
             props_json: moduleProps,
-            slot: configuredSlot ?? "main",
+            slot: configuredSlot,
           },
         ],
       };
@@ -1817,11 +1866,21 @@ async function fetchSectionsFromBlockCollections(
       }
 
       const templateHtml = await resolveLayoutTemplateHtmlForKey(templateKey);
-      const nestedHtml = templateHtml
-        ? renderLayoutTemplateHtml(templateHtml, nestedResult.hero, nestedResult.sections)
-        : renderDefaultPageHtml(nestedResult.hero, nestedResult.sections);
+      if (!templateHtml) {
+        throw new Error(
+          `Layout template '${templateKey}' for block '${block.id}' is missing or has empty HTML.`,
+        );
+      }
+      const nestedHtml = renderLayoutTemplateHtml(
+        templateHtml,
+        nestedResult.hero,
+        nestedResult.sections,
+      );
 
-      const sectionSlot = configuredSlot ?? "main";
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
+      }
+      const sectionSlot = configuredSlot;
       const templateSection: AppShellSection = {
         ...record,
         id: asOptionalString(record.id) ?? block.item,
@@ -1920,6 +1979,7 @@ async function fetchOriginContent(
     layoutConfig.pageLayoutField,
     themeConfig.pageThemeField,
     themeConfig.pageThemeModeField,
+    themeConfig.pageWidgetDockEnabledField,
     themeConfig.pageThemeSwitcherPositionField,
     themeConfig.pageThemeSwitcherDockDirectionField,
     analyticsConfig.pageGaMeasurementIdField,
@@ -1991,9 +2051,9 @@ async function fetchOriginContent(
   }
 
   const pageHero: AppShellSection = {
-    id: asOptionalString(record.id) ?? queryConfig.slug,
-    slug: asOptionalString(record.slug) ?? queryConfig.slug,
-    title: asOptionalString(record.title) ?? "Home",
+    id: asOptionalString(record.id),
+    slug: asOptionalString(record.slug),
+    title: asOptionalString(record.title),
     subtitle: asOptionalString(record.seo_title),
     body: asOptionalString(record.seo_description),
     status: asOptionalString(record.status),
@@ -2002,45 +2062,28 @@ async function fetchOriginContent(
   let hero: AppShellSection = pageHero;
   let sections = extractHomepageSections(record.blocks);
 
-  if (sections.length === 0) {
-    try {
-      const fallbackBlocks = await fetchSectionsFromBlockCollections(queryConfig, layoutConfig);
-      if (fallbackBlocks.hero) {
-        hero = {
-          ...pageHero,
-          ...fallbackBlocks.hero,
-          title: asOptionalString(fallbackBlocks.hero.title) ?? pageHero.title,
-          subtitle: asOptionalString(fallbackBlocks.hero.subtitle) ?? pageHero.subtitle,
-          body: asOptionalString(fallbackBlocks.hero.body) ?? pageHero.body,
-        };
-      }
-      if (fallbackBlocks.sections.length > 0) {
-        sections = fallbackBlocks.sections;
-      }
-
-      logDebug("origin_blocks_fallback_result", {
-        cacheKey: cacheConfig.key,
-        sections: sections.length,
-        usedFallbackHero: Boolean(fallbackBlocks.hero),
-      });
-    } catch (error) {
-      logError("origin_blocks_fallback_failed", error, {
-        cacheKey: cacheConfig.key,
-        slug: queryConfig.slug,
-        siteKey: queryConfig.siteKey,
-      });
-    }
-  }
-
   const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
   const themePackageKey = asOptionalString(record[themeConfig.pageThemeField]);
   const themeMode = normalizeThemeMode(record[themeConfig.pageThemeModeField]);
+  const widgetDockEnabled = normalizeWidgetDockEnabled(record[themeConfig.pageWidgetDockEnabledField]);
   const themeSwitcherPosition = normalizeThemeSwitcherPosition(
     record[themeConfig.pageThemeSwitcherPositionField],
   );
   const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
     record[themeConfig.pageThemeSwitcherDockDirectionField],
   );
+  if (!themeMode) {
+    throw new Error("Required page field 'theme_mode' is missing or invalid.");
+  }
+  if (!themeSwitcherPosition) {
+    throw new Error("Required page field 'theme_switcher_position' is missing or invalid.");
+  }
+  if (!themeSwitcherDockDirection) {
+    throw new Error("Required page field 'theme_switcher_dock_direction' is missing or invalid.");
+  }
+  if (widgetDockEnabled === undefined) {
+    throw new Error("Required page field 'widget_dock_enabled' is missing or invalid.");
+  }
   const analyticsGoogleMeasurementId = normalizeGaMeasurementId(
     record[analyticsConfig.pageGaMeasurementIdField],
   );
@@ -2075,69 +2118,60 @@ async function fetchOriginContent(
   const headCanonicalUrl = normalizeHeadUrl(record[headConfig.pageHeadCanonicalUrlField]);
   const headRobots = normalizeTrimmedString(record[headConfig.pageHeadRobotsField]);
   const headGenerator = normalizeTrimmedString(record[headConfig.pageHeadGeneratorField]);
+  if (!layoutTemplateKey) {
+    throw new Error("Required page field 'layout_template_key' is missing.");
+  }
+  if (!themePackageKey) {
+    throw new Error("Required page field 'theme_package_key' is missing.");
+  }
+
   let renderedHtml = "";
   let layoutCss: string | undefined;
   let themeCssLight: string | undefined;
   let themeCssDark: string | undefined;
   let renderedCss: string | undefined;
 
-  if (layoutTemplateKey) {
-    const templateRecord = await fetchLayoutTemplateRecord(
-      layoutConfig,
-      layoutTemplateKey,
-      queryConfig.siteKey,
+  const templateRecord = await fetchLayoutTemplateRecord(
+    layoutConfig,
+    layoutTemplateKey,
+    queryConfig.siteKey,
+  );
+  if (!templateRecord) {
+    throw new Error(
+      `Layout template '${layoutTemplateKey}' was not found for site '${queryConfig.siteKey}'.`,
     );
-    const templateHtml = templateRecord
-      ? asOptionalString(templateRecord[layoutConfig.htmlField])
-      : undefined;
-    const templateCss = templateRecord
-      ? asOptionalString(templateRecord[layoutConfig.cssField])
-      : undefined;
-
-    if (templateHtml) {
-      renderedHtml = renderLayoutTemplateHtml(templateHtml, hero, sections);
-      layoutCss = templateCss;
-    } else {
-      logDebug("layout_template_missing_or_invalid", {
-        layoutTemplateKey,
-        siteKey: queryConfig.siteKey,
-      });
-    }
   }
+  const templateHtml = asOptionalString(templateRecord[layoutConfig.htmlField]);
+  const templateCss = asOptionalString(templateRecord[layoutConfig.cssField]);
+  if (!templateHtml || templateHtml.trim().length === 0) {
+    throw new Error(`Layout template '${layoutTemplateKey}' is missing required HTML content.`);
+  }
+  renderedHtml = renderLayoutTemplateHtml(templateHtml, hero, sections);
+  layoutCss = templateCss;
 
-  if (themePackageKey) {
-    const themeRecord = await fetchThemePackageRecord(
-      themeConfig,
-      themePackageKey,
-      queryConfig.siteKey,
+  const themeRecord = await fetchThemePackageRecord(
+    themeConfig,
+    themePackageKey,
+    queryConfig.siteKey,
+  );
+  if (!themeRecord) {
+    throw new Error(
+      `Theme package '${themePackageKey}' was not found for site '${queryConfig.siteKey}'.`,
     );
-    if (themeRecord) {
-      const lightCssRaw =
-        asOptionalString(themeRecord[themeConfig.cssLightField]) ??
-        asOptionalString(themeRecord[themeConfig.cssField]) ??
-        "";
-      const darkCssRaw =
-        asOptionalString(themeRecord[themeConfig.cssDarkField]) ??
-        asOptionalString(themeRecord[themeConfig.cssField]) ??
-        lightCssRaw;
-
-      const lightCss = lightCssRaw.trim();
-      const darkCss = darkCssRaw.trim();
-      themeCssLight = lightCss || undefined;
-      themeCssDark = darkCss || (lightCss || undefined);
-    }
-    if (!themeCssLight && !themeCssDark) {
-      logDebug("theme_package_missing_or_invalid", {
-        themePackageKey,
-        themeMode,
-        siteKey: queryConfig.siteKey,
-      });
-    }
   }
+  const lightCssRaw =
+    asOptionalString(themeRecord[themeConfig.cssLightField]) ??
+    asOptionalString(themeRecord[themeConfig.cssField]) ??
+    "";
+  const darkCssRaw =
+    asOptionalString(themeRecord[themeConfig.cssDarkField]) ??
+    asOptionalString(themeRecord[themeConfig.cssField]) ??
+    lightCssRaw;
 
-  if (!renderedHtml) {
-    renderedHtml = renderDefaultPageHtml(hero, sections);
-  }
+  const lightCss = lightCssRaw.trim();
+  const darkCss = darkCssRaw.trim();
+  themeCssLight = lightCss || undefined;
+  themeCssDark = darkCss || (lightCss || undefined);
   const cssParts = [layoutCss]
     .map((value) => (typeof value === "string" ? value.trim() : ""))
     .filter((value) => value.length > 0);
@@ -2155,6 +2189,7 @@ async function fetchOriginContent(
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
+    widgetDockEnabled,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
     analyticsGoogleMeasurementId,
@@ -2191,6 +2226,7 @@ async function fetchOriginContent(
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
+    widgetDockEnabled,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
     analyticsGoogleMeasurementId,
@@ -2275,10 +2311,23 @@ function sanitizeCachedContent(
   const themePackageKey =
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
   const themeMode = normalizeThemeMode(raw.themeMode);
+  const widgetDockEnabled = normalizeWidgetDockEnabled(raw.widgetDockEnabled);
   const themeSwitcherPosition = normalizeThemeSwitcherPosition(raw.themeSwitcherPosition);
   const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
     raw.themeSwitcherDockDirection,
   );
+  if (!themeMode) {
+    throw new Error("Cached payload is missing required field 'themeMode'.");
+  }
+  if (!themeSwitcherPosition) {
+    throw new Error("Cached payload is missing required field 'themeSwitcherPosition'.");
+  }
+  if (!themeSwitcherDockDirection) {
+    throw new Error("Cached payload is missing required field 'themeSwitcherDockDirection'.");
+  }
+  if (widgetDockEnabled === undefined) {
+    throw new Error("Cached payload is missing required field 'widgetDockEnabled'.");
+  }
   const analyticsGoogleMeasurementId = normalizeGaMeasurementId(raw.analyticsGoogleMeasurementId);
   const analyticsOpenObserveRumScriptUrl = normalizeOpenObserveRumScriptUrl(
     raw.analyticsOpenObserveRumScriptUrl,
@@ -2321,6 +2370,7 @@ function sanitizeCachedContent(
           layoutTemplateKey,
           themePackageKey,
           themeMode,
+          widgetDockEnabled,
           themeSwitcherPosition,
           themeSwitcherDockDirection,
           analyticsGoogleMeasurementId,
@@ -2357,6 +2407,7 @@ function sanitizeCachedContent(
     layoutTemplateKey,
     themePackageKey,
     themeMode,
+    widgetDockEnabled,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
     analyticsGoogleMeasurementId,

@@ -61,6 +61,7 @@ export type CmsThemeConfig = {
   pageThemeModeField: string;
   pageThemeSwitcherPositionField: string;
   pageThemeSwitcherDockDirectionField: string;
+  pageWidgetDockEnabledField: string;
   themeKeyField: string;
   cssLightField: string;
   cssDarkField: string;
@@ -127,6 +128,7 @@ export type AppShellContent = {
   layoutTemplateKey?: string;
   themePackageKey?: string;
   themeMode?: "auto" | "light" | "dark";
+  widgetDockEnabled?: boolean;
   themeSwitcherPosition?: "top-right" | "top-left" | "bottom-right" | "bottom-left";
   themeSwitcherDockDirection?: "vertical" | "horizontal";
   analyticsGoogleMeasurementId?: string;

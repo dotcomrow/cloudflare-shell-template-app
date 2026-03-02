@@ -10,6 +10,7 @@ export const DEFAULT_FIELDS = [
   "layout_template_key",
   "theme_package_key",
   "theme_mode",
+  "widget_dock_enabled",
   "theme_switcher_position",
   "theme_switcher_dock_direction",
   "analytics_google_measurement_id",
@@ -47,6 +48,7 @@ export const DEFAULT_PAGE_THEME_FIELD = "theme_package_key";
 export const DEFAULT_PAGE_THEME_MODE_FIELD = "theme_mode";
 export const DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD = "theme_switcher_position";
 export const DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD = "theme_switcher_dock_direction";
+export const DEFAULT_PAGE_WIDGET_DOCK_ENABLED_FIELD = "widget_dock_enabled";
 export const DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD = "analytics_google_measurement_id";
 export const DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD =
   "analytics_openobserve_rum_script_url";
@@ -73,10 +75,7 @@ export const DEFAULT_THEME_KEY_FIELD = "theme_key";
 export const DEFAULT_THEME_CSS_LIGHT_FIELD = "css_light";
 export const DEFAULT_THEME_CSS_DARK_FIELD = "css_dark";
 export const DEFAULT_THEME_CSS_FIELD = "css";
-export const DEFAULT_SLUG = "home";
 export const DEFAULT_SLUG_FIELD = "slug";
-export const DEFAULT_SITE_KEY = "external";
-export const DEFAULT_USE_SLUG_FILTER = true;
 export const DEFAULT_CACHE_TTL_SECONDS = 900;
 export const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 export const DEFAULT_CACHE_SITE_SCOPE = "global";

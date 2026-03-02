@@ -2286,8 +2286,12 @@ function sanitizeCachedContent(
   const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
     raw.analyticsOpenObserveRumConfig,
   );
-  const headTitle = normalizeTrimmedString(raw.headTitle);
-  const headDescription = normalizeTrimmedString(raw.headDescription);
+  const legacyHeroTitle = hero ? normalizeTrimmedString(hero.title) : undefined;
+  const legacyHeroSubtitle = hero ? normalizeTrimmedString(hero.subtitle) : undefined;
+  const legacyHeroBody = hero ? normalizeTrimmedString(hero.body) : undefined;
+  const headTitle =
+    normalizeTrimmedString(raw.headTitle) ?? legacyHeroSubtitle ?? legacyHeroTitle;
+  const headDescription = normalizeTrimmedString(raw.headDescription) ?? legacyHeroBody;
   const headThemeColor = normalizeThemeColor(raw.headThemeColor);
   const headManifestUrl = normalizeHeadUrl(raw.headManifestUrl);
   const headIconUrl = normalizeHeadUrl(raw.headIconUrl);

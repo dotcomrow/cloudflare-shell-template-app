@@ -12,11 +12,6 @@ import ThemeModeSelector from "./ThemeModeSelector";
 
 export const dynamic = "force-dynamic";
 
-const DEFAULT_HEAD_TITLE = "Suncoast Home";
-const DEFAULT_HEAD_DESCRIPTION = "CMS-driven app shell that renders Directus HTML through GraphQL.";
-const DEFAULT_HEAD_THEME_COLOR = "#ffffff";
-const DEFAULT_HEAD_GENERATOR = "Next.js";
-
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
 }
@@ -239,13 +234,7 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
   if (Object.keys(metadataIcons).length > 0) {
     return metadataIcons;
   }
-
-  // Force an explicit blank favicon when CMS icon fields are empty, so browsers
-  // don't fall back to stale/default /favicon.ico assets.
-  return {
-    icon: [{ url: "data:," }],
-    shortcut: [{ url: "data:," }],
-  };
+  return undefined;
 }
 
 const resolvePageContent = cache(async (): Promise<AppShellContent> => {
@@ -261,11 +250,16 @@ const resolvePageContent = cache(async (): Promise<AppShellContent> => {
 export async function generateMetadata(): Promise<Metadata> {
   const content = await resolvePageContent();
 
-  const metadata: Metadata = {
-    title: content.headTitle ?? DEFAULT_HEAD_TITLE,
-    description: content.headDescription ?? DEFAULT_HEAD_DESCRIPTION,
-    generator: content.headGenerator ?? DEFAULT_HEAD_GENERATOR,
-  };
+  const metadata: Metadata = {};
+  if (content.headTitle) {
+    metadata.title = content.headTitle;
+  }
+  if (content.headDescription) {
+    metadata.description = content.headDescription;
+  }
+  if (content.headGenerator) {
+    metadata.generator = content.headGenerator;
+  }
 
   if (content.headManifestUrl) {
     metadata.manifest = content.headManifestUrl;
@@ -288,12 +282,15 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export async function generateViewport(): Promise<Viewport> {
   const content = await resolvePageContent();
-  return {
+  const viewport: Viewport = {
     width: "device-width",
     initialScale: 1,
     viewportFit: "cover",
-    themeColor: content.headThemeColor ?? DEFAULT_HEAD_THEME_COLOR,
   };
+  if (content.headThemeColor) {
+    viewport.themeColor = content.headThemeColor;
+  }
+  return viewport;
 }
 
 export default async function HomePage() {

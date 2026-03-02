@@ -1914,6 +1914,9 @@ async function fetchOriginContent(
   const pageMutation = buildReadItemsMutation(queryConfig.collection);
   const requestedPageFields = dedupeStrings([
     ...queryConfig.fields,
+    "title",
+    "seo_title",
+    "seo_description",
     layoutConfig.pageLayoutField,
     themeConfig.pageThemeField,
     themeConfig.pageThemeModeField,

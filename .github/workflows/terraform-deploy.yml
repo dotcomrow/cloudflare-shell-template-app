@@ -22,6 +22,7 @@ jobs:
     steps:
       - name: Resolve deployment target
         id: target
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: |
           PROD_WORKSPACE="${TFC_WORKSPACE_PRODUCTION:-${{ github.event.repository.name }}}"
           PREVIEW_WORKSPACE="${TFC_WORKSPACE_PREVIEW:-${{ github.event.repository.name }}-preview}"
@@ -42,32 +43,39 @@ jobs:
           fi
 
       - name: Checkout
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Setup Node.js
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: npm ci
 
       - name: Build OpenNext worker artifacts
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: npm run cf:build
 
       - name: Bundle worker entrypoint with Wrangler
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: |
           rm -rf terraform/.open-next
           mkdir -p terraform/.open-next
           npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env ${{ steps.target.outputs.wrangler_env }}
 
       - name: Stage Worker static assets for Terraform Cloud
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: |
           rm -rf terraform/.open-next/assets
           cp -R .open-next/assets terraform/.open-next/assets
 
       - name: Ensure Terraform workspace exists
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: |
           TARGET_WORKSPACE="${{ steps.target.outputs.workspace }}"
           STATUS_CODE=$(curl -sS -o workspace.json -w "%{http_code}" \
@@ -91,6 +99,7 @@ jobs:
           exit 1
 
       - name: Upload Terraform Config
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         uses: hashicorp/tfc-workflows-github/actions/upload-configuration@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: upload
         with:
@@ -98,6 +107,7 @@ jobs:
           directory: terraform
 
       - name: Create Apply Run
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         uses: hashicorp/tfc-workflows-github/actions/create-run@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: apply-run
         env:

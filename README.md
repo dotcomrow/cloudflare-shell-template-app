@@ -12,6 +12,7 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 6. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
 7. HTML and static asset cache headers are set in `src/middleware.ts`.
 8. Browser clients call `GET /api/cache/version` and reload only when `contentHash` changes.
+9. Directus media is served from `/assets/<file-id>` by the shell Worker, backed by R2 (`MEDIA`) and fetched through a Hasura GraphQL action over the GraphQL proxy service binding.
 
 Homepage origin query uses GraphQL read-items mutations generated from:
 
@@ -118,6 +119,12 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_content_version_query_param` (optional, default `cmsv`)
 - `directus_cache_allow_runtime_refresh` (optional, default `false`)
 - `directus_cache_seed_on_miss` (optional, default `true`; allows first-request cache bootstrap)
+- `directus_media_proxy_endpoint` (optional, default `https://graphql.internal`)
+- `directus_media_fetch_image_action` (optional, default `gravitee_directus_image_action_api_fetch_image_fetch_image_post`)
+- `directus_media_fetch_timeout_seconds` (optional, default `20`)
+- `directus_media_fetch_max_bytes` (optional, default `10485760`)
+- `directus_media_proxy_asset_path_prefix` (legacy passthrough setting; kept for compatibility)
+- `directus_media_cache_control` (optional, default `public, max-age=31536000, immutable`)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)
@@ -126,6 +133,8 @@ Ensure `d1_dev_cache_name` and `d1_prod_cache_name` are set to the D1 names you
 want Terraform to manage in the target Cloudflare account.
 Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
+Set `r2_dev_media_cache_name` / `r2_prod_media_cache_name` to the R2 bucket names
+for media cache. Keep `manage_r2_resources=true` for the workspace that owns bucket creation.
 
 If `keycloak_auth_dns_name` already exists in Cloudflare and is not in Terraform
 state yet, import that DNS record before enabling `manage_keycloak_auth_dns_record=true`.

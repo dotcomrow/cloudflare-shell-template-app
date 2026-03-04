@@ -1,6 +1,7 @@
 import { templateSlotPattern } from "./constants";
 import type { AppShellSection } from "./types";
 import { encodeModuleProps, normalizeModuleProps } from "../modules/contract";
+import { normalizeImageSource } from "./assets";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -106,7 +107,7 @@ function renderSectionHtml(section: AppShellSection): string {
   const body = asOptionalString(section.body);
   const ctaUrl = asOptionalString(section.cta_url);
   const ctaLabel = asOptionalString(section.cta_label);
-  const imageUrl = asOptionalString(section.image_url) ?? asOptionalString(section.background_image);
+  const imageUrl = normalizeImageSource(section.image_url) ?? normalizeImageSource(section.background_image);
   const imageAlt = asOptionalString(section.image_alt) ?? title ?? "";
 
   const parts: string[] = ['<article class="cms-section">'];
@@ -152,7 +153,7 @@ function renderHeroHtml(hero: AppShellSection | null): string {
   const title = asOptionalString(hero.title);
   const subtitle = asOptionalString(hero.subtitle);
   const body = asOptionalString(hero.body);
-  const imageUrl = asOptionalString(hero.image_url) ?? asOptionalString(hero.background_image);
+  const imageUrl = normalizeImageSource(hero.image_url) ?? normalizeImageSource(hero.background_image);
   const imageAlt = asOptionalString(hero.image_alt) ?? title ?? "";
 
   const parts: string[] = ['<section class="cms-hero">'];

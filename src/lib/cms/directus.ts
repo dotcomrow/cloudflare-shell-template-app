@@ -68,6 +68,11 @@ import {
 } from "./directus/constants";
 import { purgeCacheTable, readCache, writeCache } from "./directus/cache-store";
 import {
+  extractDirectusAssetPath,
+  normalizeImageSource,
+  rewriteAbsoluteDirectusAssetUrls,
+} from "./directus/assets";
+import {
   extractHomepageSections,
   renderLayoutTemplateHtml,
 } from "./directus/render";
@@ -414,6 +419,18 @@ function resolveAssetUrlForPrewarm(value: string, assetBaseUrl: string): string 
     return null;
   }
 
+  const directusAssetPath = extractDirectusAssetPath(normalized);
+  if (directusAssetPath) {
+    if (!assetBaseUrl) {
+      return null;
+    }
+    try {
+      return new URL(directusAssetPath, assetBaseUrl).toString();
+    } catch {
+      return null;
+    }
+  }
+
   if (/^https?:\/\//i.test(normalized)) {
     return normalized;
   }
@@ -704,6 +721,11 @@ function normalizeThemeColor(value: unknown): string | undefined {
 }
 
 function normalizeHeadUrl(value: unknown): string | undefined {
+  const directusAssetPath = extractDirectusAssetPath(value);
+  if (directusAssetPath) {
+    return directusAssetPath;
+  }
+
   const candidate = normalizeTrimmedString(value);
   if (!candidate) {
     return undefined;
@@ -1788,7 +1810,7 @@ async function fetchSectionsFromBlockCollections(
         id: asOptionalString(record.id) ?? block.item,
         title: asOptionalString(record.headline),
         subtitle: asOptionalString(record.subheadline),
-        background_image: asOptionalString(record.background_image),
+        background_image: normalizeImageSource(record.background_image),
         cta_label: asOptionalString(record.cta_label),
         cta_url: asOptionalString(record.cta_url),
         slot: sectionSlot,
@@ -2172,12 +2194,6 @@ async function fetchOriginContent(
     throw new Error("Required page field 'theme_package_key' is missing.");
   }
 
-  let renderedHtml = "";
-  let layoutCss: string | undefined;
-  let themeCssLight: string | undefined;
-  let themeCssDark: string | undefined;
-  let renderedCss: string | undefined;
-
   const templateRecord = await fetchLayoutTemplateRecord(
     layoutConfig,
     layoutTemplateKey,
@@ -2193,8 +2209,10 @@ async function fetchOriginContent(
   if (!templateHtml || templateHtml.trim().length === 0) {
     throw new Error(`Layout template '${layoutTemplateKey}' is missing required HTML content.`);
   }
-  renderedHtml = renderLayoutTemplateHtml(templateHtml, hero, sections);
-  layoutCss = templateCss;
+  const renderedHtml = rewriteAbsoluteDirectusAssetUrls(
+    renderLayoutTemplateHtml(templateHtml, hero, sections),
+  );
+  const layoutCss = templateCss;
 
   const themeRecord = await fetchThemePackageRecord(
     themeConfig,
@@ -2217,14 +2235,13 @@ async function fetchOriginContent(
 
   const lightCss = lightCssRaw.trim();
   const darkCss = darkCssRaw.trim();
-  themeCssLight = lightCss || undefined;
-  themeCssDark = darkCss || (lightCss || undefined);
+  const themeCssLight = lightCss ? rewriteAbsoluteDirectusAssetUrls(lightCss) : undefined;
+  const themeCssDark = darkCss ? rewriteAbsoluteDirectusAssetUrls(darkCss) : (themeCssLight ?? undefined);
   const cssParts = [layoutCss]
     .map((value) => (typeof value === "string" ? value.trim() : ""))
     .filter((value) => value.length > 0);
-  if (cssParts.length > 0) {
-    renderedCss = cssParts.join("\n\n");
-  }
+  const renderedCss =
+    cssParts.length > 0 ? rewriteAbsoluteDirectusAssetUrls(cssParts.join("\n\n")) : undefined;
 
   const contentHash = buildContentHash({
     hero,

@@ -18,6 +18,16 @@ output "d1_cache_production_id" {
   description = "Production D1 cache database UUID."
 }
 
+output "r2_media_cache_preview_name" {
+  value       = local.r2_media_cache_preview_name
+  description = "Preview R2 media cache bucket name."
+}
+
+output "r2_media_cache_production_name" {
+  value       = local.r2_media_cache_production_name
+  description = "Production R2 media cache bucket name."
+}
+
 output "worker_production_hostname" {
   value       = try(cloudflare_workers_custom_domain.app_production[0].hostname, "")
   description = "Production custom domain hostname mapped to the Worker service."

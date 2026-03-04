@@ -221,6 +221,53 @@ variable "directus_graphql_endpoint" {
   nullable    = false
 }
 
+variable "directus_media_proxy_endpoint" {
+  description = "Base URL used by the shell Worker to fetch Directus media through the GraphQL proxy Worker service."
+  type        = string
+  default     = "https://graphql.internal"
+  nullable    = false
+}
+
+variable "directus_media_fetch_image_action" {
+  description = "Hasura mutation field name used by /assets route to fetch media through the image action service."
+  type        = string
+  default     = "gravitee_directus_image_action_api_fetch_image_fetch_image_post"
+  nullable    = false
+}
+
+variable "directus_media_fetch_timeout_seconds" {
+  description = "Timeout (seconds) passed to the media fetch action."
+  type        = string
+  default     = "20"
+  nullable    = false
+}
+
+variable "directus_media_fetch_max_bytes" {
+  description = "Maximum media bytes fetched per action request."
+  type        = string
+  default     = "10485760"
+  nullable    = false
+}
+
+variable "directus_media_proxy_asset_path_prefix" {
+  description = "Path prefix on the GraphQL proxy Worker used for Directus asset passthrough."
+  type        = string
+  default     = "/directus/assets"
+  nullable    = false
+
+  validation {
+    condition     = startswith(var.directus_media_proxy_asset_path_prefix, "/")
+    error_message = "directus_media_proxy_asset_path_prefix must start with '/'."
+  }
+}
+
+variable "directus_media_cache_control" {
+  description = "Cache-Control value applied when serving Directus media from the shell R2 cache."
+  type        = string
+  default     = "public, max-age=31536000, immutable"
+  nullable    = false
+}
+
 variable "directus_auth_token_url" {
   description = "OAuth token endpoint used to exchange DIRECTUS_CLIENT_ID/SECRET for bearer tokens. Leave empty to use the managed Keycloak auth hostname + path."
   type        = string
@@ -818,4 +865,25 @@ variable "d1_prod_read_replication_mode" {
     condition     = contains(["auto", "disabled"], var.d1_prod_read_replication_mode)
     error_message = "d1_prod_read_replication_mode must be one of: auto, disabled."
   }
+}
+
+variable "manage_r2_resources" {
+  description = "Set true for the workspace that owns R2 media cache buckets; false to bind to pre-existing bucket names."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "r2_dev_media_cache_name" {
+  description = "R2 bucket name for preview MEDIA binding."
+  type        = string
+  default     = "pulse_ui_dev_media_cache"
+  nullable    = false
+}
+
+variable "r2_prod_media_cache_name" {
+  description = "R2 bucket name for production MEDIA binding."
+  type        = string
+  default     = "pulse_ui_prod_media_cache"
+  nullable    = false
 }

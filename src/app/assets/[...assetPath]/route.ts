@@ -1,0 +1,602 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import type { ServiceBindingFetcher } from "@lib/cms/directus/types";
+
+export const runtime = "nodejs";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEFAULT_PROXY_ENDPOINT = "https://graphql.internal";
+const DEFAULT_PROXY_GRAPHQL_PATH = "/graphql";
+const DEFAULT_MEDIA_FETCH_ACTION =
+  "gravitee_directus_image_action_api_fetch_image_fetch_image_post";
+const DEFAULT_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const DEFAULT_TOKEN_URL =
+  "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
+const DEFAULT_FETCH_TIMEOUT_SECONDS = 20;
+const DEFAULT_FETCH_MAX_BYTES = 10485760;
+const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
+
+let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
+
+type RouteParams = {
+  assetPath?: string[];
+};
+
+type RouteContext = {
+  params: Promise<RouteParams>;
+};
+
+type RuntimeEnv = {
+  GRAPHQL?: ServiceBindingFetcher;
+  MEDIA?: R2Bucket;
+};
+
+type TokenPayload = {
+  access_token?: string;
+  expires_in?: number;
+};
+
+type GraphQLErrorPayload = {
+  message?: string;
+};
+
+type GraphQLActionPayload<TData> = {
+  data?: TData;
+  errors?: GraphQLErrorPayload[];
+};
+
+type FetchImageActionResult = {
+  ok?: boolean;
+  source_url?: string;
+  content_type?: string;
+  content_length?: number;
+  sha256?: string;
+  etag?: string | null;
+  cache_control?: string | null;
+  last_modified?: string | null;
+  base64?: string | null;
+  data_url?: string | null;
+};
+
+function getRuntimeEnv(): RuntimeEnv {
+  try {
+    return (getCloudflareContext().env ?? {}) as RuntimeEnv;
+  } catch {
+    return {};
+  }
+}
+
+function normalizeCacheControl(value: string | null): string {
+  const configured = (process.env.DIRECTUS_MEDIA_CACHE_CONTROL ?? "").trim();
+  if (configured.length > 0) {
+    return configured;
+  }
+  const upstream = (value ?? "").trim();
+  if (upstream.length > 0) {
+    return upstream;
+  }
+  return DEFAULT_CACHE_CONTROL;
+}
+
+function asPositiveInteger(value: string | undefined, fallback: number): number {
+  if (!value) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback;
+  }
+  return parsed;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function normalizeProxyBaseUrl(): string {
+  const configured = (process.env.DIRECTUS_MEDIA_PROXY_ENDPOINT ?? "").trim();
+  if (configured.length > 0) {
+    return configured;
+  }
+  return DEFAULT_PROXY_ENDPOINT;
+}
+
+function normalizeGraphQLEndpoint(): string {
+  const base = normalizeProxyBaseUrl();
+  const trimmed = base.trim();
+  if (!trimmed) {
+    return `${DEFAULT_PROXY_ENDPOINT}${DEFAULT_PROXY_GRAPHQL_PATH}`;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.pathname || parsed.pathname === "/") {
+      parsed.pathname = DEFAULT_PROXY_GRAPHQL_PATH;
+    }
+    return parsed.toString();
+  } catch {
+    const withoutTrailingSlash = trimmed.replace(/\/+$/, "");
+    return `${withoutTrailingSlash}${DEFAULT_PROXY_GRAPHQL_PATH}`;
+  }
+}
+
+function normalizeFetchActionName(): string {
+  const configured = (process.env.DIRECTUS_MEDIA_FETCH_IMAGE_ACTION ?? "").trim();
+  const candidate = configured || DEFAULT_MEDIA_FETCH_ACTION;
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate)) {
+    throw new Error(`Invalid DIRECTUS_MEDIA_FETCH_IMAGE_ACTION '${candidate}'.`);
+  }
+  return candidate;
+}
+
+function readFetchTimeoutSeconds(): number {
+  return Math.min(
+    120,
+    Math.max(
+      1,
+      asPositiveInteger(
+        process.env.DIRECTUS_MEDIA_FETCH_TIMEOUT_SECONDS,
+        DEFAULT_FETCH_TIMEOUT_SECONDS,
+      ),
+    ),
+  );
+}
+
+function readFetchMaxBytes(): number {
+  return Math.min(
+    26214400,
+    Math.max(
+      1024,
+      asPositiveInteger(
+        process.env.DIRECTUS_MEDIA_FETCH_MAX_BYTES,
+        DEFAULT_FETCH_MAX_BYTES,
+      ),
+    ),
+  );
+}
+
+function buildGraphQLMutation(actionName: string): string {
+  return `mutation FetchImage($input: json!) { fetchImage: ${actionName}(input: $input) }`;
+}
+
+function buildActionQueryObject(searchParams: URLSearchParams): Record<string, string> {
+  const query: Record<string, string> = {};
+  searchParams.forEach((value, key) => {
+    query[key] = value;
+  });
+  return query;
+}
+
+function normalizeActionPayload(value: unknown): FetchImageActionResult | null {
+  if (!value) {
+    return null;
+  }
+
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      return normalizeActionPayload(parsed);
+    } catch {
+      return null;
+    }
+  }
+
+  if (typeof value !== "object") {
+    return null;
+  }
+
+  return value as FetchImageActionResult;
+}
+
+function decodeBase64(base64Value: string): ArrayBuffer {
+  const normalized = base64Value.replace(/\s+/g, "");
+  const binary = atob(normalized);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return buffer;
+}
+
+async function fetchServiceAccessToken(): Promise<string | null> {
+  const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
+  const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
+  const tokenUrl = (process.env.DIRECTUS_AUTH_TOKEN_URL ?? DEFAULT_TOKEN_URL).trim();
+  if (!clientId || !clientSecret || !tokenUrl) {
+    return null;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedAccessToken && now < cachedAccessToken.expiresAtEpoch) {
+    return cachedAccessToken.token;
+  }
+
+  const maxAttempts = Math.min(
+    5,
+    asPositiveInteger(process.env.DIRECTUS_TOKEN_REQUEST_MAX_ATTEMPTS, 3),
+  );
+  const retryBaseMs = asPositiveInteger(
+    process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
+    350,
+  );
+
+  const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
+  const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const body = new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+    });
+    if (audience) {
+      body.set("audience", audience);
+    }
+    if (scope) {
+      body.set("scope", scope);
+    }
+
+    const response = await fetch(tokenUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body,
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      if (attempt < maxAttempts) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      return null;
+    }
+
+    const payload = (await response.json()) as TokenPayload;
+    const accessToken = (payload.access_token ?? "").trim();
+    if (!accessToken) {
+      return null;
+    }
+    const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
+    cachedAccessToken = {
+      token: accessToken,
+      expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
+    };
+    return accessToken;
+  }
+
+  return null;
+}
+
+function buildCanonicalQueryString(searchParams: URLSearchParams): string {
+  const sorted = Array.from(searchParams.entries()).sort(([leftKey, leftValue], [rightKey, rightValue]) => {
+    if (leftKey === rightKey) {
+      return leftValue.localeCompare(rightValue);
+    }
+    return leftKey.localeCompare(rightKey);
+  });
+
+  if (sorted.length === 0) {
+    return "";
+  }
+
+  const normalized = new URLSearchParams();
+  sorted.forEach(([key, value]) => {
+    normalized.append(key, value);
+  });
+  return `?${normalized.toString()}`;
+}
+
+function parseAssetSegments(params: RouteParams): string[] | null {
+  const segments = Array.isArray(params.assetPath) ? params.assetPath : [];
+  if (segments.length === 0) {
+    return null;
+  }
+
+  const decoded = segments
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment).trim();
+      } catch {
+        return segment.trim();
+      }
+    })
+    .filter((segment) => segment.length > 0);
+
+  if (decoded.length === 0) {
+    return null;
+  }
+
+  if (!UUID_PATTERN.test(decoded[0])) {
+    return null;
+  }
+
+  return decoded;
+}
+
+function buildR2Key(assetSegments: string[], request: Request): string {
+  const pathname = assetSegments.join("/").toLowerCase();
+  const query = buildCanonicalQueryString(new URL(request.url).searchParams);
+  return `${pathname}${query}`;
+}
+
+function buildResponseHeadersFromR2(
+  object: R2ObjectBody,
+  defaultCacheControl: string,
+): Headers {
+  const headers = new Headers();
+  if (object.httpMetadata?.contentType) {
+    headers.set("Content-Type", object.httpMetadata.contentType);
+  }
+  if (object.httpMetadata?.contentDisposition) {
+    headers.set("Content-Disposition", object.httpMetadata.contentDisposition);
+  }
+  if (object.httpMetadata?.contentEncoding) {
+    headers.set("Content-Encoding", object.httpMetadata.contentEncoding);
+  }
+  if (object.httpMetadata?.contentLanguage) {
+    headers.set("Content-Language", object.httpMetadata.contentLanguage);
+  }
+  if (object.httpMetadata?.cacheControl) {
+    headers.set("Cache-Control", object.httpMetadata.cacheControl);
+  } else {
+    headers.set("Cache-Control", defaultCacheControl);
+  }
+  if (object.httpEtag) {
+    headers.set("ETag", object.httpEtag);
+  }
+  headers.set("X-Cms-Media-Cache", "R2-HIT");
+  return headers;
+}
+
+function buildResponseHeadersFromAction(
+  payload: FetchImageActionResult,
+  cacheControl: string,
+  contentLengthOverride?: number,
+): Headers {
+  const headers = new Headers();
+  const contentType = (payload.content_type ?? "").trim();
+  if (contentType) {
+    headers.set("Content-Type", contentType);
+  }
+  const etag = (payload.etag ?? "").trim();
+  if (etag) {
+    headers.set("ETag", etag);
+  }
+  const lastModified = (payload.last_modified ?? "").trim();
+  if (lastModified) {
+    headers.set("Last-Modified", lastModified);
+  }
+  const contentLength =
+    typeof contentLengthOverride === "number" && Number.isFinite(contentLengthOverride)
+      ? contentLengthOverride
+      : typeof payload.content_length === "number" && Number.isFinite(payload.content_length)
+        ? payload.content_length
+        : null;
+  if (contentLength !== null && contentLength >= 0) {
+    headers.set("Content-Length", String(contentLength));
+  }
+
+  headers.set("Cache-Control", cacheControl);
+  headers.set("X-Cms-Media-Cache", "ACTION-MISS");
+  return headers;
+}
+
+async function fetchImageFromHasuraAction(
+  env: RuntimeEnv,
+  request: Request,
+  assetId: string,
+): Promise<FetchImageActionResult> {
+  const endpoint = normalizeGraphQLEndpoint();
+  const actionName = normalizeFetchActionName();
+  const requestUrl = new URL(request.url);
+  const query = buildActionQueryObject(requestUrl.searchParams);
+
+  const input: Record<string, unknown> = {
+    asset_id: assetId,
+    include_base64: request.method === "GET",
+    include_data_url: false,
+    timeout_seconds: readFetchTimeoutSeconds(),
+    max_bytes: readFetchMaxBytes(),
+  };
+  if (Object.keys(query).length > 0) {
+    input.query = query;
+  }
+
+  const payload = {
+    query: buildGraphQLMutation(actionName),
+    variables: {
+      input,
+    },
+  };
+
+  const headers = new Headers();
+  headers.set("content-type", "application/json");
+  headers.set("accept", "application/json");
+  const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
+  const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
+  if (clientId && clientSecret) {
+    headers.set("x-client-id", clientId);
+    headers.set("x-client-secret", clientSecret);
+  }
+  const authorization = request.headers.get("authorization");
+  if (authorization) {
+    headers.set("authorization", authorization);
+  } else {
+    const serviceToken = await fetchServiceAccessToken();
+    if (serviceToken) {
+      headers.set("authorization", `Bearer ${serviceToken}`);
+    }
+  }
+
+  const init: RequestInit = {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  };
+
+  let response: Response;
+  if (env.GRAPHQL) {
+    response = await env.GRAPHQL.fetch(endpoint, init);
+  } else {
+    response = await fetch(endpoint, init);
+  }
+
+  if (!response.ok) {
+    throw new Error(`GraphQL proxy request failed with HTTP ${response.status}.`);
+  }
+
+  const graphQlPayload = (await response.json()) as GraphQLActionPayload<{
+    fetchImage?: unknown;
+  }>;
+
+  if (Array.isArray(graphQlPayload.errors) && graphQlPayload.errors.length > 0) {
+    const messages = graphQlPayload.errors
+      .map((entry) => (entry?.message ?? "").trim())
+      .filter((entry) => entry.length > 0);
+    throw new Error(messages[0] ?? "GraphQL action returned an unknown error.");
+  }
+
+  const normalized = normalizeActionPayload(graphQlPayload.data?.fetchImage);
+  if (!normalized) {
+    throw new Error("GraphQL action response is missing expected payload.");
+  }
+
+  return normalized;
+}
+
+async function storeInR2(
+  bucket: R2Bucket,
+  key: string,
+  body: ArrayBuffer | ArrayBufferView,
+  payload: FetchImageActionResult,
+  cacheControl: string,
+): Promise<void> {
+  const contentType = (payload.content_type ?? "").trim() || undefined;
+
+  await bucket.put(key, body, {
+    httpMetadata: {
+      contentType,
+      cacheControl,
+    },
+    customMetadata: {
+      stored_at: new Date().toISOString(),
+      source_url: payload.source_url ?? "",
+      sha256: payload.sha256 ?? "",
+      etag: payload.etag ?? "",
+      last_modified: payload.last_modified ?? "",
+    },
+  });
+}
+
+async function handleAssetRequest(request: Request, params: RouteParams): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method not allowed", {
+      status: 405,
+      headers: {
+        Allow: "GET, HEAD",
+      },
+    });
+  }
+
+  const assetSegments = parseAssetSegments(params);
+  if (!assetSegments) {
+    return new Response("Invalid asset id", { status: 400 });
+  }
+  if (request.headers.has("range")) {
+    return new Response("Range requests are not supported for proxied CMS media.", {
+      status: 416,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  const env = getRuntimeEnv();
+  const cacheControl = normalizeCacheControl(null);
+  const cacheKey = buildR2Key(assetSegments, request);
+  const bucket = env.MEDIA;
+
+  if (bucket) {
+    const cached = await bucket.get(cacheKey);
+    if (cached) {
+      const headers = buildResponseHeadersFromR2(cached, cacheControl);
+      if (request.method === "HEAD") {
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(cached.body, { status: 200, headers });
+    }
+  }
+
+  const assetId = assetSegments[0].toLowerCase();
+  let actionPayload: FetchImageActionResult;
+  try {
+    actionPayload = await fetchImageFromHasuraAction(env, request, assetId);
+  } catch (error) {
+    const message =
+      error instanceof Error && error.message.trim().length > 0
+        ? error.message
+        : "Media action request failed.";
+    return new Response(message, {
+      status: 502,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  if (actionPayload.ok === false) {
+    return new Response("Media action returned an unsuccessful payload.", {
+      status: 502,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  const effectiveCacheControl = normalizeCacheControl(actionPayload.cache_control ?? null);
+  if (request.method === "HEAD") {
+    const headers = buildResponseHeadersFromAction(actionPayload, effectiveCacheControl);
+    return new Response(null, { status: 200, headers });
+  }
+
+  const base64 = (actionPayload.base64 ?? "").trim();
+  if (!base64) {
+    return new Response("Media action response is missing base64 payload.", {
+      status: 502,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  const bodyBuffer = decodeBase64(base64);
+  if (bucket) {
+    await storeInR2(bucket, cacheKey, bodyBuffer, actionPayload, effectiveCacheControl);
+  }
+
+  const headers = buildResponseHeadersFromAction(
+    actionPayload,
+    effectiveCacheControl,
+    bodyBuffer.byteLength,
+  );
+
+  return new Response(bodyBuffer, {
+    status: 200,
+    headers,
+  });
+}
+
+export async function GET(request: Request, context: RouteContext) {
+  const params = await context.params;
+  return handleAssetRequest(request, params);
+}
+
+export async function HEAD(request: Request, context: RouteContext) {
+  const params = await context.params;
+  return handleAssetRequest(request, params);
+}

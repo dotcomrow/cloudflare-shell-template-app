@@ -53,6 +53,7 @@ import {
   DEFAULT_THEME_CSS_LIGHT_FIELD,
   DEFAULT_THEME_FIELDS,
   DEFAULT_THEME_KEY_FIELD,
+  DEFAULT_SEED_ON_MISS,
   DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
   DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
   HERO_BLOCK_COLLECTION,
@@ -66,6 +67,11 @@ import {
   identifierPattern,
 } from "./directus/constants";
 import { purgeCacheTable, readCache, writeCache } from "./directus/cache-store";
+import {
+  extractDirectusAssetPath,
+  normalizeImageSource,
+  rewriteAbsoluteDirectusAssetUrls,
+} from "./directus/assets";
 import {
   extractHomepageSections,
   renderLayoutTemplateHtml,
@@ -398,6 +404,7 @@ function looksLikeAssetReference(value: string): boolean {
   if (
     lower.startsWith("data:") ||
     lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
     lower.startsWith("mailto:") ||
     lower.startsWith("tel:")
   ) {
@@ -411,6 +418,18 @@ function resolveAssetUrlForPrewarm(value: string, assetBaseUrl: string): string 
   const normalized = normalizePotentialAssetUrl(value);
   if (!normalized) {
     return null;
+  }
+
+  const directusAssetPath = extractDirectusAssetPath(normalized);
+  if (directusAssetPath) {
+    if (!assetBaseUrl) {
+      return null;
+    }
+    try {
+      return new URL(directusAssetPath, assetBaseUrl).toString();
+    } catch {
+      return null;
+    }
   }
 
   if (/^https?:\/\//i.test(normalized)) {
@@ -703,6 +722,11 @@ function normalizeThemeColor(value: unknown): string | undefined {
 }
 
 function normalizeHeadUrl(value: unknown): string | undefined {
+  const directusAssetPath = extractDirectusAssetPath(value);
+  if (directusAssetPath) {
+    return directusAssetPath;
+  }
+
   const candidate = normalizeTrimmedString(value);
   if (!candidate) {
     return undefined;
@@ -714,6 +738,56 @@ function normalizeHeadUrl(value: unknown): string | undefined {
     return candidate;
   }
   return undefined;
+}
+
+const SECTION_MEDIA_FIELD_KEYS = new Set([
+  "background_image",
+  "image",
+  "image_url",
+  "imageurl",
+  "src",
+  "avatar",
+  "avatar_url",
+  "avatarurl",
+  "icon",
+  "icon_url",
+  "iconurl",
+  "logo",
+  "logo_url",
+  "logourl",
+  "poster",
+  "poster_url",
+  "posterurl",
+  "thumbnail",
+  "thumbnail_url",
+  "thumbnailurl",
+]);
+
+function normalizeSectionAssetFields(section: AppShellSection): AppShellSection {
+  const normalized: AppShellSection = {
+    ...section,
+  };
+
+  for (const [key, value] of Object.entries(section)) {
+    const normalizedKey = key.toLowerCase();
+    if (normalizedKey === "rendered_html" && typeof value === "string") {
+      normalized[key] = rewriteAbsoluteDirectusAssetUrls(value);
+      continue;
+    }
+    if (normalizedKey === "body" && typeof value === "string") {
+      normalized[key] = rewriteAbsoluteDirectusAssetUrls(value);
+      continue;
+    }
+    if (!SECTION_MEDIA_FIELD_KEYS.has(normalizedKey)) {
+      continue;
+    }
+    const normalizedAsset = normalizeImageSource(value);
+    if (normalizedAsset) {
+      normalized[key] = normalizedAsset;
+    }
+  }
+
+  return normalized;
 }
 
 function parseJsonIfString(value: unknown): unknown {
@@ -924,6 +998,10 @@ function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
     allowRuntimeRefresh: asBoolean(
       process.env.DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH,
       DEFAULT_ALLOW_RUNTIME_REFRESH,
+    ),
+    seedOnMiss: asBoolean(
+      process.env.DIRECTUS_CACHE_SEED_ON_MISS,
+      DEFAULT_SEED_ON_MISS,
     ),
   };
 }
@@ -1783,7 +1861,7 @@ async function fetchSectionsFromBlockCollections(
         id: asOptionalString(record.id) ?? block.item,
         title: asOptionalString(record.headline),
         subtitle: asOptionalString(record.subheadline),
-        background_image: asOptionalString(record.background_image),
+        background_image: normalizeImageSource(record.background_image),
         cta_label: asOptionalString(record.cta_label),
         cta_url: asOptionalString(record.cta_url),
         slot: sectionSlot,
@@ -2167,12 +2245,6 @@ async function fetchOriginContent(
     throw new Error("Required page field 'theme_package_key' is missing.");
   }
 
-  let renderedHtml = "";
-  let layoutCss: string | undefined;
-  let themeCssLight: string | undefined;
-  let themeCssDark: string | undefined;
-  let renderedCss: string | undefined;
-
   const templateRecord = await fetchLayoutTemplateRecord(
     layoutConfig,
     layoutTemplateKey,
@@ -2188,8 +2260,10 @@ async function fetchOriginContent(
   if (!templateHtml || templateHtml.trim().length === 0) {
     throw new Error(`Layout template '${layoutTemplateKey}' is missing required HTML content.`);
   }
-  renderedHtml = renderLayoutTemplateHtml(templateHtml, hero, sections);
-  layoutCss = templateCss;
+  const renderedHtml = rewriteAbsoluteDirectusAssetUrls(
+    renderLayoutTemplateHtml(templateHtml, hero, sections),
+  );
+  const layoutCss = templateCss;
 
   const themeRecord = await fetchThemePackageRecord(
     themeConfig,
@@ -2212,14 +2286,13 @@ async function fetchOriginContent(
 
   const lightCss = lightCssRaw.trim();
   const darkCss = darkCssRaw.trim();
-  themeCssLight = lightCss || undefined;
-  themeCssDark = darkCss || (lightCss || undefined);
+  const themeCssLight = lightCss ? rewriteAbsoluteDirectusAssetUrls(lightCss) : undefined;
+  const themeCssDark = darkCss ? rewriteAbsoluteDirectusAssetUrls(darkCss) : (themeCssLight ?? undefined);
   const cssParts = [layoutCss]
     .map((value) => (typeof value === "string" ? value.trim() : ""))
     .filter((value) => value.length > 0);
-  if (cssParts.length > 0) {
-    renderedCss = cssParts.join("\n\n");
-  }
+  const renderedCss =
+    cssParts.length > 0 ? rewriteAbsoluteDirectusAssetUrls(cssParts.join("\n\n")) : undefined;
 
   const contentHash = buildContentHash({
     hero,
@@ -2336,18 +2409,32 @@ function sanitizeCachedContent(
   }
 
   const heroCandidate = raw.hero;
-  const hero = isRecord(heroCandidate) ? (heroCandidate as AppShellSection) : null;
+  const hero = isRecord(heroCandidate)
+    ? normalizeSectionAssetFields(heroCandidate as AppShellSection)
+    : null;
 
   const sectionsCandidate = raw.sections;
   const sections = Array.isArray(sectionsCandidate)
-    ? (sectionsCandidate.filter(isRecord) as AppShellSection[])
+    ? (sectionsCandidate
+        .filter(isRecord)
+        .map((section) => normalizeSectionAssetFields(section as AppShellSection)) as AppShellSection[])
     : [];
 
   const fetchedAt = typeof raw.fetchedAt === "string" ? raw.fetchedAt : new Date().toISOString();
-  const renderedHtml = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
-  const renderedCss = typeof raw.renderedCss === "string" ? raw.renderedCss : undefined;
-  const themeCssLight = typeof raw.themeCssLight === "string" ? raw.themeCssLight : undefined;
-  const themeCssDark = typeof raw.themeCssDark === "string" ? raw.themeCssDark : undefined;
+  const renderedHtml =
+    typeof raw.renderedHtml === "string" ? rewriteAbsoluteDirectusAssetUrls(raw.renderedHtml) : "";
+  const renderedCss =
+    typeof raw.renderedCss === "string"
+      ? rewriteAbsoluteDirectusAssetUrls(raw.renderedCss)
+      : undefined;
+  const themeCssLight =
+    typeof raw.themeCssLight === "string"
+      ? rewriteAbsoluteDirectusAssetUrls(raw.themeCssLight)
+      : undefined;
+  const themeCssDark =
+    typeof raw.themeCssDark === "string"
+      ? rewriteAbsoluteDirectusAssetUrls(raw.themeCssDark)
+      : undefined;
   const layoutTemplateKey =
     typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
   const themePackageKey =
@@ -2632,6 +2719,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
   logDebug("content_fetch_start", {
     cacheKey: cacheConfig.key,
     allowRuntimeRefresh: cacheConfig.allowRuntimeRefresh,
+    seedOnMiss: cacheConfig.seedOnMiss,
     hasCacheBinding: Boolean(db),
   });
 
@@ -2758,12 +2846,12 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
     }
   }
 
-  if (!cacheConfig.allowRuntimeRefresh) {
+  if (!cacheConfig.allowRuntimeRefresh && !cacheConfig.seedOnMiss) {
     logDebug("cache_miss_runtime_refresh_disabled", { cacheKey: cacheConfig.key });
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
-      "Content cache is empty. Trigger /api/cache/refresh before serving users.",
+      "Content cache is empty. Trigger /api/cache/refresh before serving users or set DIRECTUS_CACHE_SEED_ON_MISS=true.",
     );
   }
 

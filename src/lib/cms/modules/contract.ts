@@ -1,3 +1,5 @@
+import { normalizeImageSource } from "../directus/assets";
+
 export type CmsModuleProps = Record<string, unknown>;
 
 export type CmsModuleMountContext = {
@@ -22,11 +24,63 @@ export type CmsModuleDefinition = {
   mount: (context: CmsModuleMountContext) => void | (() => void) | Promise<void | (() => void)>;
 };
 
+const IMAGE_LIKE_PROP_KEYS = new Set([
+  "image",
+  "imageurl",
+  "image_url",
+  "src",
+  "avatar",
+  "avatarurl",
+  "avatar_url",
+  "icon",
+  "iconurl",
+  "icon_url",
+  "logo",
+  "logourl",
+  "logo_url",
+  "poster",
+  "posterurl",
+  "poster_url",
+  "thumbnail",
+  "thumbnailurl",
+  "thumbnail_url",
+  "backgroundimage",
+  "background_image",
+  "backgroundurl",
+  "background_url",
+]);
+
+function normalizeModulePropValue(value: unknown, keyHint = ""): unknown {
+  if (typeof value === "string") {
+    const normalizedKey = keyHint.trim().toLowerCase();
+    if (IMAGE_LIKE_PROP_KEYS.has(normalizedKey)) {
+      return normalizeImageSource(value) ?? value;
+    }
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((entry) => normalizeModulePropValue(entry, keyHint));
+  }
+
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+
+  const record = value as Record<string, unknown>;
+  const normalized: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(record)) {
+    normalized[key] = normalizeModulePropValue(entry, key);
+  }
+  return normalized;
+}
+
 export function normalizeModuleProps(value: unknown): CmsModuleProps {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
-  return value as CmsModuleProps;
+
+  return normalizeModulePropValue(value) as CmsModuleProps;
 }
 
 export function encodeModuleProps(props: unknown): string {

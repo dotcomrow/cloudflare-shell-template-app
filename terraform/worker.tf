@@ -58,6 +58,11 @@ resource "cloudflare_worker_version" "app_production" {
       service = local.active_graphql_service_name
     },
     {
+      type        = "r2_bucket"
+      name        = "MEDIA"
+      bucket_name = local.active_r2_media_cache_name
+    },
+    {
       type = "plain_text"
       name = "ENVIRONMENT"
       text = local.active_runtime_environment
@@ -66,6 +71,36 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "DIRECTUS_GRAPHQL_ENDPOINT"
       text = var.directus_graphql_endpoint
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_MEDIA_PROXY_ENDPOINT"
+      text = var.directus_media_proxy_endpoint
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_MEDIA_FETCH_IMAGE_ACTION"
+      text = var.directus_media_fetch_image_action
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_MEDIA_FETCH_TIMEOUT_SECONDS"
+      text = var.directus_media_fetch_timeout_seconds
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_MEDIA_FETCH_MAX_BYTES"
+      text = var.directus_media_fetch_max_bytes
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_MEDIA_PROXY_ASSET_PATH_PREFIX"
+      text = var.directus_media_proxy_asset_path_prefix
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_MEDIA_CACHE_CONTROL"
+      text = var.directus_media_cache_control
     },
     {
       type = "plain_text"
@@ -226,6 +261,11 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH"
       text = var.directus_cache_allow_runtime_refresh
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_CACHE_SEED_ON_MISS"
+      text = var.directus_cache_seed_on_miss
     },
     {
       type = "plain_text"

@@ -20,6 +20,13 @@ jobs:
       TFC_WORKSPACE_PREVIEW: ${{ vars.TFC_WORKSPACE_PREVIEW }}
 
     steps:
+      - name: Check state of initial-deploy workflow
+        id: check_state
+        run: |
+          echo "initial_deploy_state=$(gh api -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' /repos/${{ github.repository_owner }}/${{ github.event.repository.name }}/actions/workflows/initial-deploy.yml | jq -r '.state')" >> $GITHUB_OUTPUT
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - name: Resolve deployment target
         id: target
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
@@ -66,7 +73,7 @@ jobs:
         run: |
           rm -rf terraform/.open-next
           mkdir -p terraform/.open-next
-          npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env ${{ steps.target.outputs.wrangler_env }}
+          WRANGLER_LOG=error npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env ${{ steps.target.outputs.wrangler_env }}
 
       - name: Stage Worker static assets for Terraform Cloud
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}

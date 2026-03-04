@@ -404,6 +404,7 @@ function looksLikeAssetReference(value: string): boolean {
   if (
     lower.startsWith("data:") ||
     lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
     lower.startsWith("mailto:") ||
     lower.startsWith("tel:")
   ) {

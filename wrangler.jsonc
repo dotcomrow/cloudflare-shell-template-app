@@ -29,7 +29,7 @@
       "r2_buckets": [
         {
           "binding": "MEDIA",
-          "bucket_name": "pulse_ui_prod_media_cache"
+          "bucket_name": "pulse-ui-prod-media-cache"
         }
       ],
       "services": [
@@ -59,7 +59,7 @@
       "r2_buckets": [
         {
           "binding": "MEDIA",
-          "bucket_name": "pulse_ui_dev_media_cache"
+          "bucket_name": "pulse-ui-dev-media-cache"
         }
       ],
       "services": [

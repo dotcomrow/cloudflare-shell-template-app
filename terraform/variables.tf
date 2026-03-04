@@ -877,13 +877,13 @@ variable "manage_r2_resources" {
 variable "r2_dev_media_cache_name" {
   description = "R2 bucket name for preview MEDIA binding."
   type        = string
-  default     = "pulse_ui_dev_media_cache"
+  default     = "pulse-ui-dev-media-cache"
   nullable    = false
 }
 
 variable "r2_prod_media_cache_name" {
   description = "R2 bucket name for production MEDIA binding."
   type        = string
-  default     = "pulse_ui_prod_media_cache"
+  default     = "pulse-ui-prod-media-cache"
   nullable    = false
 }

@@ -73,7 +73,7 @@ jobs:
         run: |
           rm -rf terraform/.open-next
           mkdir -p terraform/.open-next
-          npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env ${{ steps.target.outputs.wrangler_env }}
+          WRANGLER_LOG=error npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env ${{ steps.target.outputs.wrangler_env }}
 
       - name: Stage Worker static assets for Terraform Cloud
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}

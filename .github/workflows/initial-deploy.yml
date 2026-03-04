@@ -33,7 +33,7 @@ jobs:
         run: |
           rm -rf terraform/.open-next
           mkdir -p terraform/.open-next
-          npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env production
+          WRANGLER_LOG=error npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env production
 
       - name: Stage Worker static assets for Terraform Cloud
         run: |

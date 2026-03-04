@@ -12,14 +12,14 @@
     "cf:build": "opennextjs-cloudflare build",
     "cf:resolve-config": "node scripts/resolve-wrangler-d1-ids.mjs --input wrangler.jsonc --output wrangler.resolved.jsonc",
     "cf:preview": "npm run cf:build && npm run cf:resolve-config && wrangler dev --config wrangler.resolved.jsonc --env preview",
-    "cf:deploy:preview": "npm run cf:build && npm run cf:resolve-config && wrangler deploy --config wrangler.resolved.jsonc --env preview",
-    "cf:deploy:production": "npm run cf:build && npm run cf:resolve-config && wrangler deploy --config wrangler.resolved.jsonc --env production",
+    "cf:deploy:preview": "npm run cf:build && npm run cf:resolve-config && WRANGLER_LOG=error wrangler deploy --config wrangler.resolved.jsonc --env preview",
+    "cf:deploy:production": "npm run cf:build && npm run cf:resolve-config && WRANGLER_LOG=error wrangler deploy --config wrangler.resolved.jsonc --env production",
     "mobile:add:ios": "npx cap add ios",
     "mobile:add:android": "npx cap add android",
     "mobile:sync": "npx cap sync",
     "mobile:open:ios": "npx cap open ios",
     "mobile:open:android": "npx cap open android",
-    "cache:worker:deploy": "wrangler deploy --config workers/cache-refresher/wrangler.toml"
+    "cache:worker:deploy": "WRANGLER_LOG=error wrangler deploy --config workers/cache-refresher/wrangler.toml"
   },
   "dependencies": {
     "@capacitor/core": "^8.1.0",
@@ -97,7 +97,7 @@
     "tailwindcss": "^3.4.14",
     "ts-loader": "^9.5.1",
     "typescript": "^5.6.3",
-    "wrangler": "^4.65.0"
+    "wrangler": "^4.70.0"
   },
   "license": "https://themeforest.net/licenses/standard"
 }

@@ -1,6 +1,9 @@
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const GENERIC_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ASSET_PATH_PATTERN = /\/assets\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/[^?#]*)?)/i;
+const URL_ATTRIBUTE_PATTERN = /\b(?:src|href|poster|content)\s*=\s*(["'])([^"']+)\1/gi;
+const URL_ATTRIBUTE_UNQUOTED_PATTERN = /\b(?:src|href|poster|content)\s*=\s*([^\s"'`<>]+)/gi;
+const CSS_URL_PATTERN = /url\((['"]?)([^"')]+)\1\)/gi;
 
 function asNonEmptyString(value: unknown): string | undefined {
   if (typeof value !== "string") {
@@ -110,12 +113,38 @@ export function normalizeImageSource(value: unknown): string | undefined {
 }
 
 export function rewriteAbsoluteDirectusAssetUrls(input: string): string {
-  if (!input || !input.includes("/assets/")) {
+  if (!input) {
     return input;
   }
 
-  return input.replace(/https?:\/\/[^\s"'`<>)]+/gi, (candidate) => {
+  let output = input.replace(/https?:\/\/[^\s"'`<>)]+/gi, (candidate) => {
     const replacement = extractDirectusAssetPath(candidate);
     return replacement ?? candidate;
   });
+
+  output = output.replace(URL_ATTRIBUTE_PATTERN, (fullMatch, quote, rawValue) => {
+    const replacement = extractDirectusAssetPath(rawValue);
+    if (!replacement) {
+      return fullMatch;
+    }
+    return fullMatch.replace(`${quote}${rawValue}${quote}`, `${quote}${replacement}${quote}`);
+  });
+
+  output = output.replace(URL_ATTRIBUTE_UNQUOTED_PATTERN, (fullMatch, rawValue) => {
+    const replacement = extractDirectusAssetPath(rawValue);
+    if (!replacement) {
+      return fullMatch;
+    }
+    return fullMatch.replace(rawValue, replacement);
+  });
+
+  output = output.replace(CSS_URL_PATTERN, (fullMatch, quote, rawValue) => {
+    const replacement = extractDirectusAssetPath(rawValue);
+    if (!replacement) {
+      return fullMatch;
+    }
+    return `url(${quote}${replacement}${quote})`;
+  });
+
+  return output;
 }

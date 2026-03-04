@@ -739,6 +739,56 @@ function normalizeHeadUrl(value: unknown): string | undefined {
   return undefined;
 }
 
+const SECTION_MEDIA_FIELD_KEYS = new Set([
+  "background_image",
+  "image",
+  "image_url",
+  "imageurl",
+  "src",
+  "avatar",
+  "avatar_url",
+  "avatarurl",
+  "icon",
+  "icon_url",
+  "iconurl",
+  "logo",
+  "logo_url",
+  "logourl",
+  "poster",
+  "poster_url",
+  "posterurl",
+  "thumbnail",
+  "thumbnail_url",
+  "thumbnailurl",
+]);
+
+function normalizeSectionAssetFields(section: AppShellSection): AppShellSection {
+  const normalized: AppShellSection = {
+    ...section,
+  };
+
+  for (const [key, value] of Object.entries(section)) {
+    const normalizedKey = key.toLowerCase();
+    if (normalizedKey === "rendered_html" && typeof value === "string") {
+      normalized[key] = rewriteAbsoluteDirectusAssetUrls(value);
+      continue;
+    }
+    if (normalizedKey === "body" && typeof value === "string") {
+      normalized[key] = rewriteAbsoluteDirectusAssetUrls(value);
+      continue;
+    }
+    if (!SECTION_MEDIA_FIELD_KEYS.has(normalizedKey)) {
+      continue;
+    }
+    const normalizedAsset = normalizeImageSource(value);
+    if (normalizedAsset) {
+      normalized[key] = normalizedAsset;
+    }
+  }
+
+  return normalized;
+}
+
 function parseJsonIfString(value: unknown): unknown {
   if (typeof value !== "string") {
     return value;
@@ -2358,18 +2408,32 @@ function sanitizeCachedContent(
   }
 
   const heroCandidate = raw.hero;
-  const hero = isRecord(heroCandidate) ? (heroCandidate as AppShellSection) : null;
+  const hero = isRecord(heroCandidate)
+    ? normalizeSectionAssetFields(heroCandidate as AppShellSection)
+    : null;
 
   const sectionsCandidate = raw.sections;
   const sections = Array.isArray(sectionsCandidate)
-    ? (sectionsCandidate.filter(isRecord) as AppShellSection[])
+    ? (sectionsCandidate
+        .filter(isRecord)
+        .map((section) => normalizeSectionAssetFields(section as AppShellSection)) as AppShellSection[])
     : [];
 
   const fetchedAt = typeof raw.fetchedAt === "string" ? raw.fetchedAt : new Date().toISOString();
-  const renderedHtml = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
-  const renderedCss = typeof raw.renderedCss === "string" ? raw.renderedCss : undefined;
-  const themeCssLight = typeof raw.themeCssLight === "string" ? raw.themeCssLight : undefined;
-  const themeCssDark = typeof raw.themeCssDark === "string" ? raw.themeCssDark : undefined;
+  const renderedHtml =
+    typeof raw.renderedHtml === "string" ? rewriteAbsoluteDirectusAssetUrls(raw.renderedHtml) : "";
+  const renderedCss =
+    typeof raw.renderedCss === "string"
+      ? rewriteAbsoluteDirectusAssetUrls(raw.renderedCss)
+      : undefined;
+  const themeCssLight =
+    typeof raw.themeCssLight === "string"
+      ? rewriteAbsoluteDirectusAssetUrls(raw.themeCssLight)
+      : undefined;
+  const themeCssDark =
+    typeof raw.themeCssDark === "string"
+      ? rewriteAbsoluteDirectusAssetUrls(raw.themeCssDark)
+      : undefined;
   const layoutTemplateKey =
     typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
   const themePackageKey =

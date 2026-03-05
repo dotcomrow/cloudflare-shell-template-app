@@ -82,7 +82,7 @@
   "devDependencies": {
     "@capacitor/cli": "^7.5.0",
     "@cloudflare/workers-types": "^4.20241011.0",
-    "@opennextjs/cloudflare": "^1.16.5",
+    "@opennextjs/cloudflare": "^1.17.1",
     "@types/lodash": "^4.14.191",
     "@types/next-pwa": "^5.6.9",
     "@types/node": "^22.8.4",

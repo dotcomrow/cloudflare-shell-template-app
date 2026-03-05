@@ -24,6 +24,7 @@ import * as ToggleGroup from "@radix-ui/react-toggle-group";
 import * as Toolbar from "@radix-ui/react-toolbar";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { createRoot } from "react-dom/client";
+import { normalizeImageSource } from "../directus/assets";
 import type { CmsModuleDefinition, CmsModuleProps } from "./contract";
 import { normalizeModuleProps } from "./contract";
 
@@ -378,6 +379,180 @@ function RadixImageWidget({ props }: { props: RadixImageProps }) {
           </figcaption>
         ) : null}
       </figure>
+    </section>
+  );
+}
+
+type RadixMediaKind = "auto" | "image" | "video" | "audio" | "file";
+
+type RadixMediaProps = {
+  mediaType: RadixMediaKind;
+  mediaUrl: string;
+  posterUrl: string;
+  alt: string;
+  caption: string;
+  objectFit: "cover" | "contain" | "fill";
+  loading: "lazy" | "eager";
+  controls: boolean;
+  autoplay: boolean;
+  loop: boolean;
+  muted: boolean;
+  width: number;
+  height: number;
+  openInNewTab: boolean;
+  linkLabel: string;
+};
+
+function inferMediaKind(mediaUrl: string): Exclude<RadixMediaKind, "auto"> {
+  const normalized = mediaUrl.trim().toLowerCase();
+  if (!normalized) {
+    return "file";
+  }
+  if (
+    normalized.startsWith("data:image/") ||
+    /\.(png|jpe?g|gif|webp|avif|bmp|svg)(?:[?#]|$)/.test(normalized)
+  ) {
+    return "image";
+  }
+  if (/\.(mp4|webm|ogg|mov|m4v|m3u8)(?:[?#]|$)/.test(normalized)) {
+    return "video";
+  }
+  if (/\.(mp3|wav|ogg|m4a|aac|flac)(?:[?#]|$)/.test(normalized)) {
+    return "audio";
+  }
+  return "file";
+}
+
+function resolveMediaProps(rawProps: unknown): RadixMediaProps {
+  const parsed = normalizeModuleProps(rawProps);
+  const mediaType = asString(parsed.mediaType).trim().toLowerCase();
+  const objectFit = asString(parsed.objectFit).trim().toLowerCase();
+  const loading = asString(parsed.loading).trim().toLowerCase();
+  const rawMediaUrl =
+    asString(parsed.mediaUrl).trim() ||
+    asString(parsed.imageUrl).trim() ||
+    asString(parsed.src).trim() ||
+    "";
+  const rawPosterUrl =
+    asString(parsed.posterUrl).trim() ||
+    asString(parsed.poster).trim() ||
+    "";
+
+  const mediaUrl = normalizeImageSource(rawMediaUrl) ?? rawMediaUrl;
+  const posterUrl = normalizeImageSource(rawPosterUrl) ?? rawPosterUrl;
+
+  return {
+    mediaType:
+      mediaType === "image" || mediaType === "video" || mediaType === "audio" || mediaType === "file"
+        ? mediaType
+        : "auto",
+    mediaUrl,
+    posterUrl,
+    alt: asString(parsed.alt).trim() || "Media",
+    caption: asString(parsed.caption).trim(),
+    objectFit:
+      objectFit === "contain" || objectFit === "fill" || objectFit === "cover"
+        ? objectFit
+        : "cover",
+    loading: loading === "eager" ? "eager" : "lazy",
+    controls: asBoolean(parsed.controls, true),
+    autoplay: asBoolean(parsed.autoplay, false),
+    loop: asBoolean(parsed.loop, false),
+    muted: asBoolean(parsed.muted, false),
+    width: Math.max(64, Math.min(1920, Math.round(asNumber(parsed.width, 1200)))),
+    height: Math.max(64, Math.min(1920, Math.round(asNumber(parsed.height, 675)))),
+    openInNewTab: asBoolean(parsed.openInNewTab, true),
+    linkLabel: asString(parsed.linkLabel).trim() || "Open media",
+  };
+}
+
+function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
+  const effectiveType =
+    props.mediaType === "auto" ? inferMediaKind(props.mediaUrl) : props.mediaType;
+
+  return (
+    <section style={surfaceStyle}>
+      {props.mediaUrl ? (
+        <figure style={{ margin: 0, display: "grid", gap: "0.4rem" }}>
+          {effectiveType === "image" ? (
+            <img
+              src={props.mediaUrl}
+              alt={props.alt}
+              loading={props.loading}
+              width={props.width}
+              height={props.height}
+              style={{
+                width: "100%",
+                maxWidth: "100%",
+                height: "auto",
+                objectFit: props.objectFit,
+                borderRadius: "0.5rem",
+                border: "1px solid var(--cms-ui-border)",
+                background: "var(--cms-ui-elevated)",
+              }}
+            />
+          ) : null}
+          {effectiveType === "video" ? (
+            <video
+              src={props.mediaUrl}
+              poster={props.posterUrl || undefined}
+              controls={props.controls}
+              autoPlay={props.autoplay}
+              muted={props.muted}
+              loop={props.loop}
+              playsInline
+              style={{
+                width: "100%",
+                maxWidth: "100%",
+                height: "auto",
+                borderRadius: "0.5rem",
+                border: "1px solid var(--cms-ui-border)",
+                background: "var(--cms-ui-elevated)",
+                objectFit: props.objectFit,
+              }}
+            />
+          ) : null}
+          {effectiveType === "audio" ? (
+            <audio
+              src={props.mediaUrl}
+              controls={props.controls}
+              autoPlay={props.autoplay}
+              muted={props.muted}
+              loop={props.loop}
+              style={{ width: "100%" }}
+            />
+          ) : null}
+          {effectiveType === "file" ? (
+            <a
+              href={props.mediaUrl}
+              target={props.openInNewTab ? "_blank" : undefined}
+              rel={props.openInNewTab ? "noopener noreferrer" : undefined}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.4rem",
+                border: "1px solid var(--cms-ui-border)",
+                borderRadius: "0.45rem",
+                padding: "0.45rem 0.65rem",
+                color: "var(--cms-ui-text)",
+                textDecoration: "none",
+                width: "fit-content",
+              }}
+            >
+              {props.linkLabel}
+            </a>
+          ) : null}
+          {props.caption ? (
+            <figcaption style={{ margin: 0, color: "var(--cms-ui-muted)", fontSize: "0.82rem" }}>
+              {props.caption}
+            </figcaption>
+          ) : null}
+        </figure>
+      ) : (
+        <p style={{ margin: 0, color: "var(--cms-ui-muted)" }}>
+          Add a media URL or choose/upload a Directus file in props.
+        </p>
+      )}
     </section>
   );
 }
@@ -1249,6 +1424,12 @@ export const radixExtraModules: CmsModuleDefinition[] = [
     componentType: "media.image",
     resolveProps: resolveImageProps,
     render: (props) => <RadixImageWidget props={props} />,
+  }),
+  defineModule({
+    moduleKey: "radix-media",
+    componentType: "media.generic",
+    resolveProps: resolveMediaProps,
+    render: (props) => <RadixMediaWidget props={props} />,
   }),
   defineModule({
     moduleKey: "radix-avatar",

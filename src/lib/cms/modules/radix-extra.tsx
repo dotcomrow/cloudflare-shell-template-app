@@ -24,6 +24,7 @@ import * as ToggleGroup from "@radix-ui/react-toggle-group";
 import * as Toolbar from "@radix-ui/react-toolbar";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { createRoot } from "react-dom/client";
+import { normalizeImageSource } from "../directus/assets";
 import type { CmsModuleDefinition, CmsModuleProps } from "./contract";
 import { normalizeModuleProps } from "./contract";
 
@@ -427,20 +428,26 @@ function resolveMediaProps(rawProps: unknown): RadixMediaProps {
   const mediaType = asString(parsed.mediaType).trim().toLowerCase();
   const objectFit = asString(parsed.objectFit).trim().toLowerCase();
   const loading = asString(parsed.loading).trim().toLowerCase();
+  const rawMediaUrl =
+    asString(parsed.mediaUrl).trim() ||
+    asString(parsed.imageUrl).trim() ||
+    asString(parsed.src).trim() ||
+    "";
+  const rawPosterUrl =
+    asString(parsed.posterUrl).trim() ||
+    asString(parsed.poster).trim() ||
+    "";
+
+  const mediaUrl = normalizeImageSource(rawMediaUrl) ?? rawMediaUrl;
+  const posterUrl = normalizeImageSource(rawPosterUrl) ?? rawPosterUrl;
+
   return {
     mediaType:
       mediaType === "image" || mediaType === "video" || mediaType === "audio" || mediaType === "file"
         ? mediaType
         : "auto",
-    mediaUrl:
-      asString(parsed.mediaUrl).trim() ||
-      asString(parsed.imageUrl).trim() ||
-      asString(parsed.src).trim() ||
-      "",
-    posterUrl:
-      asString(parsed.posterUrl).trim() ||
-      asString(parsed.poster).trim() ||
-      "",
+    mediaUrl,
+    posterUrl,
     alt: asString(parsed.alt).trim() || "Media",
     caption: asString(parsed.caption).trim(),
     objectFit:

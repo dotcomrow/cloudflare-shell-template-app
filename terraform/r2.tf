@@ -2,12 +2,20 @@ resource "cloudflare_r2_bucket" "media_cache_preview" {
   count      = var.manage_r2_resources ? 1 : 0
   account_id = var.cloudflare_account_id
   name       = var.r2_dev_media_cache_name
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "cloudflare_r2_bucket" "media_cache_production" {
   count      = var.manage_r2_resources ? 1 : 0
   account_id = var.cloudflare_account_id
   name       = var.r2_prod_media_cache_name
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 locals {

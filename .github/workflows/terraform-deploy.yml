@@ -83,30 +83,6 @@ jobs:
           rm -rf terraform/.open-next/assets
           cp -R .open-next/assets terraform/.open-next/assets
 
-      - name: Ensure Terraform workspace exists
-        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
-        run: |
-          TARGET_WORKSPACE="${{ steps.target.outputs.workspace }}"
-          STATUS_CODE=$(curl -sS -o workspace.json -w "%{http_code}" \
-            --header "Authorization: Bearer $TF_API_TOKEN" \
-            --header "Content-Type: application/vnd.api+json" \
-            "https://app.terraform.io/api/v2/organizations/${TF_CLOUD_ORGANIZATION}/workspaces/${TARGET_WORKSPACE}")
-
-          if [ "$STATUS_CODE" = "200" ]; then
-            echo "Terraform Cloud workspace '${TARGET_WORKSPACE}' exists."
-            exit 0
-          fi
-
-          if [ "$STATUS_CODE" != "404" ]; then
-            echo "Failed looking up Terraform Cloud workspace '${TARGET_WORKSPACE}' (HTTP ${STATUS_CODE})."
-            cat workspace.json || true
-            exit 1
-          fi
-
-          echo "Terraform Cloud workspace '${TARGET_WORKSPACE}' not found."
-          echo "Run .github/workflows/initial-deploy.yml (or create workspace manually in the correct project) before deploy."
-          exit 1
-
       - name: Upload Terraform Config
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         uses: hashicorp/tfc-workflows-github/actions/upload-configuration@8e08d1ba957673f5fbf971a22b3219639dc45661

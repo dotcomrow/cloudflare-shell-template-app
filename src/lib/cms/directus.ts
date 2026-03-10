@@ -45,6 +45,7 @@ import {
   DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
   DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
   DEFAULT_PAGE_WIDGET_DOCK_ENABLED_FIELD,
+  DEFAULT_RELEASE_CHANNEL,
   DEFAULT_SERVICE_BINDING_ENDPOINT,
   DEFAULT_SLUG_FIELD,
   DEFAULT_THEME_COLLECTION,
@@ -143,6 +144,14 @@ function requireBooleanEnv(name: string): boolean {
     return false;
   }
   throw new Error(`Invalid boolean for environment variable '${name}'.`);
+}
+
+function requireReleaseChannelEnv(name: string): "preview" | "prod" {
+  const value = requireNonEmptyEnv(name).toLowerCase();
+  if (value === "preview" || value === "prod") {
+    return value;
+  }
+  throw new Error(`Invalid release channel for environment variable '${name}'. Expected preview|prod.`);
 }
 
 function asPositiveInteger(value: string | undefined, fallback: number): number {
@@ -321,20 +330,26 @@ function sanitizeCacheKeySegment(value: string | undefined, fallback: string): s
 function resolveCacheKey(queryConfig: CmsQueryConfig, explicitKey: string): string {
   const collectionScope = sanitizeCacheKeySegment(queryConfig.collection, DEFAULT_COLLECTION);
   const siteScope = sanitizeCacheKeySegment(queryConfig.siteKey, DEFAULT_CACHE_SITE_SCOPE);
+  const releaseChannelScope = sanitizeCacheKeySegment(
+    queryConfig.releaseChannel,
+    DEFAULT_RELEASE_CHANNEL,
+  );
   const slugScope = queryConfig.useSlugFilter
     ? sanitizeCacheKeySegment(queryConfig.slug, DEFAULT_CACHE_SLUG_SCOPE)
     : DEFAULT_CACHE_SLUG_SCOPE;
 
   if (!explicitKey) {
-    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${slugScope}`;
+    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${releaseChannelScope}:${slugScope}`;
   }
 
   return explicitKey
     .replaceAll("{collection}", collectionScope)
     .replaceAll("{site_key}", siteScope)
     .replaceAll("{site}", siteScope)
+    .replaceAll("{release_channel}", releaseChannelScope)
+    .replaceAll("{channel}", releaseChannelScope)
     .replaceAll("{slug}", slugScope)
-    .replaceAll("{scope}", `${siteScope}:${slugScope}`);
+    .replaceAll("{scope}", `${siteScope}:${releaseChannelScope}:${slugScope}`);
 }
 
 function parseFields(csv: string | undefined, fallback: string[] = DEFAULT_FIELDS): string[] {
@@ -818,6 +833,7 @@ function readQueryConfig(): CmsQueryConfig {
     slug: requireNonEmptyEnv("DIRECTUS_CONTENT_SLUG"),
     slugField,
     siteKey: requireNonEmptyEnv("DIRECTUS_CONTENT_SITE_KEY"),
+    releaseChannel: requireReleaseChannelEnv("DIRECTUS_CONTENT_RELEASE_CHANNEL"),
     useSlugFilter: requireBooleanEnv("DIRECTUS_CONTENT_USE_SLUG_FILTER"),
   };
 }
@@ -1249,6 +1265,7 @@ function buildHomepageFilter(config: CmsQueryConfig): Record<string, unknown> {
   if (config.siteKey) {
     filterClauses.push({ site_key: { _eq: config.siteKey } });
   }
+  filterClauses.push({ release_channel: { _eq: config.releaseChannel } });
   return { _and: filterClauses };
 }
 
@@ -1512,6 +1529,7 @@ function buildCollectionFilter(
   if (queryConfig.siteKey) {
     clauses.push({ site_key: { _eq: queryConfig.siteKey } });
   }
+  clauses.push({ release_channel: { _eq: queryConfig.releaseChannel } });
   if (queryConfig.useSlugFilter && queryConfig.slug) {
     clauses.push({ page_slug: { _eq: queryConfig.slug } });
   }
@@ -1597,7 +1615,17 @@ async function fetchSectionsFromBlockCollections(
   const blockLinks = (
     await fetchCollectionRecordsPaged(
       PAGE_BLOCKS_COLLECTION,
-      ["id", "collection", "item", "sort", "slot", "parent_block_id", "site_key", "page_slug"],
+      [
+        "id",
+        "collection",
+        "item",
+        "sort",
+        "slot",
+        "parent_block_id",
+        "site_key",
+        "release_channel",
+        "page_slug",
+      ],
       buildCollectionFilter(queryConfig, []),
       {
         pageSize: 200,
@@ -1647,7 +1675,7 @@ async function fetchSectionsFromBlockCollections(
   if (richTextIds.length > 0) {
     const richTextRecords = await fetchCollectionRecordsPaged(
       RICH_TEXT_BLOCK_COLLECTION,
-      ["id", "status", "sort", "body", "site_key", "page_slug", "refresh_target"],
+      ["id", "status", "sort", "body", "site_key", "release_channel", "page_slug", "refresh_target"],
       buildCollectionFilter(queryConfig, [
         { status: { _eq: "published" } },
       ]),
@@ -1678,6 +1706,7 @@ async function fetchSectionsFromBlockCollections(
         "cta_label",
         "cta_url",
         "site_key",
+        "release_channel",
         "page_slug",
         "refresh_target",
       ],
@@ -1708,6 +1737,7 @@ async function fetchSectionsFromBlockCollections(
         "module_key",
         "props_json",
         "site_key",
+        "release_channel",
         "page_slug",
         "refresh_target",
       ],
@@ -1738,6 +1768,7 @@ async function fetchSectionsFromBlockCollections(
         "name",
         "template_key",
         "site_key",
+        "release_channel",
         "page_slug",
         "refresh_target",
       ],
@@ -2046,6 +2077,7 @@ async function fetchOriginContent(
     collection: queryConfig.collection,
     slug: queryConfig.slug,
     siteKey: queryConfig.siteKey,
+    releaseChannel: queryConfig.releaseChannel,
   });
 
   const pageMutation = buildReadItemsMutation(queryConfig.collection);
@@ -2054,6 +2086,7 @@ async function fetchOriginContent(
     "title",
     "seo_title",
     "seo_description",
+    "release_channel",
     layoutConfig.pageLayoutField,
     themeConfig.pageThemeField,
     themeConfig.pageThemeModeField,

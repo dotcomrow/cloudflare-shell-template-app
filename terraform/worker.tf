@@ -244,6 +244,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_CONTENT_RELEASE_CHANNEL"
+      text = local.active_content_release_channel
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_CONTENT_USE_SLUG_FILTER"
       text = var.directus_content_use_slug_filter
     },

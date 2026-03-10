@@ -5,6 +5,7 @@ export const DEFAULT_FIELDS = [
   "title",
   "status",
   "site_key",
+  "release_channel",
   "seo_title",
   "seo_description",
   "layout_template_key",
@@ -76,6 +77,7 @@ export const DEFAULT_THEME_CSS_LIGHT_FIELD = "css_light";
 export const DEFAULT_THEME_CSS_DARK_FIELD = "css_dark";
 export const DEFAULT_THEME_CSS_FIELD = "css";
 export const DEFAULT_SLUG_FIELD = "slug";
+export const DEFAULT_RELEASE_CHANNEL = "preview";
 export const DEFAULT_CACHE_TTL_SECONDS = 900;
 export const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 export const DEFAULT_CACHE_SITE_SCOPE = "global";

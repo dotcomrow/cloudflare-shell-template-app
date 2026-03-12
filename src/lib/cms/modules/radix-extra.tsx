@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type CSSProperties, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as AspectRatio from "@radix-ui/react-aspect-ratio";
 import * as Avatar from "@radix-ui/react-avatar";
@@ -403,10 +403,35 @@ type RadixMediaProps = {
   linkLabel: string;
 };
 
+function mediaKindFromContentType(
+  contentType: string | null | undefined,
+): Exclude<RadixMediaKind, "auto"> | null {
+  const normalized = (contentType ?? "").trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized.startsWith("image/")) {
+    return "image";
+  }
+  if (normalized.startsWith("video/")) {
+    return "video";
+  }
+  if (normalized.startsWith("audio/")) {
+    return "audio";
+  }
+  return "file";
+}
+
 function inferMediaKind(mediaUrl: string): Exclude<RadixMediaKind, "auto"> {
   const normalized = mediaUrl.trim().toLowerCase();
   if (!normalized) {
     return "file";
+  }
+  if (normalized.startsWith("data:video/")) {
+    return "video";
+  }
+  if (normalized.startsWith("data:audio/")) {
+    return "audio";
   }
   if (
     normalized.startsWith("data:image/") ||
@@ -467,8 +492,75 @@ function resolveMediaProps(rawProps: unknown): RadixMediaProps {
 }
 
 function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
-  const effectiveType =
-    props.mediaType === "auto" ? inferMediaKind(props.mediaUrl) : props.mediaType;
+  const inferredFromUrl = useMemo(() => inferMediaKind(props.mediaUrl), [props.mediaUrl]);
+  const [autoResolvedType, setAutoResolvedType] =
+    useState<Exclude<RadixMediaKind, "auto">>(inferredFromUrl);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const applyIfPresent = async (
+      responsePromise: Promise<Response>,
+    ): Promise<Exclude<RadixMediaKind, "auto"> | null> => {
+      let response: Response | null = null;
+      try {
+        response = await responsePromise;
+        const kind = mediaKindFromContentType(response.headers.get("content-type"));
+        if (kind) {
+          return kind;
+        }
+      } catch {
+        return null;
+      } finally {
+        response?.body?.cancel().catch(() => undefined);
+      }
+      return null;
+    };
+
+    const probe = async (): Promise<void> => {
+      setAutoResolvedType(inferredFromUrl);
+      if (props.mediaType !== "auto" || !props.mediaUrl || inferredFromUrl !== "file") {
+        return;
+      }
+
+      const fromHead = await applyIfPresent(
+        fetch(props.mediaUrl, {
+          method: "HEAD",
+          cache: "no-store",
+          redirect: "follow",
+          signal: controller.signal,
+        }),
+      );
+      if (!cancelled && fromHead) {
+        setAutoResolvedType(fromHead);
+        return;
+      }
+
+      const fromGet = await applyIfPresent(
+        fetch(props.mediaUrl, {
+          method: "GET",
+          cache: "no-store",
+          redirect: "follow",
+          signal: controller.signal,
+          headers: {
+            range: "bytes=0-0",
+          },
+        }),
+      );
+      if (!cancelled && fromGet) {
+        setAutoResolvedType(fromGet);
+      }
+    };
+
+    probe().catch(() => undefined);
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [inferredFromUrl, props.mediaType, props.mediaUrl]);
+
+  const effectiveType = props.mediaType === "auto" ? autoResolvedType : props.mediaType;
 
   return (
     <section style={surfaceStyle}>

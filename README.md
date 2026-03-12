@@ -123,7 +123,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_media_proxy_endpoint` (optional, default `https://graphql.internal`)
 - `directus_media_fetch_image_action` (optional, default `gravitee_directus_image_action_api_fetch_image_fetch_image_post`)
 - `directus_media_fetch_timeout_seconds` (optional, default `20`)
-- `directus_media_fetch_max_bytes` (optional, default `10485760`)
+- `directus_media_fetch_max_bytes` (optional, default `52428800`)
 - `directus_media_proxy_asset_path_prefix` (legacy passthrough setting; kept for compatibility)
 - `directus_media_cache_control` (optional, default `public, max-age=31536000, immutable`)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)

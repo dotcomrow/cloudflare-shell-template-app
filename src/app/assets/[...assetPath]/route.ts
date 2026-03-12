@@ -12,7 +12,8 @@ const DEFAULT_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const DEFAULT_TOKEN_URL =
   "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
 const DEFAULT_FETCH_TIMEOUT_SECONDS = 20;
-const DEFAULT_FETCH_MAX_BYTES = 10485760;
+const DEFAULT_FETCH_MAX_BYTES = 52428800;
+const FETCH_MAX_BYTES_HARD_LIMIT = 104857600;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
 
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
@@ -145,7 +146,7 @@ function readFetchTimeoutSeconds(): number {
 
 function readFetchMaxBytes(): number {
   return Math.min(
-    26214400,
+    FETCH_MAX_BYTES_HARD_LIMIT,
     Math.max(
       1024,
       asPositiveInteger(

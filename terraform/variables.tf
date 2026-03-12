@@ -245,7 +245,7 @@ variable "directus_media_fetch_timeout_seconds" {
 variable "directus_media_fetch_max_bytes" {
   description = "Maximum media bytes fetched per action request."
   type        = string
-  default     = "10485760"
+  default     = "52428800"
   nullable    = false
 }
 

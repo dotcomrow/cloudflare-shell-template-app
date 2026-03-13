@@ -403,7 +403,7 @@ type RadixMediaProps = {
   linkLabel: string;
 };
 
-type FilePreviewKind = "video" | "image" | "audio" | "none";
+type FilePreviewKind = "video" | "none";
 
 function mediaKindFromContentType(
   contentType: string | null | undefined,
@@ -770,46 +770,16 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
                   loop={props.loop}
                   preload="metadata"
                   playsInline
-                  onError={() => setFilePreviewKind("image")}
-                  style={{
-                    width: "100%",
-                    maxWidth: "100%",
-                    height: "auto",
-                    borderRadius: "0.5rem",
-                    border: "1px solid var(--cms-ui-border)",
-                    background: "var(--cms-ui-elevated)",
-                    objectFit: props.objectFit,
-                  }}
-                />
-              ) : null}
-              {assetLikeUrl && filePreviewKind === "image" ? (
-                <img
-                  src={props.mediaUrl}
-                  alt={props.alt}
-                  loading={props.loading}
-                  width={props.width}
-                  height={props.height}
-                  onError={() => setFilePreviewKind("audio")}
-                  style={{
-                    width: "100%",
-                    maxWidth: "100%",
-                    height: "auto",
-                    objectFit: props.objectFit,
-                    borderRadius: "0.5rem",
-                    border: "1px solid var(--cms-ui-border)",
-                    background: "var(--cms-ui-elevated)",
-                  }}
-                />
-              ) : null}
-              {assetLikeUrl && filePreviewKind === "audio" ? (
-                <audio
-                  src={props.mediaUrl}
-                  controls={props.controls}
-                  autoPlay={props.autoplay}
-                  muted={props.muted}
-                  loop={props.loop}
                   onError={() => setFilePreviewKind("none")}
-                  style={{ width: "100%" }}
+                  style={{
+                    width: "100%",
+                    maxWidth: "100%",
+                    height: "auto",
+                    borderRadius: "0.5rem",
+                    border: "1px solid var(--cms-ui-border)",
+                    background: "var(--cms-ui-elevated)",
+                    objectFit: props.objectFit,
+                  }}
                 />
               ) : null}
               <a

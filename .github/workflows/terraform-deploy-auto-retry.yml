@@ -140,7 +140,7 @@ jobs:
 
             run_id="$(echo "${latest_json}" | jq -r '.[0].databaseId')"
             run_status="$(echo "${latest_json}" | jq -r '.[0].status')"
-            run_conclusion="$(echo "${latest_json}" | jq -r '.[0].conclusion // \"\"')"
+            run_conclusion="$(echo "${latest_json}" | jq -r '.[0].conclusion // ""')"
 
             echo "Latest Terraform Deploy for '${branch}': run=${run_id} status=${run_status} conclusion=${run_conclusion}"
 

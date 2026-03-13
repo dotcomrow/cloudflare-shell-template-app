@@ -55,9 +55,9 @@ jobs:
 
           unzip -q "${logs_zip}" -d "${logs_dir}"
 
-          if rg -n -F "Failed to request discovery document" "${logs_dir}" >/dev/null \
-            || rg -n -F "https://app.terraform.io/.well-known/terraform.json" "${logs_dir}" >/dev/null \
-            || rg -n -F "context deadline exceeded (Client.Timeout exceeded while awaiting headers)" "${logs_dir}" >/dev/null; then
+          if grep -R -n -F "Failed to request discovery document" "${logs_dir}" >/dev/null \
+            || grep -R -n -F "https://app.terraform.io/.well-known/terraform.json" "${logs_dir}" >/dev/null \
+            || grep -R -n -F "context deadline exceeded (Client.Timeout exceeded while awaiting headers)" "${logs_dir}" >/dev/null; then
             if [ -z "${HEAD_BRANCH}" ]; then
               echo "Head branch is empty; cannot dispatch Terraform Deploy retry."
               exit 0

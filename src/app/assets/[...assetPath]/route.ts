@@ -58,6 +58,11 @@ type FetchImageActionResult = {
   data_url?: string | null;
 };
 
+type ByteRange = {
+  start: number;
+  end: number;
+};
+
 function getRuntimeEnv(): RuntimeEnv {
   try {
     return (getCloudflareContext().env ?? {}) as RuntimeEnv;
@@ -271,6 +276,56 @@ async function fetchServiceAccessToken(): Promise<string | null> {
   return null;
 }
 
+function parseSingleByteRange(rangeHeader: string | null, size: number): ByteRange | null {
+  const value = (rangeHeader ?? "").trim();
+  if (!value) {
+    return null;
+  }
+  if (!value.toLowerCase().startsWith("bytes=")) {
+    return null;
+  }
+
+  const raw = value.slice("bytes=".length).trim();
+  if (!raw || raw.includes(",")) {
+    return null;
+  }
+
+  const [startRaw, endRaw] = raw.split("-", 2).map((part) => part.trim());
+  if (!startRaw && !endRaw) {
+    return null;
+  }
+
+  if (!startRaw) {
+    const suffixLength = Number.parseInt(endRaw, 10);
+    if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
+      return null;
+    }
+    const bounded = Math.min(suffixLength, size);
+    return {
+      start: Math.max(0, size - bounded),
+      end: Math.max(0, size - 1),
+    };
+  }
+
+  const start = Number.parseInt(startRaw, 10);
+  if (!Number.isFinite(start) || start < 0 || start >= size) {
+    return null;
+  }
+
+  if (!endRaw) {
+    return { start, end: size - 1 };
+  }
+
+  const end = Number.parseInt(endRaw, 10);
+  if (!Number.isFinite(end) || end < start) {
+    return null;
+  }
+  return {
+    start,
+    end: Math.min(end, size - 1),
+  };
+}
+
 function buildCanonicalQueryString(searchParams: URLSearchParams): string {
   const sorted = Array.from(searchParams.entries()).sort(([leftKey, leftValue], [rightKey, rightValue]) => {
     if (leftKey === rightKey) {
@@ -348,6 +403,10 @@ function buildResponseHeadersFromR2(
   if (object.httpEtag) {
     headers.set("ETag", object.httpEtag);
   }
+  if (Number.isFinite(object.size) && object.size >= 0) {
+    headers.set("Content-Length", String(object.size));
+  }
+  headers.set("Accept-Ranges", "bytes");
   headers.set("X-Cms-Media-Cache", "R2-HIT");
   return headers;
 }
@@ -380,6 +439,7 @@ function buildResponseHeadersFromAction(
     headers.set("Content-Length", String(contentLength));
   }
 
+  headers.set("Accept-Ranges", "bytes");
   headers.set("Cache-Control", cacheControl);
   headers.set("X-Cms-Media-Cache", "ACTION-MISS");
   return headers;
@@ -507,14 +567,7 @@ async function handleAssetRequest(request: Request, params: RouteParams): Promis
   if (!assetSegments) {
     return new Response("Invalid asset id", { status: 400 });
   }
-  if (request.headers.has("range")) {
-    return new Response("Range requests are not supported for proxied CMS media.", {
-      status: 416,
-      headers: {
-        "Cache-Control": "no-store",
-      },
-    });
-  }
+  const requestedRangeHeader = request.headers.get("range");
 
   const env = getRuntimeEnv();
   const cacheControl = normalizeCacheControl(null);
@@ -525,6 +578,32 @@ async function handleAssetRequest(request: Request, params: RouteParams): Promis
     const cached = await bucket.get(cacheKey);
     if (cached) {
       const headers = buildResponseHeadersFromR2(cached, cacheControl);
+      const requestedRange = parseSingleByteRange(requestedRangeHeader, cached.size);
+      if (requestedRangeHeader && !requestedRange) {
+        headers.set("Content-Range", `bytes */${cached.size}`);
+        headers.set("Cache-Control", "no-store");
+        return new Response("Requested range is not satisfiable.", { status: 416, headers });
+      }
+
+      if (requestedRange) {
+        const rangedLength = requestedRange.end - requestedRange.start + 1;
+        const ranged = await bucket.get(cacheKey, {
+          range: {
+            offset: requestedRange.start,
+            length: rangedLength,
+          },
+        });
+        if (!ranged) {
+          return new Response("Media not found", { status: 404 });
+        }
+        headers.set("Content-Range", `bytes ${requestedRange.start}-${requestedRange.end}/${cached.size}`);
+        headers.set("Content-Length", String(rangedLength));
+        if (request.method === "HEAD") {
+          return new Response(null, { status: 206, headers });
+        }
+        return new Response(ranged.body, { status: 206, headers });
+      }
+
       if (request.method === "HEAD") {
         return new Response(null, { status: 200, headers });
       }
@@ -585,6 +664,26 @@ async function handleAssetRequest(request: Request, params: RouteParams): Promis
     effectiveCacheControl,
     bodyBuffer.byteLength,
   );
+
+  const requestedRange = parseSingleByteRange(requestedRangeHeader, bodyBuffer.byteLength);
+  if (requestedRangeHeader && !requestedRange) {
+    headers.set("Content-Range", `bytes */${bodyBuffer.byteLength}`);
+    headers.set("Cache-Control", "no-store");
+    return new Response("Requested range is not satisfiable.", { status: 416, headers });
+  }
+
+  if (requestedRange) {
+    const rangedBody = bodyBuffer.slice(requestedRange.start, requestedRange.end + 1);
+    headers.set(
+      "Content-Range",
+      `bytes ${requestedRange.start}-${requestedRange.end}/${bodyBuffer.byteLength}`,
+    );
+    headers.set("Content-Length", String(rangedBody.byteLength));
+    return new Response(rangedBody, {
+      status: 206,
+      headers,
+    });
+  }
 
   return new Response(bodyBuffer, {
     status: 200,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type CSSProperties, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as AspectRatio from "@radix-ui/react-aspect-ratio";
 import * as Avatar from "@radix-ui/react-avatar";
@@ -403,10 +403,106 @@ type RadixMediaProps = {
   linkLabel: string;
 };
 
+type AdaptivePreviewKind = "video" | "image" | "audio" | "none";
+
+function mediaKindFromContentType(
+  contentType: string | null | undefined,
+): Exclude<RadixMediaKind, "auto"> | null {
+  const normalized = (contentType ?? "").trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized.startsWith("image/")) {
+    return "image";
+  }
+  if (normalized.startsWith("video/")) {
+    return "video";
+  }
+  if (normalized.startsWith("audio/")) {
+    return "audio";
+  }
+  return "file";
+}
+
+function bytesStartWith(bytes: Uint8Array, signature: number[]): boolean {
+  if (bytes.length < signature.length) {
+    return false;
+  }
+  for (let index = 0; index < signature.length; index += 1) {
+    if (bytes[index] !== signature[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function asciiFromBytes(bytes: Uint8Array, start: number, end: number): string {
+  if (start < 0 || end > bytes.length || start >= end) {
+    return "";
+  }
+  let out = "";
+  for (let index = start; index < end; index += 1) {
+    out += String.fromCharCode(bytes[index]);
+  }
+  return out;
+}
+
+function mediaKindFromBytes(bytes: Uint8Array): Exclude<RadixMediaKind, "auto"> | null {
+  if (bytes.length === 0) {
+    return null;
+  }
+
+  if (bytesStartWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return "image"; // PNG
+  }
+  if (bytesStartWith(bytes, [0xff, 0xd8, 0xff])) {
+    return "image"; // JPEG
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "GIF8") {
+    return "image"; // GIF
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "RIFF" && asciiFromBytes(bytes, 8, 12) === "WEBP") {
+    return "image"; // WebP
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "RIFF" && asciiFromBytes(bytes, 8, 12) === "WAVE") {
+    return "audio"; // WAV
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "fLaC") {
+    return "audio"; // FLAC
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "OggS") {
+    return "audio"; // OGG container (default to audio for safer fallback)
+  }
+  if (asciiFromBytes(bytes, 0, 3) === "ID3") {
+    return "audio"; // MP3 with ID3
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) {
+    return "audio"; // MP3 frame sync
+  }
+  if (bytes.length >= 12 && asciiFromBytes(bytes, 4, 8) === "ftyp") {
+    const brand = asciiFromBytes(bytes, 8, 12).toLowerCase();
+    if (brand.startsWith("m4a") || brand.startsWith("m4b")) {
+      return "audio";
+    }
+    return "video"; // mp4/mov/isob/qt
+  }
+  if (bytesStartWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) {
+    return "video"; // WebM/MKV (EBML)
+  }
+
+  return null;
+}
+
 function inferMediaKind(mediaUrl: string): Exclude<RadixMediaKind, "auto"> {
   const normalized = mediaUrl.trim().toLowerCase();
   if (!normalized) {
     return "file";
+  }
+  if (normalized.startsWith("data:video/")) {
+    return "video";
+  }
+  if (normalized.startsWith("data:audio/")) {
+    return "audio";
   }
   if (
     normalized.startsWith("data:image/") ||
@@ -421,6 +517,47 @@ function inferMediaKind(mediaUrl: string): Exclude<RadixMediaKind, "auto"> {
     return "audio";
   }
   return "file";
+}
+
+function shouldAutoResolveMediaType(mediaType: RadixMediaKind, mediaUrl: string): boolean {
+  if (mediaType === "auto") {
+    return true;
+  }
+  if (mediaType !== "file") {
+    return false;
+  }
+  const normalized = mediaUrl.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (
+    normalized.startsWith("/assets/") ||
+    normalized.includes("/assets/") ||
+    normalized.startsWith("data:image/") ||
+    normalized.startsWith("data:video/") ||
+    normalized.startsWith("data:audio/")
+  ) {
+    return true;
+  }
+  return (
+    /\.(png|jpe?g|gif|webp|avif|bmp|svg|mp4|webm|ogg|mov|m4v|m3u8|mp3|wav|m4a|aac|flac)(?:[?#]|$)/.test(
+      normalized,
+    )
+  );
+}
+
+function isAssetLikeUrl(mediaUrl: string): boolean {
+  const normalized = mediaUrl.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.startsWith("/assets/") ||
+    normalized.includes("/assets/") ||
+    normalized.startsWith("data:image/") ||
+    normalized.startsWith("data:video/") ||
+    normalized.startsWith("data:audio/")
+  );
 }
 
 function resolveMediaProps(rawProps: unknown): RadixMediaProps {
@@ -467,14 +604,123 @@ function resolveMediaProps(rawProps: unknown): RadixMediaProps {
 }
 
 function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
-  const effectiveType =
-    props.mediaType === "auto" ? inferMediaKind(props.mediaUrl) : props.mediaType;
+  const inferredFromUrl = useMemo(() => inferMediaKind(props.mediaUrl), [props.mediaUrl]);
+  const autoDetectionEnabled = useMemo(
+    () => shouldAutoResolveMediaType(props.mediaType, props.mediaUrl),
+    [props.mediaType, props.mediaUrl],
+  );
+  const [autoResolvedType, setAutoResolvedType] =
+    useState<Exclude<RadixMediaKind, "auto">>(inferredFromUrl);
+  const [adaptivePreviewKind, setAdaptivePreviewKind] = useState<AdaptivePreviewKind>("video");
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const applyIfPresent = async (
+      responsePromise: Promise<Response>,
+    ): Promise<Exclude<RadixMediaKind, "auto"> | null> => {
+      let response: Response | null = null;
+      try {
+        response = await responsePromise;
+        const kind = mediaKindFromContentType(response.headers.get("content-type"));
+        if (kind) {
+          return kind;
+        }
+      } catch {
+        return null;
+      } finally {
+        response?.body?.cancel().catch(() => undefined);
+      }
+      return null;
+    };
+
+    const probe = async (): Promise<void> => {
+      setAutoResolvedType(inferredFromUrl);
+      if (!autoDetectionEnabled || !props.mediaUrl || inferredFromUrl !== "file") {
+        return;
+      }
+
+      const fromHead = await applyIfPresent(
+        fetch(props.mediaUrl, {
+          method: "HEAD",
+          cache: "no-store",
+          redirect: "follow",
+          signal: controller.signal,
+        }),
+      );
+      if (!cancelled && fromHead) {
+        setAutoResolvedType(fromHead);
+        return;
+      }
+
+      const fromGet = await applyIfPresent(
+        fetch(props.mediaUrl, {
+          method: "GET",
+          cache: "no-store",
+          redirect: "follow",
+          signal: controller.signal,
+          headers: {
+            range: "bytes=0-0",
+          },
+        }),
+      );
+      if (!cancelled && fromGet) {
+        setAutoResolvedType(fromGet);
+        return;
+      }
+
+      try {
+        const sniffResponse = await fetch(props.mediaUrl, {
+          method: "GET",
+          cache: "no-store",
+          redirect: "follow",
+          signal: controller.signal,
+          headers: {
+            range: "bytes=0-1023",
+          },
+        });
+        if (!cancelled && sniffResponse.ok) {
+          const buffer = await sniffResponse.arrayBuffer();
+          const detected = mediaKindFromBytes(new Uint8Array(buffer));
+          if (detected) {
+            setAutoResolvedType(detected);
+          }
+        }
+      } catch {
+        // Leave existing fallback type in place.
+      }
+    };
+
+    probe().catch(() => undefined);
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [autoDetectionEnabled, inferredFromUrl, props.mediaUrl]);
+
+  const effectiveType = autoDetectionEnabled ? autoResolvedType : props.mediaType;
+  const assetLikeUrl = useMemo(() => isAssetLikeUrl(props.mediaUrl), [props.mediaUrl]);
+  const useAdaptiveAssetPreview = assetLikeUrl && (props.mediaType === "auto" || props.mediaType === "file");
+
+  useEffect(() => {
+    if (!useAdaptiveAssetPreview) {
+      setAdaptivePreviewKind("none");
+      return;
+    }
+    if (effectiveType === "audio") {
+      setAdaptivePreviewKind("audio");
+      return;
+    }
+    // For ambiguous asset URLs, try video first then fall back to image/audio.
+    setAdaptivePreviewKind("video");
+  }, [effectiveType, props.mediaUrl, useAdaptiveAssetPreview]);
 
   return (
     <section style={surfaceStyle}>
       {props.mediaUrl ? (
         <figure style={{ margin: 0, display: "grid", gap: "0.4rem" }}>
-          {effectiveType === "image" ? (
+          {!useAdaptiveAssetPreview && effectiveType === "image" ? (
             <img
               src={props.mediaUrl}
               alt={props.alt}
@@ -492,7 +738,7 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
               }}
             />
           ) : null}
-          {effectiveType === "video" ? (
+          {!useAdaptiveAssetPreview && effectiveType === "video" ? (
             <video
               src={props.mediaUrl}
               poster={props.posterUrl || undefined}
@@ -512,7 +758,7 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
               }}
             />
           ) : null}
-          {effectiveType === "audio" ? (
+          {!useAdaptiveAssetPreview && effectiveType === "audio" ? (
             <audio
               src={props.mediaUrl}
               controls={props.controls}
@@ -522,7 +768,81 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
               style={{ width: "100%" }}
             />
           ) : null}
-          {effectiveType === "file" ? (
+          {useAdaptiveAssetPreview ? (
+            <>
+              {adaptivePreviewKind === "video" ? (
+                <video
+                  src={props.mediaUrl}
+                  poster={props.posterUrl || undefined}
+                  controls={props.controls}
+                  autoPlay={props.autoplay}
+                  muted={props.muted}
+                  loop={props.loop}
+                  preload="metadata"
+                  playsInline
+                  onError={() => setAdaptivePreviewKind("image")}
+                  style={{
+                    width: "100%",
+                    maxWidth: "100%",
+                    height: "auto",
+                    borderRadius: "0.5rem",
+                    border: "1px solid var(--cms-ui-border)",
+                    background: "var(--cms-ui-elevated)",
+                    objectFit: props.objectFit,
+                  }}
+                />
+              ) : null}
+              {adaptivePreviewKind === "image" ? (
+                <img
+                  src={props.mediaUrl}
+                  alt={props.alt}
+                  loading={props.loading}
+                  width={props.width}
+                  height={props.height}
+                  onError={() => setAdaptivePreviewKind("audio")}
+                  style={{
+                    width: "100%",
+                    maxWidth: "100%",
+                    height: "auto",
+                    objectFit: props.objectFit,
+                    borderRadius: "0.5rem",
+                    border: "1px solid var(--cms-ui-border)",
+                    background: "var(--cms-ui-elevated)",
+                  }}
+                />
+              ) : null}
+              {adaptivePreviewKind === "audio" ? (
+                <audio
+                  src={props.mediaUrl}
+                  controls={props.controls}
+                  autoPlay={props.autoplay}
+                  muted={props.muted}
+                  loop={props.loop}
+                  onError={() => setAdaptivePreviewKind("none")}
+                  style={{ width: "100%" }}
+                />
+              ) : null}
+              <a
+                href={props.mediaUrl}
+                target={props.openInNewTab ? "_blank" : undefined}
+                rel={props.openInNewTab ? "noopener noreferrer" : undefined}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.4rem",
+                  border: "1px solid var(--cms-ui-border)",
+                  borderRadius: "0.45rem",
+                  padding: "0.45rem 0.65rem",
+                  color: "var(--cms-ui-text)",
+                  textDecoration: "none",
+                  width: "fit-content",
+                }}
+              >
+                {props.linkLabel}
+              </a>
+            </>
+          ) : null}
+          {!useAdaptiveAssetPreview && effectiveType === "file" ? (
             <a
               href={props.mediaUrl}
               target={props.openInNewTab ? "_blank" : undefined}

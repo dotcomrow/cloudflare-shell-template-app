@@ -403,6 +403,8 @@ type RadixMediaProps = {
   linkLabel: string;
 };
 
+type FilePreviewKind = "video" | "image" | "audio" | "none";
+
 function mediaKindFromContentType(
   contentType: string | null | undefined,
 ): Exclude<RadixMediaKind, "auto"> | null {
@@ -544,6 +546,20 @@ function shouldAutoResolveMediaType(mediaType: RadixMediaKind, mediaUrl: string)
   );
 }
 
+function isAssetLikeUrl(mediaUrl: string): boolean {
+  const normalized = mediaUrl.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.startsWith("/assets/") ||
+    normalized.includes("/assets/") ||
+    normalized.startsWith("data:image/") ||
+    normalized.startsWith("data:video/") ||
+    normalized.startsWith("data:audio/")
+  );
+}
+
 function resolveMediaProps(rawProps: unknown): RadixMediaProps {
   const parsed = normalizeModuleProps(rawProps);
   const mediaType = asString(parsed.mediaType).trim().toLowerCase();
@@ -595,6 +611,7 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
   );
   const [autoResolvedType, setAutoResolvedType] =
     useState<Exclude<RadixMediaKind, "auto">>(inferredFromUrl);
+  const [filePreviewKind, setFilePreviewKind] = useState<FilePreviewKind>("video");
 
   useEffect(() => {
     let cancelled = false;
@@ -682,7 +699,12 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
     };
   }, [autoDetectionEnabled, inferredFromUrl, props.mediaUrl]);
 
+  useEffect(() => {
+    setFilePreviewKind("video");
+  }, [props.mediaUrl]);
+
   const effectiveType = autoDetectionEnabled ? autoResolvedType : props.mediaType;
+  const assetLikeUrl = useMemo(() => isAssetLikeUrl(props.mediaUrl), [props.mediaUrl]);
 
   return (
     <section style={surfaceStyle}>
@@ -737,24 +759,78 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
             />
           ) : null}
           {effectiveType === "file" ? (
-            <a
-              href={props.mediaUrl}
-              target={props.openInNewTab ? "_blank" : undefined}
-              rel={props.openInNewTab ? "noopener noreferrer" : undefined}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "0.4rem",
-                border: "1px solid var(--cms-ui-border)",
-                borderRadius: "0.45rem",
-                padding: "0.45rem 0.65rem",
-                color: "var(--cms-ui-text)",
-                textDecoration: "none",
-                width: "fit-content",
-              }}
-            >
-              {props.linkLabel}
-            </a>
+            <>
+              {assetLikeUrl && filePreviewKind === "video" ? (
+                <video
+                  src={props.mediaUrl}
+                  poster={props.posterUrl || undefined}
+                  controls={props.controls}
+                  autoPlay={props.autoplay}
+                  muted={props.muted}
+                  loop={props.loop}
+                  preload="metadata"
+                  playsInline
+                  onError={() => setFilePreviewKind("image")}
+                  style={{
+                    width: "100%",
+                    maxWidth: "100%",
+                    height: "auto",
+                    borderRadius: "0.5rem",
+                    border: "1px solid var(--cms-ui-border)",
+                    background: "var(--cms-ui-elevated)",
+                    objectFit: props.objectFit,
+                  }}
+                />
+              ) : null}
+              {assetLikeUrl && filePreviewKind === "image" ? (
+                <img
+                  src={props.mediaUrl}
+                  alt={props.alt}
+                  loading={props.loading}
+                  width={props.width}
+                  height={props.height}
+                  onError={() => setFilePreviewKind("audio")}
+                  style={{
+                    width: "100%",
+                    maxWidth: "100%",
+                    height: "auto",
+                    objectFit: props.objectFit,
+                    borderRadius: "0.5rem",
+                    border: "1px solid var(--cms-ui-border)",
+                    background: "var(--cms-ui-elevated)",
+                  }}
+                />
+              ) : null}
+              {assetLikeUrl && filePreviewKind === "audio" ? (
+                <audio
+                  src={props.mediaUrl}
+                  controls={props.controls}
+                  autoPlay={props.autoplay}
+                  muted={props.muted}
+                  loop={props.loop}
+                  onError={() => setFilePreviewKind("none")}
+                  style={{ width: "100%" }}
+                />
+              ) : null}
+              <a
+                href={props.mediaUrl}
+                target={props.openInNewTab ? "_blank" : undefined}
+                rel={props.openInNewTab ? "noopener noreferrer" : undefined}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.4rem",
+                  border: "1px solid var(--cms-ui-border)",
+                  borderRadius: "0.45rem",
+                  padding: "0.45rem 0.65rem",
+                  color: "var(--cms-ui-text)",
+                  textDecoration: "none",
+                  width: "fit-content",
+                }}
+              >
+                {props.linkLabel}
+              </a>
+            </>
           ) : null}
           {props.caption ? (
             <figcaption style={{ margin: 0, color: "var(--cms-ui-muted)", fontSize: "0.82rem" }}>

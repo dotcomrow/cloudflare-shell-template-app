@@ -403,7 +403,7 @@ type RadixMediaProps = {
   linkLabel: string;
 };
 
-type FilePreviewKind = "video" | "none";
+type AdaptivePreviewKind = "video" | "image" | "audio" | "none";
 
 function mediaKindFromContentType(
   contentType: string | null | undefined,
@@ -611,7 +611,7 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
   );
   const [autoResolvedType, setAutoResolvedType] =
     useState<Exclude<RadixMediaKind, "auto">>(inferredFromUrl);
-  const [filePreviewKind, setFilePreviewKind] = useState<FilePreviewKind>("video");
+  const [adaptivePreviewKind, setAdaptivePreviewKind] = useState<AdaptivePreviewKind>("video");
 
   useEffect(() => {
     let cancelled = false;
@@ -699,18 +699,28 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
     };
   }, [autoDetectionEnabled, inferredFromUrl, props.mediaUrl]);
 
-  useEffect(() => {
-    setFilePreviewKind("video");
-  }, [props.mediaUrl]);
-
   const effectiveType = autoDetectionEnabled ? autoResolvedType : props.mediaType;
   const assetLikeUrl = useMemo(() => isAssetLikeUrl(props.mediaUrl), [props.mediaUrl]);
+  const useAdaptiveAssetPreview = assetLikeUrl && (props.mediaType === "auto" || props.mediaType === "file");
+
+  useEffect(() => {
+    if (!useAdaptiveAssetPreview) {
+      setAdaptivePreviewKind("none");
+      return;
+    }
+    if (effectiveType === "audio") {
+      setAdaptivePreviewKind("audio");
+      return;
+    }
+    // For ambiguous asset URLs, try video first then fall back to image/audio.
+    setAdaptivePreviewKind("video");
+  }, [effectiveType, props.mediaUrl, useAdaptiveAssetPreview]);
 
   return (
     <section style={surfaceStyle}>
       {props.mediaUrl ? (
         <figure style={{ margin: 0, display: "grid", gap: "0.4rem" }}>
-          {effectiveType === "image" ? (
+          {!useAdaptiveAssetPreview && effectiveType === "image" ? (
             <img
               src={props.mediaUrl}
               alt={props.alt}
@@ -728,7 +738,7 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
               }}
             />
           ) : null}
-          {effectiveType === "video" ? (
+          {!useAdaptiveAssetPreview && effectiveType === "video" ? (
             <video
               src={props.mediaUrl}
               poster={props.posterUrl || undefined}
@@ -748,7 +758,7 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
               }}
             />
           ) : null}
-          {effectiveType === "audio" ? (
+          {!useAdaptiveAssetPreview && effectiveType === "audio" ? (
             <audio
               src={props.mediaUrl}
               controls={props.controls}
@@ -758,9 +768,9 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
               style={{ width: "100%" }}
             />
           ) : null}
-          {effectiveType === "file" ? (
+          {useAdaptiveAssetPreview ? (
             <>
-              {assetLikeUrl && filePreviewKind === "video" ? (
+              {adaptivePreviewKind === "video" ? (
                 <video
                   src={props.mediaUrl}
                   poster={props.posterUrl || undefined}
@@ -770,7 +780,7 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
                   loop={props.loop}
                   preload="metadata"
                   playsInline
-                  onError={() => setFilePreviewKind("none")}
+                  onError={() => setAdaptivePreviewKind("image")}
                   style={{
                     width: "100%",
                     maxWidth: "100%",
@@ -780,6 +790,36 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
                     background: "var(--cms-ui-elevated)",
                     objectFit: props.objectFit,
                   }}
+                />
+              ) : null}
+              {adaptivePreviewKind === "image" ? (
+                <img
+                  src={props.mediaUrl}
+                  alt={props.alt}
+                  loading={props.loading}
+                  width={props.width}
+                  height={props.height}
+                  onError={() => setAdaptivePreviewKind("audio")}
+                  style={{
+                    width: "100%",
+                    maxWidth: "100%",
+                    height: "auto",
+                    objectFit: props.objectFit,
+                    borderRadius: "0.5rem",
+                    border: "1px solid var(--cms-ui-border)",
+                    background: "var(--cms-ui-elevated)",
+                  }}
+                />
+              ) : null}
+              {adaptivePreviewKind === "audio" ? (
+                <audio
+                  src={props.mediaUrl}
+                  controls={props.controls}
+                  autoPlay={props.autoplay}
+                  muted={props.muted}
+                  loop={props.loop}
+                  onError={() => setAdaptivePreviewKind("none")}
+                  style={{ width: "100%" }}
                 />
               ) : null}
               <a
@@ -801,6 +841,26 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
                 {props.linkLabel}
               </a>
             </>
+          ) : null}
+          {!useAdaptiveAssetPreview && effectiveType === "file" ? (
+            <a
+              href={props.mediaUrl}
+              target={props.openInNewTab ? "_blank" : undefined}
+              rel={props.openInNewTab ? "noopener noreferrer" : undefined}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.4rem",
+                border: "1px solid var(--cms-ui-border)",
+                borderRadius: "0.45rem",
+                padding: "0.45rem 0.65rem",
+                color: "var(--cms-ui-text)",
+                textDecoration: "none",
+                width: "fit-content",
+              }}
+            >
+              {props.linkLabel}
+            </a>
           ) : null}
           {props.caption ? (
             <figcaption style={{ margin: 0, color: "var(--cms-ui-muted)", fontSize: "0.82rem" }}>

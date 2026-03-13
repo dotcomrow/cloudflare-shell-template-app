@@ -1,0 +1,76 @@
+name: Terraform Deploy Auto Retry
+
+on:
+  workflow_run:
+    workflows:
+      - Terraform Deploy
+    types:
+      - completed
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun-on-tfc-discovery-timeout:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Evaluate Terraform Deploy failure and optionally rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+
+          echo "Terraform Deploy run id: ${RUN_ID}"
+          echo "Failed run branch: ${HEAD_BRANCH}"
+
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "${workdir}"' EXIT
+          logs_zip="${workdir}/logs.zip"
+          logs_dir="${workdir}/logs"
+
+          downloaded="false"
+          for i in 1 2 3 4 5 6; do
+            if gh api "/repos/${OWNER}/${REPO}/actions/runs/${RUN_ID}/logs" > "${logs_zip}"; then
+              downloaded="true"
+              break
+            fi
+            echo "Run logs not ready yet, retrying in 10s (${i}/6)."
+            sleep 10
+          done
+
+          if [ "${downloaded}" != "true" ]; then
+            echo "Could not download logs for failed run; skipping automatic rerun."
+            exit 0
+          fi
+
+          unzip -q "${logs_zip}" -d "${logs_dir}"
+
+          if rg -n -F "Failed to request discovery document" "${logs_dir}" >/dev/null \
+            || rg -n -F "https://app.terraform.io/.well-known/terraform.json" "${logs_dir}" >/dev/null \
+            || rg -n -F "context deadline exceeded (Client.Timeout exceeded while awaiting headers)" "${logs_dir}" >/dev/null; then
+            if [ -z "${HEAD_BRANCH}" ]; then
+              echo "Head branch is empty; cannot dispatch Terraform Deploy retry."
+              exit 0
+            fi
+
+            if [ "${HEAD_BRANCH}" != "dev" ] && [ "${HEAD_BRANCH}" != "prod" ]; then
+              echo "Head branch '${HEAD_BRANCH}' is not a deploy branch; skipping retry dispatch."
+              exit 0
+            fi
+
+            echo "Detected Terraform Cloud discovery timeout. Waiting 120s before retry dispatch."
+            sleep 120
+
+            echo "Dispatching Terraform Deploy on branch '${HEAD_BRANCH}'."
+            gh api --method POST "/repos/${OWNER}/${REPO}/actions/workflows/terraform-deploy.yml/dispatches" -f ref="${HEAD_BRANCH}"
+            exit 0
+          fi
+
+          echo "Failure reason did not match Terraform Cloud discovery timeout; no rerun requested."

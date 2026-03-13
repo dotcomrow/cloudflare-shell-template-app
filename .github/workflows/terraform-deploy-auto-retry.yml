@@ -4,6 +4,9 @@ on:
   workflow_run:
     workflows:
       - Terraform Deploy
+    branches:
+      - dev
+      - prod
     types:
       - completed
 

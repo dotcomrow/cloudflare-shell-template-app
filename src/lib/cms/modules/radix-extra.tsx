@@ -422,6 +422,75 @@ function mediaKindFromContentType(
   return "file";
 }
 
+function bytesStartWith(bytes: Uint8Array, signature: number[]): boolean {
+  if (bytes.length < signature.length) {
+    return false;
+  }
+  for (let index = 0; index < signature.length; index += 1) {
+    if (bytes[index] !== signature[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function asciiFromBytes(bytes: Uint8Array, start: number, end: number): string {
+  if (start < 0 || end > bytes.length || start >= end) {
+    return "";
+  }
+  let out = "";
+  for (let index = start; index < end; index += 1) {
+    out += String.fromCharCode(bytes[index]);
+  }
+  return out;
+}
+
+function mediaKindFromBytes(bytes: Uint8Array): Exclude<RadixMediaKind, "auto"> | null {
+  if (bytes.length === 0) {
+    return null;
+  }
+
+  if (bytesStartWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return "image"; // PNG
+  }
+  if (bytesStartWith(bytes, [0xff, 0xd8, 0xff])) {
+    return "image"; // JPEG
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "GIF8") {
+    return "image"; // GIF
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "RIFF" && asciiFromBytes(bytes, 8, 12) === "WEBP") {
+    return "image"; // WebP
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "RIFF" && asciiFromBytes(bytes, 8, 12) === "WAVE") {
+    return "audio"; // WAV
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "fLaC") {
+    return "audio"; // FLAC
+  }
+  if (asciiFromBytes(bytes, 0, 4) === "OggS") {
+    return "audio"; // OGG container (default to audio for safer fallback)
+  }
+  if (asciiFromBytes(bytes, 0, 3) === "ID3") {
+    return "audio"; // MP3 with ID3
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) {
+    return "audio"; // MP3 frame sync
+  }
+  if (bytes.length >= 12 && asciiFromBytes(bytes, 4, 8) === "ftyp") {
+    const brand = asciiFromBytes(bytes, 8, 12).toLowerCase();
+    if (brand.startsWith("m4a") || brand.startsWith("m4b")) {
+      return "audio";
+    }
+    return "video"; // mp4/mov/isob/qt
+  }
+  if (bytesStartWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) {
+    return "video"; // WebM/MKV (EBML)
+  }
+
+  return null;
+}
+
 function inferMediaKind(mediaUrl: string): Exclude<RadixMediaKind, "auto"> {
   const normalized = mediaUrl.trim().toLowerCase();
   if (!normalized) {
@@ -581,6 +650,28 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
       );
       if (!cancelled && fromGet) {
         setAutoResolvedType(fromGet);
+        return;
+      }
+
+      try {
+        const sniffResponse = await fetch(props.mediaUrl, {
+          method: "GET",
+          cache: "no-store",
+          redirect: "follow",
+          signal: controller.signal,
+          headers: {
+            range: "bytes=0-1023",
+          },
+        });
+        if (!cancelled && sniffResponse.ok) {
+          const buffer = await sniffResponse.arrayBuffer();
+          const detected = mediaKindFromBytes(new Uint8Array(buffer));
+          if (detected) {
+            setAutoResolvedType(detected);
+          }
+        }
+      } catch {
+        // Leave existing fallback type in place.
       }
     };
 

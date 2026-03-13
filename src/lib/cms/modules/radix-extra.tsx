@@ -448,6 +448,33 @@ function inferMediaKind(mediaUrl: string): Exclude<RadixMediaKind, "auto"> {
   return "file";
 }
 
+function shouldAutoResolveMediaType(mediaType: RadixMediaKind, mediaUrl: string): boolean {
+  if (mediaType === "auto") {
+    return true;
+  }
+  if (mediaType !== "file") {
+    return false;
+  }
+  const normalized = mediaUrl.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (
+    normalized.startsWith("/assets/") ||
+    normalized.includes("/assets/") ||
+    normalized.startsWith("data:image/") ||
+    normalized.startsWith("data:video/") ||
+    normalized.startsWith("data:audio/")
+  ) {
+    return true;
+  }
+  return (
+    /\.(png|jpe?g|gif|webp|avif|bmp|svg|mp4|webm|ogg|mov|m4v|m3u8|mp3|wav|m4a|aac|flac)(?:[?#]|$)/.test(
+      normalized,
+    )
+  );
+}
+
 function resolveMediaProps(rawProps: unknown): RadixMediaProps {
   const parsed = normalizeModuleProps(rawProps);
   const mediaType = asString(parsed.mediaType).trim().toLowerCase();
@@ -493,6 +520,10 @@ function resolveMediaProps(rawProps: unknown): RadixMediaProps {
 
 function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
   const inferredFromUrl = useMemo(() => inferMediaKind(props.mediaUrl), [props.mediaUrl]);
+  const autoDetectionEnabled = useMemo(
+    () => shouldAutoResolveMediaType(props.mediaType, props.mediaUrl),
+    [props.mediaType, props.mediaUrl],
+  );
   const [autoResolvedType, setAutoResolvedType] =
     useState<Exclude<RadixMediaKind, "auto">>(inferredFromUrl);
 
@@ -520,7 +551,7 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
 
     const probe = async (): Promise<void> => {
       setAutoResolvedType(inferredFromUrl);
-      if (props.mediaType !== "auto" || !props.mediaUrl || inferredFromUrl !== "file") {
+      if (!autoDetectionEnabled || !props.mediaUrl || inferredFromUrl !== "file") {
         return;
       }
 
@@ -558,9 +589,9 @@ function RadixMediaWidget({ props }: { props: RadixMediaProps }) {
       cancelled = true;
       controller.abort();
     };
-  }, [inferredFromUrl, props.mediaType, props.mediaUrl]);
+  }, [autoDetectionEnabled, inferredFromUrl, props.mediaUrl]);
 
-  const effectiveType = props.mediaType === "auto" ? autoResolvedType : props.mediaType;
+  const effectiveType = autoDetectionEnabled ? autoResolvedType : props.mediaType;
 
   return (
     <section style={surfaceStyle}>

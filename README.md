@@ -24,8 +24,9 @@ renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directl
 
 ## Browser Cache Versioning
 
-- HTML responses default to `Cache-Control: public, max-age=31536000, immutable`.
-- Static assets default to `Cache-Control: public, max-age=31536000, immutable`.
+- HTML responses default to `Cache-Control: public, max-age=0, must-revalidate` (override with `app_html_cache_control`).
+- Next build assets under `/_next/static/*` use `Cache-Control: public, max-age=31536000, immutable` via [`public/_headers`](public/_headers).
+- Worker-handled static routes default to `Cache-Control: public, max-age=31536000, immutable` (override with `app_static_cache_control`).
 - API routes default to `Cache-Control: no-store, no-cache, must-revalidate`.
 - The page includes a content hash (`data-content-hash`) and checks `/api/cache/version`.
 - If the hash changes after a Directus refresh/deploy, the client reloads with `?cmsv=<hash>`.

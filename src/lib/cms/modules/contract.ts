@@ -11,6 +11,11 @@ export type CmsModuleMountContext = {
     cacheKey?: string;
     contentHash?: string;
     source?: string;
+    graphql?: {
+      httpUrl?: string;
+      wsUrl?: string;
+      authToken?: string;
+    };
   };
 };
 

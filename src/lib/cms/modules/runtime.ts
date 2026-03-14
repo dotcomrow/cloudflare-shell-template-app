@@ -14,12 +14,49 @@ function asString(value: string | undefined): string {
   return value ? value.trim() : "";
 }
 
+type RuntimeGraphqlConfig = {
+  httpUrl?: string;
+  wsUrl?: string;
+  authToken?: string;
+};
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  return value as Record<string, unknown>;
+}
+
+function readGraphqlFromRuntimeGlobal(): RuntimeGraphqlConfig {
+  if (typeof window === "undefined") {
+    return {};
+  }
+
+  const runtime = asRecord(
+    (window as Window & { __SUNCOAST_RUNTIME__?: unknown }).__SUNCOAST_RUNTIME__,
+  );
+  const graphql = asRecord(runtime.graphql);
+
+  return {
+    httpUrl: asString(typeof graphql.httpUrl === "string" ? graphql.httpUrl : undefined),
+    wsUrl: asString(typeof graphql.wsUrl === "string" ? graphql.wsUrl : undefined),
+    authToken: asString(typeof graphql.authToken === "string" ? graphql.authToken : undefined),
+  };
+}
+
 function readEnvironment() {
   const cmsRoot = document.getElementById("cms-root");
+  const globalGraphql = readGraphqlFromRuntimeGlobal();
   return {
     cacheKey: asString(cmsRoot?.dataset.cacheKey),
     contentHash: asString(cmsRoot?.dataset.contentHash),
     source: asString(cmsRoot?.dataset.source),
+    graphql: {
+      httpUrl: asString(cmsRoot?.dataset.graphqlHttpUrl) || globalGraphql.httpUrl,
+      wsUrl: asString(cmsRoot?.dataset.graphqlWsUrl) || globalGraphql.wsUrl,
+      authToken:
+        asString(cmsRoot?.dataset.graphqlAuthToken) || globalGraphql.authToken,
+    },
   };
 }
 

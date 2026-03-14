@@ -12,6 +12,19 @@ import ThemeModeSelector from "./ThemeModeSelector";
 
 export const dynamic = "force-dynamic";
 
+const DEFAULT_GRAPHQL_HTTP_URLS = {
+  dev: "https://cf-suncoast-graphql-proxy.dev.suncoast.systems/graphql",
+  prod: "https://cf-suncoast-graphql-proxy.prod.suncoast.systems/graphql",
+} as const;
+
+const GRAPHQL_AUTH_TOKEN_STORAGE_KEYS = [
+  "suncoast.auth.access_token",
+  "suncoast.auth.token",
+  "suncoast.auth.bearer_token",
+  "mfe.preview.authToken",
+  "access_token",
+] as const;
+
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
 }
@@ -24,6 +37,153 @@ function allowRuntimeOriginFallback(): boolean {
 
   const normalized = value.trim().toLowerCase();
   return ["1", "true", "yes", "on"].includes(normalized);
+}
+
+function normalizeRuntimeEnvironment(value: string | undefined): "dev" | "prod" {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (normalized === "prod" || normalized === "production") {
+    return "prod";
+  }
+  return "dev";
+}
+
+function toWebSocketUrl(httpUrl: string): string {
+  const normalized = httpUrl.trim();
+  if (!normalized) {
+    return "";
+  }
+
+  try {
+    const parsed = new URL(normalized);
+    parsed.protocol = parsed.protocol === "http:" ? "ws:" : "wss:";
+    return parsed.toString();
+  } catch {
+    if (normalized.startsWith("https://")) {
+      return `wss://${normalized.slice("https://".length)}`;
+    }
+    if (normalized.startsWith("http://")) {
+      return `ws://${normalized.slice("http://".length)}`;
+    }
+    return normalized;
+  }
+}
+
+function resolveRuntimeGraphqlHttpUrl(): string {
+  const explicit = asNonEmptyString(process.env.APP_GRAPHQL_HTTP_URL);
+  if (explicit) {
+    return explicit;
+  }
+
+  const runtimeEnvironment = normalizeRuntimeEnvironment(process.env.ENVIRONMENT);
+  return runtimeEnvironment === "dev"
+    ? DEFAULT_GRAPHQL_HTTP_URLS.dev
+    : DEFAULT_GRAPHQL_HTTP_URLS.prod;
+}
+
+function resolveRuntimeGraphqlWsUrl(httpUrl: string): string {
+  const explicit = asNonEmptyString(process.env.APP_GRAPHQL_WS_URL);
+  if (explicit) {
+    return explicit;
+  }
+  return toWebSocketUrl(httpUrl);
+}
+
+function buildModuleRuntimeBootstrapScript(): string {
+  const tokenKeysJson = JSON.stringify(GRAPHQL_AUTH_TOKEN_STORAGE_KEYS);
+  return `(function () {
+  var root = document.getElementById("cms-root");
+  if (!root || !root.dataset) return;
+
+  var tokenStorageKeys = ${tokenKeysJson};
+
+  function normalize(value) {
+    return typeof value === "string" ? value.trim() : "";
+  }
+
+  function readFromStorage(storage) {
+    if (!storage) return "";
+    for (var i = 0; i < tokenStorageKeys.length; i += 1) {
+      var key = tokenStorageKeys[i];
+      try {
+        var value = normalize(storage.getItem(key));
+        if (value) return value;
+      } catch (_error) {}
+    }
+    return "";
+  }
+
+  function readToken() {
+    var globalAuth = window.__SUNCOAST_AUTH__;
+    if (globalAuth && typeof globalAuth.getAccessToken === "function") {
+      try {
+        var dynamicToken = normalize(globalAuth.getAccessToken());
+        if (dynamicToken) return dynamicToken;
+      } catch (_error) {}
+    }
+    if (globalAuth) {
+      var staticToken = normalize(globalAuth.accessToken);
+      if (staticToken) return staticToken;
+    }
+    var sessionToken = "";
+    var localToken = "";
+    try {
+      sessionToken = readFromStorage(window.sessionStorage);
+    } catch (_error) {}
+    if (sessionToken) {
+      return sessionToken;
+    }
+    try {
+      localToken = readFromStorage(window.localStorage);
+    } catch (_error) {}
+    return localToken;
+  }
+
+  function ensureRuntimeObject() {
+    if (!window.__SUNCOAST_RUNTIME__ || typeof window.__SUNCOAST_RUNTIME__ !== "object") {
+      window.__SUNCOAST_RUNTIME__ = {};
+    }
+    return window.__SUNCOAST_RUNTIME__;
+  }
+
+  function applyToken(token) {
+    var normalizedToken = normalize(token);
+    if (normalizedToken) {
+      root.dataset.graphqlAuthToken = normalizedToken;
+    } else {
+      delete root.dataset.graphqlAuthToken;
+    }
+
+    var runtime = ensureRuntimeObject();
+    var graphql = runtime.graphql && typeof runtime.graphql === "object" ? runtime.graphql : {};
+    graphql.httpUrl = normalize(root.dataset.graphqlHttpUrl);
+    graphql.wsUrl = normalize(root.dataset.graphqlWsUrl);
+    graphql.authToken = normalizedToken;
+    runtime.graphql = graphql;
+  }
+
+  function refreshToken() {
+    applyToken(readToken());
+  }
+
+  refreshToken();
+  window.addEventListener("focus", refreshToken);
+  window.addEventListener("storage", function (event) {
+    if (!event || !event.key) return;
+    if (tokenStorageKeys.indexOf(event.key) >= 0) {
+      refreshToken();
+    }
+  });
+  window.addEventListener("suncoast-auth-token", function (event) {
+    var token =
+      event &&
+      event.detail &&
+      typeof event.detail.token === "string" ? event.detail.token : "";
+    applyToken(token);
+  });
+  window.__SUNCOAST_SET_AUTH_TOKEN__ = function (token) {
+    applyToken(typeof token === "string" ? token : "");
+  };
+})();`;
 }
 
 function resolveThemeStyleMedia(mode: "auto" | "light" | "dark"): {
@@ -310,6 +470,9 @@ export default async function HomePage() {
     openObserveRumScriptUrl && openObserveRumConfig
       ? buildOpenObserveRumInitScript(openObserveRumConfig)
       : "";
+  const runtimeGraphqlHttpUrl = resolveRuntimeGraphqlHttpUrl();
+  const runtimeGraphqlWsUrl = resolveRuntimeGraphqlWsUrl(runtimeGraphqlHttpUrl);
+  const moduleRuntimeBootstrapScript = buildModuleRuntimeBootstrapScript();
 
   return (
     <>
@@ -336,6 +499,8 @@ export default async function HomePage() {
         data-cache-state={content.cacheState}
         data-cache-key={content.cacheKey}
         data-content-hash={content.contentHash}
+        data-graphql-http-url={runtimeGraphqlHttpUrl}
+        data-graphql-ws-url={runtimeGraphqlWsUrl}
         data-theme-mode-default={defaultThemeMode}
         data-theme-switcher-position={themeSwitcherPosition}
         data-theme-switcher-dock-direction={themeSwitcherDockDirection}
@@ -346,6 +511,11 @@ export default async function HomePage() {
           <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
         </FloatingWidgetDock>
       ) : null}
+      <Script
+        id="cms-module-runtime-bootstrap"
+        strategy="afterInteractive"
+        dangerouslySetInnerHTML={{ __html: moduleRuntimeBootstrapScript }}
+      />
       <CmsModuleHydrator />
       {gaMeasurementId ? (
         <>

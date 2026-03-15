@@ -1,0 +1,603 @@
+"use client";
+
+import type { CmsModuleDefinition, CmsModuleMountContext, CmsModuleProps } from "./contract";
+import { normalizeModuleProps } from "./contract";
+
+type PublishChannel = "preview" | "prod";
+
+type GenericRemoteProps = {
+  registryKey: string;
+  manifestUrl: string;
+  entryExport: string;
+  version: string;
+  mountStrategy: "module" | "iframe";
+  sandbox: boolean;
+  preload: boolean;
+  routeBase: string;
+  registryUrl: string;
+  channel: string;
+  async: Record<string, unknown>;
+  input: Record<string, unknown>;
+  ui: Record<string, unknown>;
+};
+
+type RemoteVersionRecord = {
+  module_key?: string;
+  module_version?: string;
+  channel?: string;
+  bundle_url?: string;
+  manifest_url?: string;
+};
+
+type RemoteModuleDetailsResponse = {
+  versions?: unknown;
+  latest_preview?: unknown;
+  latest_prod?: unknown;
+};
+
+type RemoteRegistryEntry = Record<string, unknown>;
+
+type RemoteMountFunction = CmsModuleDefinition["mount"];
+
+const loadedBundleScripts = new Map<string, Promise<void>>();
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  return value as Record<string, unknown>;
+}
+
+function asString(value: unknown): string {
+  if (typeof value === "string") {
+    return value.trim();
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  return "";
+}
+
+function asBoolean(value: unknown, fallback: boolean): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (["1", "true", "yes", "on"].includes(normalized)) {
+      return true;
+    }
+    if (["0", "false", "no", "off"].includes(normalized)) {
+      return false;
+    }
+  }
+  return fallback;
+}
+
+function pickString(record: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = asString(record[key]);
+    if (value) {
+      return value;
+    }
+  }
+  return "";
+}
+
+function pickObject(record: Record<string, unknown>, keys: string[]): Record<string, unknown> {
+  for (const key of keys) {
+    const value = asRecord(record[key]);
+    if (Object.keys(value).length > 0) {
+      return value;
+    }
+  }
+  return {};
+}
+
+function normalizeChannel(value: string): PublishChannel | null {
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "preview" || normalized === "prod") {
+    return normalized;
+  }
+  return null;
+}
+
+function inferChannel(props: GenericRemoteProps): PublishChannel {
+  const explicit = normalizeChannel(props.channel);
+  if (explicit) {
+    return explicit;
+  }
+
+  const manifestUrlLower = props.manifestUrl.toLowerCase();
+  if (manifestUrlLower.includes("/preview/")) {
+    return "preview";
+  }
+  if (manifestUrlLower.includes("/prod/")) {
+    return "prod";
+  }
+
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname.toLowerCase();
+    if (host.includes("preview")) {
+      return "preview";
+    }
+  }
+
+  return "prod";
+}
+
+function toArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function toVersionRecord(value: unknown): RemoteVersionRecord | null {
+  const record = asRecord(value);
+  const moduleKey = asString(record.module_key ?? record.moduleKey);
+  const moduleVersion = asString(record.module_version ?? record.moduleVersion);
+  const bundleUrl = asString(record.bundle_url ?? record.bundleUrl);
+  const manifestUrl = asString(record.manifest_url ?? record.manifestUrl);
+  const channel = asString(record.channel);
+
+  if (!moduleKey && !moduleVersion && !bundleUrl && !manifestUrl) {
+    return null;
+  }
+
+  return {
+    module_key: moduleKey || undefined,
+    module_version: moduleVersion || undefined,
+    channel: channel || undefined,
+    bundle_url: bundleUrl || undefined,
+    manifest_url: manifestUrl || undefined,
+  };
+}
+
+function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
+  const parsed = normalizeModuleProps(rawProps);
+  const source = asRecord(parsed);
+
+  const mountStrategyValue = pickString(source, ["mountStrategy", "mount_strategy"]).toLowerCase();
+  const mountStrategy = mountStrategyValue === "iframe" ? "iframe" : "module";
+
+  return {
+    registryKey: pickString(source, ["registryKey", "registry_key", "moduleKey", "module_key"]),
+    manifestUrl: pickString(source, ["manifestUrl", "manifest_url"]),
+    entryExport: pickString(source, ["entryExport", "entry_export"]) || "mount",
+    version: pickString(source, ["version", "moduleVersion", "module_version"]) || "latest",
+    mountStrategy,
+    sandbox: asBoolean(source.sandbox, true),
+    preload: asBoolean(source.preload, false),
+    routeBase: pickString(source, ["routeBase", "route_base"]),
+    registryUrl: pickString(source, [
+      "registryUrl",
+      "registry_url",
+      "moduleRegistryUrl",
+      "module_registry_url",
+    ]),
+    channel: pickString(source, ["channel", "releaseChannel", "release_channel"]),
+    async: pickObject(source, ["async"]),
+    input: pickObject(source, ["input"]),
+    ui: pickObject(source, ["ui"]),
+  };
+}
+
+async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
+    method: "GET",
+    headers: {
+      accept: "application/json",
+    },
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status}) for ${url}`);
+  }
+
+  return (await response.json()) as T;
+}
+
+function ensureRemoteScriptLoaded(bundleUrl: string): Promise<void> {
+  const normalizedUrl = bundleUrl.trim();
+  if (!normalizedUrl) {
+    return Promise.reject(new Error("Remote bundle URL is missing."));
+  }
+
+  const existing = loadedBundleScripts.get(normalizedUrl);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = new Promise<void>((resolve, reject) => {
+    const existingScript = Array.from(
+      document.querySelectorAll<HTMLScriptElement>("script[data-cms-remote-bundle]"),
+    ).find((candidate) => candidate.dataset.cmsRemoteBundle === normalizedUrl);
+    if (existingScript) {
+      if (existingScript.dataset.cmsRemoteBundleLoaded === "true") {
+        resolve();
+        return;
+      }
+      existingScript.addEventListener("load", () => resolve(), { once: true });
+      existingScript.addEventListener(
+        "error",
+        () => reject(new Error(`Failed to load remote bundle script: ${normalizedUrl}`)),
+        { once: true },
+      );
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = normalizedUrl;
+    script.async = true;
+    script.dataset.cmsRemoteBundle = normalizedUrl;
+    script.addEventListener(
+      "load",
+      () => {
+        script.dataset.cmsRemoteBundleLoaded = "true";
+        resolve();
+      },
+      { once: true },
+    );
+    script.addEventListener(
+      "error",
+      () => {
+        reject(new Error(`Failed to load remote bundle script: ${normalizedUrl}`));
+      },
+      { once: true },
+    );
+    document.head.appendChild(script);
+  });
+
+  const trackedPromise = promise.catch((error) => {
+    loadedBundleScripts.delete(normalizedUrl);
+    throw error;
+  });
+  loadedBundleScripts.set(normalizedUrl, trackedPromise);
+  return trackedPromise;
+}
+
+function safeJoinUrl(baseUrl: string, candidate: string): string {
+  const normalized = candidate.trim();
+  if (!normalized) {
+    return "";
+  }
+  try {
+    return new URL(normalized, baseUrl).toString();
+  } catch {
+    return normalized;
+  }
+}
+
+function extractBundleUrlFromManifest(manifest: Record<string, unknown>, manifestUrl: string): string {
+  const directBundleUrl = pickString(manifest, ["bundle_url", "bundleUrl"]);
+  if (directBundleUrl) {
+    return safeJoinUrl(manifestUrl, directBundleUrl);
+  }
+
+  const bundle = asRecord(manifest.bundle);
+  const nestedBundleUrl = pickString(bundle, ["url", "bundle_url", "bundleUrl", "file_name", "fileName"]);
+  if (nestedBundleUrl) {
+    return safeJoinUrl(manifestUrl, nestedBundleUrl);
+  }
+
+  return "";
+}
+
+function readRuntimeRegistryUrl(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const runtime = asRecord((window as Window & { __SUNCOAST_RUNTIME__?: unknown }).__SUNCOAST_RUNTIME__);
+  const runtimeModuleRegistry = asRecord(runtime.moduleRegistry);
+  const runtimeModuleRegistryAlt = asRecord(runtime.module_registry);
+  const runtimeCms = asRecord(runtime.cms);
+  const runtimeCmsRegistry = asRecord(runtimeCms.moduleRegistry);
+
+  const candidates = [
+    runtime.moduleRegistryUrl,
+    runtime.module_registry_url,
+    runtimeModuleRegistry.url,
+    runtimeModuleRegistry.registryUrl,
+    runtimeModuleRegistryAlt.url,
+    runtimeCms.moduleRegistryUrl,
+    runtimeCms.module_registry_url,
+    runtimeCmsRegistry.url,
+    runtimeCmsRegistry.registryUrl,
+  ];
+
+  for (const candidate of candidates) {
+    const value = asString(candidate).replace(/\/+$/g, "");
+    if (value) {
+      return value;
+    }
+  }
+  return "";
+}
+
+function resolveRegistryBaseUrl(props: GenericRemoteProps): string {
+  const explicitRegistryUrl = props.registryUrl.replace(/\/+$/g, "");
+  if (explicitRegistryUrl) {
+    return explicitRegistryUrl;
+  }
+
+  const runtimeRegistryUrl = readRuntimeRegistryUrl();
+  if (runtimeRegistryUrl) {
+    return runtimeRegistryUrl;
+  }
+
+  if (!props.manifestUrl) {
+    return "";
+  }
+
+  try {
+    return new URL(props.manifestUrl).origin;
+  } catch {
+    return "";
+  }
+}
+
+function pickLatestVersionRecord(
+  details: RemoteModuleDetailsResponse,
+  preferredChannel: PublishChannel,
+): RemoteVersionRecord | null {
+  const latestPreview = toVersionRecord(details.latest_preview);
+  const latestProd = toVersionRecord(details.latest_prod);
+
+  if (preferredChannel === "preview") {
+    if (latestPreview) {
+      return latestPreview;
+    }
+    if (latestProd) {
+      return latestProd;
+    }
+  } else {
+    if (latestProd) {
+      return latestProd;
+    }
+    if (latestPreview) {
+      return latestPreview;
+    }
+  }
+
+  for (const item of toArray(details.versions)) {
+    const record = toVersionRecord(item);
+    if (record) {
+      return record;
+    }
+  }
+  return null;
+}
+
+function isNotFoundRequestError(error: unknown): boolean {
+  return (
+    error instanceof Error
+    && error.message.includes("Request failed (404)")
+  );
+}
+
+async function resolveVersionRecordFromRegistry(
+  props: GenericRemoteProps,
+  signal: AbortSignal,
+): Promise<RemoteVersionRecord | null> {
+  if (!props.registryKey) {
+    return null;
+  }
+
+  const registryBaseUrl = resolveRegistryBaseUrl(props);
+  if (!registryBaseUrl) {
+    return null;
+  }
+
+  const channel = inferChannel(props);
+  const encodedModuleKey = encodeURIComponent(props.registryKey);
+  const normalizedVersion = props.version.trim().toLowerCase();
+
+  if (normalizedVersion && normalizedVersion !== "latest") {
+    const encodedVersion = encodeURIComponent(props.version);
+    const withChannelUrl =
+      `${registryBaseUrl}/api/modules/${encodedModuleKey}/${encodedVersion}`
+      + `?channel=${encodeURIComponent(channel)}`;
+
+    try {
+      const withChannel = await fetchJson<RemoteVersionRecord>(withChannelUrl, signal);
+      const withChannelRecord = toVersionRecord(withChannel);
+      if (withChannelRecord) {
+        return withChannelRecord;
+      }
+    } catch (error) {
+      if (!isNotFoundRequestError(error)) {
+        throw error;
+      }
+    }
+
+    const withoutChannelUrl = `${registryBaseUrl}/api/modules/${encodedModuleKey}/${encodedVersion}`;
+    const withoutChannel = await fetchJson<RemoteVersionRecord>(withoutChannelUrl, signal);
+    return toVersionRecord(withoutChannel);
+  }
+
+  const detailsUrl = `${registryBaseUrl}/api/modules/${encodedModuleKey}`;
+  const details = await fetchJson<RemoteModuleDetailsResponse>(detailsUrl, signal);
+  return pickLatestVersionRecord(details, channel);
+}
+
+async function resolveBundleUrl(
+  props: GenericRemoteProps,
+  context: CmsModuleMountContext,
+): Promise<string> {
+  const versionRecord = await resolveVersionRecordFromRegistry(props, context.signal);
+  if (versionRecord?.bundle_url) {
+    return versionRecord.bundle_url;
+  }
+
+  if (props.manifestUrl) {
+    const manifest = await fetchJson<Record<string, unknown>>(props.manifestUrl, context.signal);
+    const manifestBundleUrl = extractBundleUrlFromManifest(manifest, props.manifestUrl);
+    if (manifestBundleUrl) {
+      return manifestBundleUrl;
+    }
+  }
+
+  throw new Error("Unable to resolve remote bundle URL for this module.");
+}
+
+function isModuleDefinition(value: unknown): value is CmsModuleDefinition {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  return typeof (value as CmsModuleDefinition).mount === "function";
+}
+
+function toMountFunction(value: unknown): RemoteMountFunction | null {
+  if (typeof value !== "function") {
+    return null;
+  }
+  return value as RemoteMountFunction;
+}
+
+function buildMountOnlyDefinition(
+  moduleKey: string,
+  version: string,
+  mount: RemoteMountFunction,
+): CmsModuleDefinition {
+  return {
+    moduleKey: moduleKey || "mfe-generic-remote",
+    version: version || "latest",
+    provider: "mfe",
+    componentType: "mfe.remote",
+    supportsAsyncConfig: true,
+    mount,
+  };
+}
+
+function resolveRemoteDefinitionFromEntry(
+  entry: RemoteRegistryEntry,
+  props: GenericRemoteProps,
+): CmsModuleDefinition | null {
+  const exportName = props.entryExport.trim();
+  const exportValue = exportName ? entry[exportName] : undefined;
+
+  if (isModuleDefinition(exportValue)) {
+    return exportValue;
+  }
+
+  if (exportName === "createCmsModuleDefinition" && typeof exportValue === "function") {
+    const definition = (exportValue as (moduleKey?: string) => unknown)(props.registryKey || undefined);
+    if (isModuleDefinition(definition)) {
+      return definition;
+    }
+  }
+
+  const exportMount = toMountFunction(exportValue);
+  if (exportName === "mount" && exportMount) {
+    return buildMountOnlyDefinition(props.registryKey, props.version, exportMount);
+  }
+
+  if (isModuleDefinition(entry.cmsModuleDefinition)) {
+    return entry.cmsModuleDefinition;
+  }
+
+  if (typeof entry.createCmsModuleDefinition === "function") {
+    const definition = (
+      entry.createCmsModuleDefinition as (moduleKey?: string) => unknown
+    )(props.registryKey || undefined);
+    if (isModuleDefinition(definition)) {
+      return definition;
+    }
+  }
+
+  const fallbackMount = toMountFunction(entry.mount);
+  if (fallbackMount) {
+    return buildMountOnlyDefinition(props.registryKey, props.version, fallbackMount);
+  }
+
+  return null;
+}
+
+function getRemoteRegistryEntry(moduleKey: string): RemoteRegistryEntry | null {
+  const registry = asRecord(
+    (globalThis as typeof globalThis & { SuncoastMfeRegistry?: unknown }).SuncoastMfeRegistry,
+  );
+  const entry = asRecord(registry[moduleKey]);
+  if (Object.keys(entry).length === 0) {
+    return null;
+  }
+  return entry;
+}
+
+function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {
+  const mergedUiInput = {
+    ...props.input,
+    ...props.ui,
+  };
+  return normalizeModuleProps({
+    ...mergedUiInput,
+    async: props.async,
+    input: props.input,
+    ui: props.ui,
+    registryKey: props.registryKey,
+    manifestUrl: props.manifestUrl,
+    version: props.version,
+    routeBase: props.routeBase,
+  });
+}
+
+async function mountGenericRemoteModule(
+  context: CmsModuleMountContext,
+  moduleProps: GenericRemoteProps,
+): Promise<void | (() => void)> {
+  if (moduleProps.mountStrategy !== "module") {
+    throw new Error(
+      `Mount strategy '${moduleProps.mountStrategy}' is not supported by the shell runtime.`,
+    );
+  }
+
+  const registryKey = moduleProps.registryKey.trim();
+  if (!registryKey) {
+    throw new Error("Missing required registryKey for mfe-generic-remote module.");
+  }
+
+  const bundleUrl = await resolveBundleUrl(moduleProps, context);
+  if (moduleProps.preload) {
+    void ensureRemoteScriptLoaded(bundleUrl);
+  }
+  await ensureRemoteScriptLoaded(bundleUrl);
+
+  if (context.signal.aborted) {
+    return;
+  }
+
+  const registryEntry = getRemoteRegistryEntry(registryKey);
+  if (!registryEntry) {
+    throw new Error(`Remote module '${registryKey}' did not register in SuncoastMfeRegistry.`);
+  }
+
+  const remoteDefinition = resolveRemoteDefinitionFromEntry(registryEntry, moduleProps);
+  if (!remoteDefinition) {
+    throw new Error(
+      `Remote module '${registryKey}' does not expose a usable mount export '${moduleProps.entryExport}'.`,
+    );
+  }
+
+  const remoteProps = buildRemoteModuleProps(moduleProps);
+  const resolvedRemoteProps = remoteDefinition.resolveProps
+    ? normalizeModuleProps(remoteDefinition.resolveProps(remoteProps))
+    : remoteProps;
+
+  return remoteDefinition.mount({
+    ...context,
+    moduleKey: registryKey,
+    props: resolvedRemoteProps,
+  });
+}
+
+export const mfeGenericRemoteModule: CmsModuleDefinition = {
+  moduleKey: "mfe-generic-remote",
+  version: "1.0.0",
+  provider: "mfe",
+  componentType: "mfe.remote",
+  supportsAsyncConfig: true,
+  resolveProps: (rawProps: unknown): CmsModuleProps => normalizeGenericRemoteProps(rawProps),
+  mount: async (context) => {
+    const moduleProps = normalizeGenericRemoteProps(context.props);
+    return mountGenericRemoteModule(context, moduleProps);
+  },
+};

@@ -7,6 +7,7 @@ import { radixCheckboxModule } from "./radix-checkbox";
 import { radixTabsModule } from "./radix-tabs";
 import { radixAccordionModule } from "./radix-accordion";
 import { radixExtraModules } from "./radix-extra";
+import { mfeGenericRemoteModule } from "./mfe-generic-remote";
 
 const MODULE_REGISTRY: Record<string, CmsModuleDefinition> = {
   [radixSelectModule.moduleKey]: radixSelectModule,
@@ -14,6 +15,7 @@ const MODULE_REGISTRY: Record<string, CmsModuleDefinition> = {
   [radixCheckboxModule.moduleKey]: radixCheckboxModule,
   [radixTabsModule.moduleKey]: radixTabsModule,
   [radixAccordionModule.moduleKey]: radixAccordionModule,
+  [mfeGenericRemoteModule.moduleKey]: mfeGenericRemoteModule,
   ...Object.fromEntries(radixExtraModules.map((moduleDef) => [moduleDef.moduleKey, moduleDef])),
 };
 

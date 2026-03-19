@@ -99,7 +99,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
 - `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
 - `app_auth_enabled` (optional; defaults to true when `app_auth_client_id`, authorization URL, and token URL are set)
-- `app_auth_client_id` (required for browser login)
+- `app_auth_client_id` (required for browser login; falls back to `DIRECTUS_CLIENT_ID` when unset)
 - `app_auth_authorization_url` (optional; defaults from token URL by replacing `/token` with `/auth`)
 - `app_auth_token_url` (optional; defaults to `DIRECTUS_AUTH_TOKEN_URL`)
 - `app_auth_userinfo_url` (optional; defaults from token URL by replacing `/token` with `/userinfo`)

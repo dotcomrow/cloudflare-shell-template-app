@@ -64,7 +64,10 @@ function forceCanonicalAuthHost(url: string | undefined): string | undefined {
 }
 
 export function resolveAuthRuntimeConfig(): AuthRuntimeConfig {
-  const clientId = asNonEmptyString(process.env.APP_AUTH_CLIENT_ID) ?? "";
+  const clientId =
+    asNonEmptyString(process.env.APP_AUTH_CLIENT_ID) ??
+    asNonEmptyString(process.env.DIRECTUS_CLIENT_ID) ??
+    "";
   const tokenUrl =
     forceCanonicalAuthHost(
       asNonEmptyString(process.env.APP_AUTH_TOKEN_URL) ??

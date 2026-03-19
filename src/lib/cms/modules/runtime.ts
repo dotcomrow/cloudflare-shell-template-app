@@ -14,10 +14,70 @@ function asString(value: string | undefined): string {
   return value ? value.trim() : "";
 }
 
+function asBoolean(value: unknown): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (["1", "true", "yes", "on"].includes(normalized)) {
+      return true;
+    }
+    if (["0", "false", "no", "off"].includes(normalized)) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function safeCallString(value: unknown, receiver: unknown): string {
+  if (typeof value !== "function") {
+    return "";
+  }
+  try {
+    return asString(value.call(receiver) as string | undefined);
+  } catch {
+    return "";
+  }
+}
+
+function safeCallBoolean(value: unknown, receiver: unknown): boolean {
+  if (typeof value !== "function") {
+    return false;
+  }
+  try {
+    return asBoolean(value.call(receiver));
+  } catch {
+    return false;
+  }
+}
+
 type RuntimeGraphqlConfig = {
   httpUrl?: string;
   wsUrl?: string;
   authToken?: string;
+};
+
+type RuntimeAuthConfig = {
+  isAuthenticated?: boolean;
+  accessToken?: string;
+  idToken?: string;
+  refreshToken?: string;
+  expiresAt?: number | null;
+  profile?: Record<string, unknown> | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -44,9 +104,58 @@ function readGraphqlFromRuntimeGlobal(): RuntimeGraphqlConfig {
   };
 }
 
+function readAuthFromRuntimeGlobal(): RuntimeAuthConfig {
+  if (typeof window === "undefined") {
+    return {};
+  }
+
+  const runtime = asRecord(
+    (window as Window & { __SUNCOAST_RUNTIME__?: unknown }).__SUNCOAST_RUNTIME__,
+  );
+  const runtimeAuth = asRecord(runtime.auth);
+  const globalAuth = asRecord((window as Window & { __SUNCOAST_AUTH__?: unknown }).__SUNCOAST_AUTH__);
+
+  const globalProfile = asRecord(globalAuth.profile);
+  const runtimeProfile = asRecord(runtimeAuth.profile);
+  const profile = Object.keys(runtimeProfile).length > 0
+    ? runtimeProfile
+    : (Object.keys(globalProfile).length > 0 ? globalProfile : null);
+
+  const globalGetAccessToken = globalAuth.getAccessToken;
+  const globalGetIdToken = globalAuth.getIdToken;
+  const globalGetRefreshToken = globalAuth.getRefreshToken;
+  const globalIsLoggedIn = globalAuth.isLoggedIn;
+
+  const accessToken =
+    asString(typeof runtimeAuth.accessToken === "string" ? runtimeAuth.accessToken : undefined)
+    || asString(typeof globalAuth.accessToken === "string" ? globalAuth.accessToken : undefined)
+    || safeCallString(globalGetAccessToken, globalAuth);
+  const idToken =
+    asString(typeof runtimeAuth.idToken === "string" ? runtimeAuth.idToken : undefined)
+    || safeCallString(globalGetIdToken, globalAuth);
+  const refreshToken =
+    asString(typeof runtimeAuth.refreshToken === "string" ? runtimeAuth.refreshToken : undefined)
+    || safeCallString(globalGetRefreshToken, globalAuth);
+  const isAuthenticated =
+    asBoolean(runtimeAuth.isLoggedIn) ||
+    asBoolean(runtimeAuth.isAuthenticated) ||
+    safeCallBoolean(globalIsLoggedIn, globalAuth) ||
+    asBoolean(globalIsLoggedIn);
+
+  return {
+    isAuthenticated: isAuthenticated || Boolean(accessToken),
+    accessToken: accessToken || undefined,
+    idToken: idToken || undefined,
+    refreshToken: refreshToken || undefined,
+    expiresAt: asNumber(runtimeAuth.expiresAt),
+    profile: profile ? profile : null,
+  };
+}
+
 function readEnvironment() {
   const cmsRoot = document.getElementById("cms-root");
   const globalGraphql = readGraphqlFromRuntimeGlobal();
+  const globalAuth = readAuthFromRuntimeGlobal();
   return {
     cacheKey: asString(cmsRoot?.dataset.cacheKey),
     contentHash: asString(cmsRoot?.dataset.contentHash),
@@ -56,6 +165,14 @@ function readEnvironment() {
       wsUrl: asString(cmsRoot?.dataset.graphqlWsUrl) || globalGraphql.wsUrl,
       authToken:
         asString(cmsRoot?.dataset.graphqlAuthToken) || globalGraphql.authToken,
+    },
+    auth: {
+      isAuthenticated: globalAuth.isAuthenticated,
+      accessToken: globalAuth.accessToken,
+      idToken: globalAuth.idToken,
+      refreshToken: globalAuth.refreshToken,
+      expiresAt: globalAuth.expiresAt,
+      profile: globalAuth.profile ?? null,
     },
   };
 }

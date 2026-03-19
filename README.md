@@ -98,6 +98,16 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_auth_scope` (optional)
 - `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
 - `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
+- `app_auth_enabled` (optional; defaults to true when `app_auth_client_id`, authorization URL, and token URL are set)
+- `app_auth_client_id` (required for browser login)
+- `app_auth_authorization_url` (optional; defaults from token URL by replacing `/token` with `/auth`)
+- `app_auth_token_url` (optional; defaults to `DIRECTUS_AUTH_TOKEN_URL`)
+- `app_auth_userinfo_url` (optional; defaults from token URL by replacing `/token` with `/userinfo`)
+- `app_auth_logout_url` (optional; defaults from token URL by replacing `/token` with `/logout`)
+- `app_auth_scope` (optional; default `openid profile email`)
+- `app_auth_audience` (optional)
+- `app_auth_redirect_uri` (optional; defaults to `<origin>/auth/callback`)
+- `app_auth_post_logout_redirect_uri` (optional; defaults to `<origin>`)
 - `directus_layout_collection` (default `cms_layout_templates`)
 - `directus_layout_fields` (default `id,template_key,status,site_key,html,css`)
 - `directus_page_layout_field` (default `layout_template_key`)
@@ -231,6 +241,27 @@ Auth/JWKS defaults:
 - `CACHE_REFRESH_AUTH_JWKS_STALE_MAX_AGE_MS` allows stale JWKS fallback when upstream cert endpoints are temporarily unavailable.
 - Runtime auth verification also tries issuer-derived JWKS from the incoming token (`iss`) to handle auth host aliasing (`auth-origin` vs `auth`).
 - Refresh endpoint retry controls are exposed via `cache_refresh_max_attempts` and `cache_refresh_retry_base_ms`.
+
+## Browser Login Runtime
+
+The shell now exposes a browser auth runtime for both in-shell components and MFEs:
+
+- Floating profile button is rendered beside the widget dock.
+- Guest state uses a default profile silhouette icon.
+- Signed-in state uses profile `picture`/avatar (with deterministic fallback avatar URL when picture is missing).
+- Browser auth endpoints are normalized to `https://auth.suncoast.systems` (`auth`, `token`, `userinfo`, `logout`).
+- Login callback route: `/auth/callback`.
+
+Global API for MFEs:
+
+- `window.__SUNCOAST_AUTH__.isLoggedIn()`
+- `window.__SUNCOAST_AUTH__.getState()`
+- `window.__SUNCOAST_AUTH__.getAccessToken()`
+- `window.__SUNCOAST_AUTH__.getProfile()`
+- `window.__SUNCOAST_AUTH__.login()` / `logout()`
+- `window.__SUNCOAST_AUTH__.subscribe(listener)`
+
+Runtime snapshot also lives at `window.__SUNCOAST_RUNTIME__.auth`.
 
 ## iOS And Android Wrapping (Capacitor)
 

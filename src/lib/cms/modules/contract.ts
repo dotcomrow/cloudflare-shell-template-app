@@ -16,6 +16,14 @@ export type CmsModuleMountContext = {
       wsUrl?: string;
       authToken?: string;
     };
+    auth?: {
+      isAuthenticated?: boolean;
+      accessToken?: string;
+      idToken?: string;
+      refreshToken?: string;
+      expiresAt?: number | null;
+      profile?: Record<string, unknown> | null;
+    };
   };
 };
 

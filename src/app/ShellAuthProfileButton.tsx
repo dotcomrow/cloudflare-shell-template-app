@@ -1,0 +1,235 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ensureSuncoastAuth } from "@lib/auth/runtime";
+import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
+import type { WidgetDockPosition } from "./FloatingWidgetDock";
+import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
+
+const initialState: AuthState = {
+  status: "idle",
+  isAuthenticated: false,
+  accessToken: "",
+  idToken: "",
+  refreshToken: "",
+  expiresAt: null,
+  profile: null,
+  error: null,
+};
+
+function normalizePosition(value: string | null | undefined): WidgetDockPosition {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (
+    normalized === "top-right" ||
+    normalized === "top-left" ||
+    normalized === "bottom-right" ||
+    normalized === "bottom-left"
+  ) {
+    return normalized;
+  }
+  return "top-right";
+}
+
+function displayName(state: AuthState): string {
+  return (
+    state.profile?.name ||
+    state.profile?.preferredUsername ||
+    state.profile?.email ||
+    state.profile?.sub ||
+    ""
+  );
+}
+
+function profileSubtitle(state: AuthState): string {
+  if (!state.profile) {
+    return "";
+  }
+  if (state.profile?.email) {
+    return state.profile.email;
+  }
+  return state.profile?.sub ?? "";
+}
+
+function GuestIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="shell-auth-control__guest-icon"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+    >
+      <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="12" cy="9" r="3.1" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M6.7 17.6a5.3 5.3 0 0 1 10.6 0"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export default function ShellAuthProfileButton({
+  config,
+  position,
+}: {
+  config: AuthRuntimeConfig;
+  position: string | null | undefined;
+}) {
+  const resolvedPosition = normalizePosition(position);
+  const [state, setState] = useState<AuthState>(initialState);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const [languageTag, setLanguageTag] = useState("en");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
+  const avatarUrl = state.profile?.avatarUrl || state.profile?.picture || "";
+  const buttonLabel = state.isAuthenticated ? uiText.authProfileLabel : uiText.authGuestLabel;
+  const activeError = state.error || localError;
+
+  useEffect(() => {
+    setLanguageTag(getBrowserLanguageTag());
+  }, []);
+
+  useEffect(() => {
+    const auth = ensureSuncoastAuth(config);
+    setState(auth.getState());
+    const unsubscribe = auth.subscribe((nextState) => {
+      setState(nextState);
+      if (nextState.error) {
+        setLocalError(nextState.error);
+      } else {
+        setLocalError("");
+      }
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [
+    config,
+    config.enabled,
+    config.clientId,
+    config.scope,
+    config.audience,
+    config.authorizationUrl,
+    config.tokenUrl,
+    config.userInfoUrl,
+    config.logoutUrl,
+    config.redirectUri,
+    config.postLogoutRedirectUri,
+  ]);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!containerRef.current) {
+        return;
+      }
+      const target = event.target as Node | null;
+      if (target && !containerRef.current.contains(target)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [menuOpen]);
+
+  const onSignIn = () => {
+    setMenuOpen(false);
+    setLocalError("");
+    const auth = ensureSuncoastAuth(config);
+    void auth
+      .login({ returnTo: window.location.href })
+      .catch((error) => setLocalError(error instanceof Error ? error.message : "Sign-in failed."));
+  };
+
+  const onSignOut = () => {
+    setMenuOpen(false);
+    setLocalError("");
+    const auth = ensureSuncoastAuth(config);
+    const currentUrl = new URL(window.location.href);
+    const returnTo = `${currentUrl.origin}${currentUrl.pathname}${currentUrl.search}`;
+    void auth
+      .logout({ returnTo })
+      .catch((error) => setLocalError(error instanceof Error ? error.message : "Sign-out failed."));
+  };
+
+  const headingText = state.isAuthenticated
+    ? formatShellUiText(uiText.authSignedInAs, {
+        user: displayName(state) || uiText.authUnknownUser,
+      })
+    : uiText.authNotSignedIn;
+
+  return (
+    <div ref={containerRef} className="shell-auth-control" data-position={resolvedPosition}>
+      <button
+        type="button"
+        className="shell-auth-control__trigger"
+        aria-label={buttonLabel}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={() => setMenuOpen((open) => !open)}
+      >
+        {state.isAuthenticated && avatarUrl && !avatarFailed ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={avatarUrl}
+            alt=""
+            className="shell-auth-control__avatar"
+            onError={() => setAvatarFailed(true)}
+          />
+        ) : (
+          <GuestIcon />
+        )}
+      </button>
+
+      {menuOpen ? (
+        <div className="shell-auth-control__menu" role="menu" aria-label={uiText.authMenuLabel}>
+          <p className="shell-auth-control__heading">{headingText}</p>
+          {state.isAuthenticated ? (
+            <>
+              {profileSubtitle(state) ? (
+                <p className="shell-auth-control__meta">{profileSubtitle(state)}</p>
+              ) : null}
+              <button
+                type="button"
+                className="shell-auth-control__menu-action"
+                role="menuitem"
+                onClick={onSignOut}
+              >
+                {uiText.authSignOut}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="shell-auth-control__menu-action shell-auth-control__menu-action--primary"
+              role="menuitem"
+              onClick={onSignIn}
+            >
+              {state.status === "authenticating" ? uiText.authSigningIn : uiText.authSignIn}
+            </button>
+          )}
+          {activeError ? <p className="shell-auth-control__error">{activeError}</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

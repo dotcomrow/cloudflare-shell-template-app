@@ -38,6 +38,11 @@ export function middleware(request: NextRequest) {
     return response;
   }
 
+  if (pathname.startsWith("/auth/callback")) {
+    applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
+    return response;
+  }
+
   if (isStaticAssetPath(pathname)) {
     applyCacheHeaders(
       response,

@@ -4,6 +4,15 @@ export type ShellUiText = {
   dockToggleCollapse: string;
   dockNotificationsNone: string;
   dockNotificationsCount: string;
+  authMenuLabel: string;
+  authGuestLabel: string;
+  authProfileLabel: string;
+  authNotSignedIn: string;
+  authSignedInAs: string;
+  authUnknownUser: string;
+  authSignIn: string;
+  authSigningIn: string;
+  authSignOut: string;
   themeToggleOpen: string;
   themeToggleClose: string;
   themePanelLabel: string;
@@ -25,6 +34,15 @@ const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
     dockToggleCollapse: "Collapse widget dock",
     dockNotificationsNone: "No notifications",
     dockNotificationsCount: "{count} notifications",
+    authMenuLabel: "Account",
+    authGuestLabel: "Open account menu",
+    authProfileLabel: "Open profile menu",
+    authNotSignedIn: "Not signed in",
+    authSignedInAs: "Signed in as {user}",
+    authUnknownUser: "user",
+    authSignIn: "Sign in",
+    authSigningIn: "Signing in...",
+    authSignOut: "Sign out",
     themeToggleOpen: "Open theme settings",
     themeToggleClose: "Close theme settings",
     themePanelLabel: "Theme",

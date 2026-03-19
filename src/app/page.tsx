@@ -6,8 +6,11 @@ import {
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { cache } from "react";
+import { resolveAuthRuntimeConfig } from "@lib/auth/runtimeConfig";
+import AuthRuntimeInitializer from "./AuthRuntimeInitializer";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
+import ShellAuthProfileButton from "./ShellAuthProfileButton";
 import ThemeModeSelector from "./ThemeModeSelector";
 
 export const dynamic = "force-dynamic";
@@ -159,6 +162,11 @@ function buildModuleRuntimeBootstrapScript(): string {
     graphql.wsUrl = normalize(root.dataset.graphqlWsUrl);
     graphql.authToken = normalizedToken;
     runtime.graphql = graphql;
+
+    var auth = runtime.auth && typeof runtime.auth === "object" ? runtime.auth : {};
+    auth.accessToken = normalizedToken;
+    auth.isLoggedIn = !!normalizedToken;
+    runtime.auth = auth;
   }
 
   function refreshToken() {
@@ -180,8 +188,32 @@ function buildModuleRuntimeBootstrapScript(): string {
       typeof event.detail.token === "string" ? event.detail.token : "";
     applyToken(token);
   });
+  window.addEventListener("suncoast-auth-state", function (event) {
+    var detail = event && event.detail && typeof event.detail === "object" ? event.detail : null;
+    if (!detail) return;
+    var token = normalize(typeof detail.accessToken === "string" ? detail.accessToken : "");
+    applyToken(token);
+    var runtime = ensureRuntimeObject();
+    var auth = runtime.auth && typeof runtime.auth === "object" ? runtime.auth : {};
+    auth.isLoggedIn = !!detail.isLoggedIn;
+    auth.status = normalize(typeof detail.status === "string" ? detail.status : "");
+    auth.accessToken = token;
+    auth.idToken = normalize(typeof detail.idToken === "string" ? detail.idToken : "");
+    auth.refreshToken = normalize(typeof detail.refreshToken === "string" ? detail.refreshToken : "");
+    auth.expiresAt = typeof detail.expiresAt === "number" ? detail.expiresAt : null;
+    auth.profile = detail.profile && typeof detail.profile === "object" ? detail.profile : null;
+    auth.user = auth.profile;
+    runtime.auth = auth;
+  });
   window.__SUNCOAST_SET_AUTH_TOKEN__ = function (token) {
-    applyToken(typeof token === "string" ? token : "");
+    var normalizedToken = typeof token === "string" ? token : "";
+    applyToken(normalizedToken);
+    var globalAuth = window.__SUNCOAST_AUTH__;
+    if (globalAuth && typeof globalAuth.setTokens === "function") {
+      try {
+        globalAuth.setTokens({ access_token: normalizedToken });
+      } catch (_error) {}
+    }
   };
 })();`;
 }
@@ -473,6 +505,7 @@ export default async function HomePage() {
   const runtimeGraphqlHttpUrl = resolveRuntimeGraphqlHttpUrl();
   const runtimeGraphqlWsUrl = resolveRuntimeGraphqlWsUrl(runtimeGraphqlHttpUrl);
   const moduleRuntimeBootstrapScript = buildModuleRuntimeBootstrapScript();
+  const authConfig = resolveAuthRuntimeConfig();
 
   return (
     <>
@@ -504,10 +537,25 @@ export default async function HomePage() {
         data-theme-mode-default={defaultThemeMode}
         data-theme-switcher-position={themeSwitcherPosition}
         data-theme-switcher-dock-direction={themeSwitcherDockDirection}
+        data-auth-enabled={authConfig.enabled ? "true" : "false"}
+        data-auth-client-id={authConfig.clientId || undefined}
+        data-auth-scope={authConfig.scope || undefined}
+        data-auth-audience={authConfig.audience}
+        data-auth-authorization-url={authConfig.authorizationUrl}
+        data-auth-token-url={authConfig.tokenUrl}
+        data-auth-user-info-url={authConfig.userInfoUrl}
+        data-auth-logout-url={authConfig.logoutUrl}
+        data-auth-redirect-uri={authConfig.redirectUri}
+        data-auth-post-logout-redirect-uri={authConfig.postLogoutRedirectUri}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
+      <AuthRuntimeInitializer config={authConfig} />
       {widgetDockEnabled ? (
-        <FloatingWidgetDock position={themeSwitcherPosition} direction={themeSwitcherDockDirection}>
+        <FloatingWidgetDock
+          position={themeSwitcherPosition}
+          direction={themeSwitcherDockDirection}
+          accessory={<ShellAuthProfileButton config={authConfig} position={themeSwitcherPosition} />}
+        >
           <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
         </FloatingWidgetDock>
       ) : null}

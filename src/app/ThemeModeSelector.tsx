@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Select from "@radix-ui/react-select";
 import { getBrowserLanguageTag, getShellUiText } from "./shellUiText";
 
@@ -69,6 +69,7 @@ export default function ThemeModeSelector({
   const [mode, setMode] = useState<ThemeMode>(normalizeThemeMode(defaultMode));
   const [open, setOpen] = useState(false);
   const [languageTag, setLanguageTag] = useState("en");
+  const selectorRef = useRef<HTMLDivElement | null>(null);
   const uiText = getShellUiText(languageTag);
   const toggleLabel = open ? uiText.themeToggleClose : uiText.themeToggleOpen;
 
@@ -98,19 +99,36 @@ export default function ThemeModeSelector({
     if (!open) {
       return;
     }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        return;
+      }
+      if (target.closest(".shell-theme-selector__content")) {
+        return;
+      }
+      if (selectorRef.current && !selectorRef.current.contains(target)) {
+        setOpen(false);
+      }
+    };
+
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpen(false);
       }
     };
+    document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleEscape);
     return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleEscape);
     };
   }, [open]);
 
   return (
     <div
+      ref={selectorRef}
       className="shell-theme-selector"
       data-enabled={enabled ? "true" : "false"}
       data-open={open ? "true" : "false"}

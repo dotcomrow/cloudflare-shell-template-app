@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
 
@@ -66,6 +66,7 @@ export default function FloatingWidgetDock({
   const [notificationCount, setNotificationCount] = useState(0);
   const [languageTag, setLanguageTag] = useState("en");
   const [portalReady, setPortalReady] = useState(false);
+  const dockRef = useRef<HTMLDivElement | null>(null);
   const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
   const toggleLabel = open ? uiText.dockToggleCollapse : uiText.dockToggleExpand;
   const notificationLabel =
@@ -137,8 +138,41 @@ export default function FloatingWidgetDock({
     };
   }, []);
 
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        return;
+      }
+      if (target.closest(".shell-theme-selector__content")) {
+        return;
+      }
+      if (dockRef.current && !dockRef.current.contains(target)) {
+        setOpen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [open]);
+
   const dock = (
     <div
+      ref={dockRef}
       className="shell-widget-dock"
       data-position={resolvedPosition}
     >

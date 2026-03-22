@@ -98,7 +98,12 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_auth_scope` (optional)
 - `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
 - `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
-- `app_auth_enabled` (optional; defaults to true when `app_auth_client_id`, authorization URL, and token URL are set)
+- `app_auth_enabled` (optional; defaults to true when gateway or OIDC browser auth config is present)
+- `app_auth_gateway_url` (optional; default `https://login.suncoast.systems`)
+- `app_auth_app_slug` (optional; default `shell`; must exist in auth-gateway allowed apps)
+- `app_auth_code_param` (optional; default `gateway_code`)
+- `app_auth_start_path` (optional; default `/start`)
+- `app_auth_exchange_path` (optional; default `/v1/auth/exchange`)
 - `app_auth_client_id` (required for browser login; falls back to `DIRECTUS_CLIENT_ID` when unset)
 - `app_auth_authorization_url` (optional; defaults from token URL by replacing `/token` with `/auth`)
 - `app_auth_token_url` (optional; defaults to `DIRECTUS_AUTH_TOKEN_URL`)
@@ -249,8 +254,9 @@ The shell now exposes a browser auth runtime for both in-shell components and MF
 - Floating profile button is rendered beside the widget dock.
 - Guest state uses a default profile silhouette icon.
 - Signed-in state uses profile `picture`/avatar (with deterministic fallback avatar URL when picture is missing).
-- Browser auth endpoints are normalized to `https://auth.suncoast.systems` (`auth`, `token`, `userinfo`, `logout`).
-- Login callback route: `/auth/callback`.
+- Browser login uses auth-gateway by default (`https://login.suncoast.systems/start` + `/v1/auth/exchange`).
+- Login callback route remains `/auth/callback` and exchanges `gateway_code` (or configured code param).
+- OIDC direct auth (`authorization_url` + `token_url`) remains available as fallback.
 
 Global API for MFEs:
 

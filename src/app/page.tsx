@@ -541,6 +541,11 @@ export default async function HomePage() {
         data-auth-client-id={authConfig.clientId || undefined}
         data-auth-scope={authConfig.scope || undefined}
         data-auth-audience={authConfig.audience}
+        data-auth-gateway-url={authConfig.gatewayUrl}
+        data-auth-gateway-app-slug={authConfig.gatewayAppSlug}
+        data-auth-gateway-code-param={authConfig.gatewayCodeParam}
+        data-auth-gateway-start-path={authConfig.gatewayStartPath}
+        data-auth-gateway-exchange-path={authConfig.gatewayExchangePath}
         data-auth-authorization-url={authConfig.authorizationUrl}
         data-auth-token-url={authConfig.tokenUrl}
         data-auth-user-info-url={authConfig.userInfoUrl}

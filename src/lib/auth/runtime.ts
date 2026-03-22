@@ -26,6 +26,9 @@ const AUTH_STATE_EVENT = "suncoast-auth-state";
 const AUTH_TOKEN_EVENT = "suncoast-auth-token";
 const DEFAULT_SCOPE = "openid profile email";
 const DEFAULT_CALLBACK_PATH = "/auth/callback";
+const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
+const DEFAULT_GATEWAY_START_PATH = "/start";
+const DEFAULT_GATEWAY_EXCHANGE_PATH = "/v1/auth/exchange";
 const EXPIRY_SAFETY_MS = 20_000;
 
 type RuntimeAuthSnapshot = {
@@ -112,6 +115,11 @@ function normalizeConfig(config: Partial<AuthRuntimeConfig> | undefined): AuthRu
     tokenUrl: asNonEmptyString(config?.tokenUrl) || undefined,
     userInfoUrl: asNonEmptyString(config?.userInfoUrl) || undefined,
     logoutUrl: asNonEmptyString(config?.logoutUrl) || undefined,
+    gatewayUrl: asNonEmptyString(config?.gatewayUrl) || undefined,
+    gatewayAppSlug: asNonEmptyString(config?.gatewayAppSlug) || undefined,
+    gatewayCodeParam: asNonEmptyString(config?.gatewayCodeParam) || undefined,
+    gatewayStartPath: asNonEmptyString(config?.gatewayStartPath) || undefined,
+    gatewayExchangePath: asNonEmptyString(config?.gatewayExchangePath) || undefined,
     audience: asNonEmptyString(config?.audience) || undefined,
     redirectUri: asNonEmptyString(config?.redirectUri) || undefined,
     postLogoutRedirectUri: asNonEmptyString(config?.postLogoutRedirectUri) || undefined,
@@ -139,6 +147,11 @@ function readConfigFromDom(): Partial<AuthRuntimeConfig> {
     clientId: root.dataset.authClientId,
     scope: root.dataset.authScope,
     audience: root.dataset.authAudience,
+    gatewayUrl: root.dataset.authGatewayUrl,
+    gatewayAppSlug: root.dataset.authGatewayAppSlug,
+    gatewayCodeParam: root.dataset.authGatewayCodeParam,
+    gatewayStartPath: root.dataset.authGatewayStartPath,
+    gatewayExchangePath: root.dataset.authGatewayExchangePath,
     authorizationUrl: root.dataset.authAuthorizationUrl,
     tokenUrl: root.dataset.authTokenUrl,
     userInfoUrl: root.dataset.authUserInfoUrl,
@@ -522,6 +535,48 @@ function getPostLogoutRedirectUri(config: AuthRuntimeConfig, overrideValue?: str
   return window.location.origin;
 }
 
+function normalizePath(value: string | undefined, fallback: string): string {
+  const source = asNonEmptyString(value);
+  if (!source) {
+    return fallback;
+  }
+  return source.startsWith("/") ? source : `/${source}`;
+}
+
+function getGatewayCodeParam(config: AuthRuntimeConfig): string {
+  const candidate = asNonEmptyString(config.gatewayCodeParam) || DEFAULT_GATEWAY_CODE_PARAM;
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate)) {
+    return DEFAULT_GATEWAY_CODE_PARAM;
+  }
+  return candidate;
+}
+
+function isGatewayAuthEnabled(config: AuthRuntimeConfig): boolean {
+  return Boolean(asNonEmptyString(config.gatewayUrl) && asNonEmptyString(config.gatewayAppSlug));
+}
+
+function getGatewayStartUrl(config: AuthRuntimeConfig, returnTo: string): string {
+  const baseUrl = asNonEmptyString(config.gatewayUrl);
+  const appSlug = asNonEmptyString(config.gatewayAppSlug);
+  if (!baseUrl || !appSlug) {
+    throw new Error("Auth gateway login is not configured.");
+  }
+  const startPath = normalizePath(config.gatewayStartPath, DEFAULT_GATEWAY_START_PATH);
+  const url = new URL(startPath, baseUrl);
+  url.searchParams.set("app", appSlug);
+  url.searchParams.set("return_to", returnTo);
+  return url.toString();
+}
+
+function getGatewayExchangeUrl(config: AuthRuntimeConfig): string {
+  const baseUrl = asNonEmptyString(config.gatewayUrl);
+  if (!baseUrl) {
+    throw new Error("Auth gateway exchange is not configured.");
+  }
+  const exchangePath = normalizePath(config.gatewayExchangePath, DEFAULT_GATEWAY_EXCHANGE_PATH);
+  return new URL(exchangePath, baseUrl).toString();
+}
+
 async function createCodeChallenge(verifier: string): Promise<string> {
   const input = new TextEncoder().encode(verifier);
   const digest = await crypto.subtle.digest("SHA-256", input);
@@ -613,6 +668,33 @@ function mapTokenResponseToStateUpdate(response: Partial<AuthTokenResponse>): Pa
   };
 }
 
+async function exchangeGatewayCodeForToken(code: string): Promise<AuthTokenResponse> {
+  const { config } = getStore();
+  const appSlug = asNonEmptyString(config.gatewayAppSlug);
+  if (!appSlug) {
+    throw new Error("Auth gateway app slug is not configured.");
+  }
+  const exchangeUrl = getGatewayExchangeUrl(config);
+  const response = await fetch(exchangeUrl, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      code,
+      app_slug: appSlug,
+    }),
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gateway code exchange failed (${response.status}).`);
+  }
+
+  return (await response.json()) as AuthTokenResponse;
+}
+
 async function exchangeAuthorizationCodeForToken(
   code: string,
   codeVerifier: string,
@@ -687,6 +769,25 @@ async function beginLogin(options?: AuthLoginOptions): Promise<void> {
   if (!config.enabled) {
     throw new Error("Auth is disabled for this shell.");
   }
+
+  const returnTo = asNonEmptyString(options?.returnTo) || window.location.href;
+  const redirectUri = getRedirectUri(config);
+
+  if (isGatewayAuthEnabled(config)) {
+    const startUrl = getGatewayStartUrl(config, redirectUri);
+    writeSessionValue(SESSION_KEY_PKCE_VERIFIER, "");
+    writeSessionValue(SESSION_KEY_OAUTH_STATE, "");
+    writeSessionValue(SESSION_KEY_RETURN_TO, returnTo);
+
+    applyState({
+      status: "authenticating",
+      error: null,
+    });
+
+    window.location.assign(startUrl);
+    return;
+  }
+
   if (!config.authorizationUrl || !config.clientId) {
     throw new Error("Authorization URL or client ID is not configured.");
   }
@@ -694,8 +795,6 @@ async function beginLogin(options?: AuthLoginOptions): Promise<void> {
   const verifier = randomBase64Url(64);
   const challenge = await createCodeChallenge(verifier);
   const state = randomBase64Url(24);
-  const returnTo = asNonEmptyString(options?.returnTo) || window.location.href;
-  const redirectUri = getRedirectUri(config);
   const authorizationUrl = new URL(config.authorizationUrl);
 
   authorizationUrl.searchParams.set("response_type", "code");
@@ -725,12 +824,14 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
   const store = getStore();
   const { config } = store;
   const activeUrl = callbackUrl ? new URL(callbackUrl, window.location.origin) : new URL(window.location.href);
+  const gatewayCodeParam = getGatewayCodeParam(config);
+  const gatewayCode = asNonEmptyString(activeUrl.searchParams.get(gatewayCodeParam));
   const code = asNonEmptyString(activeUrl.searchParams.get("code"));
   const error = asNonEmptyString(activeUrl.searchParams.get("error"));
   const incomingState = asNonEmptyString(activeUrl.searchParams.get("state"));
   const returnTo = readSessionValue(SESSION_KEY_RETURN_TO) || window.location.origin;
 
-  if (!code && !error) {
+  if (!gatewayCode && !code && !error) {
     return {
       ok: false,
       state: store.state,
@@ -772,6 +873,69 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       returnTo,
       error: nextState.error ?? undefined,
     };
+  }
+
+  if (isGatewayAuthEnabled(config)) {
+    if (!gatewayCode) {
+      const nextState = applyState({
+        status: "error",
+        error: "Auth gateway callback code was not provided.",
+      });
+      clearSessionKeys();
+      return {
+        ok: false,
+        state: nextState,
+        returnTo,
+        error: nextState.error ?? undefined,
+      };
+    }
+
+    try {
+      applyState({
+        status: "authenticating",
+        error: null,
+      });
+
+      const tokenResponse = await exchangeGatewayCodeForToken(gatewayCode);
+      const nextState = applyState(mapTokenResponseToStateUpdate(tokenResponse));
+      const fetchedProfile = await fetchUserInfo(nextState.accessToken);
+      if (fetchedProfile) {
+        applyState({
+          profile: fetchedProfile,
+          status: "ready",
+          error: null,
+        });
+      }
+
+      clearSessionKeys();
+      return {
+        ok: true,
+        state: getStore().state,
+        returnTo,
+      };
+    } catch (exchangeError) {
+      const message =
+        exchangeError instanceof Error
+          ? exchangeError.message
+          : "Failed to complete sign-in callback.";
+      const nextState = applyState({
+        status: "error",
+        error: message,
+        isAuthenticated: false,
+        accessToken: "",
+        refreshToken: "",
+        idToken: "",
+        expiresAt: null,
+        profile: null,
+      });
+      clearSessionKeys();
+      return {
+        ok: false,
+        state: nextState,
+        returnTo,
+        error: message,
+      };
+    }
   }
 
   const expectedState = readSessionValue(SESSION_KEY_OAUTH_STATE);

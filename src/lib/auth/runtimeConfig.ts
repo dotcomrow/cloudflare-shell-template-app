@@ -1,6 +1,11 @@
 import type { AuthRuntimeConfig } from "./types";
 
 const DEFAULT_SCOPE = "openid profile email";
+const DEFAULT_GATEWAY_URL = "https://login.suncoast.systems";
+const DEFAULT_GATEWAY_APP_SLUG = "shell";
+const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
+const DEFAULT_GATEWAY_START_PATH = "/start";
+const DEFAULT_GATEWAY_EXCHANGE_PATH = "/v1/auth/exchange";
 const CANONICAL_AUTH_HOST = "auth.suncoast.systems";
 const CANONICAL_AUTH_BASE_PATH = "/realms/external/protocol/openid-connect";
 const CANONICAL_TOKEN_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/token`;
@@ -64,6 +69,12 @@ function forceCanonicalAuthHost(url: string | undefined): string | undefined {
 }
 
 export function resolveAuthRuntimeConfig(): AuthRuntimeConfig {
+  const gatewayUrl = asNonEmptyString(process.env.APP_AUTH_GATEWAY_URL) ?? DEFAULT_GATEWAY_URL;
+  const gatewayAppSlug = asNonEmptyString(process.env.APP_AUTH_APP_SLUG) ?? DEFAULT_GATEWAY_APP_SLUG;
+  const gatewayCodeParam = asNonEmptyString(process.env.APP_AUTH_CODE_PARAM) ?? DEFAULT_GATEWAY_CODE_PARAM;
+  const gatewayStartPath = asNonEmptyString(process.env.APP_AUTH_START_PATH) ?? DEFAULT_GATEWAY_START_PATH;
+  const gatewayExchangePath =
+    asNonEmptyString(process.env.APP_AUTH_EXCHANGE_PATH) ?? DEFAULT_GATEWAY_EXCHANGE_PATH;
   const clientId =
     asNonEmptyString(process.env.APP_AUTH_CLIENT_ID) ??
     asNonEmptyString(process.env.DIRECTUS_CLIENT_ID) ??
@@ -93,13 +104,20 @@ export function resolveAuthRuntimeConfig(): AuthRuntimeConfig {
   const redirectUri = asNonEmptyString(process.env.APP_AUTH_REDIRECT_URI);
   const postLogoutRedirectUri = asNonEmptyString(process.env.APP_AUTH_POST_LOGOUT_REDIRECT_URI);
 
-  const defaultEnabled = Boolean(clientId && authorizationUrl && tokenUrl);
+  const defaultEnabled = Boolean(
+    (gatewayUrl && gatewayAppSlug) || (clientId && authorizationUrl && tokenUrl),
+  );
   const enabled = asBoolean(process.env.APP_AUTH_ENABLED, defaultEnabled);
 
   return {
     enabled,
     clientId,
     scope,
+    ...(gatewayUrl ? { gatewayUrl } : {}),
+    ...(gatewayAppSlug ? { gatewayAppSlug } : {}),
+    ...(gatewayCodeParam ? { gatewayCodeParam } : {}),
+    ...(gatewayStartPath ? { gatewayStartPath } : {}),
+    ...(gatewayExchangePath ? { gatewayExchangePath } : {}),
     ...(audience ? { audience } : {}),
     ...(authorizationUrl ? { authorizationUrl } : {}),
     ...(tokenUrl ? { tokenUrl } : {}),

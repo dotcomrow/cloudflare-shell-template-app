@@ -16,6 +16,11 @@ export type AuthRuntimeConfig = {
   clientId: string;
   scope: string;
   audience?: string;
+  gatewayUrl?: string;
+  gatewayAppSlug?: string;
+  gatewayCodeParam?: string;
+  gatewayStartPath?: string;
+  gatewayExchangePath?: string;
   authorizationUrl?: string;
   tokenUrl?: string;
   userInfoUrl?: string;

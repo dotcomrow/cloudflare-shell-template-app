@@ -8,6 +8,8 @@ const inputTargets = process.argv.slice(2);
 const targets = inputTargets.length > 0 ? inputTargets : defaultTargets;
 
 const prefetchHintGuard = 'endsWith("/server/prefetch-hints.json")';
+const sriManifestGuard = 'endsWith("/server/subresource-integrity-manifest.json")';
+const handleMissingGuard = 'typeof handleMissing<"u"&&handleMissing';
 const missingManifestPattern =
   /throw new Error\(`Unexpected loadManifest\(\$\{(path\d+)\}\) call!`\)/;
 
@@ -24,7 +26,11 @@ for (const rawTarget of targets) {
 
   const source = readFileSync(targetPath, "utf8");
 
-  if (source.includes(prefetchHintGuard)) {
+  if (
+    source.includes(prefetchHintGuard) &&
+    source.includes(sriManifestGuard) &&
+    source.includes(handleMissingGuard)
+  ) {
     console.log(`[patch-prefetch-hints] Already patched: ${rawTarget}`);
     continue;
   }
@@ -32,7 +38,7 @@ for (const rawTarget of targets) {
   let matched = false;
   const patched = source.replace(missingManifestPattern, (match, pathVar) => {
     matched = true;
-    return `if(${pathVar}.endsWith("/server/prefetch-hints.json"))return{};${match}`;
+    return `if(${pathVar}.endsWith("/server/prefetch-hints.json"))return{};if(${pathVar}.endsWith("/server/subresource-integrity-manifest.json"))return{};if(typeof handleMissing<"u"&&handleMissing)return{};${match}`;
   });
 
   if (!matched) {

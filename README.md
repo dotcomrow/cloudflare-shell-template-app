@@ -37,7 +37,7 @@ renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directl
 Deployments are Terraform-first:
 
 1. GitHub Action builds OpenNext output (`.open-next/*`).
-   - Build runs a post-step patch (`scripts/patch-prefetch-hints-loader.mjs`) so generated Workers accept `/.next/server/prefetch-hints.json` on Next.js 16.2.
+   - Build runs a post-step patch (`scripts/patch-prefetch-hints-loader.mjs`) so generated Workers accept new Next.js 16.2 manifest lookups (for example `prefetch-hints` and `subresource-integrity`).
 2. GitHub Action runs `wrangler deploy --dry-run` to produce a bundled `worker.js`.
 3. Worker bundle + assets are copied into `terraform/.open-next`.
 4. Terraform Cloud applies:

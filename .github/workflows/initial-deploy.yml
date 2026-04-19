@@ -177,12 +177,17 @@ jobs:
 
           create_vars_for_workspace() {
             local workspace_id="$1"
+            local deployment_environment="$2"
             create_var "$workspace_id" "project_name" "${{ github.event.repository.name }}" "project name"
             create_var "$workspace_id" "org_name" "${{ github.repository_owner }}" "organization name"
+            create_var "$workspace_id" "directus_client_lookup_from_vault" "true" "resolve directus client credentials from vault"
+            create_var "$workspace_id" "cache_refresh_auth_audience_lookup_from_vault" "true" "resolve refresh auth audience from vault"
+            create_var "$workspace_id" "directus_content_site_key" "external" "content site key"
+            create_var "$workspace_id" "deployment_environment" "$deployment_environment" "deployment environment"
           }
 
-          create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_production }}"
-          create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_preview }}"
+          create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_production }}" "production"
+          create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_preview }}" "preview"
 
       - name: Create release
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd

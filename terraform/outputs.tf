@@ -103,6 +103,16 @@ output "directus_auth_token_url_effective" {
   description = "Token URL injected into the Worker (explicit variable or managed Keycloak tunnel hostname/path)."
 }
 
+output "directus_auth_audience_effective" {
+  value       = local.directus_auth_audience_effective
+  description = "Audience injected into DIRECTUS_AUTH_AUDIENCE (explicit variable or Vault-derived fallback)."
+}
+
+output "directus_client_id_effective" {
+  value       = local.directus_client_id_effective
+  description = "Client id injected into DIRECTUS_CLIENT_ID (explicit variable or Vault-derived fallback)."
+}
+
 output "cache_refresh_auth_jwks_url_effective" {
   value       = local.cache_refresh_auth_jwks_url_effective
   description = "JWKS URL injected into the Worker (explicit variable or derived from DIRECTUS_AUTH_TOKEN_URL)."

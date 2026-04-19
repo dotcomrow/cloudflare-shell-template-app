@@ -107,49 +107,19 @@ async function loadJwks(url: string, timeoutMs: number): Promise<Jwk[]> {
 }
 
 export async function loadJwksFromCandidates(urls: string[], timeoutMs: number): Promise<Jwk[]> {
-  const settled = await Promise.allSettled(
-    urls.map(async (url) => ({ url, keys: await loadJwks(url, timeoutMs) })),
-  );
-
-  const successful = settled.filter(
-    (entry): entry is PromiseFulfilledResult<{ url: string; keys: Jwk[] }> =>
-      entry.status === "fulfilled",
-  );
-  if (successful.length > 0) {
-    const mergedKeys = new Map<string, Jwk>();
-    successful.forEach((entry) => {
-      entry.value.keys.forEach((key, keyIndex) => {
-        const fingerprint = [
-          key.kid ?? "",
-          key.kty ?? "",
-          key.alg ?? "",
-          key.use ?? "",
-          key.n ?? "",
-          key.e ?? "",
-        ].join("|");
-        const dedupeKey = fingerprint !== "|||||" ? fingerprint : `${entry.value.url}#${keyIndex}`;
-        if (!mergedKeys.has(dedupeKey)) {
-          mergedKeys.set(dedupeKey, key);
-        }
-      });
-    });
-    const merged = Array.from(mergedKeys.values());
-    if (merged.length > 0) {
-      return merged;
+  const errors: string[] = [];
+  for (const url of urls) {
+    try {
+      const keys = await loadJwks(url, timeoutMs);
+      if (keys.length > 0) {
+        return keys;
+      }
+      errors.push(`${url}: JWKS response contained no keys.`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown JWKS fetch error.";
+      errors.push(`${url}: ${message}`);
     }
   }
-
-  const errors: string[] = [];
-  settled.forEach((entry, index) => {
-    if (entry.status !== "rejected") {
-      return;
-    }
-    const url = urls[index] ?? "<unknown>";
-    const reason = entry.reason;
-    const message =
-      reason instanceof Error ? reason.message : "Unknown JWKS fetch error.";
-    errors.push(`${url}: ${message}`);
-  });
 
   throw new Error(`JWKS validation failed for all configured URLs. ${errors.join(" | ")}`);
 }

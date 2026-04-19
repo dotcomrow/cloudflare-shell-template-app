@@ -162,8 +162,8 @@ export function appendJwksUrl(
   }
 
   if (urls.includes(candidate)) {
-    return urls;
+    return [candidate, ...urls.filter((url) => url !== candidate)];
   }
 
-  return [...urls, candidate];
+  return [candidate, ...urls];
 }

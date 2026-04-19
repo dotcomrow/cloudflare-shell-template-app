@@ -144,7 +144,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_cache_allow_runtime_refresh` (optional, default `false`)
 - `directus_cache_seed_on_miss` (optional, default `true`; allows first-request cache bootstrap)
 - `directus_media_proxy_endpoint` (optional, default `https://graphql.internal`)
-- `directus_media_fetch_image_action` (optional, default `gravitee_directus_image_action_api_fetch_image_fetch_image_post`)
+- `directus_media_fetch_image_action` (optional, default empty; supports one or more comma-separated mutation names, and the Worker auto-discovers/falls back when not set)
 - `directus_media_fetch_timeout_seconds` (optional, default `20`)
 - `directus_media_fetch_max_bytes` (optional, default `52428800`)
 - `directus_media_proxy_asset_path_prefix` (legacy passthrough setting; kept for compatibility)

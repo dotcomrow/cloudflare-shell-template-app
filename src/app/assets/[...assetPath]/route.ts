@@ -7,6 +7,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DEFAULT_PROXY_ENDPOINT = "https://graphql.internal";
 const DEFAULT_PROXY_GRAPHQL_PATH = "/graphql";
+const DEFAULT_MEDIA_PROXY_ASSET_PATH_PREFIX = "/directus/assets";
 const DEFAULT_MEDIA_FETCH_ACTION = "";
 const DEFAULT_MEDIA_FETCH_ACTION_CANDIDATES = [
   "gravitee_directus_image_action_api_hasura_actions_fetch_image_post",
@@ -263,6 +264,18 @@ function normalizeProxyApiBaseUrl(): string {
   } catch {
     return base.replace(/\/graphql\/?$/i, "").replace(/\/+$/, "");
   }
+}
+
+function normalizeMediaProxyAssetPathPrefix(): string {
+  const configured = (process.env.DIRECTUS_MEDIA_PROXY_ASSET_PATH_PREFIX ?? "").trim();
+  const candidate = configured || DEFAULT_MEDIA_PROXY_ASSET_PATH_PREFIX;
+  const normalized = candidate.replace(/\/+$/, "");
+  if (!normalized.startsWith("/")) {
+    throw new Error(
+      `Invalid DIRECTUS_MEDIA_PROXY_ASSET_PATH_PREFIX '${candidate}'. Expected a leading '/'.`,
+    );
+  }
+  return normalized;
 }
 
 function resolveFetchActionHttpFallbackUrls(): string[] {
@@ -622,6 +635,74 @@ async function fetchImageViaHttpFallback(
   return null;
 }
 
+function buildAssetProxyFallbackUrl(assetSegments: string[], request: Request): string {
+  const base = normalizeProxyApiBaseUrl();
+  const prefix = normalizeMediaProxyAssetPathPrefix();
+  const encodedSegments = assetSegments.map((segment) => encodeURIComponent(segment));
+  const suffix = encodedSegments.join("/");
+  const requestUrl = new URL(request.url);
+
+  const baseUrl = base.endsWith("/") ? base : `${base}/`;
+  const target = new URL(baseUrl);
+  target.pathname = `${prefix}/${suffix}`.replace(/\/{2,}/g, "/");
+  target.search = requestUrl.search;
+  return target.toString();
+}
+
+async function fetchFromDirectusAssetProxyFallback(
+  env: RuntimeEnv,
+  request: Request,
+  assetSegments: string[],
+  cacheControl: string,
+): Promise<Response | null> {
+  const targetUrl = buildAssetProxyFallbackUrl(assetSegments, request);
+  const headers = new Headers();
+  const accept = request.headers.get("accept");
+  if (accept) {
+    headers.set("accept", accept);
+  }
+  const range = request.headers.get("range");
+  if (range) {
+    headers.set("range", range);
+  }
+
+  const authorization = request.headers.get("authorization");
+  if (authorization) {
+    headers.set("authorization", authorization);
+  } else {
+    const serviceToken = await fetchServiceAccessToken();
+    if (serviceToken) {
+      headers.set("authorization", `Bearer ${serviceToken}`);
+    }
+  }
+
+  const init: RequestInit = {
+    method: request.method,
+    headers,
+    cache: "no-store",
+  };
+
+  const upstreamResponse = env.GRAPHQL
+    ? await env.GRAPHQL.fetch(targetUrl, init)
+    : await fetch(targetUrl, init);
+
+  if (!upstreamResponse.ok) {
+    return null;
+  }
+
+  const responseHeaders = new Headers(upstreamResponse.headers);
+  if (!responseHeaders.has("Cache-Control")) {
+    responseHeaders.set("Cache-Control", cacheControl);
+  }
+  responseHeaders.set("X-Cms-Media-Cache", "DIRECTUS-PROXY");
+  responseHeaders.set("Accept-Ranges", "bytes");
+
+  return new Response(request.method === "HEAD" ? null : upstreamResponse.body, {
+    status: upstreamResponse.status,
+    headers: responseHeaders,
+  });
+}
+
 function parseSingleByteRange(rangeHeader: string | null, size: number): ByteRange | null {
   const value = (rangeHeader ?? "").trim();
   if (!value) {
@@ -954,6 +1035,16 @@ async function handleAssetRequest(request: Request, params: RouteParams): Promis
   try {
     actionPayload = await fetchImageFromHasuraAction(env, request, assetId);
   } catch (error) {
+    const directusProxyFallback = await fetchFromDirectusAssetProxyFallback(
+      env,
+      request,
+      assetSegments,
+      cacheControl,
+    );
+    if (directusProxyFallback) {
+      return directusProxyFallback;
+    }
+
     const message =
       error instanceof Error && error.message.trim().length > 0
         ? error.message

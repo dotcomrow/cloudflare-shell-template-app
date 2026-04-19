@@ -106,11 +106,13 @@ output "directus_auth_token_url_effective" {
 output "directus_auth_audience_effective" {
   value       = local.directus_auth_audience_effective
   description = "Audience injected into DIRECTUS_AUTH_AUDIENCE (explicit variable or Vault-derived fallback)."
+  sensitive   = true
 }
 
 output "directus_client_id_effective" {
   value       = local.directus_client_id_effective
   description = "Client id injected into DIRECTUS_CLIENT_ID (explicit variable or Vault-derived fallback)."
+  sensitive   = true
 }
 
 output "cache_refresh_auth_jwks_url_effective" {

@@ -15,8 +15,8 @@ const DEFAULT_MEDIA_FETCH_ACTION_CANDIDATES = [
   "gravitee_directus_image_action_api_directus_image_action_fetch_image_post",
   "gravitee_directus_image_action_api_fetch_image_post",
   "gravitee_directus_image_action_api_fetch_image_fetch_image_post",
-  "gravitee_directus_image_action_api_hasurafetchimage",
   "gravitee_directus_image_action_api_fetchimage",
+  "gravitee_directus_image_action_api_hasurafetchimage",
 ];
 const MEDIA_FETCH_HTTP_FALLBACK_PATHS = [
   "/directus-image-action/fetch-image",
@@ -33,6 +33,7 @@ const DEFAULT_FETCH_MAX_BYTES = 52428800;
 const FETCH_MAX_BYTES_HARD_LIMIT = 104857600;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
 const ACTION_DISCOVERY_COOLDOWN_MS = 60_000;
+const RETRYABLE_UPSTREAM_ACTION_HTTP_PATTERN = /Upstream HTTP (401|404|405|408|409|415|422|429|5\d{2})\b/i;
 
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 let discoveredFetchActionName: string | null = null;
@@ -236,16 +237,30 @@ function scoreDiscoveredActionName(name: string): number {
   if (value.includes("fetch_image")) {
     score += 40;
   }
-  if (value.includes("hasurafetchimage")) {
-    score += 30;
-  }
   if (value.includes("fetchimage")) {
+    score += 40;
+  }
+  if (value.includes("hasurafetchimage")) {
     score += 20;
   }
   if (value.endsWith("_post")) {
     score += 10;
   }
   return score;
+}
+
+function isRetryableActionFailure(actionName: string, message: string): boolean {
+  const normalizedName = actionName.toLowerCase();
+  if (
+    normalizedName.includes("hasurafetchimage") ||
+    normalizedName.includes("hasura_actions_fetch_image")
+  ) {
+    // This endpoint expects a Hasura action envelope and commonly rejects generic payloads.
+    if (RETRYABLE_UPSTREAM_ACTION_HTTP_PATTERN.test(message) || /unprocessable entity/i.test(message)) {
+      return true;
+    }
+  }
+  return RETRYABLE_UPSTREAM_ACTION_HTTP_PATTERN.test(message);
 }
 
 function normalizeProxyApiBaseUrl(): string {
@@ -913,6 +928,10 @@ async function fetchImageFromHasuraAction(
 
     lastErrorMessage = result.message;
     if (result.missingField) {
+      missingFieldErrorSeen = true;
+      continue;
+    }
+    if (isRetryableActionFailure(actionName, result.message)) {
       missingFieldErrorSeen = true;
       continue;
     }

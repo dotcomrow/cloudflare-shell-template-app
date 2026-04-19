@@ -16,8 +16,6 @@ jobs:
     env:
       TF_CLOUD_ORGANIZATION: ${{ github.repository_owner }}
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
-      TFC_WORKSPACE_PRODUCTION: ${{ vars.TFC_WORKSPACE_PRODUCTION }}
-      TFC_WORKSPACE_PREVIEW: ${{ vars.TFC_WORKSPACE_PREVIEW }}
       TF_REGISTRY_CLIENT_TIMEOUT: "120"
       TF_REGISTRY_DISCOVERY_RETRY: "8"
 
@@ -33,8 +31,8 @@ jobs:
         id: target
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: |
-          PROD_WORKSPACE="${TFC_WORKSPACE_PRODUCTION:-${{ github.event.repository.name }}}"
-          PREVIEW_WORKSPACE="${TFC_WORKSPACE_PREVIEW:-${{ github.event.repository.name }}-preview}"
+          PROD_WORKSPACE="${{ github.event.repository.name }}"
+          PREVIEW_WORKSPACE="${{ github.event.repository.name }}-preview"
 
           if [ "${GITHUB_REF_NAME}" = "prod" ]; then
             echo "workspace=${PROD_WORKSPACE}" >> "$GITHUB_OUTPUT"
@@ -98,7 +96,6 @@ jobs:
         uses: hashicorp/tfc-workflows-github/actions/create-run@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: apply-run
         env:
-          TF_VAR_deployment_environment: '"${{ steps.target.outputs.deployment_environment }}"'
           TF_VAR_manage_d1_resources: ${{ steps.target.outputs.manage_d1_resources }}
           TF_VAR_manage_r2_resources: ${{ steps.target.outputs.manage_r2_resources }}
         with:

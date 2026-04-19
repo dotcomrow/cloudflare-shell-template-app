@@ -139,12 +139,14 @@ jobs:
             local key="$2"
             local value="$3"
             local description="$4"
+            local hcl="${5:-false}"
 
             jq -n \
               --arg key "$key" \
               --arg value "$value" \
               --arg description "$description" \
               --arg workspace_id "$workspace_id" \
+              --argjson hcl "$hcl" \
               '{
                 data: {
                   type: "vars",
@@ -153,7 +155,7 @@ jobs:
                     value: $value,
                     description: $description,
                     category: "terraform",
-                    hcl: false,
+                    hcl: $hcl,
                     sensitive: false
                   },
                   relationships: {
@@ -180,8 +182,8 @@ jobs:
             local deployment_environment="$2"
             create_var "$workspace_id" "project_name" "${{ github.event.repository.name }}" "project name"
             create_var "$workspace_id" "org_name" "${{ github.repository_owner }}" "organization name"
-            create_var "$workspace_id" "directus_client_lookup_from_vault" "true" "resolve directus client credentials from vault"
-            create_var "$workspace_id" "cache_refresh_auth_audience_lookup_from_vault" "true" "resolve refresh auth audience from vault"
+            create_var "$workspace_id" "directus_client_lookup_from_vault" "true" "resolve directus client credentials from vault" "true"
+            create_var "$workspace_id" "cache_refresh_auth_audience_lookup_from_vault" "true" "resolve refresh auth audience from vault" "true"
             create_var "$workspace_id" "directus_content_site_key" "external" "content site key"
             create_var "$workspace_id" "deployment_environment" "$deployment_environment" "deployment environment"
           }

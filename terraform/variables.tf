@@ -290,9 +290,9 @@ variable "directus_media_proxy_endpoint" {
 }
 
 variable "directus_media_fetch_image_action" {
-  description = "Hasura mutation field name used by /assets route to fetch media through the image action service."
+  description = "Hasura mutation field name (or comma-separated candidate names) used by /assets route to fetch media through the image action service. Leave blank to use auto-discovery/fallbacks."
   type        = string
-  default     = "gravitee_directus_image_action_api_fetch_image_fetch_image_post"
+  default     = ""
   nullable    = false
 }
 

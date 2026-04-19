@@ -4,10 +4,26 @@ import type { ServiceBindingFetcher } from "@lib/cms/directus/types";
 export const runtime = "nodejs";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DEFAULT_PROXY_ENDPOINT = "https://graphql.internal";
 const DEFAULT_PROXY_GRAPHQL_PATH = "/graphql";
-const DEFAULT_MEDIA_FETCH_ACTION =
-  "gravitee_directus_image_action_api_fetch_image_fetch_image_post";
+const DEFAULT_MEDIA_FETCH_ACTION = "";
+const DEFAULT_MEDIA_FETCH_ACTION_CANDIDATES = [
+  "gravitee_directus_image_action_api_hasura_actions_fetch_image_post",
+  "gravitee_directus_image_action_api_directus_image_action_hasura_actions_fetch_image_post",
+  "gravitee_directus_image_action_api_directus_image_action_fetch_image_post",
+  "gravitee_directus_image_action_api_fetch_image_post",
+  "gravitee_directus_image_action_api_fetch_image_fetch_image_post",
+  "gravitee_directus_image_action_api_hasurafetchimage",
+  "gravitee_directus_image_action_api_fetchimage",
+];
+const MEDIA_FETCH_HTTP_FALLBACK_PATHS = [
+  "/directus-image-action/fetch-image",
+  "/directus-image-action/hasura/actions/fetch-image",
+  "/fetch-image/fetch-image",
+  "/fetch-image",
+];
+const MUTATION_FIELD_NOT_FOUND_PATTERN = /field '([^']+)' not found in type:\s*'mutation_root'/i;
 const DEFAULT_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const DEFAULT_TOKEN_URL =
   "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
@@ -15,8 +31,11 @@ const DEFAULT_FETCH_TIMEOUT_SECONDS = 20;
 const DEFAULT_FETCH_MAX_BYTES = 52428800;
 const FETCH_MAX_BYTES_HARD_LIMIT = 104857600;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
+const ACTION_DISCOVERY_COOLDOWN_MS = 60_000;
 
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
+let discoveredFetchActionName: string | null = null;
+let lastActionDiscoveryAttemptMs = 0;
 
 type RouteParams = {
   assetPath?: string[];
@@ -45,6 +64,16 @@ type GraphQLActionPayload<TData> = {
   errors?: GraphQLErrorPayload[];
 };
 
+type GraphQLMutationIntrospectionPayload = GraphQLActionPayload<{
+  __schema?: {
+    mutationType?: {
+      fields?: Array<{
+        name?: string;
+      }>;
+    };
+  };
+}>;
+
 type FetchImageActionResult = {
   ok?: boolean;
   source_url?: string;
@@ -62,6 +91,17 @@ type ByteRange = {
   start: number;
   end: number;
 };
+
+type ActionAttemptResult =
+  | {
+      ok: true;
+      payload: FetchImageActionResult;
+    }
+  | {
+      ok: false;
+      message: string;
+      missingField: boolean;
+    };
 
 function getRuntimeEnv(): RuntimeEnv {
   try {
@@ -127,13 +167,116 @@ function normalizeGraphQLEndpoint(): string {
   }
 }
 
-function normalizeFetchActionName(): string {
-  const configured = (process.env.DIRECTUS_MEDIA_FETCH_IMAGE_ACTION ?? "").trim();
-  const candidate = configured || DEFAULT_MEDIA_FETCH_ACTION;
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate)) {
-    throw new Error(`Invalid DIRECTUS_MEDIA_FETCH_IMAGE_ACTION '${candidate}'.`);
+function parseActionNames(raw: string): string[] {
+  const candidateNames = raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
+  candidateNames.forEach((candidate) => {
+    if (!IDENTIFIER_PATTERN.test(candidate)) {
+      throw new Error(`Invalid DIRECTUS_MEDIA_FETCH_IMAGE_ACTION '${candidate}'.`);
+    }
+  });
+
+  return candidateNames;
+}
+
+function dedupePreserveOrder(values: string[]): string[] {
+  const uniqueValues = new Set<string>();
+  const deduped: string[] = [];
+  values.forEach((value) => {
+    if (uniqueValues.has(value)) {
+      return;
+    }
+    uniqueValues.add(value);
+    deduped.push(value);
+  });
+  return deduped;
+}
+
+function resolveFetchActionCandidates(): string[] {
+  const configuredRaw = (
+    process.env.DIRECTUS_MEDIA_FETCH_IMAGE_ACTION ?? DEFAULT_MEDIA_FETCH_ACTION
+  ).trim();
+
+  const configured = configuredRaw.length > 0 ? parseActionNames(configuredRaw) : [];
+  const discovered = discoveredFetchActionName ? [discoveredFetchActionName] : [];
+  return dedupePreserveOrder([
+    ...discovered,
+    ...configured,
+    ...DEFAULT_MEDIA_FETCH_ACTION_CANDIDATES,
+  ]);
+}
+
+function isMissingMutationFieldError(message: string, attemptedField?: string): boolean {
+  const match = message.match(MUTATION_FIELD_NOT_FOUND_PATTERN);
+  if (!match) {
+    return false;
   }
-  return candidate;
+  if (!attemptedField) {
+    return true;
+  }
+  return (match[1] ?? "").toLowerCase() === attemptedField.toLowerCase();
+}
+
+function scoreDiscoveredActionName(name: string): number {
+  const value = name.toLowerCase();
+  let score = 0;
+  if (value.startsWith("gravitee_directus_image_action_")) {
+    score += 100;
+  }
+  if (value.includes("hasura_actions_fetch_image")) {
+    score += 60;
+  }
+  if (value.includes("directus_image_action_fetch_image")) {
+    score += 50;
+  }
+  if (value.includes("fetch_image")) {
+    score += 40;
+  }
+  if (value.includes("hasurafetchimage")) {
+    score += 30;
+  }
+  if (value.includes("fetchimage")) {
+    score += 20;
+  }
+  if (value.endsWith("_post")) {
+    score += 10;
+  }
+  return score;
+}
+
+function normalizeProxyApiBaseUrl(): string {
+  const base = normalizeProxyBaseUrl().trim();
+  if (base.length === 0) {
+    return DEFAULT_PROXY_ENDPOINT;
+  }
+
+  try {
+    const parsed = new URL(base);
+    if (parsed.pathname.endsWith(DEFAULT_PROXY_GRAPHQL_PATH)) {
+      parsed.pathname = parsed.pathname.slice(0, -DEFAULT_PROXY_GRAPHQL_PATH.length) || "/";
+    }
+    const normalized = parsed.toString();
+    return normalized.replace(/\/+$/, "");
+  } catch {
+    return base.replace(/\/graphql\/?$/i, "").replace(/\/+$/, "");
+  }
+}
+
+function resolveFetchActionHttpFallbackUrls(): string[] {
+  const base = normalizeProxyApiBaseUrl();
+  return dedupePreserveOrder(
+    MEDIA_FETCH_HTTP_FALLBACK_PATHS.map((path) => {
+      try {
+        return new URL(path, `${base}/`).toString();
+      } catch {
+        const normalizedBase = base.replace(/\/+$/, "");
+        return `${normalizedBase}${path}`;
+      }
+    }),
+  );
 }
 
 function readFetchTimeoutSeconds(): number {
@@ -271,6 +414,209 @@ async function fetchServiceAccessToken(): Promise<string | null> {
       expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
     };
     return accessToken;
+  }
+
+  return null;
+}
+
+async function buildUpstreamRequestHeaders(request: Request): Promise<Headers> {
+  const headers = new Headers();
+  headers.set("content-type", "application/json");
+  headers.set("accept", "application/json");
+
+  const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
+  const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
+  if (clientId && clientSecret) {
+    headers.set("x-client-id", clientId);
+    headers.set("x-client-secret", clientSecret);
+  }
+
+  const authorization = request.headers.get("authorization");
+  if (authorization) {
+    headers.set("authorization", authorization);
+    return headers;
+  }
+
+  const serviceToken = await fetchServiceAccessToken();
+  if (serviceToken) {
+    headers.set("authorization", `Bearer ${serviceToken}`);
+  }
+
+  return headers;
+}
+
+async function executeFetchImageActionMutation(
+  env: RuntimeEnv,
+  endpoint: string,
+  headers: Headers,
+  input: Record<string, unknown>,
+  actionName: string,
+): Promise<ActionAttemptResult> {
+  const payload = {
+    query: buildGraphQLMutation(actionName),
+    variables: {
+      input,
+    },
+  };
+
+  const init: RequestInit = {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  };
+
+  const response = env.GRAPHQL
+    ? await env.GRAPHQL.fetch(endpoint, init)
+    : await fetch(endpoint, init);
+
+  if (!response.ok) {
+    return {
+      ok: false,
+      missingField: false,
+      message: `GraphQL proxy request failed with HTTP ${response.status}.`,
+    };
+  }
+
+  let graphQlPayload: GraphQLActionPayload<{
+    fetchImage?: unknown;
+  }>;
+  try {
+    graphQlPayload = (await response.json()) as GraphQLActionPayload<{
+      fetchImage?: unknown;
+    }>;
+  } catch {
+    return {
+      ok: false,
+      missingField: false,
+      message: "GraphQL action returned a non-JSON response.",
+    };
+  }
+
+  if (Array.isArray(graphQlPayload.errors) && graphQlPayload.errors.length > 0) {
+    const messages = graphQlPayload.errors
+      .map((entry) => (entry?.message ?? "").trim())
+      .filter((entry) => entry.length > 0);
+    const message = messages[0] ?? "GraphQL action returned an unknown error.";
+    return {
+      ok: false,
+      missingField: isMissingMutationFieldError(message, actionName),
+      message,
+    };
+  }
+
+  const normalized = normalizeActionPayload(graphQlPayload.data?.fetchImage);
+  if (!normalized) {
+    return {
+      ok: false,
+      missingField: false,
+      message: "GraphQL action response is missing expected payload.",
+    };
+  }
+
+  return {
+    ok: true,
+    payload: normalized,
+  };
+}
+
+async function discoverFetchActionName(
+  env: RuntimeEnv,
+  endpoint: string,
+  headers: Headers,
+): Promise<string | null> {
+  if (discoveredFetchActionName) {
+    return discoveredFetchActionName;
+  }
+
+  const now = Date.now();
+  if (now - lastActionDiscoveryAttemptMs < ACTION_DISCOVERY_COOLDOWN_MS) {
+    return null;
+  }
+  lastActionDiscoveryAttemptMs = now;
+
+  const payload = {
+    query: "query DiscoverMutationFields { __schema { mutationType { fields { name } } } }",
+  };
+
+  const init: RequestInit = {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  };
+
+  const response = env.GRAPHQL
+    ? await env.GRAPHQL.fetch(endpoint, init)
+    : await fetch(endpoint, init);
+
+  if (!response.ok) {
+    return null;
+  }
+
+  let graphQlPayload: GraphQLMutationIntrospectionPayload;
+  try {
+    graphQlPayload = (await response.json()) as GraphQLMutationIntrospectionPayload;
+  } catch {
+    return null;
+  }
+
+  const fieldNames = (
+    graphQlPayload.data?.__schema?.mutationType?.fields ?? []
+  ).map((field) => (field?.name ?? "").trim());
+
+  const ranked = fieldNames
+    .filter((name) => name.length > 0 && IDENTIFIER_PATTERN.test(name))
+    .map((name) => ({
+      name,
+      score: scoreDiscoveredActionName(name),
+    }))
+    .filter((entry) => entry.score > 0)
+    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name));
+
+  if (ranked.length === 0) {
+    return null;
+  }
+
+  discoveredFetchActionName = ranked[0].name;
+  return discoveredFetchActionName;
+}
+
+async function fetchImageViaHttpFallback(
+  env: RuntimeEnv,
+  input: Record<string, unknown>,
+  headers: Headers,
+): Promise<FetchImageActionResult | null> {
+  const fallbackUrls = resolveFetchActionHttpFallbackUrls();
+  for (const fallbackUrl of fallbackUrls) {
+    const init: RequestInit = {
+      method: "POST",
+      headers,
+      body: JSON.stringify(input),
+      cache: "no-store",
+    };
+
+    const response = env.GRAPHQL
+      ? await env.GRAPHQL.fetch(fallbackUrl, init)
+      : await fetch(fallbackUrl, init);
+
+    if (!response.ok) {
+      continue;
+    }
+
+    let payload: unknown;
+    try {
+      payload = (await response.json()) as unknown;
+    } catch {
+      continue;
+    }
+
+    const normalized = normalizeActionPayload(payload);
+    if (!normalized) {
+      continue;
+    }
+
+    return normalized;
   }
 
   return null;
@@ -451,7 +797,6 @@ async function fetchImageFromHasuraAction(
   assetId: string,
 ): Promise<FetchImageActionResult> {
   const endpoint = normalizeGraphQLEndpoint();
-  const actionName = normalizeFetchActionName();
   const requestUrl = new URL(request.url);
   const query = buildActionQueryObject(requestUrl.searchParams);
 
@@ -466,67 +811,60 @@ async function fetchImageFromHasuraAction(
     input.query = query;
   }
 
-  const payload = {
-    query: buildGraphQLMutation(actionName),
-    variables: {
-      input,
-    },
-  };
+  const headers = await buildUpstreamRequestHeaders(request);
 
-  const headers = new Headers();
-  headers.set("content-type", "application/json");
-  headers.set("accept", "application/json");
-  const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
-  const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
-  if (clientId && clientSecret) {
-    headers.set("x-client-id", clientId);
-    headers.set("x-client-secret", clientSecret);
+  const actionCandidates = resolveFetchActionCandidates();
+  let lastErrorMessage = "GraphQL action returned an unknown error.";
+  let missingFieldErrorSeen = false;
+
+  for (const actionName of actionCandidates) {
+    const result = await executeFetchImageActionMutation(
+      env,
+      endpoint,
+      headers,
+      input,
+      actionName,
+    );
+    if (result.ok) {
+      discoveredFetchActionName = actionName;
+      return result.payload;
+    }
+
+    lastErrorMessage = result.message;
+    if (result.missingField) {
+      missingFieldErrorSeen = true;
+      continue;
+    }
+    throw new Error(lastErrorMessage);
   }
-  const authorization = request.headers.get("authorization");
-  if (authorization) {
-    headers.set("authorization", authorization);
-  } else {
-    const serviceToken = await fetchServiceAccessToken();
-    if (serviceToken) {
-      headers.set("authorization", `Bearer ${serviceToken}`);
+
+  if (missingFieldErrorSeen) {
+    const discoveredAction = await discoverFetchActionName(env, endpoint, headers);
+    if (discoveredAction && !actionCandidates.includes(discoveredAction)) {
+      const result = await executeFetchImageActionMutation(
+        env,
+        endpoint,
+        headers,
+        input,
+        discoveredAction,
+      );
+      if (result.ok) {
+        discoveredFetchActionName = discoveredAction;
+        return result.payload;
+      }
+      lastErrorMessage = result.message;
+      if (!result.missingField) {
+        throw new Error(lastErrorMessage);
+      }
+    }
+
+    const fallbackPayload = await fetchImageViaHttpFallback(env, input, headers);
+    if (fallbackPayload) {
+      return fallbackPayload;
     }
   }
 
-  const init: RequestInit = {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-    cache: "no-store",
-  };
-
-  let response: Response;
-  if (env.GRAPHQL) {
-    response = await env.GRAPHQL.fetch(endpoint, init);
-  } else {
-    response = await fetch(endpoint, init);
-  }
-
-  if (!response.ok) {
-    throw new Error(`GraphQL proxy request failed with HTTP ${response.status}.`);
-  }
-
-  const graphQlPayload = (await response.json()) as GraphQLActionPayload<{
-    fetchImage?: unknown;
-  }>;
-
-  if (Array.isArray(graphQlPayload.errors) && graphQlPayload.errors.length > 0) {
-    const messages = graphQlPayload.errors
-      .map((entry) => (entry?.message ?? "").trim())
-      .filter((entry) => entry.length > 0);
-    throw new Error(messages[0] ?? "GraphQL action returned an unknown error.");
-  }
-
-  const normalized = normalizeActionPayload(graphQlPayload.data?.fetchImage);
-  if (!normalized) {
-    throw new Error("GraphQL action response is missing expected payload.");
-  }
-
-  return normalized;
+  throw new Error(lastErrorMessage);
 }
 
 async function storeInR2(

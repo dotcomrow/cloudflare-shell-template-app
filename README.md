@@ -86,8 +86,11 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `cloudflare_token`
 - `cloudflare_account_id`
 - `cloudflare_zone_id`
-- `directus_client_id` (sensitive recommended)
-- `directus_client_secret` (sensitive)
+- `directus_client_lookup_from_vault` (default `true`; when enabled, Vault values are always used for worker Directus auth)
+- `directus_client_id` (only used when `directus_client_lookup_from_vault=false`)
+- `directus_client_secret` (only used when `directus_client_lookup_from_vault=false`)
+- `directus_client_id_vault_name_template` (default `keycloak-client-id-cms-site-{site_key}`)
+- `directus_client_secret_vault_name_template` (default `keycloak-client-secret-cms-site-{site_key}`)
 - `directus_auth_token_url` (optional override; leave empty to use `https://<keycloak_auth_dns_name>.<domain><keycloak_auth_token_path>`)
 - `keycloak_auth_token_path` (default `/realms/external/protocol/openid-connect/token`)
 - `manage_keycloak_auth_dns_record` (set `true` in the shared-owner workspace to manage auth DNS through tunnel)
@@ -97,7 +100,10 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `keycloak_tunnel_id` (required when `manage_keycloak_auth_dns_record=true`)
 - `keycloak_tunnel_service` (required when `manage_keycloak_tunnel_config=true`, must be `http://` or `https://`)
 - `directus_auth_scope` (optional)
-- `directus_auth_audience` (optional, set when your IdP requires audience for client_credentials)
+- `cache_refresh_auth_audience_lookup_from_vault` (default `true`; when enabled, Vault value is used for refresh + Directus token audience)
+- `directus_auth_audience` (only used when `cache_refresh_auth_audience_lookup_from_vault=false`)
+- `cache_refresh_auth_audience_vault_name` (default `keycloak-client-id-graphql-api`)
+- `vault_addr` / `vault_token` / `vault_namespace` (required when Vault lookups are enabled)
 - `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
 - `app_auth_enabled` (optional; defaults to true when gateway or OIDC browser auth config is present)
 - `app_auth_gateway_url` (optional; default `https://login.suncoast.systems`)

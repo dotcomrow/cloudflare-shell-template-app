@@ -1,7 +1,7 @@
-variable org_name {
+variable "org_name" {
   description = "Organization name"
   type        = string
-  nullable = false
+  nullable    = false
 }
 variable "domain" {
   description = "domain in cloudflare"
@@ -203,16 +203,77 @@ variable "worker_domain_environment_preview" {
 }
 
 variable "directus_client_id" {
-  description = "Client id used by the GraphQL service to access Directus content"
+  description = "Client id used by the GraphQL service to access Directus content. Used only when directus_client_lookup_from_vault=false."
   type        = string
+  default     = ""
   nullable    = false
+
+  validation {
+    condition     = trimspace(var.directus_client_id) != "" || var.directus_client_lookup_from_vault
+    error_message = "directus_client_id must be set when directus_client_lookup_from_vault=false."
+  }
 }
 
 variable "directus_client_secret" {
-  description = "Client secret used by the GraphQL service to access Directus content"
+  description = "Client secret used by the GraphQL service to access Directus content. Used only when directus_client_lookup_from_vault=false."
   type        = string
+  default     = ""
   nullable    = false
   sensitive   = true
+
+  validation {
+    condition     = trimspace(var.directus_client_secret) != "" || var.directus_client_lookup_from_vault
+    error_message = "directus_client_secret must be set when directus_client_lookup_from_vault=false."
+  }
+}
+
+variable "directus_client_lookup_from_vault" {
+  description = "When true and directus_client_id/directus_client_secret are empty, resolve them from Vault KVv2."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "directus_client_id_vault_mount" {
+  description = "Vault KVv2 mount for Directus client id lookup."
+  type        = string
+  default     = "secret"
+  nullable    = false
+}
+
+variable "directus_client_id_vault_name_template" {
+  description = "Vault KVv2 secret name template for Directus client id lookup. Supports token {site_key}."
+  type        = string
+  default     = "keycloak-client-id-cms-site-{site_key}"
+  nullable    = false
+}
+
+variable "directus_client_id_vault_field" {
+  description = "Vault KVv2 field containing the Directus client id."
+  type        = string
+  default     = "value"
+  nullable    = false
+}
+
+variable "directus_client_secret_vault_mount" {
+  description = "Vault KVv2 mount for Directus client secret lookup."
+  type        = string
+  default     = "secret"
+  nullable    = false
+}
+
+variable "directus_client_secret_vault_name_template" {
+  description = "Vault KVv2 secret name template for Directus client secret lookup. Supports token {site_key}."
+  type        = string
+  default     = "keycloak-client-secret-cms-site-{site_key}"
+  nullable    = false
+}
+
+variable "directus_client_secret_vault_field" {
+  description = "Vault KVv2 field containing the Directus client secret."
+  type        = string
+  default     = "value"
+  nullable    = false
 }
 
 variable "directus_graphql_endpoint" {
@@ -380,7 +441,7 @@ variable "directus_auth_scope" {
 }
 
 variable "directus_auth_audience" {
-  description = "Optional OAuth audience sent during Directus token exchange."
+  description = "Optional OAuth audience sent during Directus token exchange. Used when cache_refresh_auth_audience_lookup_from_vault=false."
   type        = string
   default     = ""
   nullable    = false
@@ -706,7 +767,7 @@ variable "cache_refresh_auth_issuer" {
 }
 
 variable "cache_refresh_auth_audience" {
-  description = "Comma-separated accepted audience values for /api/cache/refresh bearer tokens. Leave empty to resolve from Vault."
+  description = "Comma-separated accepted audience values for /api/cache/refresh bearer tokens. Used when cache_refresh_auth_audience_lookup_from_vault=false."
   type        = string
   default     = ""
   nullable    = false
@@ -817,16 +878,16 @@ variable "cache_refresh_auth_jwks_stale_max_age_ms" {
   }
 }
 
-variable GCP_LOGGING_PROJECT_ID {
+variable "GCP_LOGGING_PROJECT_ID" {
   description = "GCP logging project id"
   type        = string
-  nullable = false
+  nullable    = false
 }
 
-variable GCP_LOGGING_CREDENTIALS {
+variable "GCP_LOGGING_CREDENTIALS" {
   description = "GCP logging credentials"
   type        = string
-  nullable = false
+  nullable    = false
 }
 
 variable "d1_dev_cache_name" {

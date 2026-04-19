@@ -1,8 +1,8 @@
 locals {
-  worker_build_dir   = "${path.module}/.open-next"
-  worker_entry_file  = "${local.worker_build_dir}/worker.js"
-  worker_assets_dir  = "${local.worker_build_dir}/assets"
-  cache_refresh_aud  = trimspace(local.cache_refresh_auth_audience_effective)
+  worker_build_dir  = "${path.module}/.open-next"
+  worker_entry_file = "${local.worker_build_dir}/worker.js"
+  worker_assets_dir = "${local.worker_build_dir}/assets"
+  cache_refresh_aud = trimspace(local.cache_refresh_auth_audience_effective)
 }
 
 resource "cloudflare_worker" "app_production" {
@@ -115,7 +115,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "DIRECTUS_AUTH_AUDIENCE"
-      text = var.directus_auth_audience
+      text = local.directus_auth_audience_effective
     },
     {
       type = "plain_text"
@@ -370,12 +370,12 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "secret_text"
       name = "DIRECTUS_CLIENT_ID"
-      text = var.directus_client_id
+      text = local.directus_client_id_effective
     },
     {
       type = "secret_text"
       name = "DIRECTUS_CLIENT_SECRET"
-      text = var.directus_client_secret
+      text = local.directus_client_secret_effective
     },
     {
       type = "secret_text"
@@ -391,12 +391,20 @@ resource "cloudflare_worker_version" "app_production" {
 
   lifecycle {
     precondition {
-      condition = fileexists(local.worker_entry_file)
+      condition     = fileexists(local.worker_entry_file)
       error_message = "Missing OpenNext worker entrypoint at ${local.worker_entry_file}. Build the app and copy artifacts into terraform/.open-next before terraform apply."
     }
     precondition {
-      condition = can(fileset(local.worker_assets_dir, "**")) && length(fileset(local.worker_assets_dir, "**")) > 0
+      condition     = can(fileset(local.worker_assets_dir, "**")) && length(fileset(local.worker_assets_dir, "**")) > 0
       error_message = "Missing OpenNext assets at ${local.worker_assets_dir}. Build the app and copy assets into terraform/.open-next before terraform apply."
+    }
+    precondition {
+      condition     = trimspace(local.directus_client_id_effective) != ""
+      error_message = "DIRECTUS client id resolved empty. Set directus_client_id or enable Vault lookup with valid directus_client_id_vault_* settings."
+    }
+    precondition {
+      condition     = trimspace(local.directus_client_secret_effective) != ""
+      error_message = "DIRECTUS client secret resolved empty. Set directus_client_secret or enable Vault lookup with valid directus_client_secret_vault_* settings."
     }
   }
 }

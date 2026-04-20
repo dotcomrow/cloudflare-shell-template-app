@@ -555,9 +555,29 @@ function isGatewayAuthEnabled(config: AuthRuntimeConfig): boolean {
   return Boolean(asNonEmptyString(config.gatewayUrl) && asNonEmptyString(config.gatewayAppSlug));
 }
 
+function resolveGatewayAppSlug(config: AuthRuntimeConfig): string | undefined {
+  const configured = asNonEmptyString(config.gatewayAppSlug);
+  if (!configured) {
+    return undefined;
+  }
+  if (configured !== "shell") {
+    return configured;
+  }
+  if (typeof window === "undefined") {
+    return configured;
+  }
+
+  const host = window.location.hostname.toLowerCase();
+  if (host === "cloudflare-shell-template-app.suncoast.systems") {
+    return "shell-prod";
+  }
+
+  return configured;
+}
+
 function getGatewayStartUrl(config: AuthRuntimeConfig, returnTo: string): string {
   const baseUrl = asNonEmptyString(config.gatewayUrl);
-  const appSlug = asNonEmptyString(config.gatewayAppSlug);
+  const appSlug = resolveGatewayAppSlug(config);
   if (!baseUrl || !appSlug) {
     throw new Error("Auth gateway login is not configured.");
   }

@@ -10,6 +10,7 @@ locals {
   active_worker_service_name  = local.is_preview_deployment ? local.worker_service_name_preview : local.worker_service_name_production
   active_runtime_environment  = local.is_preview_deployment ? "dev" : "prod"
   active_content_release_channel = local.is_preview_deployment ? "preview" : "prod"
+  active_auth_gateway_app_slug = local.is_preview_deployment ? "shell" : "shell-prod"
   active_graphql_service_name = local.is_preview_deployment ? var.graphql_service_name_preview : var.graphql_service_name_production
 
   app_route_pattern     = trimspace(var.worker_production_route_pattern) != "" ? trimspace(var.worker_production_route_pattern) : (trimspace(var.worker_domain_environment_production) != "" ? trimspace(var.worker_domain_environment_production) : "${local.app_hostname}/*")

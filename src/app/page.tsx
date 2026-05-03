@@ -96,6 +96,50 @@ function resolveRuntimeGraphqlWsUrl(httpUrl: string): string {
 function buildModuleRuntimeBootstrapScript(): string {
   const tokenKeysJson = JSON.stringify(GRAPHQL_AUTH_TOKEN_STORAGE_KEYS);
   return `(function () {
+  function ensureMfeBuildInfoRegistry() {
+    if (!window.__SUNCOAST_MFE_BUILD_INFO__ || typeof window.__SUNCOAST_MFE_BUILD_INFO__ !== "object") {
+      window.__SUNCOAST_MFE_BUILD_INFO__ = {};
+    }
+    return window.__SUNCOAST_MFE_BUILD_INFO__;
+  }
+
+  function mergeBuildInfoFromMfeRegistry() {
+    var registry = window.SuncoastMfeRegistry;
+    if (!registry || typeof registry !== "object") return;
+    var target = ensureMfeBuildInfoRegistry();
+    var keys = Object.keys(registry);
+    for (var index = 0; index < keys.length; index += 1) {
+      var key = keys[index];
+      var entry = registry[key];
+      if (!entry || typeof entry !== "object") continue;
+      var buildInfo = entry.buildInfo;
+      if (!buildInfo || typeof buildInfo !== "object") continue;
+      target[key] = buildInfo;
+    }
+  }
+
+  if (typeof window.__SUNCOAST_GET_MFE_BUILD_INFO__ !== "function") {
+    window.__SUNCOAST_GET_MFE_BUILD_INFO__ = function (moduleKey) {
+      mergeBuildInfoFromMfeRegistry();
+      var registry = ensureMfeBuildInfoRegistry();
+      if (typeof moduleKey === "string" && moduleKey.trim()) {
+        var normalizedKey = moduleKey.trim();
+        if (registry[normalizedKey]) {
+          return registry[normalizedKey];
+        }
+        var keys = Object.keys(registry);
+        for (var i = 0; i < keys.length; i += 1) {
+          var key = keys[i];
+          if (key.toLowerCase() === normalizedKey.toLowerCase()) {
+            return registry[key];
+          }
+        }
+        return null;
+      }
+      return Object.assign({}, registry);
+    };
+  }
+
   var root = document.getElementById("cms-root");
   if (!root || !root.dataset) return;
 

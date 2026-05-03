@@ -3,6 +3,7 @@ import type { AuthRuntimeConfig } from "./types";
 const DEFAULT_SCOPE = "openid profile email";
 const DEFAULT_GATEWAY_URL = "https://login.suncoast.systems";
 const DEFAULT_GATEWAY_APP_SLUG = "shell";
+const DEFAULT_GATEWAY_OIDC_CLIENT_ID = "auth-gateway-public";
 const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
 const DEFAULT_GATEWAY_START_PATH = "/start";
 const DEFAULT_GATEWAY_EXCHANGE_PATH = "/v1/auth/exchange";
@@ -75,10 +76,13 @@ export function resolveAuthRuntimeConfig(): AuthRuntimeConfig {
   const gatewayStartPath = asNonEmptyString(process.env.APP_AUTH_START_PATH) ?? DEFAULT_GATEWAY_START_PATH;
   const gatewayExchangePath =
     asNonEmptyString(process.env.APP_AUTH_EXCHANGE_PATH) ?? DEFAULT_GATEWAY_EXCHANGE_PATH;
+  const explicitAuthClientId = asNonEmptyString(process.env.APP_AUTH_CLIENT_ID);
+  const isGatewayConfigured = Boolean(gatewayUrl && gatewayAppSlug);
   const clientId =
-    asNonEmptyString(process.env.APP_AUTH_CLIENT_ID) ??
-    asNonEmptyString(process.env.DIRECTUS_CLIENT_ID) ??
-    "";
+    explicitAuthClientId ??
+    (isGatewayConfigured
+      ? DEFAULT_GATEWAY_OIDC_CLIENT_ID
+      : asNonEmptyString(process.env.DIRECTUS_CLIENT_ID) ?? "");
   const tokenUrl =
     forceCanonicalAuthHost(
       asNonEmptyString(process.env.APP_AUTH_TOKEN_URL) ??

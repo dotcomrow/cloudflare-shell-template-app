@@ -111,7 +111,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_auth_code_param` (optional; default `gateway_code`)
 - `app_auth_start_path` (optional; default `/start`)
 - `app_auth_exchange_path` (optional; default `/v1/auth/exchange`)
-- `app_auth_client_id` (required for browser login; falls back to `DIRECTUS_CLIENT_ID` when unset)
+- `app_auth_client_id` (optional override; in gateway mode defaults to `auth-gateway-public`, otherwise falls back to `DIRECTUS_CLIENT_ID`)
 - `app_auth_authorization_url` (optional; defaults from token URL by replacing `/token` with `/auth`)
 - `app_auth_token_url` (optional; defaults to `DIRECTUS_AUTH_TOKEN_URL`)
 - `app_auth_userinfo_url` (optional; defaults from token URL by replacing `/token` with `/userinfo`)

@@ -30,8 +30,8 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
   const refreshButtonRef = useRef<HTMLButtonElement | null>(null);
   const [authState, setAuthState] = useState<AuthState>(defaultAuthState);
   const [nowMs, setNowMs] = useState<number>(Date.now());
-  const [dismissedForExpiresAt, setDismissedForExpiresAt] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [refreshError, setRefreshError] = useState("");
 
   useEffect(() => {
@@ -73,15 +73,6 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
     config.postLogoutRedirectUri,
   ]);
 
-  useEffect(() => {
-    if (!authState.expiresAt || dismissedForExpiresAt === null) {
-      return;
-    }
-    if (authState.expiresAt !== dismissedForExpiresAt) {
-      setDismissedForExpiresAt(null);
-    }
-  }, [authState.expiresAt, dismissedForExpiresAt]);
-
   const { showPopup, isExpired, remainingMs } = useMemo(() => {
     if (!authState.isAuthenticated || !authState.accessToken) {
       return { showPopup: false, isExpired: false, remainingMs: 0 };
@@ -94,14 +85,13 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
     const remaining = expiresAt - nowMs;
     const expired = remaining <= 0;
     const warningWindow = remaining <= WARNING_BEFORE_EXPIRY_MS;
-    const dismissedForCurrentToken = dismissedForExpiresAt === expiresAt;
-    const shouldShow = (expired || warningWindow) && !dismissedForCurrentToken;
+    const shouldShow = expired || warningWindow;
     return {
       showPopup: shouldShow,
       isExpired: expired,
       remainingMs: remaining,
     };
-  }, [authState, nowMs, dismissedForExpiresAt]);
+  }, [authState, nowMs]);
 
   useEffect(() => {
     if (!showPopup) {
@@ -117,7 +107,7 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
 
   const runRefresh = async () => {
     const auth = authRef.current;
-    if (!auth || refreshing) {
+    if (!auth || refreshing || signingOut) {
       return;
     }
     setRefreshing(true);
@@ -131,6 +121,21 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
       setRefreshError(error instanceof Error ? error.message : "Session refresh failed.");
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const runLogout = async () => {
+    const auth = authRef.current;
+    if (!auth || signingOut) {
+      return;
+    }
+    setSigningOut(true);
+    setRefreshError("");
+    try {
+      await auth.logout();
+    } catch (error) {
+      setRefreshError(error instanceof Error ? error.message : "Log out failed.");
+      setSigningOut(false);
     }
   };
 
@@ -159,26 +164,25 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
         {refreshError ? <p className="shell-auth-session-popup__error">{refreshError}</p> : null}
         <div className="shell-auth-session-popup__actions">
           <button
-            type="button"
-            className="shell-auth-session-popup__button shell-auth-session-popup__button--secondary"
-            onClick={() => {
-              if (authState.expiresAt) {
-                setDismissedForExpiresAt(authState.expiresAt);
-              }
-            }}
-          >
-            Dismiss
-          </button>
-          <button
             ref={refreshButtonRef}
             type="button"
             className="shell-auth-session-popup__button shell-auth-session-popup__button--primary"
             onClick={() => {
               void runRefresh();
             }}
-            disabled={refreshing}
+            disabled={refreshing || signingOut}
           >
             {refreshing ? "Refreshing..." : "Refresh Session"}
+          </button>
+          <button
+            type="button"
+            className="shell-auth-session-popup__button shell-auth-session-popup__button--secondary"
+            onClick={() => {
+              void runLogout();
+            }}
+            disabled={refreshing || signingOut}
+          >
+            {signingOut ? "Signing out..." : "Log Out"}
           </button>
         </div>
       </aside>

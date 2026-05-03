@@ -265,6 +265,53 @@ function decodeJwtPayload(token: string): Record<string, unknown> {
   }
 }
 
+function isLikelyIdToken(token: string): boolean {
+  if (!token) {
+    return false;
+  }
+  const payload = decodeJwtPayload(token);
+  if (!payload || Object.keys(payload).length === 0) {
+    return false;
+  }
+
+  const subject = asNonEmptyString(typeof payload.sub === "string" ? payload.sub : "");
+  const issuer = asNonEmptyString(typeof payload.iss === "string" ? payload.iss : "");
+  if (!subject || !issuer) {
+    return false;
+  }
+
+  const typ = asNonEmptyString(typeof payload.typ === "string" ? payload.typ : "").toLowerCase();
+  if (typ && typ !== "id" && typ !== "jwt") {
+    return false;
+  }
+
+  return true;
+}
+
+function extractClientIdFromToken(token: string): string {
+  const payload = decodeJwtPayload(token);
+
+  const azp = asNonEmptyString(typeof payload.azp === "string" ? payload.azp : "");
+  if (azp) {
+    return azp;
+  }
+
+  const audience = payload.aud;
+  if (typeof audience === "string") {
+    return asNonEmptyString(audience);
+  }
+  if (Array.isArray(audience)) {
+    for (const entry of audience) {
+      const value = asNonEmptyString(typeof entry === "string" ? entry : "");
+      if (value) {
+        return value;
+      }
+    }
+  }
+
+  return "";
+}
+
 function pickProfileString(record: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = record[key];
@@ -1137,7 +1184,7 @@ async function refreshProfile(): Promise<AuthProfile | null> {
 async function logout(options?: AuthLogoutOptions): Promise<void> {
   const store = getStore();
   const { config } = store;
-  const idToken = store.state.idToken;
+  const idToken = asNonEmptyString(store.state.idToken);
   const returnTo = getPostLogoutRedirectUri(config, options?.returnTo);
   const localOnly = options?.localOnly === true;
 
@@ -1162,12 +1209,18 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
   if (logoutUrl) {
     const target = new URL(logoutUrl);
     target.searchParams.set("post_logout_redirect_uri", returnTo);
-    if (config.clientId) {
-      target.searchParams.set("client_id", config.clientId);
+
+    const idTokenHint = isLikelyIdToken(idToken) ? idToken : "";
+    if (idTokenHint) {
+      target.searchParams.set("id_token_hint", idTokenHint);
     }
-    if (idToken) {
-      target.searchParams.set("id_token_hint", idToken);
+
+    const logoutClientId =
+      (idTokenHint ? extractClientIdFromToken(idTokenHint) : "") || asNonEmptyString(config.clientId);
+    if (logoutClientId) {
+      target.searchParams.set("client_id", logoutClientId);
     }
+
     window.location.assign(target.toString());
     return;
   }

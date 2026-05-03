@@ -313,6 +313,26 @@ function asNonEmptyString(value: string | undefined): string | undefined {
   return normalized.length > 0 ? normalized : undefined;
 }
 
+function resolveShellBuildStamp(): string {
+  const version =
+    asNonEmptyString(process.env.APP_BUILD_VERSION) ??
+    asNonEmptyString(process.env.npm_package_version) ??
+    "dev";
+  const commit =
+    asNonEmptyString(process.env.APP_BUILD_COMMIT) ??
+    asNonEmptyString(process.env.GITHUB_SHA) ??
+    asNonEmptyString(process.env.VERCEL_GIT_COMMIT_SHA) ??
+    asNonEmptyString(process.env.CF_PAGES_COMMIT_SHA) ??
+    "";
+  const buildTime =
+    asNonEmptyString(process.env.APP_BUILD_TIMESTAMP) ??
+    asNonEmptyString(process.env.BUILD_TIMESTAMP) ??
+    "";
+  const commitPart = commit ? `+${commit.slice(0, 7)}` : "";
+  const timePart = buildTime ? `@${buildTime}` : "";
+  return `${version}${commitPart}${timePart}`;
+}
+
 function inferIconMimeType(url: string): string | undefined {
   const normalized = url.trim().toLowerCase();
   if (normalized.endsWith(".svg") || normalized.includes(".svg?")) {
@@ -506,6 +526,7 @@ export default async function HomePage() {
   const runtimeGraphqlWsUrl = resolveRuntimeGraphqlWsUrl(runtimeGraphqlHttpUrl);
   const moduleRuntimeBootstrapScript = buildModuleRuntimeBootstrapScript();
   const authConfig = resolveAuthRuntimeConfig();
+  const shellBuildStamp = resolveShellBuildStamp();
 
   return (
     <>
@@ -559,7 +580,13 @@ export default async function HomePage() {
         <FloatingWidgetDock
           position={themeSwitcherPosition}
           direction={themeSwitcherDockDirection}
-          accessory={<ShellAuthProfileButton config={authConfig} position={themeSwitcherPosition} />}
+          accessory={
+            <ShellAuthProfileButton
+              config={authConfig}
+              position={themeSwitcherPosition}
+              buildStamp={shellBuildStamp}
+            />
+          }
         >
           <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
         </FloatingWidgetDock>

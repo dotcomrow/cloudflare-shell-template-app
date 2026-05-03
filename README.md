@@ -266,7 +266,8 @@ The shell now exposes a browser auth runtime for both in-shell components and MF
 - OIDC direct auth (`authorization_url` + `token_url`) remains available as fallback.
 - Build stamp (`Build <version+sha@timestamp>`) is shown in the auth profile popup; if commit/timestamp are unavailable, it falls back to package version and Next build ID.
 - Shell runtime schedules automatic session refresh about 1 minute before token expiry (max cadence 14 minutes).
-- Shell (not MFE) shows a session-expiry popup starting ~2m30s before token expiry with refresh and dismiss actions.
+- Shell (not MFE) shows a session-expiry modal starting ~2m30s before token expiry with refresh and log-out actions.
+- Shell runtime enforces token-expiry logout at `exp` time (same auth logout flow as profile-menu sign-out), even if the modal is not visible.
 
 Global API for MFEs:
 

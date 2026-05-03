@@ -40,6 +40,17 @@ jobs:
           rm -rf terraform/.open-next/assets
           cp -R .open-next/assets terraform/.open-next/assets
 
+      - name: Resolve build metadata
+        id: build_meta
+        run: |
+          TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          SHORT_SHA="${GITHUB_SHA::12}"
+          VERSION="${GITHUB_REF_NAME}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+
+          echo "app_build_timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
+          echo "app_build_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "app_build_version=${VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Get next version
         uses: reecetech/version-increment@a29aa752dc3b8118a2dc2ed93faf0e95a73a9c7e
         id: version
@@ -225,6 +236,10 @@ jobs:
         uses: hashicorp/tfc-workflows-github/actions/create-run@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: apply-run
         if: success() || failure()
+        env:
+          TF_VAR_app_build_version: ${{ steps.build_meta.outputs.app_build_version }}
+          TF_VAR_app_build_commit: ${{ steps.build_meta.outputs.app_build_commit }}
+          TF_VAR_app_build_timestamp: ${{ steps.build_meta.outputs.app_build_timestamp }}
         with:
           workspace: ${{ github.event.repository.name }}
           configuration_version: ${{ steps.upload.outputs.configuration_version_id }}

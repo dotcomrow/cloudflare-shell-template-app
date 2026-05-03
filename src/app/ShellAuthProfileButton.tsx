@@ -54,9 +54,69 @@ function readNextBuildId(): string {
   if (typeof window === "undefined") {
     return "";
   }
+
+  const fromNextStaticUrl = (value: string): string => {
+    const normalized = value.trim();
+    if (!normalized) {
+      return "";
+    }
+    const match = normalized.match(/\/_next\/static\/([^/]+)\//i);
+    if (!match || !match[1]) {
+      return "";
+    }
+    const candidate = match[1].trim();
+    if (!candidate) {
+      return "";
+    }
+    if (candidate === "chunks" || candidate === "css" || candidate === "media") {
+      return "";
+    }
+    return candidate;
+  };
+
   const nextData = (window as Window & { __NEXT_DATA__?: unknown }).__NEXT_DATA__;
   if (!nextData || typeof nextData !== "object") {
-    return "";
+    const candidates = new Map<string, number>();
+
+    const addCandidate = (value: string) => {
+      const candidate = fromNextStaticUrl(value);
+      if (!candidate) {
+        return;
+      }
+      candidates.set(candidate, (candidates.get(candidate) ?? 0) + 1);
+    };
+
+    // Gather from loaded scripts/links.
+    for (const script of Array.from(document.scripts)) {
+      addCandidate(script.src || "");
+    }
+    for (const link of Array.from(document.querySelectorAll("link[href]"))) {
+      addCandidate((link as HTMLLinkElement).href || "");
+    }
+
+    // Gather from performance resource entries when available.
+    try {
+      const entries = window.performance.getEntriesByType("resource");
+      for (const entry of entries) {
+        const name =
+          entry && typeof (entry as PerformanceResourceTiming).name === "string"
+            ? (entry as PerformanceResourceTiming).name
+            : "";
+        addCandidate(name);
+      }
+    } catch {
+      // Ignore performance API availability issues.
+    }
+
+    let best = "";
+    let bestScore = -1;
+    for (const [candidate, score] of candidates.entries()) {
+      if (score > bestScore) {
+        best = candidate;
+        bestScore = score;
+      }
+    }
+    return best;
   }
   const buildId = (nextData as { buildId?: unknown }).buildId;
   return typeof buildId === "string" ? buildId.trim() : "";
@@ -125,7 +185,34 @@ export default function ShellAuthProfileButton({
   }, []);
 
   useEffect(() => {
-    setNextBuildId(readNextBuildId());
+    let active = true;
+    let attempts = 0;
+    const maxAttempts = 20;
+    let timer: number | null = null;
+
+    const refreshBuildId = () => {
+      if (!active) {
+        return;
+      }
+      const candidate = readNextBuildId();
+      if (candidate) {
+        setNextBuildId(candidate);
+        return;
+      }
+      attempts += 1;
+      if (attempts >= maxAttempts) {
+        return;
+      }
+      timer = window.setTimeout(refreshBuildId, 500);
+    };
+
+    refreshBuildId();
+    return () => {
+      active = false;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    };
   }, []);
 
   useEffect(() => {

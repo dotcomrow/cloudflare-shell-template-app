@@ -459,7 +459,11 @@ function readStateFromStorage(): AuthState {
   const idToken = readStorageValue(STORAGE_KEY_ID_TOKEN);
   const storedExpiresAt = asNumber(readStorageValue(STORAGE_KEY_EXPIRES_AT));
   const tokenExpiresAt = parseAccessTokenExpiryMs(accessToken);
-  const expiresAt = storedExpiresAt ?? tokenExpiresAt;
+  // Keep UI/session timers tied to the token itself whenever possible.
+  const expiresAt = tokenExpiresAt ?? storedExpiresAt;
+  if (tokenExpiresAt && tokenExpiresAt !== storedExpiresAt) {
+    writeStorageValue(STORAGE_KEY_EXPIRES_AT, String(tokenExpiresAt));
+  }
   const profileRaw = readStorageValue(STORAGE_KEY_PROFILE);
   const profileParsed = profileRaw ? safeJsonParse<Record<string, unknown>>(profileRaw) : null;
   const profileFromStorage = normalizeProfile(profileParsed ?? {});

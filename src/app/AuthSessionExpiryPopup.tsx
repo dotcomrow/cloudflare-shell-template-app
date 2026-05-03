@@ -36,6 +36,7 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
   const expiryLogoutTriggeredRef = useRef(false);
   const [authState, setAuthState] = useState<AuthState>(defaultAuthState);
   const [nowMs, setNowMs] = useState<number>(Date.now());
+  const [popupLocked, setPopupLocked] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [refreshError, setRefreshError] = useState("");
@@ -96,40 +97,54 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
     config.postLogoutRedirectUri,
   ]);
 
-  const { showPopup, isExpired, remainingMs, inWarningWindow, hasRecentActivity } = useMemo(() => {
-    if (!authState.isAuthenticated || !authState.accessToken) {
-      return {
-        showPopup: false,
-        isExpired: false,
-        remainingMs: 0,
-        inWarningWindow: false,
-        hasRecentActivity: false,
-      };
-    }
-    const expiresAt = authState.expiresAt;
-    if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) {
-      return {
-        showPopup: false,
-        isExpired: false,
-        remainingMs: 0,
-        inWarningWindow: false,
-        hasRecentActivity: false,
-      };
-    }
+  const { showPopup, isExpired, remainingMs, inWarningWindow, hasRecentActivity, shouldOpenByPolicy } =
+    useMemo(() => {
+      if (!authState.isAuthenticated || !authState.accessToken) {
+        return {
+          showPopup: false,
+          isExpired: false,
+          remainingMs: 0,
+          inWarningWindow: false,
+          hasRecentActivity: false,
+          shouldOpenByPolicy: false,
+        };
+      }
+      const expiresAt = authState.expiresAt;
+      if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) {
+        return {
+          showPopup: false,
+          isExpired: false,
+          remainingMs: 0,
+          inWarningWindow: false,
+          hasRecentActivity: false,
+          shouldOpenByPolicy: false,
+        };
+      }
 
-    const remaining = expiresAt - nowMs;
-    const expired = remaining <= 0;
-    const warningWindow = remaining <= WARNING_BEFORE_EXPIRY_MS;
-    const recentActivity = nowMs - lastActivityAtRef.current <= RECENT_ACTIVITY_WINDOW_MS;
-    const shouldShow = expired || (warningWindow && !recentActivity);
-    return {
-      showPopup: shouldShow,
-      isExpired: expired,
-      remainingMs: remaining,
-      inWarningWindow: warningWindow,
-      hasRecentActivity: recentActivity,
-    };
-  }, [authState, nowMs]);
+      const remaining = expiresAt - nowMs;
+      const expired = remaining <= 0;
+      const warningWindow = remaining <= WARNING_BEFORE_EXPIRY_MS;
+      const recentActivity = nowMs - lastActivityAtRef.current <= RECENT_ACTIVITY_WINDOW_MS;
+      const policyOpen = expired || (warningWindow && !recentActivity);
+      return {
+        showPopup: popupLocked || policyOpen,
+        isExpired: expired,
+        remainingMs: remaining,
+        inWarningWindow: warningWindow,
+        hasRecentActivity: recentActivity,
+        shouldOpenByPolicy: policyOpen,
+      };
+    }, [authState, nowMs, popupLocked]);
+
+  useEffect(() => {
+    if (!authState.isAuthenticated || !authState.accessToken) {
+      setPopupLocked(false);
+      return;
+    }
+    if (shouldOpenByPolicy && !popupLocked) {
+      setPopupLocked(true);
+    }
+  }, [authState.accessToken, authState.isAuthenticated, popupLocked, shouldOpenByPolicy]);
 
   useEffect(() => {
     if (!showPopup) {
@@ -156,7 +171,12 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
       }
       try {
         const ok = await auth.refreshSession(true);
-        if (!ok && !silent) {
+        if (ok) {
+          setRefreshError("");
+          if (!silent) {
+            setPopupLocked(false);
+          }
+        } else if (!silent) {
           setRefreshError("Session refresh failed. Sign in again if needed.");
         }
         return ok;
@@ -191,7 +211,14 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
   }, [signingOut]);
 
   useEffect(() => {
-    if (!inWarningWindow || isExpired || !hasRecentActivity || signingOut) {
+    if (
+      !inWarningWindow ||
+      isExpired ||
+      !hasRecentActivity ||
+      signingOut ||
+      popupLocked ||
+      showPopup
+    ) {
       return;
     }
     const now = Date.now();
@@ -200,7 +227,7 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
     }
     lastAutoRefreshAtRef.current = now;
     void runRefresh({ silent: true });
-  }, [hasRecentActivity, inWarningWindow, isExpired, runRefresh, signingOut]);
+  }, [hasRecentActivity, inWarningWindow, isExpired, popupLocked, runRefresh, showPopup, signingOut]);
 
   useEffect(() => {
     if (!isExpired) {

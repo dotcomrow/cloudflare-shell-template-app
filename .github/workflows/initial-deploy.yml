@@ -237,9 +237,9 @@ jobs:
         id: apply-run
         if: success() || failure()
         env:
-          TF_VAR_app_build_version: ${{ steps.build_meta.outputs.app_build_version }}
-          TF_VAR_app_build_commit: ${{ steps.build_meta.outputs.app_build_commit }}
-          TF_VAR_app_build_timestamp: ${{ steps.build_meta.outputs.app_build_timestamp }}
+          TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
+          TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
+          TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}
         with:
           workspace: ${{ github.event.repository.name }}
           configuration_version: ${{ steps.upload.outputs.configuration_version_id }}

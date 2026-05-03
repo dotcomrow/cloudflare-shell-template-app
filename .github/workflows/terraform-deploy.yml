@@ -110,9 +110,9 @@ jobs:
         env:
           TF_VAR_manage_d1_resources: ${{ steps.target.outputs.manage_d1_resources }}
           TF_VAR_manage_r2_resources: ${{ steps.target.outputs.manage_r2_resources }}
-          TF_VAR_app_build_version: ${{ steps.build_meta.outputs.app_build_version }}
-          TF_VAR_app_build_commit: ${{ steps.build_meta.outputs.app_build_commit }}
-          TF_VAR_app_build_timestamp: ${{ steps.build_meta.outputs.app_build_timestamp }}
+          TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
+          TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
+          TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}
         with:
           workspace: ${{ steps.target.outputs.workspace }}
           configuration_version: ${{ steps.upload.outputs.configuration_version_id }}

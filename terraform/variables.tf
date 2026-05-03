@@ -752,6 +752,27 @@ variable "app_content_version_query_param" {
   nullable    = false
 }
 
+variable "app_build_version" {
+  description = "Build version label shown in the shell profile metadata."
+  type        = string
+  default     = "dev"
+  nullable    = false
+}
+
+variable "app_build_commit" {
+  description = "Build commit hash shown in the shell profile metadata."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_build_timestamp" {
+  description = "Build timestamp (UTC ISO8601) shown in the shell profile metadata."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "cache_refresh_auth_jwks_url" {
   description = "JWKS URL used to verify bearer tokens for /api/cache/refresh. Leave empty to derive from DIRECTUS_AUTH_TOKEN_URL (same host/path family)."
   type        = string

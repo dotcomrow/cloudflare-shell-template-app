@@ -319,6 +319,21 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_BUILD_VERSION"
+      text = var.app_build_version
+    },
+    {
+      type = "plain_text"
+      name = "APP_BUILD_COMMIT"
+      text = var.app_build_commit
+    },
+    {
+      type = "plain_text"
+      name = "APP_BUILD_TIMESTAMP"
+      text = var.app_build_timestamp
+    },
+    {
+      type = "plain_text"
       name = "APP_CONTENT_VERSION_CHECK_ENABLED"
       text = var.app_content_version_check_enabled
     },

@@ -51,6 +51,18 @@ jobs:
             exit 1
           fi
 
+      - name: Resolve build metadata
+        id: build_meta
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        run: |
+          TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          SHORT_SHA="${GITHUB_SHA::12}"
+          VERSION="${GITHUB_REF_NAME}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+
+          echo "app_build_timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
+          echo "app_build_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "app_build_version=${VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -98,6 +110,9 @@ jobs:
         env:
           TF_VAR_manage_d1_resources: ${{ steps.target.outputs.manage_d1_resources }}
           TF_VAR_manage_r2_resources: ${{ steps.target.outputs.manage_r2_resources }}
+          TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
+          TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
+          TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}
         with:
           workspace: ${{ steps.target.outputs.workspace }}
           configuration_version: ${{ steps.upload.outputs.configuration_version_id }}

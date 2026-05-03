@@ -9,6 +9,7 @@ import Script from "next/script";
 import { cache } from "react";
 import { resolveAuthRuntimeConfig } from "@lib/auth/runtimeConfig";
 import AuthRuntimeInitializer from "./AuthRuntimeInitializer";
+import AuthSessionExpiryPopup from "./AuthSessionExpiryPopup";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
 import ShellAuthProfileButton from "./ShellAuthProfileButton";
@@ -582,6 +583,7 @@ export default async function HomePage() {
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
       <AuthRuntimeInitializer config={authConfig} />
+      {authConfig.enabled ? <AuthSessionExpiryPopup config={authConfig} /> : null}
       {widgetDockEnabled ? (
         <FloatingWidgetDock
           position={themeSwitcherPosition}

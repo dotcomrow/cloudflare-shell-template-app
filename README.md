@@ -264,7 +264,7 @@ The shell now exposes a browser auth runtime for both in-shell components and MF
 - Browser login uses auth-gateway by default (`https://login.suncoast.systems/start` + `/v1/auth/exchange`).
 - Login callback route remains `/auth/callback` and exchanges `gateway_code` (or configured code param).
 - OIDC direct auth (`authorization_url` + `token_url`) remains available as fallback.
-- Build stamp (`Build <version+sha@timestamp>`) is shown in the auth profile popup to verify deployed shell version when needed.
+- Build stamp (`Build <version+sha@timestamp>`) is shown in the auth profile popup; if commit/timestamp are unavailable, it falls back to package version and Next build ID.
 - Shell runtime schedules automatic session refresh about 1 minute before token expiry (max cadence 14 minutes).
 
 Global API for MFEs:

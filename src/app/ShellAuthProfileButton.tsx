@@ -50,6 +50,18 @@ function profileSubtitle(state: AuthState): string {
   return state.profile?.sub ?? "";
 }
 
+function readNextBuildId(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const nextData = (window as Window & { __NEXT_DATA__?: unknown }).__NEXT_DATA__;
+  if (!nextData || typeof nextData !== "object") {
+    return "";
+  }
+  const buildId = (nextData as { buildId?: unknown }).buildId;
+  return typeof buildId === "string" ? buildId.trim() : "";
+}
+
 function GuestIcon() {
   return (
     <svg
@@ -86,15 +98,34 @@ export default function ShellAuthProfileButton({
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [localError, setLocalError] = useState("");
   const [languageTag, setLanguageTag] = useState("en");
+  const [nextBuildId, setNextBuildId] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
   const avatarUrl = state.profile?.avatarUrl || state.profile?.picture || "";
   const buttonLabel = state.isAuthenticated ? uiText.authProfileLabel : uiText.authGuestLabel;
   const activeError = state.error || localError;
   const normalizedBuildStamp = (buildStamp ?? "").trim();
+  const effectiveBuildStamp = useMemo(() => {
+    const normalizedLower = normalizedBuildStamp.toLowerCase();
+    const hasConcreteStamp = normalizedBuildStamp && normalizedLower !== "dev";
+    if (hasConcreteStamp && nextBuildId) {
+      return `${normalizedBuildStamp} (${nextBuildId.slice(0, 12)})`;
+    }
+    if (hasConcreteStamp) {
+      return normalizedBuildStamp;
+    }
+    if (nextBuildId) {
+      return `dev (${nextBuildId.slice(0, 12)})`;
+    }
+    return normalizedBuildStamp;
+  }, [normalizedBuildStamp, nextBuildId]);
 
   useEffect(() => {
     setLanguageTag(getBrowserLanguageTag());
+  }, []);
+
+  useEffect(() => {
+    setNextBuildId(readNextBuildId());
   }, []);
 
   useEffect(() => {
@@ -234,8 +265,8 @@ export default function ShellAuthProfileButton({
             </button>
           )}
           {activeError ? <p className="shell-auth-control__error">{activeError}</p> : null}
-          {normalizedBuildStamp ? (
-            <p className="shell-auth-control__meta">{`Build ${normalizedBuildStamp}`}</p>
+          {effectiveBuildStamp ? (
+            <p className="shell-auth-control__meta">{`Build ${effectiveBuildStamp}`}</p>
           ) : null}
         </div>
       ) : null}

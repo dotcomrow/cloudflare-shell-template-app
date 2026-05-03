@@ -1151,6 +1151,27 @@ async function refreshSession(force = false): Promise<boolean> {
   return store.refreshPromise;
 }
 
+async function ensureFreshToken(minValiditySeconds = 0): Promise<boolean> {
+  const store = getStore();
+  const accessToken = asNonEmptyString(store.state.accessToken);
+  if (!accessToken) {
+    return false;
+  }
+
+  const minValidityMs = Math.max(0, Math.floor(minValiditySeconds * 1000));
+  const expiresAt = store.state.expiresAt;
+  const shouldForceRefresh =
+    typeof expiresAt === "number" && Number.isFinite(expiresAt)
+      ? Date.now() + EXPIRY_SAFETY_MS + minValidityMs >= expiresAt
+      : false;
+
+  if (!shouldForceRefresh && isAccessTokenUsable(store.state.accessToken, store.state.expiresAt)) {
+    return true;
+  }
+
+  return refreshSession(true);
+}
+
 async function refreshProfile(): Promise<AuthProfile | null> {
   const store = getStore();
   const token = store.state.accessToken;
@@ -1257,6 +1278,10 @@ function createApi(): SuncoastAuthApi {
     login: (options) => beginLogin(options),
     logout: (options) => logout(options),
     refreshSession: (force = false) => refreshSession(force),
+    ensureFreshToken: (minValiditySeconds = 0) => ensureFreshToken(minValiditySeconds),
+    updateToken: (minValiditySeconds = 0) => ensureFreshToken(minValiditySeconds),
+    refreshAccessToken: (minValiditySeconds = 0) => ensureFreshToken(minValiditySeconds),
+    refreshToken: (minValiditySeconds = 0) => ensureFreshToken(minValiditySeconds),
     refreshProfile: () => refreshProfile(),
     handleRedirectCallback: (callbackUrl) => completeLoginFromCallback(callbackUrl),
     setTokens: (tokens) => setTokens(tokens),

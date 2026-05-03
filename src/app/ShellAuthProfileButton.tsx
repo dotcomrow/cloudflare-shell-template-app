@@ -169,10 +169,8 @@ export default function ShellAuthProfileButton({
     setMenuOpen(false);
     setLocalError("");
     const auth = ensureSuncoastAuth(config);
-    const currentUrl = new URL(window.location.href);
-    const returnTo = `${currentUrl.origin}${currentUrl.pathname}${currentUrl.search}`;
     void auth
-      .logout({ returnTo })
+      .logout()
       .catch((error) => setLocalError(error instanceof Error ? error.message : "Sign-out failed."));
   };
 

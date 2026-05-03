@@ -74,9 +74,11 @@ function GuestIcon() {
 export default function ShellAuthProfileButton({
   config,
   position,
+  buildStamp,
 }: {
   config: AuthRuntimeConfig;
   position: string | null | undefined;
+  buildStamp?: string;
 }) {
   const resolvedPosition = normalizePosition(position);
   const [state, setState] = useState<AuthState>(initialState);
@@ -89,6 +91,7 @@ export default function ShellAuthProfileButton({
   const avatarUrl = state.profile?.avatarUrl || state.profile?.picture || "";
   const buttonLabel = state.isAuthenticated ? uiText.authProfileLabel : uiText.authGuestLabel;
   const activeError = state.error || localError;
+  const normalizedBuildStamp = (buildStamp ?? "").trim();
 
   useEffect(() => {
     setLanguageTag(getBrowserLanguageTag());
@@ -231,6 +234,9 @@ export default function ShellAuthProfileButton({
             </button>
           )}
           {activeError ? <p className="shell-auth-control__error">{activeError}</p> : null}
+          {normalizedBuildStamp ? (
+            <p className="shell-auth-control__meta">{`Build ${normalizedBuildStamp}`}</p>
+          ) : null}
         </div>
       ) : null}
     </div>

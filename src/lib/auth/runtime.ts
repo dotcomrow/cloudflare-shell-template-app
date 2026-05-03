@@ -24,6 +24,8 @@ const SESSION_KEY_RETURN_TO = "suncoast.auth.return_to";
 
 const AUTH_STATE_EVENT = "suncoast-auth-state";
 const AUTH_TOKEN_EVENT = "suncoast-auth-token";
+const AUTH_LOGOUT_EVENT = "auth-logout";
+const AUTH_LOGOUT_EVENT_LEGACY = "suncoast-auth-logout";
 const DEFAULT_SCOPE = "openid profile email";
 const DEFAULT_CALLBACK_PATH = "/auth/callback";
 const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
@@ -546,6 +548,19 @@ function dispatchAuthEvents(previousAccessToken: string, state: AuthState): void
       }),
     );
   }
+}
+
+function dispatchLogoutEvent(localOnly: boolean): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const detail = {
+    localOnly,
+    at: Date.now(),
+  };
+  window.dispatchEvent(new CustomEvent(AUTH_LOGOUT_EVENT, { detail }));
+  // Backward compatibility for already-deployed listeners.
+  window.dispatchEvent(new CustomEvent(AUTH_LOGOUT_EVENT_LEGACY, { detail }));
 }
 
 function applyState(partial: Partial<AuthState>, shouldPersist = true): AuthState {
@@ -1249,6 +1264,7 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
   });
   clearPersistedAuthState();
   clearSessionKeys();
+  dispatchLogoutEvent(localOnly);
 
   if (localOnly) {
     return;
@@ -1326,6 +1342,7 @@ function createApi(): SuncoastAuthApi {
       });
       clearPersistedAuthState();
       clearSessionKeys();
+      dispatchLogoutEvent(true);
     },
   };
 }

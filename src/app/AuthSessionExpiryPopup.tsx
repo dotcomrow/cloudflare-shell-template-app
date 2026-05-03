@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig, AuthState, SuncoastAuthApi } from "@lib/auth/types";
 
 const WARNING_BEFORE_EXPIRY_MS = 2 * 60 * 1000 + 30 * 1000; // 2m30s
 const CLOCK_TICK_MS = 1_000;
+const RECENT_ACTIVITY_WINDOW_MS = 60_000;
+const AUTO_REFRESH_COOLDOWN_MS = 30_000;
 
 const defaultAuthState: AuthState = {
   status: "idle",
@@ -28,6 +30,10 @@ function formatCountdown(remainingMs: number): string {
 export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntimeConfig }) {
   const authRef = useRef<SuncoastAuthApi | null>(null);
   const refreshButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lastActivityAtRef = useRef<number>(Date.now());
+  const lastAutoRefreshAtRef = useRef<number>(0);
+  const refreshInFlightRef = useRef(false);
+  const expiryLogoutTriggeredRef = useRef(false);
   const [authState, setAuthState] = useState<AuthState>(defaultAuthState);
   const [nowMs, setNowMs] = useState<number>(Date.now());
   const [refreshing, setRefreshing] = useState(false);
@@ -47,8 +53,25 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
       setNowMs(Date.now());
     }, CLOCK_TICK_MS);
 
+    const markActivity = () => {
+      lastActivityAtRef.current = Date.now();
+    };
+
+    window.addEventListener("pointerdown", markActivity, { passive: true });
+    window.addEventListener("keydown", markActivity, { passive: true });
+    window.addEventListener("mousemove", markActivity, { passive: true });
+    window.addEventListener("wheel", markActivity, { passive: true });
+    window.addEventListener("touchstart", markActivity, { passive: true });
+    window.addEventListener("scroll", markActivity, { passive: true });
+
     return () => {
       window.clearInterval(clock);
+      window.removeEventListener("pointerdown", markActivity);
+      window.removeEventListener("keydown", markActivity);
+      window.removeEventListener("mousemove", markActivity);
+      window.removeEventListener("wheel", markActivity);
+      window.removeEventListener("touchstart", markActivity);
+      window.removeEventListener("scroll", markActivity);
       unsubscribe();
       if (authRef.current === auth) {
         authRef.current = null;
@@ -73,23 +96,38 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
     config.postLogoutRedirectUri,
   ]);
 
-  const { showPopup, isExpired, remainingMs } = useMemo(() => {
+  const { showPopup, isExpired, remainingMs, inWarningWindow, hasRecentActivity } = useMemo(() => {
     if (!authState.isAuthenticated || !authState.accessToken) {
-      return { showPopup: false, isExpired: false, remainingMs: 0 };
+      return {
+        showPopup: false,
+        isExpired: false,
+        remainingMs: 0,
+        inWarningWindow: false,
+        hasRecentActivity: false,
+      };
     }
     const expiresAt = authState.expiresAt;
     if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) {
-      return { showPopup: false, isExpired: false, remainingMs: 0 };
+      return {
+        showPopup: false,
+        isExpired: false,
+        remainingMs: 0,
+        inWarningWindow: false,
+        hasRecentActivity: false,
+      };
     }
 
     const remaining = expiresAt - nowMs;
     const expired = remaining <= 0;
     const warningWindow = remaining <= WARNING_BEFORE_EXPIRY_MS;
-    const shouldShow = expired || warningWindow;
+    const recentActivity = nowMs - lastActivityAtRef.current <= RECENT_ACTIVITY_WINDOW_MS;
+    const shouldShow = expired || (warningWindow && !recentActivity);
     return {
       showPopup: shouldShow,
       isExpired: expired,
       remainingMs: remaining,
+      inWarningWindow: warningWindow,
+      hasRecentActivity: recentActivity,
     };
   }, [authState, nowMs]);
 
@@ -105,26 +143,39 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
     };
   }, [showPopup]);
 
-  const runRefresh = async () => {
-    const auth = authRef.current;
-    if (!auth || refreshing || signingOut) {
-      return;
-    }
-    setRefreshing(true);
-    setRefreshError("");
-    try {
-      const ok = await auth.refreshSession(true);
-      if (!ok) {
-        setRefreshError("Session refresh failed. Sign in again if needed.");
+  const runRefresh = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      const auth = authRef.current;
+      if (!auth || signingOut || refreshInFlightRef.current) {
+        return false;
       }
-    } catch (error) {
-      setRefreshError(error instanceof Error ? error.message : "Session refresh failed.");
-    } finally {
-      setRefreshing(false);
-    }
-  };
+      refreshInFlightRef.current = true;
+      if (!silent) {
+        setRefreshing(true);
+        setRefreshError("");
+      }
+      try {
+        const ok = await auth.refreshSession(true);
+        if (!ok && !silent) {
+          setRefreshError("Session refresh failed. Sign in again if needed.");
+        }
+        return ok;
+      } catch (error) {
+        if (!silent) {
+          setRefreshError(error instanceof Error ? error.message : "Session refresh failed.");
+        }
+        return false;
+      } finally {
+        refreshInFlightRef.current = false;
+        if (!silent) {
+          setRefreshing(false);
+        }
+      }
+    },
+    [signingOut],
+  );
 
-  const runLogout = async () => {
+  const runLogout = useCallback(async () => {
     const auth = authRef.current;
     if (!auth || signingOut) {
       return;
@@ -137,7 +188,31 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
       setRefreshError(error instanceof Error ? error.message : "Log out failed.");
       setSigningOut(false);
     }
-  };
+  }, [signingOut]);
+
+  useEffect(() => {
+    if (!inWarningWindow || isExpired || !hasRecentActivity || signingOut) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastAutoRefreshAtRef.current < AUTO_REFRESH_COOLDOWN_MS) {
+      return;
+    }
+    lastAutoRefreshAtRef.current = now;
+    void runRefresh({ silent: true });
+  }, [hasRecentActivity, inWarningWindow, isExpired, runRefresh, signingOut]);
+
+  useEffect(() => {
+    if (!isExpired) {
+      expiryLogoutTriggeredRef.current = false;
+      return;
+    }
+    if (expiryLogoutTriggeredRef.current) {
+      return;
+    }
+    expiryLogoutTriggeredRef.current = true;
+    void runLogout();
+  }, [isExpired, runLogout]);
 
   if (!showPopup) {
     return null;

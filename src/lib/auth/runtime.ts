@@ -265,6 +265,24 @@ function decodeJwtPayload(token: string): Record<string, unknown> {
   }
 }
 
+function parseAccessTokenExpiryMs(token: string): number | null {
+  if (!token) {
+    return null;
+  }
+  const payload = decodeJwtPayload(token);
+  const expRaw = payload.exp;
+  const expSeconds =
+    typeof expRaw === "number"
+      ? expRaw
+      : typeof expRaw === "string"
+        ? Number(expRaw)
+        : NaN;
+  if (!Number.isFinite(expSeconds) || expSeconds <= 0) {
+    return null;
+  }
+  return Math.floor(expSeconds * 1000);
+}
+
 function isLikelyIdToken(token: string): boolean {
   if (!token) {
     return false;
@@ -439,7 +457,9 @@ function readStateFromStorage(): AuthState {
   const accessToken = readStorageValue(STORAGE_KEY_ACCESS_TOKEN);
   const refreshToken = readStorageValue(STORAGE_KEY_REFRESH_TOKEN);
   const idToken = readStorageValue(STORAGE_KEY_ID_TOKEN);
-  const expiresAt = asNumber(readStorageValue(STORAGE_KEY_EXPIRES_AT));
+  const storedExpiresAt = asNumber(readStorageValue(STORAGE_KEY_EXPIRES_AT));
+  const tokenExpiresAt = parseAccessTokenExpiryMs(accessToken);
+  const expiresAt = storedExpiresAt ?? tokenExpiresAt;
   const profileRaw = readStorageValue(STORAGE_KEY_PROFILE);
   const profileParsed = profileRaw ? safeJsonParse<Record<string, unknown>>(profileRaw) : null;
   const profileFromStorage = normalizeProfile(profileParsed ?? {});
@@ -716,11 +736,15 @@ function mapTokenResponseToStateUpdate(response: Partial<AuthTokenResponse>): Pa
   const accessToken = asNonEmptyString(response.access_token ?? current.accessToken);
   const refreshToken = asNonEmptyString(response.refresh_token ?? current.refreshToken);
   const idToken = asNonEmptyString(response.id_token ?? current.idToken);
+  const tokenExpiresAt = parseAccessTokenExpiryMs(accessToken);
 
   const expiresInRaw = response.expires_in;
-  let expiresAt: number | null = current.expiresAt;
+  let expiresAt: number | null = tokenExpiresAt ?? current.expiresAt;
   if (typeof expiresInRaw === "number" && Number.isFinite(expiresInRaw) && expiresInRaw > 0) {
     expiresAt = Date.now() + Math.floor(expiresInRaw * 1000);
+  }
+  if (tokenExpiresAt) {
+    expiresAt = tokenExpiresAt;
   }
 
   const profile = buildProfileFromTokens(idToken, accessToken);

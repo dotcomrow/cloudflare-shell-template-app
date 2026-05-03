@@ -3,6 +3,7 @@ import {
   fetchAppShellOriginContent,
   type AppShellContent,
 } from "@lib/cms/directus";
+import packageJson from "../../package.json";
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { cache } from "react";
@@ -317,7 +318,12 @@ function resolveShellBuildStamp(): string {
   const version =
     asNonEmptyString(process.env.APP_BUILD_VERSION) ??
     asNonEmptyString(process.env.npm_package_version) ??
-    "dev";
+    asNonEmptyString(
+      packageJson && typeof packageJson.version === "string"
+        ? packageJson.version
+        : undefined,
+    ) ??
+    "unknown";
   const commit =
     asNonEmptyString(process.env.APP_BUILD_COMMIT) ??
     asNonEmptyString(process.env.GITHUB_SHA) ??

@@ -270,8 +270,14 @@ Global API for MFEs:
 - `window.__SUNCOAST_AUTH__.isLoggedIn()`
 - `window.__SUNCOAST_AUTH__.getState()`
 - `window.__SUNCOAST_AUTH__.getAccessToken()`
+- `window.__SUNCOAST_AUTH__.getRefreshToken()`
 - `window.__SUNCOAST_AUTH__.getProfile()`
 - `window.__SUNCOAST_AUTH__.login()` / `logout()`
+- `window.__SUNCOAST_AUTH__.refreshSession(force?)`
+- `window.__SUNCOAST_AUTH__.ensureFreshToken(minValiditySeconds?)`
+- `window.__SUNCOAST_AUTH__.updateToken(minValiditySeconds?)`
+- `window.__SUNCOAST_AUTH__.refreshAccessToken(minValiditySeconds?)`
+- `window.__SUNCOAST_AUTH__.refreshToken(minValiditySeconds?)`
 - `window.__SUNCOAST_AUTH__.subscribe(listener)`
 
 Runtime snapshot also lives at `window.__SUNCOAST_RUNTIME__.auth`.

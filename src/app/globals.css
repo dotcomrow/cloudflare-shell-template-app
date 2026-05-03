@@ -424,19 +424,33 @@ svg {
   color: #b91c1c;
 }
 
-.shell-auth-session-popup {
+.shell-auth-session-modal {
   position: fixed;
-  right: 0.75rem;
-  bottom: 4.1rem;
+  inset: 0;
   z-index: 2147483647;
-  width: min(20rem, calc(100vw - 1.5rem));
-  border: 1px solid var(--cms-ui-border);
-  border-radius: 0.7rem;
-  background: var(--cms-ui-surface);
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.2);
-  padding: 0.65rem;
   display: grid;
-  gap: 0.48rem;
+  place-items: center;
+  padding: 1rem;
+}
+
+.shell-auth-session-modal__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.66);
+  backdrop-filter: blur(1px);
+}
+
+.shell-auth-session-popup {
+  position: relative;
+  z-index: 1;
+  width: min(28rem, calc(100vw - 2rem));
+  border: 1px solid var(--cms-ui-border);
+  border-radius: 0.85rem;
+  background: var(--cms-ui-surface);
+  box-shadow: 0 30px 70px rgba(15, 23, 42, 0.4);
+  padding: 0.8rem;
+  display: grid;
+  gap: 0.55rem;
   pointer-events: auto;
 }
 

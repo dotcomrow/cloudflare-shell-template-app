@@ -27,6 +27,7 @@ function formatCountdown(remainingMs: number): string {
 
 export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntimeConfig }) {
   const authRef = useRef<SuncoastAuthApi | null>(null);
+  const refreshButtonRef = useRef<HTMLButtonElement | null>(null);
   const [authState, setAuthState] = useState<AuthState>(defaultAuthState);
   const [nowMs, setNowMs] = useState<number>(Date.now());
   const [dismissedForExpiresAt, setDismissedForExpiresAt] = useState<number | null>(null);
@@ -102,6 +103,18 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
     };
   }, [authState, nowMs, dismissedForExpiresAt]);
 
+  useEffect(() => {
+    if (!showPopup) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      refreshButtonRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
+  }, [showPopup]);
+
   const runRefresh = async () => {
     const auth = authRef.current;
     if (!auth || refreshing) {
@@ -126,40 +139,49 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
   }
 
   return (
-    <aside className="shell-auth-session-popup" role="status" aria-live="polite">
-      <p className="shell-auth-session-popup__title">
-        {isExpired ? "Session expired" : "Session expiring soon"}
-      </p>
-      <p className="shell-auth-session-popup__text">
-        {isExpired
-          ? "Your session has expired."
-          : `Your session will expire in ${formatCountdown(remainingMs)}.`}
-      </p>
-      {refreshError ? <p className="shell-auth-session-popup__error">{refreshError}</p> : null}
-      <div className="shell-auth-session-popup__actions">
-        <button
-          type="button"
-          className="shell-auth-session-popup__button shell-auth-session-popup__button--secondary"
-          onClick={() => {
-            if (authState.expiresAt) {
-              setDismissedForExpiresAt(authState.expiresAt);
-            }
-          }}
-        >
-          Dismiss
-        </button>
-        <button
-          type="button"
-          className="shell-auth-session-popup__button shell-auth-session-popup__button--primary"
-          onClick={() => {
-            void runRefresh();
-          }}
-          disabled={refreshing}
-        >
-          {refreshing ? "Refreshing..." : "Refresh Session"}
-        </button>
-      </div>
-    </aside>
+    <div className="shell-auth-session-modal" role="presentation">
+      <div className="shell-auth-session-modal__backdrop" />
+      <aside
+        className="shell-auth-session-popup"
+        role="dialog"
+        aria-modal="true"
+        aria-live="assertive"
+        aria-labelledby="shell-auth-session-title"
+      >
+        <p id="shell-auth-session-title" className="shell-auth-session-popup__title">
+          {isExpired ? "Session expired" : "Session expiring soon"}
+        </p>
+        <p className="shell-auth-session-popup__text">
+          {isExpired
+            ? "Your session has expired."
+            : `Your session will expire in ${formatCountdown(remainingMs)}.`}
+        </p>
+        {refreshError ? <p className="shell-auth-session-popup__error">{refreshError}</p> : null}
+        <div className="shell-auth-session-popup__actions">
+          <button
+            type="button"
+            className="shell-auth-session-popup__button shell-auth-session-popup__button--secondary"
+            onClick={() => {
+              if (authState.expiresAt) {
+                setDismissedForExpiresAt(authState.expiresAt);
+              }
+            }}
+          >
+            Dismiss
+          </button>
+          <button
+            ref={refreshButtonRef}
+            type="button"
+            className="shell-auth-session-popup__button shell-auth-session-popup__button--primary"
+            onClick={() => {
+              void runRefresh();
+            }}
+            disabled={refreshing}
+          >
+            {refreshing ? "Refreshing..." : "Refresh Session"}
+          </button>
+        </div>
+      </aside>
+    </div>
   );
 }
-

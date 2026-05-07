@@ -345,13 +345,16 @@ export default function ShellAuthProfileButton({
     pageReferrerContext.referrerUri,
   ]);
   const accountProfileUrl = useMemo(() => {
+    if (currentRealmProfileUrl) {
+      return currentRealmProfileUrl;
+    }
     if (normalizedSiteTag === "internal") {
-      return internalAccountProfileUrl || currentRealmProfileUrl || externalAccountProfileUrl;
+      return internalAccountProfileUrl || externalAccountProfileUrl;
     }
     if (normalizedSiteTag === "external") {
-      return externalAccountProfileUrl || currentRealmProfileUrl || internalAccountProfileUrl;
+      return externalAccountProfileUrl || internalAccountProfileUrl;
     }
-    return currentRealmProfileUrl || externalAccountProfileUrl || internalAccountProfileUrl;
+    return externalAccountProfileUrl || internalAccountProfileUrl;
   }, [
     currentRealmProfileUrl,
     externalAccountProfileUrl,
@@ -542,8 +545,6 @@ export default function ShellAuthProfileButton({
               {accountProfileUrl ? (
                 <a
                   href={accountProfileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
                   className="shell-auth-control__menu-action"
                   role="menuitem"
                   data-profile-target-site={normalizedSiteTag || undefined}

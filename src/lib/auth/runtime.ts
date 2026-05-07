@@ -32,6 +32,9 @@ const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
 const DEFAULT_GATEWAY_START_PATH = "/start";
 const DEFAULT_GATEWAY_EXCHANGE_PATH = "/v1/auth/exchange";
 const EXPIRY_SAFETY_MS = 20_000;
+const SHARED_AUTH_COOKIE_NAME = "suncoast_auth_present";
+const SHARED_AUTH_COOKIE_DOMAIN = ".suncoast.systems";
+const SHARED_AUTH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
 type RuntimeAuthSnapshot = {
   isLoggedIn: boolean;
@@ -252,6 +255,53 @@ function clearSessionKeys(): void {
     window.sessionStorage.removeItem(SESSION_KEY_RETURN_TO);
   } catch {
     // Ignore storage errors.
+  }
+}
+
+function resolveSharedAuthCookieDomain(hostname: string): string | null {
+  const normalizedHost = hostname.trim().toLowerCase();
+  if (!normalizedHost) {
+    return null;
+  }
+  if (normalizedHost === "suncoast.systems" || normalizedHost.endsWith(".suncoast.systems")) {
+    return SHARED_AUTH_COOKIE_DOMAIN;
+  }
+  return null;
+}
+
+function writeSharedAuthHintCookie(isAuthenticated: boolean): void {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return;
+  }
+
+  const cookieValue = isAuthenticated ? "1" : "";
+  const maxAge = isAuthenticated ? SHARED_AUTH_COOKIE_MAX_AGE_SECONDS : 0;
+  const secure = window.location.protocol === "https:";
+  const sharedDomain = resolveSharedAuthCookieDomain(window.location.hostname);
+
+  const writeCookie = (domain: string | null) => {
+    const segments = [
+      `${SHARED_AUTH_COOKIE_NAME}=${cookieValue}`,
+      "Path=/",
+      "SameSite=Lax",
+      `Max-Age=${maxAge}`,
+    ];
+    if (secure) {
+      segments.push("Secure");
+    }
+    if (domain) {
+      segments.push(`Domain=${domain}`);
+    }
+    document.cookie = segments.join("; ");
+  };
+
+  try {
+    writeCookie(null);
+    if (sharedDomain) {
+      writeCookie(sharedDomain);
+    }
+  } catch {
+    // Ignore cookie write issues.
   }
 }
 
@@ -592,6 +642,7 @@ function applyState(partial: Partial<AuthState>, shouldPersist = true): AuthStat
     persistState(next);
   }
 
+  writeSharedAuthHintCookie(next.isAuthenticated);
   updateRuntimeGlobal(next);
   notifyListeners(next);
   dispatchAuthEvents(previous.accessToken, next);
@@ -1366,6 +1417,7 @@ export function ensureSuncoastAuth(config?: Partial<AuthRuntimeConfig>): Suncoas
   }
 
   syncStateFromStorage();
+  writeSharedAuthHintCookie(store.state.isAuthenticated);
   const currentWindow = window as WindowWithSuncoast;
   if (!currentWindow.__SUNCOAST_AUTH__) {
     currentWindow.__SUNCOAST_AUTH__ = createApi();

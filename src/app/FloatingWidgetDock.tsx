@@ -177,7 +177,6 @@ export default function FloatingWidgetDock({
       data-position={resolvedPosition}
     >
       <div className="shell-widget-dock__cluster" data-position={resolvedPosition}>
-        {accessory ? <div className="shell-widget-dock__accessory">{accessory}</div> : null}
         <div
           className="shell-widget-dock__frame"
           data-position={resolvedPosition}
@@ -231,6 +230,7 @@ export default function FloatingWidgetDock({
             </div>
           ) : null}
         </div>
+        {accessory ? <div className="shell-widget-dock__accessory">{accessory}</div> : null}
       </div>
       <span
         className="shell-visually-hidden"

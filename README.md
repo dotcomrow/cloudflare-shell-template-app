@@ -271,6 +271,7 @@ The shell now exposes a browser auth runtime for both in-shell components and MF
 - Shell runtime schedules automatic session refresh about 1 minute before token expiry (max cadence 14 minutes).
 - Shell (not MFE) shows a session-expiry modal starting ~2m30s before token expiry with refresh and log-out actions.
 - Shell runtime enforces token-expiry logout at `exp` time (same auth logout flow as profile-menu sign-out), even if the modal is not visible.
+- Browser auth writes a shared hint cookie (`suncoast_auth_present`) on `*.suncoast.systems` so sibling apps can auto-bootstrap sign-in and local sign-out sync when users move between apps.
 
 Global API for MFEs:
 

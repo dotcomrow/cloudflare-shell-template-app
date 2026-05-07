@@ -5,6 +5,68 @@ import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig } from "@lib/auth/types";
 
 const AUTO_LOGOUT_MIN_WAIT_MS = 250;
+const SHARED_AUTH_COOKIE_NAME = "suncoast_auth_present";
+const SSO_BOOTSTRAP_ATTEMPT_KEY = "suncoast.auth.sso_bootstrap_attempted";
+const KEYCLOAK_AUTH_HOST = "auth.suncoast.systems";
+
+function readCookieValue(name: string): string {
+  if (typeof document === "undefined") {
+    return "";
+  }
+  const cookies = document.cookie ? document.cookie.split(";") : [];
+  for (const entry of cookies) {
+    const [rawKey, ...rawValueParts] = entry.split("=");
+    if (!rawKey) {
+      continue;
+    }
+    if (rawKey.trim() !== name) {
+      continue;
+    }
+    return rawValueParts.join("=").trim();
+  }
+  return "";
+}
+
+function hasSharedAuthHintCookie(): boolean {
+  return readCookieValue(SHARED_AUTH_COOKIE_NAME) === "1";
+}
+
+function hasAuthHostReferrer(): boolean {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  const source = document.referrer.trim();
+  if (!source) {
+    return false;
+  }
+  try {
+    return new URL(source).hostname.toLowerCase() === KEYCLOAK_AUTH_HOST;
+  } catch {
+    return false;
+  }
+}
+
+function hasAttemptedSsoBootstrap(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    return window.sessionStorage.getItem(SSO_BOOTSTRAP_ATTEMPT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markSsoBootstrapAttempted(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(SSO_BOOTSTRAP_ATTEMPT_KEY, "1");
+  } catch {
+    // Ignore storage failures.
+  }
+}
 
 export default function AuthRuntimeInitializer({ config }: { config: AuthRuntimeConfig }) {
   useEffect(() => {
@@ -13,6 +75,7 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
     let logoutTimer: number | null = null;
     let active = true;
     let logoutInFlight = false;
+    let localLogoutInFlight = false;
 
     const clearLogoutTimer = () => {
       if (logoutTimer !== null) {
@@ -48,6 +111,20 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       }
     };
 
+    const runLocalLogout = async (): Promise<void> => {
+      if (!active || localLogoutInFlight) {
+        return;
+      }
+      localLogoutInFlight = true;
+      try {
+        await auth.logout({ localOnly: true });
+      } catch {
+        // Ignore local logout failures; next focus/refresh will retry.
+      } finally {
+        localLogoutInFlight = false;
+      }
+    };
+
     const scheduleLogout = () => {
       if (!active) {
         return;
@@ -72,16 +149,53 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       }, delayMs);
     };
 
+    const maybeSyncLocalSignOutFromSharedCookie = () => {
+      const state = auth.getState();
+      if (!state.isAuthenticated || !state.accessToken) {
+        return;
+      }
+      if (hasSharedAuthHintCookie()) {
+        return;
+      }
+      void runLocalLogout();
+    };
+
+    const maybeBootstrapSignInFromSharedSso = () => {
+      if (!active || !config.enabled) {
+        return;
+      }
+      const state = auth.getState();
+      if (state.isAuthenticated || state.status === "authenticating") {
+        return;
+      }
+      if (hasAttemptedSsoBootstrap()) {
+        return;
+      }
+      if (!hasSharedAuthHintCookie() && !hasAuthHostReferrer()) {
+        return;
+      }
+
+      markSsoBootstrapAttempted();
+      void auth.login({ returnTo: window.location.href }).catch(() => {
+        // Keep attempt marker set so a failing login bootstrap does not loop.
+      });
+    };
+
     const unsubscribe = auth.subscribe(() => {
       scheduleLogout();
+      maybeSyncLocalSignOutFromSharedCookie();
     });
 
     const onWindowFocus = () => {
       scheduleLogout();
+      maybeSyncLocalSignOutFromSharedCookie();
+      maybeBootstrapSignInFromSharedSso();
     };
 
     window.addEventListener("focus", onWindowFocus);
     scheduleLogout();
+    maybeSyncLocalSignOutFromSharedCookie();
+    maybeBootstrapSignInFromSharedSso();
 
     return () => {
       active = false;

@@ -17,6 +17,13 @@ const initialState: AuthState = {
   error: null,
 };
 
+const KEYCLOAK_ACCOUNT_HOST = "auth.suncoast.systems";
+const DEFAULT_ACCOUNT_PROFILE_REFERRER = "security-admin-console";
+const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL =
+  `https://${KEYCLOAK_ACCOUNT_HOST}/realms/external/account`;
+const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL =
+  `https://${KEYCLOAK_ACCOUNT_HOST}/realms/internal/account`;
+
 function normalizePosition(value: string | null | undefined): WidgetDockPosition {
   const normalized = (value ?? "").trim().toLowerCase();
   if (
@@ -28,6 +35,135 @@ function normalizePosition(value: string | null | undefined): WidgetDockPosition
     return normalized;
   }
   return "top-right";
+}
+
+function normalizeSiteTag(value: string | null | undefined): "internal" | "external" | "" {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (!normalized) {
+    return "";
+  }
+  const tokens = normalized.split(/[^a-z0-9]+/).filter(Boolean);
+  if (tokens.includes("internal")) {
+    return "internal";
+  }
+  if (tokens.includes("external")) {
+    return "external";
+  }
+  return "";
+}
+
+function deriveKeycloakRealmAccountUrlFromOidcEndpoint(
+  endpointUrl: string | undefined,
+  realm: "internal" | "external",
+): string {
+  const source = (endpointUrl ?? "").trim();
+  if (!source) {
+    return "";
+  }
+
+  try {
+    const parsed = new URL(source);
+    const match = parsed.pathname.match(/^(.*\/realms\/)[^/]+\/protocol\/openid-connect(?:\/|$)/i);
+    if (!match || !match[1]) {
+      return "";
+    }
+    const realmPrefix = match[1].replace(/\/+$/, "");
+    parsed.protocol = "https:";
+    parsed.hostname = KEYCLOAK_ACCOUNT_HOST;
+    parsed.port = "";
+    parsed.pathname = `${realmPrefix}/${realm}/account`;
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+function deriveKeycloakAccountUrlFromOidcEndpoint(endpointUrl: string | undefined): string {
+  const source = (endpointUrl ?? "").trim();
+  if (!source) {
+    return "";
+  }
+
+  try {
+    const parsed = new URL(source);
+    const match = parsed.pathname.match(/^(.*\/realms\/[^/]+)\/protocol\/openid-connect(?:\/|$)/i);
+    if (!match || !match[1]) {
+      return "";
+    }
+    const realmPath = match[1].replace(/\/+$/, "");
+    parsed.protocol = "https:";
+    parsed.hostname = KEYCLOAK_ACCOUNT_HOST;
+    parsed.port = "";
+    parsed.pathname = `${realmPath}/account`;
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+function appendAccountReferrerParams(
+  accountUrl: string,
+  referrer: string,
+  referrerUri: string,
+): string {
+  const source = accountUrl.trim();
+  if (!source) {
+    return "";
+  }
+  try {
+    const parsed = new URL(source);
+    const normalizedReferrer = referrer.trim();
+    const normalizedReferrerUri = referrerUri.trim();
+    if (normalizedReferrer) {
+      parsed.searchParams.set("referrer", normalizedReferrer);
+    } else {
+      parsed.searchParams.delete("referrer");
+    }
+    if (normalizedReferrerUri) {
+      parsed.searchParams.set("referrer_uri", normalizedReferrerUri);
+    } else {
+      parsed.searchParams.delete("referrer_uri");
+    }
+    return parsed.toString();
+  } catch {
+    return source;
+  }
+}
+
+function resolveCurrentPageHref(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  return window.location.href.trim();
+}
+
+function resolveCurrentPageName(): string {
+  if (typeof document !== "undefined") {
+    const title = document.title.trim();
+    if (title) {
+      return title;
+    }
+  }
+
+  if (typeof window === "undefined") {
+    return "";
+  }
+
+  try {
+    const parsed = new URL(window.location.href);
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    const lastSegment = segments[segments.length - 1];
+    if (!lastSegment) {
+      return "home";
+    }
+    return decodeURIComponent(lastSegment);
+  } catch {
+    return "";
+  }
 }
 
 function displayName(state: AuthState): string {
@@ -146,13 +282,16 @@ function GuestIcon() {
 export default function ShellAuthProfileButton({
   config,
   position,
+  siteTag,
   buildStamp,
 }: {
   config: AuthRuntimeConfig;
   position: string | null | undefined;
+  siteTag?: string;
   buildStamp?: string;
 }) {
   const resolvedPosition = normalizePosition(position);
+  const normalizedSiteTag = normalizeSiteTag(siteTag);
   const [state, setState] = useState<AuthState>(initialState);
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -162,6 +301,89 @@ export default function ShellAuthProfileButton({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
   const avatarUrl = state.profile?.avatarUrl || state.profile?.picture || "";
+  const profileReferrer = (config.profileReferrer ?? "").trim() || DEFAULT_ACCOUNT_PROFILE_REFERRER;
+  const profileReferrerUriExternal =
+    (config.profileReferrerUriExternal ?? "").trim() || DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL;
+  const profileReferrerUriInternal =
+    (config.profileReferrerUriInternal ?? "").trim() || DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL;
+  const dynamicReferrer = resolveCurrentPageName();
+  const dynamicReferrerUri = resolveCurrentPageHref();
+  const fallbackReferrerUri =
+    normalizedSiteTag === "internal" ? profileReferrerUriInternal : profileReferrerUriExternal;
+  const pageReferrerContext = {
+    referrer: dynamicReferrer || profileReferrer,
+    referrerUri: dynamicReferrerUri || fallbackReferrerUri,
+  };
+  const externalAccountProfileBaseUrl = useMemo(() => {
+    return (
+      deriveKeycloakRealmAccountUrlFromOidcEndpoint(config.tokenUrl, "external") ||
+      deriveKeycloakRealmAccountUrlFromOidcEndpoint(config.authorizationUrl, "external") ||
+      deriveKeycloakRealmAccountUrlFromOidcEndpoint(config.userInfoUrl, "external") ||
+      deriveKeycloakRealmAccountUrlFromOidcEndpoint(config.logoutUrl, "external") ||
+      ""
+    );
+  }, [config.authorizationUrl, config.logoutUrl, config.tokenUrl, config.userInfoUrl]);
+  const internalAccountProfileBaseUrl = useMemo(() => {
+    return (
+      deriveKeycloakRealmAccountUrlFromOidcEndpoint(config.tokenUrl, "internal") ||
+      deriveKeycloakRealmAccountUrlFromOidcEndpoint(config.authorizationUrl, "internal") ||
+      deriveKeycloakRealmAccountUrlFromOidcEndpoint(config.userInfoUrl, "internal") ||
+      deriveKeycloakRealmAccountUrlFromOidcEndpoint(config.logoutUrl, "internal") ||
+      ""
+    );
+  }, [config.authorizationUrl, config.logoutUrl, config.tokenUrl, config.userInfoUrl]);
+  const currentRealmProfileBaseUrl = useMemo(() => {
+    return (
+      deriveKeycloakAccountUrlFromOidcEndpoint(config.tokenUrl) ||
+      deriveKeycloakAccountUrlFromOidcEndpoint(config.authorizationUrl) ||
+      deriveKeycloakAccountUrlFromOidcEndpoint(config.userInfoUrl) ||
+      deriveKeycloakAccountUrlFromOidcEndpoint(config.logoutUrl) ||
+      ""
+    );
+  }, [config.authorizationUrl, config.logoutUrl, config.tokenUrl, config.userInfoUrl]);
+  const externalAccountProfileUrl = useMemo(
+    () =>
+      appendAccountReferrerParams(
+        externalAccountProfileBaseUrl,
+        pageReferrerContext.referrer,
+        pageReferrerContext.referrerUri,
+      ),
+    [externalAccountProfileBaseUrl, pageReferrerContext.referrer, pageReferrerContext.referrerUri],
+  );
+  const internalAccountProfileUrl = useMemo(
+    () =>
+      appendAccountReferrerParams(
+        internalAccountProfileBaseUrl,
+        pageReferrerContext.referrer,
+        pageReferrerContext.referrerUri,
+      ),
+    [internalAccountProfileBaseUrl, pageReferrerContext.referrer, pageReferrerContext.referrerUri],
+  );
+  const currentRealmProfileUrl = useMemo(() => {
+    return appendAccountReferrerParams(
+      currentRealmProfileBaseUrl,
+      pageReferrerContext.referrer,
+      pageReferrerContext.referrerUri,
+    );
+  }, [
+    currentRealmProfileBaseUrl,
+    pageReferrerContext.referrer,
+    pageReferrerContext.referrerUri,
+  ]);
+  const accountProfileUrl = useMemo(() => {
+    if (normalizedSiteTag === "internal") {
+      return internalAccountProfileUrl || currentRealmProfileUrl || externalAccountProfileUrl;
+    }
+    if (normalizedSiteTag === "external") {
+      return externalAccountProfileUrl || currentRealmProfileUrl || internalAccountProfileUrl;
+    }
+    return currentRealmProfileUrl || externalAccountProfileUrl || internalAccountProfileUrl;
+  }, [
+    currentRealmProfileUrl,
+    externalAccountProfileUrl,
+    internalAccountProfileUrl,
+    normalizedSiteTag,
+  ]);
   const buttonLabel = state.isAuthenticated ? uiText.authProfileLabel : uiText.authGuestLabel;
   const activeError = state.error || localError;
   const normalizedBuildStamp = (buildStamp ?? "").trim();
@@ -244,6 +466,9 @@ export default function ShellAuthProfileButton({
     config.tokenUrl,
     config.userInfoUrl,
     config.logoutUrl,
+    config.profileReferrer,
+    config.profileReferrerUriExternal,
+    config.profileReferrerUriInternal,
     config.redirectUri,
     config.postLogoutRedirectUri,
   ]);
@@ -302,7 +527,12 @@ export default function ShellAuthProfileButton({
     : uiText.authNotSignedIn;
 
   return (
-    <div ref={containerRef} className="shell-auth-control" data-position={resolvedPosition}>
+    <div
+      ref={containerRef}
+      className="shell-auth-control"
+      data-position={resolvedPosition}
+      data-site-tag={normalizedSiteTag || undefined}
+    >
       <button
         type="button"
         className="shell-auth-control__trigger"
@@ -331,6 +561,22 @@ export default function ShellAuthProfileButton({
             <>
               {profileSubtitle(state) ? (
                 <p className="shell-auth-control__meta">{profileSubtitle(state)}</p>
+              ) : null}
+              {normalizedSiteTag ? (
+                <p className="shell-auth-control__meta">{`Site tag: ${normalizedSiteTag}`}</p>
+              ) : null}
+              {accountProfileUrl ? (
+                <a
+                  href={accountProfileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="shell-auth-control__menu-action"
+                  role="menuitem"
+                  data-profile-target-site={normalizedSiteTag || undefined}
+                  onClick={() => setMenuOpen(false)}
+                >
+                  {uiText.authProfile}
+                </a>
               ) : null}
               <button
                 type="button"

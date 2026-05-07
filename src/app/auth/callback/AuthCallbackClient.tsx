@@ -49,6 +49,9 @@ export default function AuthCallbackClient({ config }: { config: AuthRuntimeConf
     config.tokenUrl,
     config.userInfoUrl,
     config.logoutUrl,
+    config.profileReferrer,
+    config.profileReferrerUriExternal,
+    config.profileReferrerUriInternal,
     config.redirectUri,
     config.postLogoutRedirectUri,
   ]);

@@ -394,6 +394,7 @@ svg {
 .shell-auth-control__menu-action {
   all: unset;
   box-sizing: border-box;
+  display: block;
   width: 100%;
   border: 1px solid var(--cms-ui-border);
   border-radius: 0.52rem;

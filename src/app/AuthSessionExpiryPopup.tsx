@@ -93,6 +93,9 @@ export default function AuthSessionExpiryPopup({ config }: { config: AuthRuntime
     config.tokenUrl,
     config.userInfoUrl,
     config.logoutUrl,
+    config.profileReferrer,
+    config.profileReferrerUriExternal,
+    config.profileReferrerUriInternal,
     config.redirectUri,
     config.postLogoutRedirectUri,
   ]);

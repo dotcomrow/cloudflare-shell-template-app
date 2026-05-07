@@ -13,6 +13,9 @@ const CANONICAL_TOKEN_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE
 const CANONICAL_AUTHORIZATION_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/auth`;
 const CANONICAL_USERINFO_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/userinfo`;
 const CANONICAL_LOGOUT_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/logout`;
+const DEFAULT_ACCOUNT_PROFILE_REFERRER = "security-admin-console";
+const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL = `https://${CANONICAL_AUTH_HOST}/realms/external/account`;
+const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL = `https://${CANONICAL_AUTH_HOST}/realms/internal/account`;
 
 function asNonEmptyString(value: string | undefined): string | undefined {
   if (typeof value !== "string") {
@@ -105,6 +108,14 @@ export function resolveAuthRuntimeConfig(): AuthRuntimeConfig {
     CANONICAL_LOGOUT_URL;
   const scope = asNonEmptyString(process.env.APP_AUTH_SCOPE) ?? DEFAULT_SCOPE;
   const audience = asNonEmptyString(process.env.APP_AUTH_AUDIENCE);
+  const profileReferrer =
+    asNonEmptyString(process.env.APP_AUTH_ACCOUNT_REFERRER) ?? DEFAULT_ACCOUNT_PROFILE_REFERRER;
+  const profileReferrerUriExternal =
+    asNonEmptyString(process.env.APP_AUTH_ACCOUNT_REFERRER_URI_EXTERNAL) ??
+    DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL;
+  const profileReferrerUriInternal =
+    asNonEmptyString(process.env.APP_AUTH_ACCOUNT_REFERRER_URI_INTERNAL) ??
+    DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL;
   const redirectUri = asNonEmptyString(process.env.APP_AUTH_REDIRECT_URI);
   const postLogoutRedirectUri = asNonEmptyString(process.env.APP_AUTH_POST_LOGOUT_REDIRECT_URI);
 
@@ -127,6 +138,9 @@ export function resolveAuthRuntimeConfig(): AuthRuntimeConfig {
     ...(tokenUrl ? { tokenUrl } : {}),
     ...(userInfoUrl ? { userInfoUrl } : {}),
     ...(logoutUrl ? { logoutUrl } : {}),
+    ...(profileReferrer ? { profileReferrer } : {}),
+    ...(profileReferrerUriExternal ? { profileReferrerUriExternal } : {}),
+    ...(profileReferrerUriInternal ? { profileReferrerUriInternal } : {}),
     ...(redirectUri ? { redirectUri } : {}),
     ...(postLogoutRedirectUri ? { postLogoutRedirectUri } : {}),
   };

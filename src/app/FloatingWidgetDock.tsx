@@ -68,6 +68,9 @@ export default function FloatingWidgetDock({
   const [portalReady, setPortalReady] = useState(false);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
+  // Keep profile accessory at the outer browser edge for each dock corner.
+  const isRightEdgeDock =
+    resolvedPosition === "top-right" || resolvedPosition === "bottom-right";
   const toggleLabel = open ? uiText.dockToggleCollapse : uiText.dockToggleExpand;
   const notificationLabel =
     notificationCount > 0
@@ -170,67 +173,86 @@ export default function FloatingWidgetDock({
     };
   }, [open]);
 
+  const dockFrame = (
+    <div
+      className="shell-widget-dock__frame"
+      data-position={resolvedPosition}
+      data-direction={resolvedDirection}
+      data-open={open ? "true" : "false"}
+    >
+      <div className="shell-widget-dock__toggle-shell">
+        <button
+          type="button"
+          className="shell-widget-dock__toggle"
+          aria-label={toggleLabel}
+          aria-describedby="shell-widget-dock-description"
+          aria-expanded={open}
+          title={toggleLabel}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <svg
+            className="shell-widget-dock__toggle-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <rect x="4" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="14" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="4" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="14" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+          </svg>
+          <span
+            id="shell-widget-dock-notification-anchor"
+            className="shell-widget-dock__notification-anchor"
+            data-count={badgeLabel}
+            aria-label={notificationLabel}
+            title={notificationLabel}
+            aria-live="polite"
+          >
+            {badgeLabel}
+          </span>
+        </button>
+      </div>
+      <span id="shell-widget-dock-description" className="shell-visually-hidden">
+        {uiText.dockDescription}
+      </span>
+      {widgetsVisible ? (
+        <div
+          className="shell-widget-dock__widgets"
+          data-phase={widgetAnimationPhase}
+          aria-hidden={open ? "false" : "true"}
+        >
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const dockAccessory = accessory ? <div className="shell-widget-dock__accessory">{accessory}</div> : null;
+
   const dock = (
     <div
       ref={dockRef}
       className="shell-widget-dock"
       data-position={resolvedPosition}
     >
-      <div className="shell-widget-dock__cluster" data-position={resolvedPosition}>
-        <div
-          className="shell-widget-dock__frame"
-          data-position={resolvedPosition}
-          data-direction={resolvedDirection}
-          data-open={open ? "true" : "false"}
-        >
-          <div className="shell-widget-dock__toggle-shell">
-            <button
-              type="button"
-              className="shell-widget-dock__toggle"
-              aria-label={toggleLabel}
-              aria-describedby="shell-widget-dock-description"
-              aria-expanded={open}
-              title={toggleLabel}
-              onClick={() => setOpen((current) => !current)}
-            >
-              <svg
-                className="shell-widget-dock__toggle-icon"
-                viewBox="0 0 24 24"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                aria-hidden="true"
-              >
-                <rect x="4" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-                <rect x="14" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-                <rect x="4" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-                <rect x="14" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-              </svg>
-              <span
-                id="shell-widget-dock-notification-anchor"
-                className="shell-widget-dock__notification-anchor"
-                data-count={badgeLabel}
-                aria-label={notificationLabel}
-                title={notificationLabel}
-                aria-live="polite"
-              >
-                {badgeLabel}
-              </span>
-            </button>
-          </div>
-          <span id="shell-widget-dock-description" className="shell-visually-hidden">
-            {uiText.dockDescription}
-          </span>
-          {widgetsVisible ? (
-            <div
-              className="shell-widget-dock__widgets"
-              data-phase={widgetAnimationPhase}
-              aria-hidden={open ? "false" : "true"}
-            >
-              {children}
-            </div>
-          ) : null}
-        </div>
-        {accessory ? <div className="shell-widget-dock__accessory">{accessory}</div> : null}
+      <div
+        className="shell-widget-dock__cluster"
+        data-position={resolvedPosition}
+        style={{ flexDirection: "row", direction: "ltr" }}
+      >
+        {isRightEdgeDock ? (
+          <>
+            {dockFrame}
+            {dockAccessory}
+          </>
+        ) : (
+          <>
+            {dockAccessory}
+            {dockFrame}
+          </>
+        )}
       </div>
       <span
         className="shell-visually-hidden"

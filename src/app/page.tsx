@@ -52,6 +52,21 @@ function normalizeRuntimeEnvironment(value: string | undefined): "dev" | "prod" 
   return "dev";
 }
 
+function resolveSiteTag(value: string | undefined): "internal" | "external" | "" {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (!normalized) {
+    return "";
+  }
+  const tokens = normalized.split(/[^a-z0-9]+/).filter(Boolean);
+  if (tokens.includes("internal")) {
+    return "internal";
+  }
+  if (tokens.includes("external")) {
+    return "external";
+  }
+  return "";
+}
+
 function toWebSocketUrl(httpUrl: string): string {
   const normalized = httpUrl.trim();
   if (!normalized) {
@@ -577,6 +592,7 @@ export default async function HomePage() {
   const runtimeGraphqlWsUrl = resolveRuntimeGraphqlWsUrl(runtimeGraphqlHttpUrl);
   const moduleRuntimeBootstrapScript = buildModuleRuntimeBootstrapScript();
   const authConfig = resolveAuthRuntimeConfig();
+  const siteTag = resolveSiteTag(process.env.DIRECTUS_CONTENT_SITE_KEY);
   const shellBuildStamp = resolveShellBuildStamp();
 
   return (
@@ -607,6 +623,7 @@ export default async function HomePage() {
         data-graphql-http-url={runtimeGraphqlHttpUrl}
         data-graphql-ws-url={runtimeGraphqlWsUrl}
         data-theme-mode-default={defaultThemeMode}
+        data-site-tag={siteTag || undefined}
         data-theme-switcher-position={themeSwitcherPosition}
         data-theme-switcher-dock-direction={themeSwitcherDockDirection}
         data-auth-enabled={authConfig.enabled ? "true" : "false"}
@@ -622,6 +639,9 @@ export default async function HomePage() {
         data-auth-token-url={authConfig.tokenUrl}
         data-auth-user-info-url={authConfig.userInfoUrl}
         data-auth-logout-url={authConfig.logoutUrl}
+        data-auth-profile-referrer={authConfig.profileReferrer}
+        data-auth-profile-referrer-uri-external={authConfig.profileReferrerUriExternal}
+        data-auth-profile-referrer-uri-internal={authConfig.profileReferrerUriInternal}
         data-auth-redirect-uri={authConfig.redirectUri}
         data-auth-post-logout-redirect-uri={authConfig.postLogoutRedirectUri}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
@@ -636,6 +656,7 @@ export default async function HomePage() {
             <ShellAuthProfileButton
               config={authConfig}
               position={themeSwitcherPosition}
+              siteTag={siteTag}
               buildStamp={shellBuildStamp}
             />
           }

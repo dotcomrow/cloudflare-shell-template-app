@@ -25,6 +25,9 @@ export type AuthRuntimeConfig = {
   tokenUrl?: string;
   userInfoUrl?: string;
   logoutUrl?: string;
+  profileReferrer?: string;
+  profileReferrerUriExternal?: string;
+  profileReferrerUriInternal?: string;
   redirectUri?: string;
   postLogoutRedirectUri?: string;
 };

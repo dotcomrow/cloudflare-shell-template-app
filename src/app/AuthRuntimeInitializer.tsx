@@ -104,6 +104,9 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
     config.tokenUrl,
     config.userInfoUrl,
     config.logoutUrl,
+    config.profileReferrer,
+    config.profileReferrerUriExternal,
+    config.profileReferrerUriInternal,
     config.redirectUri,
     config.postLogoutRedirectUri,
   ]);

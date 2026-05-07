@@ -18,7 +18,7 @@ const initialState: AuthState = {
 };
 
 const KEYCLOAK_ACCOUNT_HOST = "auth.suncoast.systems";
-const DEFAULT_ACCOUNT_PROFILE_REFERRER = "security-admin-console";
+const DEFAULT_ACCOUNT_PROFILE_REFERRER = "auth-gateway-public";
 const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL =
   `https://${KEYCLOAK_ACCOUNT_HOST}/realms/external/account`;
 const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL =
@@ -139,31 +139,6 @@ function resolveCurrentPageHref(): string {
     return "";
   }
   return window.location.href.trim();
-}
-
-function resolveCurrentPageName(): string {
-  if (typeof document !== "undefined") {
-    const title = document.title.trim();
-    if (title) {
-      return title;
-    }
-  }
-
-  if (typeof window === "undefined") {
-    return "";
-  }
-
-  try {
-    const parsed = new URL(window.location.href);
-    const segments = parsed.pathname.split("/").filter(Boolean);
-    const lastSegment = segments[segments.length - 1];
-    if (!lastSegment) {
-      return "home";
-    }
-    return decodeURIComponent(lastSegment);
-  } catch {
-    return "";
-  }
 }
 
 function displayName(state: AuthState): string {
@@ -306,12 +281,11 @@ export default function ShellAuthProfileButton({
     (config.profileReferrerUriExternal ?? "").trim() || DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL;
   const profileReferrerUriInternal =
     (config.profileReferrerUriInternal ?? "").trim() || DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL;
-  const dynamicReferrer = resolveCurrentPageName();
   const dynamicReferrerUri = resolveCurrentPageHref();
   const fallbackReferrerUri =
     normalizedSiteTag === "internal" ? profileReferrerUriInternal : profileReferrerUriExternal;
   const pageReferrerContext = {
-    referrer: dynamicReferrer || profileReferrer,
+    referrer: profileReferrer,
     referrerUri: dynamicReferrerUri || fallbackReferrerUri,
   };
   const externalAccountProfileBaseUrl = useMemo(() => {

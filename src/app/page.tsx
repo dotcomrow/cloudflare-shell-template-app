@@ -7,6 +7,7 @@ import packageJson from "../../package.json";
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { cache } from "react";
+import { headers } from "next/headers";
 import { resolveAuthRuntimeConfig } from "@lib/auth/runtimeConfig";
 import AuthRuntimeInitializer from "./AuthRuntimeInitializer";
 import AuthSessionExpiryPopup from "./AuthSessionExpiryPopup";
@@ -563,6 +564,8 @@ export async function generateViewport(): Promise<Viewport> {
 }
 
 export default async function HomePage() {
+  const requestHeaders = await headers();
+  const nonce = requestHeaders.get("x-nonce") ?? undefined;
   const content = await resolvePageContent();
 
   if (content.renderedHtml.trim().length === 0) {
@@ -598,12 +601,17 @@ export default async function HomePage() {
   return (
     <>
       {content.renderedCss ? (
-        <style id="cms-layout-css" dangerouslySetInnerHTML={{ __html: content.renderedCss }} />
+        <style
+          id="cms-layout-css"
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: content.renderedCss }}
+        />
       ) : null}
       {content.themeCssLight ? (
         <style
           id="cms-theme-css-light"
           media={themeStyleMedia.light}
+          nonce={nonce}
           dangerouslySetInnerHTML={{ __html: content.themeCssLight }}
         />
       ) : null}
@@ -611,6 +619,7 @@ export default async function HomePage() {
         <style
           id="cms-theme-css-dark"
           media={themeStyleMedia.dark}
+          nonce={nonce}
           dangerouslySetInnerHTML={{ __html: content.themeCssDark }}
         />
       ) : null}
@@ -667,6 +676,7 @@ export default async function HomePage() {
       <Script
         id="cms-module-runtime-bootstrap"
         strategy="afterInteractive"
+        nonce={nonce}
         dangerouslySetInnerHTML={{ __html: moduleRuntimeBootstrapScript }}
       />
       <CmsModuleHydrator />
@@ -676,11 +686,13 @@ export default async function HomePage() {
             id="cms-ga-src"
             strategy="afterInteractive"
             src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaMeasurementId)}`}
+            nonce={nonce}
           />
           {gaBootstrapScript ? (
             <Script
               id="cms-ga-bootstrap"
               strategy="afterInteractive"
+              nonce={nonce}
               dangerouslySetInnerHTML={{ __html: gaBootstrapScript }}
             />
           ) : null}
@@ -691,12 +703,14 @@ export default async function HomePage() {
           id="cms-openobserve-rum-src"
           strategy="afterInteractive"
           src={openObserveRumScriptUrl}
+          nonce={nonce}
         />
       ) : null}
       {openObserveRumInitScript ? (
         <Script
           id="cms-openobserve-rum-init"
           strategy="afterInteractive"
+          nonce={nonce}
           dangerouslySetInnerHTML={{ __html: openObserveRumInitScript }}
         />
       ) : null}

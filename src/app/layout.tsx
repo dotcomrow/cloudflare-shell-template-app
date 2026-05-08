@@ -1,4 +1,5 @@
 import Script from "next/script";
+import { headers } from "next/headers";
 import "./globals.css";
 
 function asEnabled(value: string | undefined, fallback: boolean): boolean {
@@ -65,11 +66,13 @@ function buildCacheVersionCheckScript(versionEndpoint: string, versionQueryParam
 })();`;
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const requestHeaders = await headers();
+  const nonce = requestHeaders.get("x-nonce") ?? undefined;
   const monitoringScriptSrc = (process.env.APP_MONITORING_SCRIPT_SRC ?? "").trim();
   const monitoringScriptInline = (process.env.APP_MONITORING_SCRIPT_INLINE ?? "").trim();
   const googleAdsClientId = (process.env.APP_GOOGLE_ADS_CLIENT_ID ?? "").trim();
@@ -96,16 +99,23 @@ export default function RootLayout({
           <Script
             id="app-content-version-check"
             strategy="afterInteractive"
+            nonce={nonce}
             dangerouslySetInnerHTML={{ __html: contentVersionCheckScript }}
           />
         ) : null}
         {monitoringScriptSrc ? (
-          <Script id="app-monitoring-src" src={monitoringScriptSrc} strategy="afterInteractive" />
+          <Script
+            id="app-monitoring-src"
+            src={monitoringScriptSrc}
+            strategy="afterInteractive"
+            nonce={nonce}
+          />
         ) : null}
         {monitoringScriptInline ? (
           <Script
             id="app-monitoring-inline"
             strategy="afterInteractive"
+            nonce={nonce}
             dangerouslySetInnerHTML={{ __html: monitoringScriptInline }}
           />
         ) : null}
@@ -116,6 +126,7 @@ export default function RootLayout({
             strategy="afterInteractive"
             src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${googleAdsClientId}`}
             crossOrigin="anonymous"
+            nonce={nonce}
           />
         ) : null}
       </body>

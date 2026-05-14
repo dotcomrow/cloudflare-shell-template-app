@@ -102,25 +102,47 @@ function normalizeChannel(value: string): PublishChannel | null {
   return null;
 }
 
+function inferChannelFromCmsRoot(): PublishChannel | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  const root = document.getElementById("cms-root");
+  if (!root) {
+    return null;
+  }
+
+  const dataset = (root as HTMLElement).dataset ?? {};
+  const explicit = normalizeChannel(asString(dataset.releaseChannel));
+  if (explicit) {
+    return explicit;
+  }
+
+  const cacheKey = asString(dataset.cacheKey).toLowerCase();
+  if (!cacheKey) {
+    return null;
+  }
+
+  const parts = cacheKey.split(":").map((part) => part.trim()).filter(Boolean);
+  for (const part of parts) {
+    const channel = normalizeChannel(part);
+    if (channel) {
+      return channel;
+    }
+  }
+
+  return null;
+}
+
 function inferChannel(props: GenericRemoteProps): PublishChannel {
   const explicit = normalizeChannel(props.channel);
   if (explicit) {
     return explicit;
   }
 
-  const manifestUrlLower = props.manifestUrl.toLowerCase();
-  if (manifestUrlLower.includes("/preview/")) {
-    return "preview";
-  }
-  if (manifestUrlLower.includes("/prod/")) {
-    return "prod";
-  }
-
-  if (typeof window !== "undefined") {
-    const host = window.location.hostname.toLowerCase();
-    if (host.includes("preview")) {
-      return "preview";
-    }
+  const fromCmsRoot = inferChannelFromCmsRoot();
+  if (fromCmsRoot) {
+    return fromCmsRoot;
   }
 
   return "prod";

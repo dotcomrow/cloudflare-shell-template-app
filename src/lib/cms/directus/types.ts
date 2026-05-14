@@ -121,6 +121,7 @@ export type AppShellSection = {
 
 export type AppShellContent = {
   collection: string;
+  releaseChannel: "preview" | "prod";
   hero: AppShellSection | null;
   sections: AppShellSection[];
   renderedHtml: string;

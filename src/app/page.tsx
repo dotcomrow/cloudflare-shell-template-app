@@ -628,6 +628,7 @@ export default async function HomePage() {
         data-source={content.source}
         data-cache-state={content.cacheState}
         data-cache-key={content.cacheKey}
+        data-release-channel={content.releaseChannel}
         data-content-hash={content.contentHash}
         data-graphql-http-url={runtimeGraphqlHttpUrl}
         data-graphql-ws-url={runtimeGraphqlWsUrl}

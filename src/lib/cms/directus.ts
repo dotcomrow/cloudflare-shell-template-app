@@ -2365,6 +2365,7 @@ async function fetchOriginContent(
 
   return {
     collection: queryConfig.collection,
+    releaseChannel: queryConfig.releaseChannel,
     hero,
     sections,
     renderedHtml,
@@ -2420,6 +2421,7 @@ export async function fetchAppShellOriginContent(): Promise<AppShellContent> {
     });
     return {
       collection: queryConfig.collection,
+      releaseChannel: queryConfig.releaseChannel,
       hero: null,
       sections: [],
       renderedHtml: "",
@@ -2560,6 +2562,7 @@ function sanitizeCachedContent(
 
   return {
     collection: queryConfig.collection,
+    releaseChannel: queryConfig.releaseChannel,
     hero,
     sections,
     renderedHtml,
@@ -2734,6 +2737,7 @@ function cacheMissResponse(
 ): AppShellContent {
   return {
     collection: queryConfig.collection,
+    releaseChannel: queryConfig.releaseChannel,
     hero: null,
     sections: [],
     renderedHtml: "",

@@ -35,6 +35,8 @@ export const DEFAULT_FIELDS = [
   "head_canonical_url",
   "head_robots",
   "head_generator",
+  "force_login_for_page_access",
+  "required_role_for_page_access",
   "blocks",
 ];
 export const DEFAULT_LAYOUT_COLLECTION = "cms_layout_templates";
@@ -54,6 +56,9 @@ export const DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD = "analytics_google_measuremen
 export const DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD =
   "analytics_openobserve_rum_script_url";
 export const DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD = "analytics_openobserve_rum_config";
+export const DEFAULT_PAGE_FORCE_LOGIN_FOR_PAGE_ACCESS_FIELD = "force_login_for_page_access";
+export const DEFAULT_PAGE_REQUIRED_ROLE_FOR_PAGE_ACCESS_FIELD =
+  "required_role_for_page_access";
 export const DEFAULT_PAGE_HEAD_TITLE_FIELD = "head_title";
 export const DEFAULT_PAGE_HEAD_DESCRIPTION_FIELD = "head_description";
 export const DEFAULT_PAGE_HEAD_THEME_COLOR_FIELD = "head_theme_color";

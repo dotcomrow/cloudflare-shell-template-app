@@ -31,6 +31,8 @@ const GRAPHQL_AUTH_TOKEN_STORAGE_KEYS = [
   "mfe.preview.authToken",
   "access_token",
 ] as const;
+const AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY = "suncoast.auth.access_token";
+const AUTH_RUNTIME_ID_TOKEN_STORAGE_KEY = "suncoast.auth.id_token";
 
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
@@ -278,6 +280,207 @@ function buildModuleRuntimeBootstrapScript(): string {
       } catch (_error) {}
     }
   };
+})();`;
+}
+
+function buildForceLoginBootstrapScript(options: {
+  authEnabled: boolean;
+  gatewayUrl?: string;
+  gatewayAppSlug?: string;
+  gatewayStartPath?: string;
+  requiredRole?: string;
+}): string {
+  const authEnabledJson = JSON.stringify(options.authEnabled === true);
+  const gatewayUrlJson = JSON.stringify((options.gatewayUrl ?? "").trim());
+  const gatewayAppSlugJson = JSON.stringify((options.gatewayAppSlug ?? "").trim());
+  const gatewayStartPathJson = JSON.stringify((options.gatewayStartPath ?? "/start").trim() || "/start");
+  const requiredRoleRaw = (options.requiredRole ?? "").trim();
+  const normalizedRequiredRole =
+    requiredRoleRaw && requiredRoleRaw.toLowerCase() !== "none"
+      ? requiredRoleRaw.toLowerCase()
+      : "";
+  const requiredRoleJson = JSON.stringify(normalizedRequiredRole);
+  const accessStorageKeyJson = JSON.stringify(AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY);
+  const idStorageKeyJson = JSON.stringify(AUTH_RUNTIME_ID_TOKEN_STORAGE_KEY);
+
+  return `(function () {
+  var pendingClass = "shell-force-login-pending";
+  document.documentElement.classList.add(pendingClass);
+
+  function normalize(value) {
+    return typeof value === "string" ? value.trim() : "";
+  }
+
+  function readLocalStorageValue(key) {
+    try {
+      return normalize(window.localStorage.getItem(key));
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  function fromBase64Url(value) {
+    var normalized = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+    var padding = (4 - (normalized.length % 4)) % 4;
+    return atob(normalized + "=".repeat(padding));
+  }
+
+  function decodeJwtPayload(token) {
+    var source = normalize(token);
+    if (!source) return {};
+    try {
+      var parts = source.split(".");
+      if (parts.length !== 3 || !parts[1]) return {};
+      var decoded = fromBase64Url(parts[1]);
+      var parsed = JSON.parse(decoded);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      return parsed;
+    } catch (_error) {
+      return {};
+    }
+  }
+
+  function collectRoleStrings(value, sink) {
+    if (!Array.isArray(value)) return;
+    for (var index = 0; index < value.length; index += 1) {
+      var entry = normalize(value[index]);
+      if (entry) sink.add(entry.toLowerCase());
+    }
+  }
+
+  function collectRolesFromPayload(payload, sink) {
+    collectRoleStrings(payload.roles, sink);
+
+    var realmAccess = payload.realm_access;
+    if (realmAccess && typeof realmAccess === "object" && !Array.isArray(realmAccess)) {
+      collectRoleStrings(realmAccess.roles, sink);
+    }
+
+    var resourceAccess = payload.resource_access;
+    if (resourceAccess && typeof resourceAccess === "object" && !Array.isArray(resourceAccess)) {
+      var resourceKeys = Object.keys(resourceAccess);
+      for (var i = 0; i < resourceKeys.length; i += 1) {
+        var resource = resourceAccess[resourceKeys[i]];
+        if (!resource || typeof resource !== "object" || Array.isArray(resource)) continue;
+        collectRoleStrings(resource.roles, sink);
+      }
+    }
+  }
+
+  function parseAccessTokenExpiryMs(accessToken) {
+    var payload = decodeJwtPayload(accessToken);
+    var rawExp = payload.exp;
+    if (typeof rawExp !== "number" || !isFinite(rawExp) || rawExp <= 0) {
+      return null;
+    }
+    return Math.floor(rawExp * 1000);
+  }
+
+  function hasRequiredRole(requiredRole, accessToken, idToken) {
+    var normalizedRequiredRole = normalize(requiredRole).toLowerCase();
+    if (!normalizedRequiredRole) return true;
+
+    var roles = new Set();
+    collectRolesFromPayload(decodeJwtPayload(accessToken), roles);
+    collectRolesFromPayload(decodeJwtPayload(idToken), roles);
+    return roles.has(normalizedRequiredRole);
+  }
+
+  function shouldTreatTokenAsUsable(accessToken) {
+    var token = normalize(accessToken);
+    if (!token) {
+      return false;
+    }
+    var expiresAt = parseAccessTokenExpiryMs(token);
+    if (typeof expiresAt !== "number" || !isFinite(expiresAt)) {
+      return true;
+    }
+    return Date.now() + 20000 < expiresAt;
+  }
+
+  function shouldSkipForRecentAttempt() {
+    var markerKey = "suncoast.force_login.bootstrap_attempt";
+    var raw = "";
+    try {
+      raw = window.sessionStorage.getItem(markerKey) || "";
+    } catch (_error) {
+      return false;
+    }
+    if (!raw) {
+      return false;
+    }
+    try {
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") {
+        return false;
+      }
+      if (normalize(parsed.url) !== window.location.href) {
+        return false;
+      }
+      var timestamp = Number(parsed.ts);
+      if (!isFinite(timestamp) || timestamp <= 0) {
+        return false;
+      }
+      return Date.now() - timestamp < 10000;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function markAttempt(reason) {
+    var markerKey = "suncoast.force_login.bootstrap_attempt";
+    try {
+      window.sessionStorage.setItem(
+        markerKey,
+        JSON.stringify({ url: window.location.href, ts: Date.now(), reason: normalize(reason) }),
+      );
+    } catch (_error) {
+      // Ignore storage write errors.
+    }
+  }
+
+  function redirectToGateway() {
+    var gatewayUrl = ${gatewayUrlJson};
+    var gatewayAppSlug = ${gatewayAppSlugJson};
+    var gatewayStartPath = ${gatewayStartPathJson};
+    if (!gatewayUrl || !gatewayAppSlug) {
+      return false;
+    }
+    try {
+      var target = new URL(gatewayStartPath, gatewayUrl);
+      target.searchParams.set("app", gatewayAppSlug);
+      target.searchParams.set("return_to", window.location.href);
+      window.location.assign(target.toString());
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  var authEnabled = ${authEnabledJson};
+  if (!authEnabled) {
+    return;
+  }
+
+  var requiredRole = ${requiredRoleJson};
+  var accessToken = readLocalStorageValue(${accessStorageKeyJson});
+  var idToken = readLocalStorageValue(${idStorageKeyJson});
+  var hasUsableAccessToken = shouldTreatTokenAsUsable(accessToken);
+  var hasRole = hasRequiredRole(requiredRole, accessToken, idToken);
+  var shouldForceLogin = !hasUsableAccessToken || !hasRole;
+
+  if (!shouldForceLogin) {
+    return;
+  }
+
+  if (shouldSkipForRecentAttempt()) {
+    return;
+  }
+
+  markAttempt(hasUsableAccessToken ? "missing-role" : "missing-token");
+  if (redirectToGateway()) {
+    return;
+  }
 })();`;
 }
 
@@ -602,16 +805,25 @@ export default async function HomePage() {
   const requiredRoleForPageAccess = forceLoginForPageAccess
     ? (content.requiredRoleForPageAccess ?? "")
     : "";
+  const forceLoginBootstrapScript = forceLoginForPageAccess
+    ? buildForceLoginBootstrapScript({
+        authEnabled: authConfig.enabled,
+        gatewayUrl: authConfig.gatewayUrl,
+        gatewayAppSlug: authConfig.gatewayAppSlug,
+        gatewayStartPath: authConfig.gatewayStartPath,
+        requiredRole: requiredRoleForPageAccess,
+      })
+    : "";
 
   return (
     <>
-      {forceLoginForPageAccess ? (
+      {forceLoginBootstrapScript ? (
         <Script
-          id="cms-force-login-pending"
+          id="cms-force-login-bootstrap"
           strategy="beforeInteractive"
           nonce={nonce}
           dangerouslySetInnerHTML={{
-            __html: "document.documentElement.classList.add('shell-force-login-pending');",
+            __html: forceLoginBootstrapScript,
           }}
         />
       ) : null}

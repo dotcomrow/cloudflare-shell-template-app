@@ -45,6 +45,7 @@ export default function PageAccessGate({
   );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
   const authRef = useRef<ReturnType<typeof ensureSuncoastAuth> | null>(null);
   const attemptedLoginRef = useRef(false);
   const loginInFlightRef = useRef(false);
@@ -67,12 +68,14 @@ export default function PageAccessGate({
   useEffect(() => {
     const auth = ensureSuncoastAuth(config);
     authRef.current = auth;
+    setAuthReady(true);
     setAuthState(auth.getState());
     const unsubscribe = auth.subscribe((nextState) => {
       setAuthState(nextState);
     });
     return () => {
       unsubscribe();
+      setAuthReady(false);
       if (authRef.current === auth) {
         authRef.current = null;
       }
@@ -99,10 +102,10 @@ export default function PageAccessGate({
     config.postLogoutRedirectUri,
   ]);
 
-  const startLogin = async (): Promise<void> => {
+  const startLogin = async (): Promise<boolean> => {
     const auth = authRef.current;
     if (!auth || loginInFlightRef.current) {
-      return;
+      return false;
     }
     loginInFlightRef.current = true;
     attemptedLoginRef.current = true;
@@ -110,10 +113,12 @@ export default function PageAccessGate({
     setMessage("Redirecting to sign-in...");
     try {
       await auth.login({ returnTo: window.location.href });
+      return true;
     } catch (error) {
       setPhase("error");
       setMessage(error instanceof Error ? error.message : "Unable to start sign-in.");
       loginInFlightRef.current = false;
+      return false;
     }
   };
 
@@ -126,6 +131,12 @@ export default function PageAccessGate({
     if (!config.enabled) {
       setPhase("error");
       setMessage("This page requires login, but auth is not enabled.");
+      return;
+    }
+
+    if (!authReady) {
+      setPhase("checking");
+      setMessage("Preparing sign-in...");
       return;
     }
 
@@ -168,6 +179,7 @@ export default function PageAccessGate({
     authState.idToken,
     authState.isAuthenticated,
     authState.status,
+    authReady,
     config.enabled,
     forceLoginForPageAccess,
     requiredRole,

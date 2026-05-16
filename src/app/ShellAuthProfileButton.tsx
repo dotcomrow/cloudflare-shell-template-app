@@ -254,6 +254,34 @@ function GuestIcon() {
   );
 }
 
+function SignedInFallbackIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="shell-auth-control__guest-icon"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+    >
+      <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="12" cy="9" r="3.1" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M6.7 17.6a5.3 5.3 0 0 1 10.6 0"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="m9.2 12.8 1.7 1.7 3.9-3.9"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export default function ShellAuthProfileButton({
   config,
   position,
@@ -518,14 +546,18 @@ export default function ShellAuthProfileButton({
         aria-expanded={menuOpen}
         onClick={() => setMenuOpen((open) => !open)}
       >
-        {state.isAuthenticated && avatarUrl && !avatarFailed ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={avatarUrl}
-            alt=""
-            className="shell-auth-control__avatar"
-            onError={() => setAvatarFailed(true)}
-          />
+        {state.isAuthenticated ? (
+          avatarUrl && !avatarFailed ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={avatarUrl}
+              alt=""
+              className="shell-auth-control__avatar"
+              onError={() => setAvatarFailed(true)}
+            />
+          ) : (
+            <SignedInFallbackIcon />
+          )
         ) : (
           <GuestIcon />
         )}

@@ -284,13 +284,11 @@ function buildModuleRuntimeBootstrapScript(): string {
 }
 
 function buildForceLoginBootstrapScript(options: {
-  authEnabled: boolean;
   gatewayUrl?: string;
   gatewayAppSlug?: string;
   gatewayStartPath?: string;
   requiredRole?: string;
 }): string {
-  const authEnabledJson = JSON.stringify(options.authEnabled === true);
   const gatewayUrlJson = JSON.stringify((options.gatewayUrl ?? "").trim());
   const gatewayAppSlugJson = JSON.stringify((options.gatewayAppSlug ?? "").trim());
   const gatewayStartPathJson = JSON.stringify((options.gatewayStartPath ?? "/start").trim() || "/start");
@@ -443,23 +441,26 @@ function buildForceLoginBootstrapScript(options: {
     var gatewayUrl = ${gatewayUrlJson};
     var gatewayAppSlug = ${gatewayAppSlugJson};
     var gatewayStartPath = ${gatewayStartPathJson};
-    if (!gatewayUrl || !gatewayAppSlug) {
+    if (!gatewayUrl) {
       return false;
     }
+    var resolvedAppSlug = gatewayAppSlug;
+    if (resolvedAppSlug === "shell") {
+      var host = String(window.location.hostname || "").toLowerCase();
+      if (host === "cloudflare-shell-template-app.suncoast.systems") {
+        resolvedAppSlug = "shell-prod";
+      }
+    }
+    if (!resolvedAppSlug) return false;
     try {
       var target = new URL(gatewayStartPath, gatewayUrl);
-      target.searchParams.set("app", gatewayAppSlug);
+      target.searchParams.set("app", resolvedAppSlug);
       target.searchParams.set("return_to", window.location.href);
       window.location.assign(target.toString());
       return true;
     } catch (_error) {
       return false;
     }
-  }
-
-  var authEnabled = ${authEnabledJson};
-  if (!authEnabled) {
-    return;
   }
 
   var requiredRole = ${requiredRoleJson};
@@ -477,8 +478,8 @@ function buildForceLoginBootstrapScript(options: {
     return;
   }
 
-  markAttempt(hasUsableAccessToken ? "missing-role" : "missing-token");
   if (redirectToGateway()) {
+    markAttempt(hasUsableAccessToken ? "missing-role" : "missing-token");
     return;
   }
 })();`;
@@ -807,7 +808,6 @@ export default async function HomePage() {
     : "";
   const forceLoginBootstrapScript = forceLoginForPageAccess
     ? buildForceLoginBootstrapScript({
-        authEnabled: authConfig.enabled,
         gatewayUrl: authConfig.gatewayUrl,
         gatewayAppSlug: authConfig.gatewayAppSlug,
         gatewayStartPath: authConfig.gatewayStartPath,

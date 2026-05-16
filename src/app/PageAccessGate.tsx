@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import { hasRequiredRole } from "@lib/auth/roles";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 
 type GatePhase = "allowed" | "checking" | "redirecting" | "denied" | "error";
+const DEFAULT_GATEWAY_START_PATH = "/start";
 
 const initialAuthState: AuthState = {
   status: "idle",
@@ -29,6 +30,49 @@ function normalizeRequiredRole(value: string | undefined): string {
   return normalized;
 }
 
+function resolveGatewayAppSlug(rawAppSlug: string | undefined): string {
+  const configured = (rawAppSlug ?? "").trim();
+  if (!configured) {
+    return "";
+  }
+  if (configured !== "shell") {
+    return configured;
+  }
+  if (typeof window === "undefined") {
+    return configured;
+  }
+  const host = window.location.hostname.toLowerCase();
+  if (host === "cloudflare-shell-template-app.suncoast.systems") {
+    return "shell-prod";
+  }
+  return configured;
+}
+
+function normalizePath(value: string | undefined, fallback: string): string {
+  const source = (value ?? "").trim();
+  if (!source) {
+    return fallback;
+  }
+  return source.startsWith("/") ? source : `/${source}`;
+}
+
+function getGatewayStartUrl(config: AuthRuntimeConfig, returnTo: string): string {
+  const baseUrl = (config.gatewayUrl ?? "").trim();
+  const appSlug = resolveGatewayAppSlug(config.gatewayAppSlug);
+  if (!baseUrl || !appSlug) {
+    return "";
+  }
+  try {
+    const startPath = normalizePath(config.gatewayStartPath, DEFAULT_GATEWAY_START_PATH);
+    const url = new URL(startPath, baseUrl);
+    url.searchParams.set("app", appSlug);
+    url.searchParams.set("return_to", returnTo);
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
 export default function PageAccessGate({
   config,
   forceLoginForPageAccess,
@@ -49,6 +93,22 @@ export default function PageAccessGate({
   const authRef = useRef<ReturnType<typeof ensureSuncoastAuth> | null>(null);
   const attemptedLoginRef = useRef(false);
   const loginInFlightRef = useRef(false);
+
+  const startGatewayLogin = useCallback(
+    (returnTo: string): boolean => {
+      const gatewayStartUrl = getGatewayStartUrl(config, returnTo);
+      if (!gatewayStartUrl) {
+        return false;
+      }
+      attemptedLoginRef.current = true;
+      loginInFlightRef.current = true;
+      setPhase("redirecting");
+      setMessage("Redirecting to sign-in...");
+      window.location.assign(gatewayStartUrl);
+      return true;
+    },
+    [config],
+  );
 
   useEffect(() => {
     if (typeof document === "undefined") {
@@ -102,10 +162,10 @@ export default function PageAccessGate({
     config.postLogoutRedirectUri,
   ]);
 
-  const startLogin = async (): Promise<boolean> => {
+  const startLogin = useCallback(async (): Promise<boolean> => {
     const auth = authRef.current;
     if (!auth || loginInFlightRef.current) {
-      return false;
+      return startGatewayLogin(window.location.href);
     }
     loginInFlightRef.current = true;
     attemptedLoginRef.current = true;
@@ -115,12 +175,15 @@ export default function PageAccessGate({
       await auth.login({ returnTo: window.location.href });
       return true;
     } catch (error) {
+      if (startGatewayLogin(window.location.href)) {
+        return true;
+      }
       setPhase("error");
       setMessage(error instanceof Error ? error.message : "Unable to start sign-in.");
       loginInFlightRef.current = false;
       return false;
     }
-  };
+  }, [startGatewayLogin]);
 
   useEffect(() => {
     if (!forceLoginForPageAccess) {
@@ -129,8 +192,13 @@ export default function PageAccessGate({
       return;
     }
     if (!config.enabled) {
+      if (!attemptedLoginRef.current) {
+        if (startGatewayLogin(window.location.href)) {
+          return;
+        }
+      }
       setPhase("error");
-      setMessage("This page requires login, but auth is not enabled.");
+      setMessage("This page requires login, but auth login endpoints are not configured.");
       return;
     }
 
@@ -183,6 +251,8 @@ export default function PageAccessGate({
     config.enabled,
     forceLoginForPageAccess,
     requiredRole,
+    startGatewayLogin,
+    startLogin,
   ]);
 
   const onTryAnotherSignIn = async () => {

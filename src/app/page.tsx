@@ -13,6 +13,7 @@ import AuthRuntimeInitializer from "./AuthRuntimeInitializer";
 import AuthSessionExpiryPopup from "./AuthSessionExpiryPopup";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
+import PageAccessGate from "./PageAccessGate";
 import ShellAuthProfileButton from "./ShellAuthProfileButton";
 import ThemeModeSelector from "./ThemeModeSelector";
 
@@ -597,6 +598,10 @@ export default async function HomePage() {
   const authConfig = resolveAuthRuntimeConfig();
   const siteTag = resolveSiteTag(process.env.DIRECTUS_CONTENT_SITE_KEY);
   const shellBuildStamp = resolveShellBuildStamp();
+  const forceLoginForPageAccess = content.forceLoginForPageAccess === true;
+  const requiredRoleForPageAccess = forceLoginForPageAccess
+    ? (content.requiredRoleForPageAccess ?? "")
+    : "";
 
   return (
     <>
@@ -654,9 +659,16 @@ export default async function HomePage() {
         data-auth-profile-referrer-uri-internal={authConfig.profileReferrerUriInternal}
         data-auth-redirect-uri={authConfig.redirectUri}
         data-auth-post-logout-redirect-uri={authConfig.postLogoutRedirectUri}
+        data-force-login-for-page-access={forceLoginForPageAccess ? "true" : "false"}
+        data-required-role-for-page-access={requiredRoleForPageAccess || undefined}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
       <AuthRuntimeInitializer config={authConfig} />
+      <PageAccessGate
+        config={authConfig}
+        forceLoginForPageAccess={forceLoginForPageAccess}
+        requiredRoleForPageAccess={requiredRoleForPageAccess}
+      />
       {authConfig.enabled ? <AuthSessionExpiryPopup config={authConfig} /> : null}
       {widgetDockEnabled ? (
         <FloatingWidgetDock

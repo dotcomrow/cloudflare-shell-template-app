@@ -75,6 +75,11 @@ export type CmsAnalyticsConfig = {
   pageOpenObserveRumConfigField: string;
 };
 
+export type CmsAccessConfig = {
+  pageForceLoginForPageAccessField: string;
+  pageRequiredRoleForPageAccessField: string;
+};
+
 export type CmsHeadConfig = {
   pageHeadTitleField: string;
   pageHeadDescriptionField: string;
@@ -137,6 +142,8 @@ export type AppShellContent = {
   analyticsGoogleMeasurementId?: string;
   analyticsOpenObserveRumScriptUrl?: string;
   analyticsOpenObserveRumConfig?: Record<string, unknown>;
+  forceLoginForPageAccess?: boolean;
+  requiredRoleForPageAccess?: string;
   headTitle?: string;
   headDescription?: string;
   headThemeColor?: string;

@@ -18,6 +18,7 @@ import {
   DEFAULT_LAYOUT_HTML_FIELD,
   DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD,
   DEFAULT_LOCAL_FALLBACK_ENDPOINT,
+  DEFAULT_PAGE_FORCE_LOGIN_FOR_PAGE_ACCESS_FIELD,
   DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD,
   DEFAULT_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD,
   DEFAULT_PAGE_HEAD_CANONICAL_URL_FIELD,
@@ -40,6 +41,7 @@ import {
   DEFAULT_PAGE_LAYOUT_FIELD,
   DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
   DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
+  DEFAULT_PAGE_REQUIRED_ROLE_FOR_PAGE_ACCESS_FIELD,
   DEFAULT_PAGE_THEME_FIELD,
   DEFAULT_PAGE_THEME_MODE_FIELD,
   DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
@@ -85,6 +87,7 @@ import type {
   AppShellContent,
   AppShellSection,
   CmsAnalyticsConfig,
+  CmsAccessConfig,
   CmsCacheConfig,
   CmsHeadConfig,
   CmsLayoutConfig,
@@ -221,6 +224,8 @@ function buildContentHash(
     | "analyticsGoogleMeasurementId"
     | "analyticsOpenObserveRumScriptUrl"
     | "analyticsOpenObserveRumConfig"
+    | "forceLoginForPageAccess"
+    | "requiredRoleForPageAccess"
     | "headTitle"
     | "headDescription"
     | "headThemeColor"
@@ -258,6 +263,11 @@ function buildContentHash(
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId ?? "",
     analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl ?? "",
     analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig ?? {},
+    forceLoginForPageAccess:
+      typeof content.forceLoginForPageAccess === "boolean"
+        ? content.forceLoginForPageAccess
+        : false,
+    requiredRoleForPageAccess: content.requiredRoleForPageAccess ?? "",
     headTitle: content.headTitle ?? "",
     headDescription: content.headDescription ?? "",
     headThemeColor: content.headThemeColor ?? "",
@@ -720,6 +730,31 @@ function normalizeOpenObserveRumConfig(value: unknown): Record<string, unknown> 
   return parsed;
 }
 
+function normalizeForceLoginForPageAccess(value: unknown): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  const normalized = asOptionalString(value)?.trim().toLowerCase();
+  if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
+    return true;
+  }
+  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
+    return false;
+  }
+  return false;
+}
+
+function normalizeRequiredRoleForPageAccess(value: unknown): string | undefined {
+  const normalized = normalizeTrimmedString(value);
+  if (!normalized) {
+    return undefined;
+  }
+  if (normalized.toLowerCase() === "none") {
+    return undefined;
+  }
+  return normalized;
+}
+
 function normalizeTrimmedString(value: unknown): string | undefined {
   const candidate = asOptionalString(value)?.trim();
   return candidate && candidate.length > 0 ? candidate : undefined;
@@ -920,6 +955,19 @@ function readAnalyticsConfig(): CmsAnalyticsConfig {
     pageOpenObserveRumConfigField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
       DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
+    ),
+  };
+}
+
+function readAccessConfig(): CmsAccessConfig {
+  return {
+    pageForceLoginForPageAccessField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_FORCE_LOGIN_FOR_PAGE_ACCESS_FIELD,
+      DEFAULT_PAGE_FORCE_LOGIN_FOR_PAGE_ACCESS_FIELD,
+    ),
+    pageRequiredRoleForPageAccessField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_REQUIRED_ROLE_FOR_PAGE_ACCESS_FIELD,
+      DEFAULT_PAGE_REQUIRED_ROLE_FOR_PAGE_ACCESS_FIELD,
     ),
   };
 }
@@ -2072,6 +2120,7 @@ async function fetchOriginContent(
   const layoutConfig = readLayoutConfig();
   const themeConfig = readThemeConfig();
   const analyticsConfig = readAnalyticsConfig();
+  const accessConfig = readAccessConfig();
   const headConfig = readHeadConfig();
   logDebug("origin_fetch_start", {
     collection: queryConfig.collection,
@@ -2096,6 +2145,8 @@ async function fetchOriginContent(
     analyticsConfig.pageGaMeasurementIdField,
     analyticsConfig.pageOpenObserveRumScriptUrlField,
     analyticsConfig.pageOpenObserveRumConfigField,
+    accessConfig.pageForceLoginForPageAccessField,
+    accessConfig.pageRequiredRoleForPageAccessField,
     headConfig.pageHeadTitleField,
     headConfig.pageHeadDescriptionField,
     headConfig.pageHeadThemeColorField,
@@ -2246,6 +2297,15 @@ async function fetchOriginContent(
   const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
     record[analyticsConfig.pageOpenObserveRumConfigField],
   );
+  const forceLoginForPageAccess = normalizeForceLoginForPageAccess(
+    record[accessConfig.pageForceLoginForPageAccessField],
+  );
+  const requiredRoleForPageAccessRaw = normalizeRequiredRoleForPageAccess(
+    record[accessConfig.pageRequiredRoleForPageAccessField],
+  );
+  const requiredRoleForPageAccess = forceLoginForPageAccess
+    ? requiredRoleForPageAccessRaw
+    : undefined;
   const headTitle =
     normalizeTrimmedString(record[headConfig.pageHeadTitleField]) ??
     normalizeTrimmedString(record.seo_title) ??
@@ -2343,6 +2403,8 @@ async function fetchOriginContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    forceLoginForPageAccess,
+    requiredRoleForPageAccess,
     headTitle,
     headDescription,
     headThemeColor,
@@ -2381,6 +2443,8 @@ async function fetchOriginContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    forceLoginForPageAccess,
+    requiredRoleForPageAccess,
     headTitle,
     headDescription,
     headThemeColor,
@@ -2499,6 +2563,13 @@ function sanitizeCachedContent(
   const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
     raw.analyticsOpenObserveRumConfig,
   );
+  const forceLoginForPageAccess = normalizeForceLoginForPageAccess(raw.forceLoginForPageAccess);
+  const requiredRoleForPageAccessRaw = normalizeRequiredRoleForPageAccess(
+    raw.requiredRoleForPageAccess,
+  );
+  const requiredRoleForPageAccess = forceLoginForPageAccess
+    ? requiredRoleForPageAccessRaw
+    : undefined;
   const legacyHeroTitle = hero ? normalizeTrimmedString(hero.title) : undefined;
   const legacyHeroSubtitle = hero ? normalizeTrimmedString(hero.subtitle) : undefined;
   const legacyHeroBody = hero ? normalizeTrimmedString(hero.body) : undefined;
@@ -2540,6 +2611,8 @@ function sanitizeCachedContent(
           analyticsGoogleMeasurementId,
           analyticsOpenObserveRumScriptUrl,
           analyticsOpenObserveRumConfig,
+          forceLoginForPageAccess,
+          requiredRoleForPageAccess,
           headTitle,
           headDescription,
           headThemeColor,
@@ -2578,6 +2651,8 @@ function sanitizeCachedContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    forceLoginForPageAccess,
+    requiredRoleForPageAccess,
     headTitle,
     headDescription,
     headThemeColor,

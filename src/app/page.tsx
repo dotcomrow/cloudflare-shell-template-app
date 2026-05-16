@@ -605,6 +605,16 @@ export default async function HomePage() {
 
   return (
     <>
+      {forceLoginForPageAccess ? (
+        <Script
+          id="cms-force-login-pending"
+          strategy="beforeInteractive"
+          nonce={nonce}
+          dangerouslySetInnerHTML={{
+            __html: "document.documentElement.classList.add('shell-force-login-pending');",
+          }}
+        />
+      ) : null}
       {content.renderedCss ? (
         <style
           id="cms-layout-css"

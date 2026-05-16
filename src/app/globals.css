@@ -1008,3 +1008,11 @@ svg {
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
 }
+
+html.shell-force-login-pending #cms-root {
+  visibility: hidden;
+}
+
+html.shell-force-login-pending .shell-widget-dock__frame {
+  visibility: hidden;
+}

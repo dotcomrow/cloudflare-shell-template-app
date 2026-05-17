@@ -12,6 +12,7 @@ const DEFAULT_CALLBACK_PATH = "/auth/callback";
 const FORCE_LOGIN_ATTEMPT_MARKER_KEY = "suncoast.force_login.bootstrap_attempt";
 const FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS = 60000;
 const SESSION_KEY_RETURN_TO = "suncoast.auth.return_to";
+const ACCESS_DENIED_TERMINAL_MARKER_KEY = "suncoast.force_login.access_denied_terminal";
 
 const initialAuthState: AuthState = {
   status: "idle",
@@ -117,6 +118,77 @@ function rememberReturnToCurrentPage(): void {
   }
 }
 
+function normalizeUrlForMarker(value: string): string {
+  const source = value.trim();
+  if (!source) {
+    return "";
+  }
+  if (typeof window === "undefined") {
+    return source;
+  }
+  try {
+    const parsed = new URL(source, window.location.origin);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return source;
+  }
+}
+
+function markTerminalAccessDenied(url: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(
+      ACCESS_DENIED_TERMINAL_MARKER_KEY,
+      JSON.stringify({ url: normalizeUrlForMarker(url), ts: Date.now() }),
+    );
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
+function consumeTerminalAccessDenied(url: string): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  let raw = "";
+  try {
+    raw = window.sessionStorage.getItem(ACCESS_DENIED_TERMINAL_MARKER_KEY) ?? "";
+  } catch {
+    return false;
+  }
+
+  if (!raw) {
+    return false;
+  }
+
+  try {
+    window.sessionStorage.removeItem(ACCESS_DENIED_TERMINAL_MARKER_KEY);
+  } catch {
+    // Ignore storage write errors.
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as { url?: unknown } | null;
+    if (!parsed || typeof parsed !== "object") {
+      return false;
+    }
+    if (typeof parsed.url !== "string") {
+      return false;
+    }
+    return parsed.url.trim() === normalizeUrlForMarker(url);
+  } catch {
+    return false;
+  }
+}
+
+function normalizeActionValue(value: string | undefined): string {
+  const normalized = (value ?? "").trim();
+  return normalized.length > 0 ? normalized : "";
+}
+
 function hadRecentForceLoginAttempt(url: string, windowMs: number): boolean {
   if (typeof window === "undefined") {
     return false;
@@ -155,12 +227,19 @@ export default function PageAccessGate({
   config,
   forceLoginForPageAccess,
   requiredRoleForPageAccess,
+  accessDeniedActionLabel,
+  accessDeniedActionUrl,
 }: {
   config: AuthRuntimeConfig;
   forceLoginForPageAccess: boolean;
   requiredRoleForPageAccess?: string;
+  accessDeniedActionLabel?: string;
+  accessDeniedActionUrl?: string;
 }) {
   const requiredRole = normalizeRequiredRole(requiredRoleForPageAccess);
+  const actionLabel = normalizeActionValue(accessDeniedActionLabel);
+  const actionUrl = normalizeActionValue(accessDeniedActionUrl);
+  const hasTerminalAction = Boolean(actionLabel && actionUrl);
   const [authState, setAuthState] = useState<AuthState>(initialAuthState);
   const [phase, setPhase] = useState<GatePhase>(
     forceLoginForPageAccess ? "checking" : "allowed",
@@ -168,6 +247,7 @@ export default function PageAccessGate({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+  const [terminalDenied, setTerminalDenied] = useState(false);
   const authRef = useRef<ReturnType<typeof ensureSuncoastAuth> | null>(null);
   const attemptedLoginRef = useRef(false);
   const loginInFlightRef = useRef(false);
@@ -269,6 +349,7 @@ export default function PageAccessGate({
     if (!forceLoginForPageAccess) {
       setPhase("allowed");
       setMessage("");
+      setTerminalDenied(false);
       return;
     }
     if (!config.enabled) {
@@ -299,6 +380,22 @@ export default function PageAccessGate({
       hadRecentForceLoginAttempt(window.location.href, FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS)
     ) {
       attemptedLoginRef.current = true;
+    }
+
+    if (!terminalDenied && consumeTerminalAccessDenied(window.location.href)) {
+      attemptedLoginRef.current = true;
+      loginInFlightRef.current = true;
+      logoutInFlightRef.current = false;
+      setTerminalDenied(true);
+      setPhase("denied");
+      setMessage("Access denied.");
+      return;
+    }
+
+    if (terminalDenied) {
+      setPhase("denied");
+      setMessage("Access denied.");
+      return;
     }
 
     if (hasInlineCallbackParams(config)) {
@@ -347,15 +444,18 @@ export default function PageAccessGate({
     setMessage("");
   }, [
     authState.accessToken,
+    authState.error,
     authState.idToken,
     authState.isAuthenticated,
     authState.status,
     authReady,
+    config,
     config.enabled,
     forceLoginForPageAccess,
     requiredRole,
     startGatewayLogin,
     startLogin,
+    terminalDenied,
   ]);
 
   const onTryAnotherSignIn = async () => {
@@ -391,6 +491,7 @@ export default function PageAccessGate({
     attemptedLoginRef.current = true;
     loginInFlightRef.current = true;
     logoutInFlightRef.current = true;
+    markTerminalAccessDenied(window.location.href);
     setPhase("redirecting");
     setMessage("Signing out...");
     try {
@@ -409,6 +510,9 @@ export default function PageAccessGate({
   }
 
   const isResolving = phase === "checking" || phase === "redirecting";
+  const showInteractiveActions = !terminalDenied;
+  const showTerminalAction = terminalDenied && hasTerminalAction;
+  const showActions = !isResolving && (showInteractiveActions || showTerminalAction);
   const headingText = isResolving ? "Checking access" : phase === "error" ? "Login unavailable" : "Access denied";
   const detailText = message
     || (
@@ -431,28 +535,43 @@ export default function PageAccessGate({
           {headingText}
         </h2>
         <p className="shell-page-access-gate__message">{detailText}</p>
-        {!isResolving ? (
+        {showActions ? (
           <div className="shell-page-access-gate__actions">
-            <button
-              type="button"
-              className="shell-page-access-gate__action shell-page-access-gate__action--primary"
-              onClick={() => {
-                void onTryAnotherSignIn();
-              }}
-              disabled={busy}
-            >
-              {busy ? "Working..." : "Try Another Sign-In"}
-            </button>
-            <button
-              type="button"
-              className="shell-page-access-gate__action"
-              onClick={() => {
-                void onSignOut();
-              }}
-              disabled={busy}
-            >
-              Sign Out
-            </button>
+            {showInteractiveActions ? (
+              <>
+                <button
+                  type="button"
+                  className="shell-page-access-gate__action shell-page-access-gate__action--primary"
+                  onClick={() => {
+                    void onTryAnotherSignIn();
+                  }}
+                  disabled={busy}
+                >
+                  {busy ? "Working..." : "Try Another Sign-In"}
+                </button>
+                <button
+                  type="button"
+                  className="shell-page-access-gate__action"
+                  onClick={() => {
+                    void onSignOut();
+                  }}
+                  disabled={busy}
+                >
+                  Sign Out
+                </button>
+              </>
+            ) : null}
+            {showTerminalAction ? (
+              <button
+                type="button"
+                className="shell-page-access-gate__action shell-page-access-gate__action--primary"
+                onClick={() => {
+                  window.location.assign(actionUrl);
+                }}
+              >
+                {actionLabel}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </section>

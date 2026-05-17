@@ -70,6 +70,18 @@ function resolveSiteTag(value: string | undefined): "internal" | "external" | ""
   return "";
 }
 
+function resolveAccessDeniedActionConfig(): {
+  label?: string;
+  url?: string;
+} {
+  const label = asNonEmptyString(process.env.APP_ACCESS_DENIED_ACTION_LABEL);
+  const url = asNonEmptyString(process.env.APP_ACCESS_DENIED_ACTION_URL);
+  if (!label || !url) {
+    return {};
+  }
+  return { label, url };
+}
+
 function toWebSocketUrl(httpUrl: string): string {
   const normalized = httpUrl.trim();
   if (!normalized) {
@@ -797,6 +809,7 @@ export default async function HomePage() {
   const runtimeGraphqlWsUrl = resolveRuntimeGraphqlWsUrl(runtimeGraphqlHttpUrl);
   const moduleRuntimeBootstrapScript = buildModuleRuntimeBootstrapScript();
   const authConfig = resolveAuthRuntimeConfig();
+  const accessDeniedActionConfig = resolveAccessDeniedActionConfig();
   const siteTag = resolveSiteTag(process.env.DIRECTUS_CONTENT_SITE_KEY);
   const shellBuildStamp = resolveShellBuildStamp();
   const forceLoginForPageAccess = content.forceLoginForPageAccess === true;
@@ -888,6 +901,8 @@ export default async function HomePage() {
         config={authConfig}
         forceLoginForPageAccess={forceLoginForPageAccess}
         requiredRoleForPageAccess={requiredRoleForPageAccess}
+        accessDeniedActionLabel={accessDeniedActionConfig.label}
+        accessDeniedActionUrl={accessDeniedActionConfig.url}
       />
       {authConfig.enabled ? <AuthSessionExpiryPopup config={authConfig} /> : null}
       {widgetDockEnabled ? (

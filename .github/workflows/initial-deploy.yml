@@ -308,6 +308,8 @@ jobs:
         id: apply-run
         if: success() || failure()
         env:
+          TF_VAR_manage_d1_resources: "true"
+          TF_VAR_manage_r2_resources: "false"
           TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
           TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
           TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}

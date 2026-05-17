@@ -4,7 +4,7 @@ resource "cloudflare_r2_bucket" "media_cache_preview" {
   name       = local.effective_r2_dev_media_cache_name
 
   lifecycle {
-    prevent_destroy = true
+    prevent_destroy = var.r2_prevent_destroy
   }
 }
 
@@ -14,7 +14,7 @@ resource "cloudflare_r2_bucket" "media_cache_production" {
   name       = local.effective_r2_prod_media_cache_name
 
   lifecycle {
-    prevent_destroy = true
+    prevent_destroy = var.r2_prevent_destroy
   }
 }
 

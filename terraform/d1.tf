@@ -31,10 +31,10 @@ resource "cloudflare_d1_database" "cache_production" {
 }
 
 locals {
-  d1_cache_preview_id       = var.manage_d1_resources ? cloudflare_d1_database.cache_preview[0].id : one(data.cloudflare_d1_databases.cache_preview_lookup[0].result).id
-  d1_cache_preview_name     = var.manage_d1_resources ? cloudflare_d1_database.cache_preview[0].name : one(data.cloudflare_d1_databases.cache_preview_lookup[0].result).name
-  d1_cache_production_id    = var.manage_d1_resources ? cloudflare_d1_database.cache_production[0].id : one(data.cloudflare_d1_databases.cache_production_lookup[0].result).id
-  d1_cache_production_name  = var.manage_d1_resources ? cloudflare_d1_database.cache_production[0].name : one(data.cloudflare_d1_databases.cache_production_lookup[0].result).name
+  d1_cache_preview_id       = var.manage_d1_resources ? cloudflare_d1_database.cache_preview[0].id : try(one(data.cloudflare_d1_databases.cache_preview_lookup[0].result).id, null)
+  d1_cache_preview_name     = var.manage_d1_resources ? cloudflare_d1_database.cache_preview[0].name : try(one(data.cloudflare_d1_databases.cache_preview_lookup[0].result).name, null)
+  d1_cache_production_id    = var.manage_d1_resources ? cloudflare_d1_database.cache_production[0].id : try(one(data.cloudflare_d1_databases.cache_production_lookup[0].result).id, null)
+  d1_cache_production_name  = var.manage_d1_resources ? cloudflare_d1_database.cache_production[0].name : try(one(data.cloudflare_d1_databases.cache_production_lookup[0].result).name, null)
   active_d1_cache_database_id = local.is_preview_deployment ? local.d1_cache_preview_id : local.d1_cache_production_id
 }
 

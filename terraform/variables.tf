@@ -956,6 +956,13 @@ variable "manage_r2_resources" {
   nullable    = false
 }
 
+variable "r2_prevent_destroy" {
+  description = "Set true to protect managed R2 buckets from deletion. Set false only for controlled cleanup or migration."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "r2_dev_media_cache_name" {
   description = "Optional override for preview R2 MEDIA bucket name. Defaults to <project_name>-dev-media-cache."
   type        = string

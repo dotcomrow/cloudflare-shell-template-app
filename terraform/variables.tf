@@ -336,27 +336,38 @@ variable "directus_auth_token_url" {
   nullable    = false
 }
 
-variable "keycloak_auth_token_path" {
-  description = "Path appended to the managed Keycloak auth hostname when directus_auth_token_url is empty."
+variable "keycloak_realm" {
+  description = "Canonical Keycloak realm used by this deployment. Must be one of: internal, external."
   type        = string
-  default     = "/realms/external/protocol/openid-connect/token"
   nullable    = false
 
   validation {
-    condition     = startswith(var.keycloak_auth_token_path, "/")
-    error_message = "keycloak_auth_token_path must start with '/'."
+    condition     = contains(["internal", "external"], lower(trimspace(var.keycloak_realm)))
+    error_message = "keycloak_realm must be one of: internal, external."
+  }
+}
+
+variable "keycloak_auth_token_path" {
+  description = "Optional override path appended to the managed Keycloak auth hostname when directus_auth_token_url is empty. Defaults to /realms/<keycloak_realm>/protocol/openid-connect/token."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.keycloak_auth_token_path) == "" || startswith(trimspace(var.keycloak_auth_token_path), "/")
+    error_message = "keycloak_auth_token_path must start with '/' when provided."
   }
 }
 
 variable "keycloak_auth_jwks_path" {
-  description = "Path appended to the managed Keycloak auth hostname when cache_refresh_auth_jwks_url is empty and token URL derivation is unavailable."
+  description = "Optional override path appended to the managed Keycloak auth hostname when cache_refresh_auth_jwks_url is empty and token URL derivation is unavailable. Defaults to /realms/<keycloak_realm>/protocol/openid-connect/certs."
   type        = string
-  default     = "/realms/external/protocol/openid-connect/certs"
+  default     = ""
   nullable    = false
 
   validation {
-    condition     = startswith(var.keycloak_auth_jwks_path, "/")
-    error_message = "keycloak_auth_jwks_path must start with '/'."
+    condition     = trimspace(var.keycloak_auth_jwks_path) == "" || startswith(trimspace(var.keycloak_auth_jwks_path), "/")
+    error_message = "keycloak_auth_jwks_path must start with '/' when provided."
   }
 }
 
@@ -616,10 +627,15 @@ variable "directus_content_slug_field" {
 }
 
 variable "directus_content_site_key" {
-  description = "Site key value used to filter Directus content (site_key = value)."
+  description = "Optional override for Directus site key used to filter content (site_key = value). Defaults to keycloak_realm."
   type        = string
-  default     = "external"
+  default     = ""
   nullable    = false
+
+  validation {
+    condition     = trimspace(var.directus_content_site_key) == "" || contains(["internal", "external"], lower(trimspace(var.directus_content_site_key)))
+    error_message = "directus_content_site_key must be one of: internal, external when provided."
+  }
 }
 
 variable "directus_content_use_slug_filter" {
@@ -845,9 +861,9 @@ variable "cache_refresh_auth_audience_vault_field" {
 }
 
 variable "cache_refresh_auth_allowed_clients" {
-  description = "Comma-separated allowed OAuth client IDs for /api/cache/refresh bearer tokens (matches azp/client_id)"
+  description = "Optional override for comma-separated allowed OAuth client IDs for /api/cache/refresh bearer tokens (matches azp/client_id). Defaults to cms-site-<keycloak_realm>."
   type        = string
-  default     = "cms-site-external,cms-site-internal"
+  default     = ""
   nullable    = false
 }
 

@@ -125,6 +125,11 @@ output "keycloak_auth_hostname" {
   description = "Keycloak auth hostname used for managed tunnel ingress/DNS."
 }
 
+output "keycloak_realm_effective" {
+  value       = local.keycloak_realm_normalized
+  description = "Effective Keycloak realm used for managed auth URL derivation and runtime defaults."
+}
+
 output "keycloak_tunnel_owner_environment" {
   value       = local.keycloak_tunnel_owner_environment
   description = "Deployment environment that owns shared Keycloak tunnel resources."

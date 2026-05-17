@@ -1,4 +1,9 @@
 import type { AuthRuntimeConfig } from "./types";
+import {
+  keycloakAccountUrlForRealm,
+  keycloakOidcBasePathForRealm,
+  resolveKeycloakRealmFromEnv,
+} from "./keycloakRealm";
 
 const DEFAULT_SCOPE = "openid profile email";
 const DEFAULT_GATEWAY_URL = "https://login.suncoast.systems";
@@ -8,14 +13,15 @@ const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
 const DEFAULT_GATEWAY_START_PATH = "/start";
 const DEFAULT_GATEWAY_EXCHANGE_PATH = "/v1/auth/exchange";
 const CANONICAL_AUTH_HOST = "auth.suncoast.systems";
-const CANONICAL_AUTH_BASE_PATH = "/realms/external/protocol/openid-connect";
+const CANONICAL_KEYCLOAK_REALM = resolveKeycloakRealmFromEnv();
+const CANONICAL_AUTH_BASE_PATH = keycloakOidcBasePathForRealm(CANONICAL_KEYCLOAK_REALM);
 const CANONICAL_TOKEN_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/token`;
 const CANONICAL_AUTHORIZATION_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/auth`;
 const CANONICAL_USERINFO_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/userinfo`;
 const CANONICAL_LOGOUT_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/logout`;
 const DEFAULT_ACCOUNT_PROFILE_REFERRER = "auth-gateway-public";
-const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL = `https://${CANONICAL_AUTH_HOST}/realms/external/account`;
-const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL = `https://${CANONICAL_AUTH_HOST}/realms/internal/account`;
+const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL = keycloakAccountUrlForRealm("external", CANONICAL_AUTH_HOST);
+const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL = keycloakAccountUrlForRealm("internal", CANONICAL_AUTH_HOST);
 
 function asNonEmptyString(value: string | undefined): string | undefined {
   if (typeof value !== "string") {

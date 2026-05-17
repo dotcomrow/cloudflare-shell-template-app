@@ -245,7 +245,12 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "DIRECTUS_CONTENT_SITE_KEY"
-      text = var.directus_content_site_key
+      text = local.directus_content_site_key_effective
+    },
+    {
+      type = "plain_text"
+      name = "KEYCLOAK_REALM"
+      text = local.keycloak_realm_normalized
     },
     {
       type = "plain_text"
@@ -360,7 +365,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "CACHE_REFRESH_AUTH_ALLOWED_CLIENTS"
-      text = var.cache_refresh_auth_allowed_clients
+      text = local.cache_refresh_auth_allowed_clients_effective
     },
     {
       type = "plain_text"

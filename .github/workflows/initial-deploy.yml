@@ -11,6 +11,7 @@ jobs:
       TF_CLOUD_ORGANIZATION: ${{ github.repository_owner }}
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
       TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
+      KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
     name: "Build and Deploy"
     runs-on: ubuntu-latest
 
@@ -85,6 +86,18 @@ jobs:
             echo "Missing required repository or organization variable: TFE_AGENT_POOL_ID"
             exit 1
           fi
+
+          if [ -z "${KEYCLOAK_REALM:-}" ]; then
+            echo "Missing required repository or organization variable: KEYCLOAK_REALM"
+            exit 1
+          fi
+
+          KEYCLOAK_REALM="$(printf '%s' "${KEYCLOAK_REALM}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          if [ "${KEYCLOAK_REALM}" != "internal" ] && [ "${KEYCLOAK_REALM}" != "external" ]; then
+            echo "KEYCLOAK_REALM must be either 'internal' or 'external'."
+            exit 1
+          fi
+          echo "keycloak_realm=${KEYCLOAK_REALM}" >> "$GITHUB_OUTPUT"
 
           if [[ "${TFE_AGENT_POOL_ID}" != apool-* ]]; then
             echo "TFE_AGENT_POOL_ID must be a valid agent pool id (expected prefix apool-)."
@@ -233,6 +246,16 @@ jobs:
         run: |
           set -euo pipefail
 
+          if [ -z "${KEYCLOAK_REALM:-}" ]; then
+            echo "Missing required repository or organization variable: KEYCLOAK_REALM"
+            exit 1
+          fi
+          KEYCLOAK_REALM="$(printf '%s' "${KEYCLOAK_REALM}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          if [ "${KEYCLOAK_REALM}" != "internal" ] && [ "${KEYCLOAK_REALM}" != "external" ]; then
+            echo "KEYCLOAK_REALM must be either 'internal' or 'external'."
+            exit 1
+          fi
+
           slugify_repo_name() {
             local source_name="$1"
             local slug
@@ -256,6 +279,7 @@ jobs:
           D1_PROD_CACHE_NAME="${PROJECT_SLUG}-prod-cache"
           R2_DEV_MEDIA_CACHE_NAME="${PROJECT_SLUG}-dev-media-cache"
           R2_PROD_MEDIA_CACHE_NAME="${PROJECT_SLUG}-prod-media-cache"
+          CACHE_REFRESH_ALLOWED_CLIENTS="cms-site-${KEYCLOAK_REALM}"
 
           create_var() {
             local workspace_id="$1"
@@ -307,7 +331,9 @@ jobs:
             create_var "$workspace_id" "org_name" "${{ github.repository_owner }}" "organization name"
             create_var "$workspace_id" "directus_client_lookup_from_vault" "true" "resolve directus client credentials from vault" "true"
             create_var "$workspace_id" "cache_refresh_auth_audience_lookup_from_vault" "true" "resolve refresh auth audience from vault" "true"
-            create_var "$workspace_id" "directus_content_site_key" "external" "content site key"
+            create_var "$workspace_id" "keycloak_realm" "$KEYCLOAK_REALM" "keycloak realm selector"
+            create_var "$workspace_id" "directus_content_site_key" "$KEYCLOAK_REALM" "content site key"
+            create_var "$workspace_id" "cache_refresh_auth_allowed_clients" "$CACHE_REFRESH_ALLOWED_CLIENTS" "allowed refresh token clients"
             create_var "$workspace_id" "deployment_environment" "$deployment_environment" "deployment environment"
             create_var "$workspace_id" "d1_dev_cache_name" "$D1_DEV_CACHE_NAME" "preview D1 cache database name"
             create_var "$workspace_id" "d1_prod_cache_name" "$D1_PROD_CACHE_NAME" "production D1 cache database name"
@@ -355,6 +381,9 @@ jobs:
         env:
           TF_VAR_manage_d1_resources: "true"
           TF_VAR_manage_r2_resources: "true"
+          TF_VAR_keycloak_realm: ${{ steps.create_workspaces.outputs.keycloak_realm }}
+          TF_VAR_directus_content_site_key: ${{ steps.create_workspaces.outputs.keycloak_realm }}
+          TF_VAR_cache_refresh_auth_allowed_clients: ${{ format('cms-site-{0}', steps.create_workspaces.outputs.keycloak_realm) }}
           TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
           TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
           TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}

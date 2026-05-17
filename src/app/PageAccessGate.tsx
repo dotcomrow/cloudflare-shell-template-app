@@ -171,6 +171,7 @@ export default function PageAccessGate({
   const authRef = useRef<ReturnType<typeof ensureSuncoastAuth> | null>(null);
   const attemptedLoginRef = useRef(false);
   const loginInFlightRef = useRef(false);
+  const logoutInFlightRef = useRef(false);
 
   const startGatewayLogin = useCallback(
     (): boolean => {
@@ -287,6 +288,12 @@ export default function PageAccessGate({
       return;
     }
 
+    if (logoutInFlightRef.current) {
+      setPhase("redirecting");
+      setMessage("Signing out...");
+      return;
+    }
+
     if (
       !attemptedLoginRef.current &&
       hadRecentForceLoginAttempt(window.location.href, FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS)
@@ -357,12 +364,18 @@ export default function PageAccessGate({
       return;
     }
     setBusy(true);
-    setMessage("");
+    attemptedLoginRef.current = true;
+    loginInFlightRef.current = true;
+    logoutInFlightRef.current = true;
+    setPhase("redirecting");
+    setMessage("Signing out...");
     try {
       await auth.logout();
       return;
     } catch (error) {
       setBusy(false);
+      loginInFlightRef.current = false;
+      logoutInFlightRef.current = false;
       setPhase("error");
       setMessage(error instanceof Error ? error.message : "Unable to sign out for account switch.");
       return;
@@ -375,10 +388,17 @@ export default function PageAccessGate({
       return;
     }
     setBusy(true);
+    attemptedLoginRef.current = true;
+    loginInFlightRef.current = true;
+    logoutInFlightRef.current = true;
+    setPhase("redirecting");
+    setMessage("Signing out...");
     try {
       await auth.logout();
     } catch (error) {
       setBusy(false);
+      loginInFlightRef.current = false;
+      logoutInFlightRef.current = false;
       setPhase("error");
       setMessage(error instanceof Error ? error.message : "Unable to sign out.");
     }

@@ -86,6 +86,40 @@ jobs:
             exit 1
           fi
 
+          if [[ "${TFE_AGENT_POOL_ID}" != apool-* ]]; then
+            echo "TFE_AGENT_POOL_ID must be a valid agent pool id (expected prefix apool-)."
+            exit 1
+          fi
+
+          assert_workspace_agent_mode() {
+            local workspace_name="$1"
+
+            VERIFY_STATUS=$(curl -sS -o workspace-verify.json -w "%{http_code}" \
+              --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
+              --header "Content-Type: application/vnd.api+json" \
+              "https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/workspaces/${workspace_name}")
+
+            if [ "$VERIFY_STATUS" != "200" ]; then
+              echo "Failed to verify workspace '${workspace_name}' execution settings (HTTP ${VERIFY_STATUS})."
+              cat workspace-verify.json || true
+              exit 1
+            fi
+
+            ACTUAL_MODE=$(jq -r '.data.attributes["execution-mode"] // ""' workspace-verify.json)
+            ACTUAL_POOL=$(jq -r '.data.relationships["agent-pool"].data.id // ""' workspace-verify.json)
+            OVERWRITE_MODE=$(jq -r '.data.attributes["setting-overwrites"]["execution-mode"] // false' workspace-verify.json)
+            OVERWRITE_POOL=$(jq -r '.data.attributes["setting-overwrites"]["agent-pool"] // false' workspace-verify.json)
+
+            if [ "$ACTUAL_MODE" != "agent" ] || [ "$ACTUAL_POOL" != "$TFE_AGENT_POOL_ID" ]; then
+              echo "Workspace '${workspace_name}' is not configured for the expected agent execution settings."
+              echo "  expected execution-mode=agent, agent-pool-id=${TFE_AGENT_POOL_ID}"
+              echo "  actual   execution-mode=${ACTUAL_MODE:-<empty>}, agent-pool-id=${ACTUAL_POOL:-<empty>}"
+              echo "  setting-overwrites.execution-mode=${OVERWRITE_MODE}, setting-overwrites.agent-pool=${OVERWRITE_POOL}"
+              echo "This usually means the workspace is inheriting project defaults or project policy blocks workspace overrides."
+              exit 1
+            fi
+          }
+
           ensure_workspace_agent_mode() {
             local workspace_name="$1"
 
@@ -96,7 +130,11 @@ jobs:
                   type: "workspaces",
                   attributes: {
                     "execution-mode": "agent",
-                    "agent-pool-id": $agent_pool_id
+                    "agent-pool-id": $agent_pool_id,
+                    "setting-overwrites": {
+                      "execution-mode": true,
+                      "agent-pool": true
+                    }
                   }
                 }
               }' > workspace-update-payload.json
@@ -113,6 +151,8 @@ jobs:
               cat workspace-update.json || true
               exit 1
             fi
+
+            assert_workspace_agent_mode "$workspace_name"
           }
 
           create_or_get_workspace() {
@@ -149,6 +189,10 @@ jobs:
                     name: $workspace_name,
                     "execution-mode": "agent",
                     "agent-pool-id": $agent_pool_id,
+                    "setting-overwrites": {
+                      "execution-mode": true,
+                      "agent-pool": true
+                    },
                     "auto-apply": true
                   },
                   type: "workspaces",
@@ -178,6 +222,7 @@ jobs:
 
             WORKSPACE_ID=$(jq -r '.data.id' workspace-create.json)
             echo "Workspace '${workspace_name}' created (${WORKSPACE_ID})."
+            ensure_workspace_agent_mode "$workspace_name"
             echo "${output_key}=${WORKSPACE_ID}" >> "$GITHUB_OUTPUT"
           }
 

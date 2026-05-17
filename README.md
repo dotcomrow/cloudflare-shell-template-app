@@ -66,6 +66,9 @@ Set this at repository or organization scope:
 
 - `TFE_AGENT_POOL_ID` (required; Terraform Deploy and Initial Deploy enforce workspace `execution-mode=agent` and this pool id)
 
+If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
+workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).
+
 ## Terraform Variables For Worker Domains
 
 Terraform now maps custom domains to deployed Worker services using `cloudflare_workers_custom_domain`.

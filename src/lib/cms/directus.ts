@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { keycloakTokenUrlForRealm, resolveKeycloakRealmFromEnv } from "@lib/auth/keycloakRealm";
 import {
   DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
   DEFAULT_ALLOW_RUNTIME_REFRESH,
@@ -8,7 +9,6 @@ import {
   DEFAULT_CACHE_TTL_SECONDS,
   DEFAULT_COLLECTION,
   DEFAULT_DEBUG_LOGS,
-  DEFAULT_DIRECTUS_TOKEN_URL,
   DEFAULT_FIELDS,
   DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS,
   DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS,
@@ -1098,7 +1098,8 @@ async function fetchDirectusAccessToken(): Promise<string> {
   const clientId = (process.env.DIRECTUS_CLIENT_ID ?? "").trim();
   const clientSecret = (process.env.DIRECTUS_CLIENT_SECRET ?? "").trim();
   const tokenUrl = (
-    process.env.DIRECTUS_AUTH_TOKEN_URL ?? DEFAULT_DIRECTUS_TOKEN_URL
+    process.env.DIRECTUS_AUTH_TOKEN_URL ??
+    keycloakTokenUrlForRealm(resolveKeycloakRealmFromEnv())
   ).trim();
 
   if (!clientId || !clientSecret) {

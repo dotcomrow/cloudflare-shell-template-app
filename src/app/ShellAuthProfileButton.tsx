@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
+import { keycloakAccountUrlForRealm } from "@lib/auth/keycloakRealm";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
 import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
@@ -19,10 +20,14 @@ const initialState: AuthState = {
 
 const KEYCLOAK_ACCOUNT_HOST = "auth.suncoast.systems";
 const DEFAULT_ACCOUNT_PROFILE_REFERRER = "auth-gateway-public";
-const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL =
-  `https://${KEYCLOAK_ACCOUNT_HOST}/realms/external/account`;
-const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL =
-  `https://${KEYCLOAK_ACCOUNT_HOST}/realms/internal/account`;
+const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL = keycloakAccountUrlForRealm(
+  "external",
+  KEYCLOAK_ACCOUNT_HOST,
+);
+const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_INTERNAL = keycloakAccountUrlForRealm(
+  "internal",
+  KEYCLOAK_ACCOUNT_HOST,
+);
 
 function normalizePosition(value: string | null | undefined): WidgetDockPosition {
   const normalized = (value ?? "").trim().toLowerCase();

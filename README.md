@@ -65,6 +65,7 @@ Branch mapping in `.github/workflows/terraform-deploy.yml`:
 Set this at repository or organization scope:
 
 - `TFE_AGENT_POOL_ID` (required; Terraform Deploy and Initial Deploy enforce workspace `execution-mode=agent` and this pool id)
+- `KEYCLOAK_REALM` (required; must be `internal` or `external`; workflows fail fast if missing/invalid and propagate this into Terraform `keycloak_realm`)
 
 If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
 workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).
@@ -95,13 +96,17 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `cloudflare_token`
 - `cloudflare_account_id`
 - `cloudflare_zone_id`
+- `keycloak_realm` (required; canonical realm selector for auth/content/bearer defaults; must be `internal` or `external`)
 - `directus_client_lookup_from_vault` (default `true`; when enabled, Vault values are always used for worker Directus auth)
 - `directus_client_id` (only used when `directus_client_lookup_from_vault=false`)
 - `directus_client_secret` (only used when `directus_client_lookup_from_vault=false`)
 - `directus_client_id_vault_name_template` (default `keycloak-client-id-cms-site-{site_key}`)
 - `directus_client_secret_vault_name_template` (default `keycloak-client-secret-cms-site-{site_key}`)
 - `directus_auth_token_url` (optional override; leave empty to use `https://<keycloak_auth_dns_name>.<domain><keycloak_auth_token_path>`)
-- `keycloak_auth_token_path` (default `/realms/external/protocol/openid-connect/token`)
+- `keycloak_auth_token_path` (optional override; defaults to `/realms/<keycloak_realm>/protocol/openid-connect/token`)
+- `keycloak_auth_jwks_path` (optional override; defaults to `/realms/<keycloak_realm>/protocol/openid-connect/certs`)
+- `directus_content_site_key` (optional override; defaults to `<keycloak_realm>`)
+- `cache_refresh_auth_allowed_clients` (optional override; defaults to `cms-site-<keycloak_realm>`)
 - `manage_keycloak_auth_dns_record` (set `true` in the shared-owner workspace to manage auth DNS through tunnel)
 - `manage_keycloak_tunnel_config` (set `true` in the shared-owner workspace to manage tunnel ingress)
 - `keycloak_tunnel_shared_owner_environment` (default `preview`; only this environment manages shared auth DNS+tunnel config)
@@ -245,7 +250,7 @@ Use:
 
 Typical Keycloak config:
 
-- `TOKEN_URL = "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token"`
+- `TOKEN_URL = "https://auth.suncoast.systems/realms/<keycloak_realm>/protocol/openid-connect/token"`
 - `TOKEN_AUDIENCE = "<graphql-api-client-id>"`
 
 Deploy refresher worker:
@@ -266,6 +271,7 @@ Terraform now provisions:
 
 Auth/JWKS defaults:
 
+- `KEYCLOAK_REALM` is the canonical selector for `internal` vs `external` behavior across Terraform and worker runtime defaults.
 - `DIRECTUS_AUTH_TOKEN_URL` resolves to the managed Keycloak tunnel URL when `directus_auth_token_url` is empty.
 - `CACHE_REFRESH_AUTH_JWKS_URL` resolves from `cache_refresh_auth_issuer` first (`<issuer>/protocol/openid-connect/certs`), then falls back to token URL derivation (`.../token` -> `.../certs`) when `cache_refresh_auth_jwks_url` is empty.
 - `CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS` is set from Terraform variable `cache_refresh_auth_jwks_timeout_ms` (default `12000`).

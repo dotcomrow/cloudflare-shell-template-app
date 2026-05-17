@@ -17,6 +17,7 @@ jobs:
       TF_CLOUD_ORGANIZATION: ${{ github.repository_owner }}
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
       TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
+      KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       TF_REGISTRY_CLIENT_TIMEOUT: "120"
       TF_REGISTRY_DISCOVERY_RETRY: "8"
 
@@ -34,6 +35,19 @@ jobs:
         run: |
           PROD_WORKSPACE="${{ github.event.repository.name }}"
           PREVIEW_WORKSPACE="${{ github.event.repository.name }}-preview"
+          REALM="$(printf '%s' "${KEYCLOAK_REALM:-}" | tr '[:upper:]' '[:lower:]' | xargs)"
+
+          if [ -z "${REALM}" ]; then
+            echo "Missing required repository or organization variable: KEYCLOAK_REALM" >&2
+            exit 1
+          fi
+          if [ "${REALM}" != "internal" ] && [ "${REALM}" != "external" ]; then
+            echo "KEYCLOAK_REALM must be either 'internal' or 'external'." >&2
+            exit 1
+          fi
+
+          echo "keycloak_realm=${REALM}" >> "$GITHUB_OUTPUT"
+          echo "cache_refresh_auth_allowed_clients=cms-site-${REALM}" >> "$GITHUB_OUTPUT"
 
           if [ "${GITHUB_REF_NAME}" = "prod" ]; then
             echo "workspace=${PROD_WORKSPACE}" >> "$GITHUB_OUTPUT"
@@ -180,6 +194,9 @@ jobs:
         env:
           TF_VAR_manage_d1_resources: ${{ steps.target.outputs.manage_d1_resources }}
           TF_VAR_manage_r2_resources: ${{ steps.target.outputs.manage_r2_resources }}
+          TF_VAR_keycloak_realm: ${{ steps.target.outputs.keycloak_realm }}
+          TF_VAR_directus_content_site_key: ${{ steps.target.outputs.keycloak_realm }}
+          TF_VAR_cache_refresh_auth_allowed_clients: ${{ steps.target.outputs.cache_refresh_auth_allowed_clients }}
           TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
           TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
           TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}

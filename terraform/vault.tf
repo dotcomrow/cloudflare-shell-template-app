@@ -5,7 +5,7 @@ provider "vault" {
 }
 
 locals {
-  directus_content_site_key_normalized = lower(trimspace(var.directus_content_site_key))
+  directus_content_site_key_normalized = local.directus_content_site_key_effective
   directus_client_id_vault_name_effective = replace(
     trimspace(var.directus_client_id_vault_name_template),
     "{site_key}",

@@ -97,8 +97,6 @@ export const DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS = 350;
 export const DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK = false;
 export const DEFAULT_SERVICE_BINDING_ENDPOINT = "https://graphql.internal/graphql";
 export const DEFAULT_LOCAL_FALLBACK_ENDPOINT = "http://localhost:8788/graphql";
-export const DEFAULT_DIRECTUS_TOKEN_URL =
-  "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
 export const PAGE_BLOCKS_COLLECTION = "cms_page_blocks";
 export const RICH_TEXT_BLOCK_COLLECTION = "cms_block_rich_text";
 export const HERO_BLOCK_COLLECTION = "cms_block_hero";

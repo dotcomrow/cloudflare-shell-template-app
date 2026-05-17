@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { keycloakTokenUrlForRealm, resolveKeycloakRealmFromEnv } from "@lib/auth/keycloakRealm";
 import type { ServiceBindingFetcher } from "@lib/cms/directus/types";
 
 export const runtime = "nodejs";
@@ -26,8 +27,7 @@ const MEDIA_FETCH_HTTP_FALLBACK_PATHS = [
 ];
 const MUTATION_FIELD_NOT_FOUND_PATTERN = /field '([^']+)' not found in type:\s*'mutation_root'/i;
 const DEFAULT_CACHE_CONTROL = "public, max-age=31536000, immutable";
-const DEFAULT_TOKEN_URL =
-  "https://auth.suncoast.systems/realms/external/protocol/openid-connect/token";
+const DEFAULT_TOKEN_URL = keycloakTokenUrlForRealm(resolveKeycloakRealmFromEnv());
 const DEFAULT_FETCH_TIMEOUT_SECONDS = 20;
 const DEFAULT_FETCH_MAX_BYTES = 52428800;
 const FETCH_MAX_BYTES_HARD_LIMIT = 104857600;

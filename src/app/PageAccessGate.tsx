@@ -7,6 +7,8 @@ import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 
 type GatePhase = "allowed" | "checking" | "redirecting" | "denied" | "error";
 const DEFAULT_GATEWAY_START_PATH = "/start";
+const FORCE_LOGIN_ATTEMPT_MARKER_KEY = "suncoast.force_login.bootstrap_attempt";
+const FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS = 60000;
 
 const initialAuthState: AuthState = {
   status: "idle",
@@ -70,6 +72,40 @@ function getGatewayStartUrl(config: AuthRuntimeConfig, returnTo: string): string
     return url.toString();
   } catch {
     return "";
+  }
+}
+
+function hadRecentForceLoginAttempt(url: string, windowMs: number): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  let raw = "";
+  try {
+    raw = window.sessionStorage.getItem(FORCE_LOGIN_ATTEMPT_MARKER_KEY) ?? "";
+  } catch {
+    return false;
+  }
+
+  if (!raw) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as { url?: unknown; ts?: unknown } | null;
+    if (!parsed || typeof parsed !== "object") {
+      return false;
+    }
+    if (typeof parsed.url !== "string" || parsed.url.trim() !== url.trim()) {
+      return false;
+    }
+    const timestamp = Number(parsed.ts);
+    if (!Number.isFinite(timestamp) || timestamp <= 0) {
+      return false;
+    }
+    return Date.now() - timestamp < windowMs;
+  } catch {
+    return false;
   }
 }
 
@@ -206,6 +242,13 @@ export default function PageAccessGate({
       setPhase("checking");
       setMessage("Preparing sign-in...");
       return;
+    }
+
+    if (
+      !attemptedLoginRef.current &&
+      hadRecentForceLoginAttempt(window.location.href, FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS)
+    ) {
+      attemptedLoginRef.current = true;
     }
 
     const hasAnyToken = Boolean(authState.accessToken || authState.idToken);

@@ -54,7 +54,7 @@ Branch mapping in `.github/workflows/terraform-deploy.yml`:
 - `prod` -> workspace `<repo-name>` -> `deployment_environment=production`
 - `dev` -> workspace `<repo-name>-preview` -> `deployment_environment=preview`
 - workflow also sets `manage_d1_resources=true` on `prod` and `false` on `dev`
-- workflow sets `manage_r2_resources=true` on `dev` (R2 owner) and `false` on `prod` to avoid duplicate bucket create conflicts
+- workflow sets `manage_r2_resources=true` on `prod` (R2 owner) and `false` on `dev` to keep first-run bucket creation and ongoing ownership consistent
 - optional GitHub Repository Variables can override workspace names:
   - `TFC_WORKSPACE_PRODUCTION`
   - `TFC_WORKSPACE_PREVIEW`

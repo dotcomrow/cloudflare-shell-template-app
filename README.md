@@ -40,7 +40,7 @@ Deployments are Terraform-first:
    - Build runs a post-step patch (`scripts/patch-prefetch-hints-loader.mjs`) so generated Workers accept new Next.js 16.2 manifest lookups (for example `prefetch-hints` and `subresource-integrity`).
 2. GitHub Action runs `wrangler deploy --dry-run` to produce a bundled `worker.js`.
 3. Worker bundle + assets are copied into `terraform/.open-next`.
-4. Terraform Cloud applies:
+4. Terraform Cloud applies (workspace execution mode is enforced to `agent`):
    - `cloudflare_worker` (ensures the Worker service exists)
    - `cloudflare_worker_version` (Worker code + bindings + assets)
    - `cloudflare_workers_deployment` (ships latest version to 100%)
@@ -59,6 +59,12 @@ Branch mapping in `.github/workflows/terraform-deploy.yml`:
   - `TFC_WORKSPACE_PRODUCTION`
   - `TFC_WORKSPACE_PREVIEW`
 - if the target workspace does not exist, deploy workflow fails (workspace creation belongs to `initial-deploy.yml`)
+
+## Required GitHub Variables
+
+Set this at repository or organization scope:
+
+- `TFE_AGENT_POOL_ID` (required; Terraform Deploy and Initial Deploy enforce workspace `execution-mode=agent` and this pool id)
 
 ## Terraform Variables For Worker Domains
 
@@ -156,12 +162,20 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)
 
-Ensure `d1_dev_cache_name` and `d1_prod_cache_name` are set to the D1 names you
-want Terraform to manage in the target Cloudflare account.
+By default, the template derives D1/R2 names from `project_name`:
+
+- `d1_dev_cache_name` -> `<project_name>-dev-cache`
+- `d1_prod_cache_name` -> `<project_name>-prod-cache`
+- `r2_dev_media_cache_name` -> `<project_name>-dev-media-cache`
+- `r2_prod_media_cache_name` -> `<project_name>-prod-media-cache`
+
+During `initial-deploy.yml`, these are explicitly written to Terraform workspace
+variables from a sanitized repository-name slug.
+
+You can override any of the four names with explicit Terraform workspace variables.
 Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
-Set `r2_dev_media_cache_name` / `r2_prod_media_cache_name` to the R2 bucket names
-for media cache. Keep `manage_r2_resources=true` for the workspace that owns bucket creation.
+Keep `manage_r2_resources=true` for the workspace that owns bucket creation.
 
 If `keycloak_auth_dns_name` already exists in Cloudflare and is not in Terraform
 state yet, import that DNS record before enabling `manage_keycloak_auth_dns_record=true`.

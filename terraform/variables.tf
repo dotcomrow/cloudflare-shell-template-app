@@ -912,16 +912,16 @@ variable "GCP_LOGGING_CREDENTIALS" {
 }
 
 variable "d1_dev_cache_name" {
-  description = "D1 database name for preview CACHE binding"
+  description = "Optional override for preview D1 CACHE database name. Defaults to <project_name>-dev-cache."
   type        = string
-  default     = "pulse_ui_dev_cache"
+  default     = ""
   nullable    = false
 }
 
 variable "d1_prod_cache_name" {
-  description = "D1 database name for production CACHE binding"
+  description = "Optional override for production D1 CACHE database name. Defaults to <project_name>-prod-cache."
   type        = string
-  default     = "pulse_ui_prod_cache"
+  default     = ""
   nullable    = false
 }
 
@@ -957,15 +957,15 @@ variable "manage_r2_resources" {
 }
 
 variable "r2_dev_media_cache_name" {
-  description = "R2 bucket name for preview MEDIA binding."
+  description = "Optional override for preview R2 MEDIA bucket name. Defaults to <project_name>-dev-media-cache."
   type        = string
-  default     = "pulse-ui-dev-media-cache"
+  default     = ""
   nullable    = false
 }
 
 variable "r2_prod_media_cache_name" {
-  description = "R2 bucket name for production MEDIA binding."
+  description = "Optional override for production R2 MEDIA bucket name. Defaults to <project_name>-prod-media-cache."
   type        = string
-  default     = "pulse-ui-prod-media-cache"
+  default     = ""
   nullable    = false
 }

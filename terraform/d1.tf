@@ -1,21 +1,21 @@
 data "cloudflare_d1_databases" "cache_preview_lookup" {
   count      = var.manage_d1_resources ? 0 : 1
   account_id = var.cloudflare_account_id
-  name       = var.d1_dev_cache_name
+  name       = local.effective_d1_dev_cache_name
   max_items  = 2
 }
 
 data "cloudflare_d1_databases" "cache_production_lookup" {
   count      = var.manage_d1_resources ? 0 : 1
   account_id = var.cloudflare_account_id
-  name       = var.d1_prod_cache_name
+  name       = local.effective_d1_prod_cache_name
   max_items  = 2
 }
 
 resource "cloudflare_d1_database" "cache_preview" {
   count      = var.manage_d1_resources ? 1 : 0
   account_id = var.cloudflare_account_id
-  name       = var.d1_dev_cache_name
+  name       = local.effective_d1_dev_cache_name
   read_replication = {
     mode = var.d1_dev_read_replication_mode
   }
@@ -24,7 +24,7 @@ resource "cloudflare_d1_database" "cache_preview" {
 resource "cloudflare_d1_database" "cache_production" {
   count      = var.manage_d1_resources ? 1 : 0
   account_id = var.cloudflare_account_id
-  name       = var.d1_prod_cache_name
+  name       = local.effective_d1_prod_cache_name
   read_replication = {
     mode = var.d1_prod_read_replication_mode
   }

@@ -16,6 +16,7 @@ jobs:
     env:
       TF_CLOUD_ORGANIZATION: ${{ github.repository_owner }}
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
+      TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
       TF_REGISTRY_CLIENT_TIMEOUT: "120"
       TF_REGISTRY_DISCOVERY_RETRY: "8"
 
@@ -62,6 +63,41 @@ jobs:
           echo "app_build_timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
           echo "app_build_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "app_build_version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Enforce Terraform agent execution mode
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${TFE_AGENT_POOL_ID:-}" ]; then
+            echo "Missing required repository or organization variable: TFE_AGENT_POOL_ID"
+            exit 1
+          fi
+
+          jq -n \
+            --arg agent_pool_id "$TFE_AGENT_POOL_ID" \
+            '{
+              data: {
+                type: "workspaces",
+                attributes: {
+                  "execution-mode": "agent",
+                  "agent-pool-id": $agent_pool_id
+                }
+              }
+            }' > workspace-update-payload.json
+
+          UPDATE_STATUS=$(curl -sS -o workspace-update.json -w "%{http_code}" \
+            --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
+            --header "Content-Type: application/vnd.api+json" \
+            --request PATCH \
+            --data @workspace-update-payload.json \
+            "https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/workspaces/${{ steps.target.outputs.workspace }}")
+
+          if [ "$UPDATE_STATUS" != "200" ]; then
+            echo "Failed to enforce agent execution mode for workspace '${{ steps.target.outputs.workspace }}' (HTTP ${UPDATE_STATUS})."
+            cat workspace-update.json || true
+            exit 1
+          fi
 
       - name: Checkout
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}

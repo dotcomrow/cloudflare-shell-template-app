@@ -27,10 +27,12 @@ locals {
   managed_directus_auth_token_url   = "https://${local.keycloak_auth_hostname}${local.keycloak_auth_token_path_effective}"
   directus_auth_token_url_effective = trimspace(var.directus_auth_token_url) != "" ? trimspace(var.directus_auth_token_url) : local.managed_directus_auth_token_url
   cache_refresh_auth_issuer_trimmed = trimsuffix(trimspace(var.cache_refresh_auth_issuer), "/")
+  managed_cache_refresh_auth_issuer = "https://${local.keycloak_auth_hostname}/realms/${local.keycloak_realm_normalized}"
+  cache_refresh_auth_issuer_effective = local.cache_refresh_auth_issuer_trimmed != "" ? local.cache_refresh_auth_issuer_trimmed : local.managed_cache_refresh_auth_issuer
   managed_cache_refresh_auth_jwks_url = "https://${local.keycloak_auth_hostname}${local.keycloak_auth_jwks_path_effective}"
   derived_cache_refresh_auth_jwks_url_from_issuer = (
-    can(regex("^https?://", local.cache_refresh_auth_issuer_trimmed))
-    ? "${local.cache_refresh_auth_issuer_trimmed}/protocol/openid-connect/certs"
+    can(regex("^https?://", local.cache_refresh_auth_issuer_effective))
+    ? "${local.cache_refresh_auth_issuer_effective}/protocol/openid-connect/certs"
     : ""
   )
   derived_cache_refresh_auth_jwks_url = (

@@ -355,7 +355,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "CACHE_REFRESH_AUTH_ISSUER"
-      text = var.cache_refresh_auth_issuer
+      text = local.cache_refresh_auth_issuer_effective
     },
     {
       type = "plain_text"

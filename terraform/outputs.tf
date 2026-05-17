@@ -130,6 +130,11 @@ output "keycloak_realm_effective" {
   description = "Effective Keycloak realm used for managed auth URL derivation and runtime defaults."
 }
 
+output "cache_refresh_auth_issuer_effective" {
+  value       = local.cache_refresh_auth_issuer_effective
+  description = "Effective issuer used for /api/cache/refresh token validation."
+}
+
 output "keycloak_tunnel_owner_environment" {
   value       = local.keycloak_tunnel_owner_environment
   description = "Deployment environment that owns shared Keycloak tunnel resources."

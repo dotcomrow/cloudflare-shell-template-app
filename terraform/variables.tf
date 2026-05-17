@@ -797,7 +797,7 @@ variable "cache_refresh_auth_jwks_url" {
 }
 
 variable "cache_refresh_auth_issuer" {
-  description = "Expected issuer claim for /api/cache/refresh bearer tokens"
+  description = "Optional override for expected issuer claim for /api/cache/refresh bearer tokens. Defaults to https://<keycloak_auth_hostname>/realms/<keycloak_realm>."
   type        = string
   default     = ""
   nullable    = false

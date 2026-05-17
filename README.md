@@ -166,6 +166,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_media_fetch_max_bytes` (optional, default `52428800`)
 - `directus_media_proxy_asset_path_prefix` (legacy passthrough setting; kept for compatibility)
 - `directus_media_cache_control` (optional, default `public, max-age=31536000, immutable`)
+- `cache_refresh_auth_issuer` (optional override; defaults to `https://<keycloak_auth_hostname>/realms/<keycloak_realm>`)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
 - `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)
@@ -273,6 +274,7 @@ Auth/JWKS defaults:
 
 - `KEYCLOAK_REALM` is the canonical selector for `internal` vs `external` behavior across Terraform and worker runtime defaults.
 - `DIRECTUS_AUTH_TOKEN_URL` resolves to the managed Keycloak tunnel URL when `directus_auth_token_url` is empty.
+- `CACHE_REFRESH_AUTH_ISSUER` defaults to `https://<keycloak_auth_hostname>/realms/<keycloak_realm>` when `cache_refresh_auth_issuer` is empty.
 - `CACHE_REFRESH_AUTH_JWKS_URL` resolves from `cache_refresh_auth_issuer` first (`<issuer>/protocol/openid-connect/certs`), then falls back to token URL derivation (`.../token` -> `.../certs`) when `cache_refresh_auth_jwks_url` is empty.
 - `CACHE_REFRESH_AUTH_JWKS_TIMEOUT_MS` is set from Terraform variable `cache_refresh_auth_jwks_timeout_ms` (default `12000`).
 - `CACHE_REFRESH_AUTH_JWKS_FETCH_MAX_ATTEMPTS` and `CACHE_REFRESH_AUTH_JWKS_FETCH_RETRY_BASE_MS` control per-URL JWKS retry behavior.

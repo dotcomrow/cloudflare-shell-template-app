@@ -196,6 +196,7 @@ jobs:
           TF_VAR_manage_r2_resources: ${{ steps.target.outputs.manage_r2_resources }}
           TF_VAR_keycloak_realm: ${{ toJSON(steps.target.outputs.keycloak_realm) }}
           TF_VAR_directus_content_site_key: ${{ toJSON(steps.target.outputs.keycloak_realm) }}
+          TF_VAR_cache_refresh_auth_issuer: ${{ toJSON('') }}
           TF_VAR_cache_refresh_auth_allowed_clients: ${{ toJSON(steps.target.outputs.cache_refresh_auth_allowed_clients) }}
           TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
           TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}

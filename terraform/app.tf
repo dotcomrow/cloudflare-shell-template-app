@@ -7,12 +7,12 @@ locals {
 
   # Normalize project name for Cloudflare resource names in template-generated repos.
   project_name_slug_source    = lower(trimspace(var.project_name))
-  project_name_slug_sanitized = regexreplace(local.project_name_slug_source, "[^a-z0-9-]", "-")
-  project_name_slug_collapsed = regexreplace(local.project_name_slug_sanitized, "-+", "-")
-  project_name_slug_trimmed   = regexreplace(local.project_name_slug_collapsed, "^-+|-+$", "")
+  project_name_slug_sanitized = replace(local.project_name_slug_source, "/[^a-z0-9-]/", "-")
+  project_name_slug_collapsed = replace(local.project_name_slug_sanitized, "/-+/", "-")
+  project_name_slug_trimmed   = replace(replace(local.project_name_slug_collapsed, "/^-+/", ""), "/-+$/", "")
   project_name_slug_base      = local.project_name_slug_trimmed != "" ? local.project_name_slug_trimmed : "app"
   project_name_slug_limited   = substr(local.project_name_slug_base, 0, min(length(local.project_name_slug_base), 46))
-  project_name_slug           = regexreplace(local.project_name_slug_limited, "-+$", "")
+  project_name_slug           = replace(local.project_name_slug_limited, "/-+$/", "")
 
   default_d1_dev_cache_name         = "${local.project_name_slug}-dev-cache"
   default_d1_prod_cache_name        = "${local.project_name_slug}-prod-cache"

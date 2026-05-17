@@ -189,6 +189,18 @@ function normalizeActionValue(value: string | undefined): string {
   return normalized.length > 0 ? normalized : "";
 }
 
+function clearAccessGateMarkers(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.removeItem(FORCE_LOGIN_ATTEMPT_MARKER_KEY);
+    window.sessionStorage.removeItem(ACCESS_DENIED_TERMINAL_MARKER_KEY);
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
 function hadRecentForceLoginAttempt(url: string, windowMs: number): boolean {
   if (typeof window === "undefined") {
     return false;
@@ -463,6 +475,7 @@ export default function PageAccessGate({
     if (!auth || busy) {
       return;
     }
+    clearAccessGateMarkers();
     setBusy(true);
     attemptedLoginRef.current = true;
     loginInFlightRef.current = true;

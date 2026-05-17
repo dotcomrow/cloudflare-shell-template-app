@@ -176,8 +176,6 @@ You can override any of the four names with explicit Terraform workspace variabl
 Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
 Keep `manage_r2_resources=true` for the workspace that owns bucket creation.
-Set `r2_prevent_destroy=false` only for controlled cleanup/migration runs when
-you intentionally need Terraform to delete managed R2 buckets.
 
 If `keycloak_auth_dns_name` already exists in Cloudflare and is not in Terraform
 state yet, import that DNS record before enabling `manage_keycloak_auth_dns_record=true`.

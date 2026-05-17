@@ -300,6 +300,8 @@ function buildForceLoginBootstrapScript(options: {
   const requiredRoleJson = JSON.stringify(normalizedRequiredRole);
   const accessStorageKeyJson = JSON.stringify(AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY);
   const idStorageKeyJson = JSON.stringify(AUTH_RUNTIME_ID_TOKEN_STORAGE_KEY);
+  const recentAttemptWindowMs = 60000;
+  const recentAttemptWindowMsJson = JSON.stringify(recentAttemptWindowMs);
 
   return `(function () {
   var pendingClass = "shell-force-login-pending";
@@ -419,7 +421,7 @@ function buildForceLoginBootstrapScript(options: {
       if (!isFinite(timestamp) || timestamp <= 0) {
         return false;
       }
-      return Date.now() - timestamp < 10000;
+      return Date.now() - timestamp < ${recentAttemptWindowMsJson};
     } catch (_error) {
       return false;
     }

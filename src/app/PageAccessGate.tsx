@@ -301,15 +301,15 @@ export default function PageAccessGate({
     }
     setBusy(true);
     setMessage("");
-    attemptedLoginRef.current = false;
-    loginInFlightRef.current = false;
     try {
-      await auth.logout({ localOnly: true });
-    } catch {
-      // Ignore local logout errors and continue with login attempt.
+      await auth.logout();
+      return;
+    } catch (error) {
+      setBusy(false);
+      setPhase("error");
+      setMessage(error instanceof Error ? error.message : "Unable to sign out for account switch.");
+      return;
     }
-    setBusy(false);
-    await startLogin();
   };
 
   const onSignOut = async () => {

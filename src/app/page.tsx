@@ -32,7 +32,6 @@ const GRAPHQL_AUTH_TOKEN_STORAGE_KEYS = [
   "access_token",
 ] as const;
 const AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY = "suncoast.auth.access_token";
-const AUTH_RUNTIME_ID_TOKEN_STORAGE_KEY = "suncoast.auth.id_token";
 
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
@@ -286,20 +285,16 @@ function buildModuleRuntimeBootstrapScript(): string {
 function buildForceLoginBootstrapScript(options: {
   gatewayUrl?: string;
   gatewayAppSlug?: string;
+  gatewayCodeParam?: string;
   gatewayStartPath?: string;
-  requiredRole?: string;
+  redirectUri?: string;
 }): string {
   const gatewayUrlJson = JSON.stringify((options.gatewayUrl ?? "").trim());
   const gatewayAppSlugJson = JSON.stringify((options.gatewayAppSlug ?? "").trim());
+  const gatewayCodeParamJson = JSON.stringify((options.gatewayCodeParam ?? "").trim());
   const gatewayStartPathJson = JSON.stringify((options.gatewayStartPath ?? "/start").trim() || "/start");
-  const requiredRoleRaw = (options.requiredRole ?? "").trim();
-  const normalizedRequiredRole =
-    requiredRoleRaw && requiredRoleRaw.toLowerCase() !== "none"
-      ? requiredRoleRaw.toLowerCase()
-      : "";
-  const requiredRoleJson = JSON.stringify(normalizedRequiredRole);
+  const redirectUriJson = JSON.stringify((options.redirectUri ?? "").trim());
   const accessStorageKeyJson = JSON.stringify(AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY);
-  const idStorageKeyJson = JSON.stringify(AUTH_RUNTIME_ID_TOKEN_STORAGE_KEY);
   const recentAttemptWindowMs = 60000;
   const recentAttemptWindowMsJson = JSON.stringify(recentAttemptWindowMs);
 
@@ -340,33 +335,6 @@ function buildForceLoginBootstrapScript(options: {
     }
   }
 
-  function collectRoleStrings(value, sink) {
-    if (!Array.isArray(value)) return;
-    for (var index = 0; index < value.length; index += 1) {
-      var entry = normalize(value[index]);
-      if (entry) sink.add(entry.toLowerCase());
-    }
-  }
-
-  function collectRolesFromPayload(payload, sink) {
-    collectRoleStrings(payload.roles, sink);
-
-    var realmAccess = payload.realm_access;
-    if (realmAccess && typeof realmAccess === "object" && !Array.isArray(realmAccess)) {
-      collectRoleStrings(realmAccess.roles, sink);
-    }
-
-    var resourceAccess = payload.resource_access;
-    if (resourceAccess && typeof resourceAccess === "object" && !Array.isArray(resourceAccess)) {
-      var resourceKeys = Object.keys(resourceAccess);
-      for (var i = 0; i < resourceKeys.length; i += 1) {
-        var resource = resourceAccess[resourceKeys[i]];
-        if (!resource || typeof resource !== "object" || Array.isArray(resource)) continue;
-        collectRoleStrings(resource.roles, sink);
-      }
-    }
-  }
-
   function parseAccessTokenExpiryMs(accessToken) {
     var payload = decodeJwtPayload(accessToken);
     var rawExp = payload.exp;
@@ -374,16 +342,6 @@ function buildForceLoginBootstrapScript(options: {
       return null;
     }
     return Math.floor(rawExp * 1000);
-  }
-
-  function hasRequiredRole(requiredRole, accessToken, idToken) {
-    var normalizedRequiredRole = normalize(requiredRole).toLowerCase();
-    if (!normalizedRequiredRole) return true;
-
-    var roles = new Set();
-    collectRolesFromPayload(decodeJwtPayload(accessToken), roles);
-    collectRolesFromPayload(decodeJwtPayload(idToken), roles);
-    return roles.has(normalizedRequiredRole);
   }
 
   function shouldTreatTokenAsUsable(accessToken) {
@@ -439,6 +397,40 @@ function buildForceLoginBootstrapScript(options: {
     }
   }
 
+  function hasAuthCallbackParams() {
+    try {
+      var activeUrl = new URL(window.location.href);
+      var codeParam = normalize(${gatewayCodeParamJson}) || "gateway_code";
+      return Boolean(
+        normalize(activeUrl.searchParams.get(codeParam)) ||
+        normalize(activeUrl.searchParams.get("code")) ||
+        normalize(activeUrl.searchParams.get("error"))
+      );
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function resolveAuthCallbackUrl() {
+    var explicit = normalize(${redirectUriJson});
+    if (explicit) {
+      return explicit;
+    }
+    try {
+      return new URL("/auth/callback", window.location.origin).toString();
+    } catch (_error) {
+      return window.location.origin + "/auth/callback";
+    }
+  }
+
+  function rememberReturnToCurrentPage() {
+    try {
+      window.sessionStorage.setItem("suncoast.auth.return_to", window.location.href);
+    } catch (_error) {
+      // Ignore storage write errors.
+    }
+  }
+
   function redirectToGateway() {
     var gatewayUrl = ${gatewayUrlJson};
     var gatewayAppSlug = ${gatewayAppSlugJson};
@@ -457,12 +449,16 @@ function buildForceLoginBootstrapScript(options: {
     try {
       var target = new URL(gatewayStartPath, gatewayUrl);
       target.searchParams.set("app", resolvedAppSlug);
-      target.searchParams.set("return_to", window.location.href);
+      target.searchParams.set("return_to", resolveAuthCallbackUrl());
       window.location.assign(target.toString());
       return true;
     } catch (_error) {
       return false;
     }
+  }
+
+  if (hasAuthCallbackParams()) {
+    return;
   }
 
   var accessToken = readLocalStorageValue(${accessStorageKeyJson});
@@ -476,6 +472,8 @@ function buildForceLoginBootstrapScript(options: {
   if (shouldSkipForRecentAttempt()) {
     return;
   }
+
+  rememberReturnToCurrentPage();
 
   if (redirectToGateway()) {
     markAttempt("missing-token");
@@ -809,8 +807,9 @@ export default async function HomePage() {
     ? buildForceLoginBootstrapScript({
         gatewayUrl: authConfig.gatewayUrl,
         gatewayAppSlug: authConfig.gatewayAppSlug,
+        gatewayCodeParam: authConfig.gatewayCodeParam,
         gatewayStartPath: authConfig.gatewayStartPath,
-        requiredRole: requiredRoleForPageAccess,
+        redirectUri: authConfig.redirectUri,
       })
     : "";
 

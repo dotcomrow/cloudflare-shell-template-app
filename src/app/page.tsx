@@ -465,12 +465,9 @@ function buildForceLoginBootstrapScript(options: {
     }
   }
 
-  var requiredRole = ${requiredRoleJson};
   var accessToken = readLocalStorageValue(${accessStorageKeyJson});
-  var idToken = readLocalStorageValue(${idStorageKeyJson});
   var hasUsableAccessToken = shouldTreatTokenAsUsable(accessToken);
-  var hasRole = hasRequiredRole(requiredRole, accessToken, idToken);
-  var shouldForceLogin = !hasUsableAccessToken || !hasRole;
+  var shouldForceLogin = !hasUsableAccessToken;
 
   if (!shouldForceLogin) {
     return;
@@ -481,7 +478,7 @@ function buildForceLoginBootstrapScript(options: {
   }
 
   if (redirectToGateway()) {
-    markAttempt(hasUsableAccessToken ? "missing-role" : "missing-token");
+    markAttempt("missing-token");
     return;
   }
 })();`;

@@ -8,6 +8,7 @@ const AUTO_LOGOUT_MIN_WAIT_MS = 250;
 const SHARED_AUTH_COOKIE_NAME = "suncoast_auth_present";
 const SSO_BOOTSTRAP_ATTEMPT_KEY = "suncoast.auth.sso_bootstrap_attempted";
 const KEYCLOAK_AUTH_HOST = "auth.suncoast.systems";
+const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
 
 function readCookieValue(name: string): string {
   if (typeof document === "undefined") {
@@ -68,6 +69,24 @@ function markSsoBootstrapAttempted(): void {
   }
 }
 
+function hasInlineAuthCallbackParams(config: AuthRuntimeConfig): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  try {
+    const url = new URL(window.location.href);
+    const gatewayCodeParam = (config.gatewayCodeParam ?? "").trim() || DEFAULT_GATEWAY_CODE_PARAM;
+    return Boolean(
+      (url.searchParams.get(gatewayCodeParam) ?? "").trim() ||
+      (url.searchParams.get("code") ?? "").trim() ||
+      (url.searchParams.get("error") ?? "").trim(),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export default function AuthRuntimeInitializer({ config }: { config: AuthRuntimeConfig }) {
   useEffect(() => {
     const auth = ensureSuncoastAuth(config);
@@ -76,6 +95,8 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
     let active = true;
     let logoutInFlight = false;
     let localLogoutInFlight = false;
+    let callbackInFlight = false;
+    let callbackHandled = false;
 
     const clearLogoutTimer = () => {
       if (logoutTimer !== null) {
@@ -164,6 +185,9 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       if (!active || !config.enabled) {
         return;
       }
+      if (callbackInFlight || callbackHandled || hasInlineAuthCallbackParams(config)) {
+        return;
+      }
       const state = auth.getState();
       if (state.isAuthenticated || state.status === "authenticating") {
         return;
@@ -181,18 +205,46 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       });
     };
 
+    const maybeHandleInlineAuthCallback = () => {
+      if (!active || callbackInFlight || callbackHandled) {
+        return;
+      }
+      if (!hasInlineAuthCallbackParams(config)) {
+        return;
+      }
+
+      callbackInFlight = true;
+      void auth
+        .handleRedirectCallback(window.location.href)
+        .then((result) => {
+          callbackHandled = true;
+          if (!active || !result.ok) {
+            return;
+          }
+          window.location.replace(result.returnTo || "/");
+        })
+        .catch(() => {
+          callbackHandled = true;
+        })
+        .finally(() => {
+          callbackInFlight = false;
+        });
+    };
+
     const unsubscribe = auth.subscribe(() => {
       scheduleLogout();
       maybeSyncLocalSignOutFromSharedCookie();
     });
 
     const onWindowFocus = () => {
+      maybeHandleInlineAuthCallback();
       scheduleLogout();
       maybeSyncLocalSignOutFromSharedCookie();
       maybeBootstrapSignInFromSharedSso();
     };
 
     window.addEventListener("focus", onWindowFocus);
+    maybeHandleInlineAuthCallback();
     scheduleLogout();
     maybeSyncLocalSignOutFromSharedCookie();
     maybeBootstrapSignInFromSharedSso();

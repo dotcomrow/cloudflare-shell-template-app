@@ -7,8 +7,11 @@ import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 
 type GatePhase = "allowed" | "checking" | "redirecting" | "denied" | "error";
 const DEFAULT_GATEWAY_START_PATH = "/start";
+const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
+const DEFAULT_CALLBACK_PATH = "/auth/callback";
 const FORCE_LOGIN_ATTEMPT_MARKER_KEY = "suncoast.force_login.bootstrap_attempt";
 const FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS = 60000;
+const SESSION_KEY_RETURN_TO = "suncoast.auth.return_to";
 
 const initialAuthState: AuthState = {
   status: "idle",
@@ -75,6 +78,45 @@ function getGatewayStartUrl(config: AuthRuntimeConfig, returnTo: string): string
   }
 }
 
+function getAuthCallbackUrl(config: AuthRuntimeConfig): string {
+  const explicit = (config.redirectUri ?? "").trim();
+  if (explicit) {
+    return explicit;
+  }
+  if (typeof window === "undefined") {
+    return DEFAULT_CALLBACK_PATH;
+  }
+  return new URL(DEFAULT_CALLBACK_PATH, window.location.origin).toString();
+}
+
+function hasInlineCallbackParams(config: AuthRuntimeConfig): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    const url = new URL(window.location.href);
+    const gatewayCodeParam = (config.gatewayCodeParam ?? "").trim() || DEFAULT_GATEWAY_CODE_PARAM;
+    return Boolean(
+      (url.searchParams.get(gatewayCodeParam) ?? "").trim() ||
+      (url.searchParams.get("code") ?? "").trim() ||
+      (url.searchParams.get("error") ?? "").trim(),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function rememberReturnToCurrentPage(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(SESSION_KEY_RETURN_TO, window.location.href);
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
 function hadRecentForceLoginAttempt(url: string, windowMs: number): boolean {
   if (typeof window === "undefined") {
     return false;
@@ -131,8 +173,9 @@ export default function PageAccessGate({
   const loginInFlightRef = useRef(false);
 
   const startGatewayLogin = useCallback(
-    (returnTo: string): boolean => {
-      const gatewayStartUrl = getGatewayStartUrl(config, returnTo);
+    (): boolean => {
+      rememberReturnToCurrentPage();
+      const gatewayStartUrl = getGatewayStartUrl(config, getAuthCallbackUrl(config));
       if (!gatewayStartUrl) {
         return false;
       }
@@ -201,7 +244,7 @@ export default function PageAccessGate({
   const startLogin = useCallback(async (): Promise<boolean> => {
     const auth = authRef.current;
     if (!auth || loginInFlightRef.current) {
-      return startGatewayLogin(window.location.href);
+      return startGatewayLogin();
     }
     loginInFlightRef.current = true;
     attemptedLoginRef.current = true;
@@ -211,7 +254,7 @@ export default function PageAccessGate({
       await auth.login({ returnTo: window.location.href });
       return true;
     } catch (error) {
-      if (startGatewayLogin(window.location.href)) {
+      if (startGatewayLogin()) {
         return true;
       }
       setPhase("error");
@@ -229,7 +272,7 @@ export default function PageAccessGate({
     }
     if (!config.enabled) {
       if (!attemptedLoginRef.current) {
-        if (startGatewayLogin(window.location.href)) {
+        if (startGatewayLogin()) {
           return;
         }
       }
@@ -249,6 +292,20 @@ export default function PageAccessGate({
       hadRecentForceLoginAttempt(window.location.href, FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS)
     ) {
       attemptedLoginRef.current = true;
+    }
+
+    if (hasInlineCallbackParams(config)) {
+      if (authState.isAuthenticated) {
+        // Callback exchange finished and tokens are available.
+      } else if (authState.status === "error") {
+        setPhase("error");
+        setMessage(authState.error ?? "Unable to finish sign-in.");
+        return;
+      } else {
+        setPhase("checking");
+        setMessage("Finishing sign-in...");
+        return;
+      }
     }
 
     const hasAnyToken = Boolean(authState.accessToken || authState.idToken);

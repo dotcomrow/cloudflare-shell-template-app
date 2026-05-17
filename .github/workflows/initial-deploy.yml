@@ -12,6 +12,7 @@ jobs:
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
       TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
+      KEYCLOAK_AUTH_HOST: ${{ vars.KEYCLOAK_AUTH_HOST }}
     name: "Build and Deploy"
     runs-on: ubuntu-latest
 
@@ -280,6 +281,19 @@ jobs:
           R2_DEV_MEDIA_CACHE_NAME="${PROJECT_SLUG}-dev-media-cache"
           R2_PROD_MEDIA_CACHE_NAME="${PROJECT_SLUG}-prod-media-cache"
           CACHE_REFRESH_ALLOWED_CLIENTS="cms-site-${KEYCLOAK_REALM}"
+          KEYCLOAK_AUTH_HOST_EFFECTIVE="$(printf '%s' "${KEYCLOAK_AUTH_HOST:-}" | xargs)"
+          if [ -z "${KEYCLOAK_AUTH_HOST_EFFECTIVE}" ]; then
+            KEYCLOAK_AUTH_HOST_EFFECTIVE="auth.suncoast.systems"
+          fi
+          KEYCLOAK_AUTH_HOST_EFFECTIVE="${KEYCLOAK_AUTH_HOST_EFFECTIVE#http://}"
+          KEYCLOAK_AUTH_HOST_EFFECTIVE="${KEYCLOAK_AUTH_HOST_EFFECTIVE#https://}"
+          KEYCLOAK_AUTH_HOST_EFFECTIVE="${KEYCLOAK_AUTH_HOST_EFFECTIVE%%/*}"
+          if [ -z "${KEYCLOAK_AUTH_HOST_EFFECTIVE}" ]; then
+            echo "KEYCLOAK_AUTH_HOST is invalid after normalization."
+            exit 1
+          fi
+          CACHE_REFRESH_AUTH_ISSUER="https://${KEYCLOAK_AUTH_HOST_EFFECTIVE}/realms/${KEYCLOAK_REALM}"
+          CACHE_REFRESH_AUTH_JWKS_URL="${CACHE_REFRESH_AUTH_ISSUER}/protocol/openid-connect/certs"
 
           create_var() {
             local workspace_id="$1"
@@ -333,6 +347,8 @@ jobs:
             create_var "$workspace_id" "cache_refresh_auth_audience_lookup_from_vault" "true" "resolve refresh auth audience from vault" "true"
             create_var "$workspace_id" "keycloak_realm" "$KEYCLOAK_REALM" "keycloak realm selector"
             create_var "$workspace_id" "directus_content_site_key" "$KEYCLOAK_REALM" "content site key"
+            create_var "$workspace_id" "cache_refresh_auth_issuer" "$CACHE_REFRESH_AUTH_ISSUER" "refresh token issuer"
+            create_var "$workspace_id" "cache_refresh_auth_jwks_url" "$CACHE_REFRESH_AUTH_JWKS_URL" "refresh token JWKS URL"
             create_var "$workspace_id" "cache_refresh_auth_allowed_clients" "$CACHE_REFRESH_ALLOWED_CLIENTS" "allowed refresh token clients"
             create_var "$workspace_id" "deployment_environment" "$deployment_environment" "deployment environment"
             create_var "$workspace_id" "d1_dev_cache_name" "$D1_DEV_CACHE_NAME" "preview D1 cache database name"
@@ -383,7 +399,6 @@ jobs:
           TF_VAR_manage_r2_resources: "true"
           TF_VAR_keycloak_realm: ${{ toJSON(steps.create_workspaces.outputs.keycloak_realm) }}
           TF_VAR_directus_content_site_key: ${{ toJSON(steps.create_workspaces.outputs.keycloak_realm) }}
-          TF_VAR_cache_refresh_auth_issuer: ${{ toJSON('') }}
           TF_VAR_cache_refresh_auth_allowed_clients: ${{ toJSON(format('cms-site-{0}', steps.create_workspaces.outputs.keycloak_realm)) }}
           TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
           TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}

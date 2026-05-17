@@ -5,6 +5,24 @@ locals {
   worker_service_name_preview    = trimspace(var.worker_service_name_preview) != "" ? trimspace(var.worker_service_name_preview) : "${var.project_name}-preview"
   preview_hostname               = trimspace(var.worker_preview_hostname) != "" ? trimspace(var.worker_preview_hostname) : "${local.worker_service_name_preview}.${var.domain}"
 
+  # Normalize project name for Cloudflare resource names in template-generated repos.
+  project_name_slug_source    = lower(trimspace(var.project_name))
+  project_name_slug_sanitized = replace(local.project_name_slug_source, "/[^a-z0-9-]/", "-")
+  project_name_slug_collapsed = replace(local.project_name_slug_sanitized, "/-+/", "-")
+  project_name_slug_trimmed   = replace(replace(local.project_name_slug_collapsed, "/^-+/", ""), "/-+$/", "")
+  project_name_slug_base      = local.project_name_slug_trimmed != "" ? local.project_name_slug_trimmed : "app"
+  project_name_slug_limited   = substr(local.project_name_slug_base, 0, min(length(local.project_name_slug_base), 46))
+  project_name_slug           = replace(local.project_name_slug_limited, "/-+$/", "")
+
+  default_d1_dev_cache_name         = "${local.project_name_slug}-dev-cache"
+  default_d1_prod_cache_name        = "${local.project_name_slug}-prod-cache"
+  default_r2_dev_media_cache_name   = "${local.project_name_slug}-dev-media-cache"
+  default_r2_prod_media_cache_name  = "${local.project_name_slug}-prod-media-cache"
+  effective_d1_dev_cache_name       = trimspace(var.d1_dev_cache_name) != "" ? trimspace(var.d1_dev_cache_name) : local.default_d1_dev_cache_name
+  effective_d1_prod_cache_name      = trimspace(var.d1_prod_cache_name) != "" ? trimspace(var.d1_prod_cache_name) : local.default_d1_prod_cache_name
+  effective_r2_dev_media_cache_name = trimspace(var.r2_dev_media_cache_name) != "" ? trimspace(var.r2_dev_media_cache_name) : local.default_r2_dev_media_cache_name
+  effective_r2_prod_media_cache_name  = trimspace(var.r2_prod_media_cache_name) != "" ? trimspace(var.r2_prod_media_cache_name) : local.default_r2_prod_media_cache_name
+
   deployment_environment      = lower(trimspace(var.deployment_environment))
   is_preview_deployment       = local.deployment_environment == "preview"
   active_worker_service_name  = local.is_preview_deployment ? local.worker_service_name_preview : local.worker_service_name_production

@@ -16,6 +16,7 @@ jobs:
     env:
       TF_CLOUD_ORGANIZATION: ${{ github.repository_owner }}
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
+      TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
       TF_REGISTRY_CLIENT_TIMEOUT: "120"
       TF_REGISTRY_DISCOVERY_RETRY: "8"
 
@@ -38,13 +39,13 @@ jobs:
             echo "workspace=${PROD_WORKSPACE}" >> "$GITHUB_OUTPUT"
             echo "deployment_environment=production" >> "$GITHUB_OUTPUT"
             echo "manage_d1_resources=true" >> "$GITHUB_OUTPUT"
-            echo "manage_r2_resources=false" >> "$GITHUB_OUTPUT"
+            echo "manage_r2_resources=true" >> "$GITHUB_OUTPUT"
             echo "wrangler_env=production" >> "$GITHUB_OUTPUT"
           elif [ "${GITHUB_REF_NAME}" = "dev" ]; then
             echo "workspace=${PREVIEW_WORKSPACE}" >> "$GITHUB_OUTPUT"
             echo "deployment_environment=preview" >> "$GITHUB_OUTPUT"
             echo "manage_d1_resources=false" >> "$GITHUB_OUTPUT"
-            echo "manage_r2_resources=true" >> "$GITHUB_OUTPUT"
+            echo "manage_r2_resources=false" >> "$GITHUB_OUTPUT"
             echo "wrangler_env=preview" >> "$GITHUB_OUTPUT"
           else
             echo "Unsupported branch for deployment: ${GITHUB_REF_NAME}" >&2
@@ -62,6 +63,75 @@ jobs:
           echo "app_build_timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
           echo "app_build_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "app_build_version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Enforce Terraform agent execution mode
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${TFE_AGENT_POOL_ID:-}" ]; then
+            echo "Missing required repository or organization variable: TFE_AGENT_POOL_ID"
+            exit 1
+          fi
+
+          if [[ "${TFE_AGENT_POOL_ID}" != apool-* ]]; then
+            echo "TFE_AGENT_POOL_ID must be a valid agent pool id (expected prefix apool-)."
+            exit 1
+          fi
+
+          jq -n \
+            --arg agent_pool_id "$TFE_AGENT_POOL_ID" \
+            '{
+              data: {
+                type: "workspaces",
+                attributes: {
+                  "execution-mode": "agent",
+                  "agent-pool-id": $agent_pool_id,
+                  "setting-overwrites": {
+                    "execution-mode": true,
+                    "agent-pool": true
+                  }
+                }
+              }
+            }' > workspace-update-payload.json
+
+          UPDATE_STATUS=$(curl -sS -o workspace-update.json -w "%{http_code}" \
+            --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
+            --header "Content-Type: application/vnd.api+json" \
+            --request PATCH \
+            --data @workspace-update-payload.json \
+            "https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/workspaces/${{ steps.target.outputs.workspace }}")
+
+          if [ "$UPDATE_STATUS" != "200" ]; then
+            echo "Failed to enforce agent execution mode for workspace '${{ steps.target.outputs.workspace }}' (HTTP ${UPDATE_STATUS})."
+            cat workspace-update.json || true
+            exit 1
+          fi
+
+          VERIFY_STATUS=$(curl -sS -o workspace-verify.json -w "%{http_code}" \
+            --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
+            --header "Content-Type: application/vnd.api+json" \
+            "https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/workspaces/${{ steps.target.outputs.workspace }}")
+
+          if [ "$VERIFY_STATUS" != "200" ]; then
+            echo "Failed to verify workspace execution settings (HTTP ${VERIFY_STATUS})."
+            cat workspace-verify.json || true
+            exit 1
+          fi
+
+          ACTUAL_MODE=$(jq -r '.data.attributes["execution-mode"] // ""' workspace-verify.json)
+          ACTUAL_POOL=$(jq -r '.data.relationships["agent-pool"].data.id // ""' workspace-verify.json)
+          OVERWRITE_MODE=$(jq -r '.data.attributes["setting-overwrites"]["execution-mode"] // false' workspace-verify.json)
+          OVERWRITE_POOL=$(jq -r '.data.attributes["setting-overwrites"]["agent-pool"] // false' workspace-verify.json)
+
+          if [ "$ACTUAL_MODE" != "agent" ] || [ "$ACTUAL_POOL" != "$TFE_AGENT_POOL_ID" ]; then
+            echo "Workspace '${{ steps.target.outputs.workspace }}' is not configured for expected agent execution settings."
+            echo "  expected execution-mode=agent, agent-pool-id=${TFE_AGENT_POOL_ID}"
+            echo "  actual   execution-mode=${ACTUAL_MODE:-<empty>}, agent-pool-id=${ACTUAL_POOL:-<empty>}"
+            echo "  setting-overwrites.execution-mode=${OVERWRITE_MODE}, setting-overwrites.agent-pool=${OVERWRITE_POOL}"
+            echo "This usually means project defaults are being inherited or project policy blocks workspace overrides."
+            exit 1
+          fi
 
       - name: Checkout
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}

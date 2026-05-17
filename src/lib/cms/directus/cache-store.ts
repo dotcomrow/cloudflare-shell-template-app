@@ -58,6 +58,8 @@ export async function writeCache(
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig,
+    forceLoginForPageAccess: content.forceLoginForPageAccess,
+    requiredRoleForPageAccess: content.requiredRoleForPageAccess,
     headTitle: content.headTitle,
     headDescription: content.headDescription,
     headThemeColor: content.headThemeColor,

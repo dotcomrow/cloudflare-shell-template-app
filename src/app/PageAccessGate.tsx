@@ -270,10 +270,6 @@ export default function PageAccessGate({
     if (requiredRole) {
       const allowed = hasRequiredRole(requiredRole, authState.accessToken, authState.idToken);
       if (!allowed) {
-        if (!attemptedLoginRef.current) {
-          void startLogin();
-          return;
-        }
         setPhase("denied");
         setMessage(
           `Your signed-in account is missing the required role: ${requiredRole}. If multiple identity providers are configured, choose "Try Another Sign-In" to use a different provider. If only one provider is configured, this account is not allowed to access this page.`,

@@ -232,7 +232,7 @@ function logAuthConfigSnapshotOnce(details: {
     // leave host/path empty when URL is invalid; summary still logs raw-safe value
   }
 
-  logDebug("auth_config_snapshot", {
+  const snapshot = {
     keycloakRealm: resolveKeycloakRealmFromEnv(),
     directusContentSiteKey: (process.env.DIRECTUS_CONTENT_SITE_KEY ?? "").trim(),
     directusAuthTokenUrl: summarizeUrlForLogs(tokenUrl),
@@ -254,7 +254,12 @@ function logAuthConfigSnapshotOnce(details: {
     tokenRequestTimeoutMs: details.timeoutMs,
     tokenRequestHasAudience: details.hasAudience,
     tokenRequestHasScope: details.hasScope,
-  });
+  };
+
+  logDebug("auth_config_snapshot", snapshot);
+  console.log(
+    `[directus-cache] auth_config_snapshot_flat ${JSON.stringify(snapshot)}`,
+  );
 
   loggedAuthConfigSnapshot = true;
 }

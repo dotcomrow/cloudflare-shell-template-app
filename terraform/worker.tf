@@ -124,6 +124,21 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "DIRECTUS_TOKEN_REQUEST_MAX_ATTEMPTS"
+      text = tostring(var.directus_token_request_max_attempts)
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS"
+      text = tostring(var.directus_token_request_retry_base_ms)
+    },
+    {
+      type = "plain_text"
+      name = "DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS"
+      text = tostring(var.directus_token_request_timeout_ms)
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_ALLOW_CLIENT_HEADER_AUTH_FALLBACK"
       text = var.directus_allow_client_header_auth_fallback
     },

@@ -59,6 +59,7 @@ import {
   DEFAULT_SEED_ON_MISS,
   DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
   DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
+  DEFAULT_TOKEN_REQUEST_TIMEOUT_MS,
   HERO_BLOCK_COLLECTION,
   MODULE_BLOCK_COLLECTION,
   PAGE_BLOCKS_COLLECTION,
@@ -174,6 +175,15 @@ function stringifyError(error: unknown): string {
     return error.message;
   }
   return typeof error === "string" ? error : "Unknown error";
+}
+
+function summarizeUrlForLogs(value: string): string {
+  try {
+    const parsed = new URL(value);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return value;
+  }
 }
 
 function isDebugLogsEnabled(): boolean {
@@ -1139,6 +1149,13 @@ async function fetchDirectusAccessToken(): Promise<string> {
     process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
     DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
   );
+  const timeoutMs = Math.min(
+    60000,
+    asPositiveInteger(
+      process.env.DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS,
+      DEFAULT_TOKEN_REQUEST_TIMEOUT_MS,
+    ),
+  );
   if (audience) {
     body.set("audience", audience);
   }
@@ -1148,31 +1165,70 @@ async function fetchDirectusAccessToken(): Promise<string> {
 
   logDebug("token_request_start", {
     tokenUrl,
+    tokenUrlSummary: summarizeUrlForLogs(tokenUrl),
     hasAudience: Boolean(audience),
     hasScope: Boolean(scope),
+    timeoutMs,
   });
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const response = await fetch(tokenUrl, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body,
-      cache: "no-store",
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(tokenUrl, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body,
+        cache: "no-store",
+        signal: controller.signal,
+      });
+    } catch (error) {
+      const retryable = attempt < maxAttempts;
+      logError("token_request_transport_failed", error, {
+        tokenUrl,
+        tokenUrlSummary: summarizeUrlForLogs(tokenUrl),
+        timeoutMs,
+        attempt,
+        maxAttempts,
+        retryable,
+      });
+      if (retryable) {
+        const backoffMs = retryBaseMs * 2 ** (attempt - 1);
+        logDebug("token_request_retry_scheduled", {
+          nextAttempt: attempt + 1,
+          maxAttempts,
+          backoffMs,
+        });
+        await wait(backoffMs);
+        continue;
+      }
+      throw new Error(
+        `Token request failed before receiving response from ${summarizeUrlForLogs(tokenUrl)}: ${stringifyError(error)}`,
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
 
     if (!response.ok) {
       const text = await response.text();
       const retryable =
         attempt < maxAttempts && RETRYABLE_TOKEN_STATUS_CODES.has(response.status);
 
-      logError("token_request_failed", new Error(`HTTP ${response.status}`), {
-        status: response.status,
-        body: text.slice(0, 500),
-        tokenUrl,
-        attempt,
-        maxAttempts,
-        retryable,
-      });
+      logError(
+        "token_request_failed",
+        new Error(`HTTP ${response.status} from ${summarizeUrlForLogs(tokenUrl)}`),
+        {
+          status: response.status,
+          body: text.slice(0, 500),
+          tokenUrl,
+          tokenUrlSummary: summarizeUrlForLogs(tokenUrl),
+          timeoutMs,
+          attempt,
+          maxAttempts,
+          retryable,
+        },
+      );
 
       if (retryable) {
         const backoffMs = retryBaseMs * 2 ** (attempt - 1);
@@ -1186,7 +1242,7 @@ async function fetchDirectusAccessToken(): Promise<string> {
       }
 
       throw new Error(
-        `Token request failed with HTTP ${response.status}: ${text || response.statusText}`,
+        `Token request failed with HTTP ${response.status} from ${summarizeUrlForLogs(tokenUrl)}: ${text || response.statusText}`,
       );
     }
 

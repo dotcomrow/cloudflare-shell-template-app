@@ -66,7 +66,7 @@ Set this at repository or organization scope:
 
 - `TFE_AGENT_POOL_ID` (required; Terraform Deploy and Initial Deploy enforce workspace `execution-mode=agent` and this pool id)
 - `KEYCLOAK_REALM` (required; must be `internal` or `external`; workflows fail fast if missing/invalid and propagate this into Terraform `keycloak_realm`)
-- `KEYCLOAK_AUTH_HOST` (optional; defaults to `auth.suncoast.systems`; used by `initial-deploy.yml` when seeding `cache_refresh_auth_issuer` and `cache_refresh_auth_jwks_url`)
+- `KEYCLOAK_AUTH_HOST` (optional; defaults to `auth.suncoast.systems`; used by deploy workflows when seeding `directus_auth_token_url`, `cache_refresh_auth_issuer`, and `cache_refresh_auth_jwks_url`)
 
 If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
 workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).
@@ -115,6 +115,9 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `keycloak_tunnel_id` (required when `manage_keycloak_auth_dns_record=true`)
 - `keycloak_tunnel_service` (required when `manage_keycloak_tunnel_config=true`, must be `http://` or `https://`)
 - `directus_auth_scope` (optional)
+- `directus_token_request_max_attempts` (default `2`)
+- `directus_token_request_retry_base_ms` (default `250`)
+- `directus_token_request_timeout_ms` (default `6000`)
 - `cache_refresh_auth_audience_lookup_from_vault` (default `true`; when enabled, Vault value is used for refresh + Directus token audience)
 - `directus_auth_audience` (only used when `cache_refresh_auth_audience_lookup_from_vault=false`)
 - `cache_refresh_auth_audience_vault_name` (default `keycloak-client-id-graphql-api`)

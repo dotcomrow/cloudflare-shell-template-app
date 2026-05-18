@@ -32,6 +32,7 @@ const DEFAULT_FETCH_TIMEOUT_SECONDS = 20;
 const DEFAULT_FETCH_MAX_BYTES = 52428800;
 const FETCH_MAX_BYTES_HARD_LIMIT = 104857600;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
+const DEFAULT_TOKEN_REQUEST_TIMEOUT_MS = 6000;
 const ACTION_DISCOVERY_COOLDOWN_MS = 60_000;
 const RETRYABLE_UPSTREAM_ACTION_HTTP_PATTERN = /Upstream HTTP (401|404|405|408|409|415|422|429|5\d{2})\b/i;
 
@@ -398,6 +399,13 @@ async function fetchServiceAccessToken(): Promise<string | null> {
     process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
     350,
   );
+  const timeoutMs = Math.min(
+    60000,
+    asPositiveInteger(
+      process.env.DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS,
+      DEFAULT_TOKEN_REQUEST_TIMEOUT_MS,
+    ),
+  );
 
   const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
   const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
@@ -415,14 +423,28 @@ async function fetchServiceAccessToken(): Promise<string | null> {
       body.set("scope", scope);
     }
 
-    const response = await fetch(tokenUrl, {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-      },
-      body,
-      cache: "no-store",
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(tokenUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body,
+        cache: "no-store",
+        signal: controller.signal,
+      });
+    } catch {
+      if (attempt < maxAttempts) {
+        await wait(retryBaseMs * 2 ** (attempt - 1));
+        continue;
+      }
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
     if (!response.ok) {
       if (attempt < maxAttempts) {
         await wait(retryBaseMs * 2 ** (attempt - 1));

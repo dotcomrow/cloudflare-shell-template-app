@@ -66,7 +66,7 @@ Set this at repository or organization scope:
 
 - `TFE_AGENT_POOL_ID` (required; Terraform Deploy and Initial Deploy enforce workspace `execution-mode=agent` and this pool id)
 - `KEYCLOAK_REALM` (required; must be `internal` or `external`; workflows fail fast if missing/invalid and propagate this into Terraform `keycloak_realm`)
-- `KEYCLOAK_AUTH_HOST` (optional; defaults to `auth.suncoast.systems`; used by deploy workflows when seeding `directus_auth_token_url`, `cache_refresh_auth_issuer`, and `cache_refresh_auth_jwks_url`)
+- `KEYCLOAK_AUTH_HOST` (optional; defaults to `auth-origin.suncoast.systems`; used by deploy workflows when seeding `directus_auth_token_url`, `cache_refresh_auth_issuer`, and `cache_refresh_auth_jwks_url`)
 
 If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
 workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).
@@ -255,7 +255,7 @@ Use:
 
 Typical Keycloak config:
 
-- `TOKEN_URL = "https://auth.suncoast.systems/realms/<keycloak_realm>/protocol/openid-connect/token"`
+- `TOKEN_URL = "https://auth-origin.suncoast.systems/realms/<keycloak_realm>/protocol/openid-connect/token"`
 - `TOKEN_AUDIENCE = "<graphql-api-client-id>"`
 
 Deploy refresher worker:

@@ -7,7 +7,7 @@ crons = ["*/15 * * * *"]
 
 [vars]
 APP_BASE_URL = "https://your-app-domain.example.com"
-TOKEN_URL = "https://auth.suncoast.systems/realms/<keycloak_realm>/protocol/openid-connect/token"
+TOKEN_URL = "https://auth-origin.suncoast.systems/realms/<keycloak_realm>/protocol/openid-connect/token"
 # Keycloak often does not require scope for client_credentials unless configured.
 # TOKEN_SCOPE = "openid"
 # Use your GraphQL API client id audience value.

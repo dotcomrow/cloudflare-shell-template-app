@@ -194,6 +194,8 @@ jobs:
         env:
           TF_VAR_manage_d1_resources: ${{ steps.target.outputs.manage_d1_resources }}
           TF_VAR_manage_r2_resources: ${{ steps.target.outputs.manage_r2_resources }}
+          TF_VAR_directus_client_lookup_from_vault: "true"
+          TF_VAR_cache_refresh_auth_audience_lookup_from_vault: "true"
           TF_VAR_keycloak_realm: ${{ toJSON(steps.target.outputs.keycloak_realm) }}
           TF_VAR_directus_content_site_key: ${{ toJSON(steps.target.outputs.keycloak_realm) }}
           TF_VAR_cache_refresh_auth_allowed_clients: ${{ toJSON(steps.target.outputs.cache_refresh_auth_allowed_clients) }}

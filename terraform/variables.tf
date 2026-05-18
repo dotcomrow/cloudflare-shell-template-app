@@ -405,7 +405,7 @@ variable "keycloak_tunnel_shared_owner_environment" {
 variable "keycloak_auth_dns_name" {
   description = "Relative DNS name for the Keycloak auth host in this zone."
   type        = string
-  default     = "auth-origin"
+  default     = "auth"
   nullable    = false
 
   validation {
@@ -456,6 +456,42 @@ variable "directus_auth_audience" {
   type        = string
   default     = ""
   nullable    = false
+}
+
+variable "directus_token_request_max_attempts" {
+  description = "Maximum attempts when exchanging DIRECTUS client credentials for a bearer token."
+  type        = number
+  default     = 2
+  nullable    = false
+
+  validation {
+    condition     = var.directus_token_request_max_attempts >= 1 && var.directus_token_request_max_attempts <= 5
+    error_message = "directus_token_request_max_attempts must be between 1 and 5."
+  }
+}
+
+variable "directus_token_request_retry_base_ms" {
+  description = "Base backoff (ms) between DIRECTUS token exchange retries."
+  type        = number
+  default     = 250
+  nullable    = false
+
+  validation {
+    condition     = var.directus_token_request_retry_base_ms >= 50 && var.directus_token_request_retry_base_ms <= 10000
+    error_message = "directus_token_request_retry_base_ms must be between 50 and 10000."
+  }
+}
+
+variable "directus_token_request_timeout_ms" {
+  description = "Timeout (ms) per DIRECTUS token exchange HTTP request."
+  type        = number
+  default     = 6000
+  nullable    = false
+
+  validation {
+    condition     = var.directus_token_request_timeout_ms >= 500 && var.directus_token_request_timeout_ms <= 60000
+    error_message = "directus_token_request_timeout_ms must be between 500 and 60000."
+  }
 }
 
 variable "directus_allow_client_header_auth_fallback" {

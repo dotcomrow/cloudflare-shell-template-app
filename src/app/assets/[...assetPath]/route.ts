@@ -37,6 +37,7 @@ const ACTION_DISCOVERY_COOLDOWN_MS = 60_000;
 const RETRYABLE_UPSTREAM_ACTION_HTTP_PATTERN = /Upstream HTTP (401|404|405|408|409|415|422|429|5\d{2})\b/i;
 
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
+let inFlightAccessTokenRequest: Promise<string | null> | null = null;
 let discoveredFetchActionName: string | null = null;
 let lastActionDiscoveryAttemptMs = 0;
 
@@ -391,82 +392,97 @@ async function fetchServiceAccessToken(): Promise<string | null> {
     return cachedAccessToken.token;
   }
 
-  const maxAttempts = Math.min(
-    5,
-    asPositiveInteger(process.env.DIRECTUS_TOKEN_REQUEST_MAX_ATTEMPTS, 3),
-  );
-  const retryBaseMs = asPositiveInteger(
-    process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
-    350,
-  );
-  const timeoutMs = Math.min(
-    60000,
-    asPositiveInteger(
-      process.env.DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS,
-      DEFAULT_TOKEN_REQUEST_TIMEOUT_MS,
-    ),
-  );
-
-  const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
-  const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const body = new URLSearchParams({
-      grant_type: "client_credentials",
-      client_id: clientId,
-      client_secret: clientSecret,
-    });
-    if (audience) {
-      body.set("audience", audience);
-    }
-    if (scope) {
-      body.set("scope", scope);
-    }
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
-    try {
-      response = await fetch(tokenUrl, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-        },
-        body,
-        cache: "no-store",
-        signal: controller.signal,
-      });
-    } catch {
-      if (attempt < maxAttempts) {
-        await wait(retryBaseMs * 2 ** (attempt - 1));
-        continue;
-      }
-      return null;
-    } finally {
-      clearTimeout(timeout);
-    }
-    if (!response.ok) {
-      if (attempt < maxAttempts) {
-        await wait(retryBaseMs * 2 ** (attempt - 1));
-        continue;
-      }
-      return null;
-    }
-
-    const payload = (await response.json()) as TokenPayload;
-    const accessToken = (payload.access_token ?? "").trim();
-    if (!accessToken) {
-      return null;
-    }
-    const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
-    cachedAccessToken = {
-      token: accessToken,
-      expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
-    };
-    return accessToken;
+  if (inFlightAccessTokenRequest) {
+    return inFlightAccessTokenRequest;
   }
 
-  return null;
+  const tokenRequestPromise = (async (): Promise<string | null> => {
+    const maxAttempts = Math.min(
+      5,
+      asPositiveInteger(process.env.DIRECTUS_TOKEN_REQUEST_MAX_ATTEMPTS, 3),
+    );
+    const retryBaseMs = asPositiveInteger(
+      process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
+      350,
+    );
+    const timeoutMs = Math.min(
+      60000,
+      asPositiveInteger(
+        process.env.DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS,
+        DEFAULT_TOKEN_REQUEST_TIMEOUT_MS,
+      ),
+    );
+
+    const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
+    const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const body = new URLSearchParams({
+        grant_type: "client_credentials",
+        client_id: clientId,
+        client_secret: clientSecret,
+      });
+      if (audience) {
+        body.set("audience", audience);
+      }
+      if (scope) {
+        body.set("scope", scope);
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      let response: Response;
+      try {
+        response = await fetch(tokenUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body,
+          cache: "no-store",
+          signal: controller.signal,
+        });
+      } catch {
+        if (attempt < maxAttempts) {
+          await wait(retryBaseMs * 2 ** (attempt - 1));
+          continue;
+        }
+        return null;
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!response.ok) {
+        if (attempt < maxAttempts) {
+          await wait(retryBaseMs * 2 ** (attempt - 1));
+          continue;
+        }
+        return null;
+      }
+
+      const payload = (await response.json()) as TokenPayload;
+      const accessToken = (payload.access_token ?? "").trim();
+      if (!accessToken) {
+        return null;
+      }
+      const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
+      cachedAccessToken = {
+        token: accessToken,
+        expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
+      };
+      return accessToken;
+    }
+
+    return null;
+  })();
+
+  inFlightAccessTokenRequest = tokenRequestPromise;
+  try {
+    return await tokenRequestPromise;
+  } finally {
+    if (inFlightAccessTokenRequest === tokenRequestPromise) {
+      inFlightAccessTokenRequest = null;
+    }
+  }
 }
 
 async function buildUpstreamRequestHeaders(request: Request): Promise<Headers> {

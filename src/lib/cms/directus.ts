@@ -111,6 +111,8 @@ export type {
 } from "./directus/types";
 
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
+let inFlightAccessTokenRequest: Promise<string> | null = null;
+let loggedAuthConfigSnapshot = false;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -184,6 +186,77 @@ function summarizeUrlForLogs(value: string): string {
   } catch {
     return value;
   }
+}
+
+function summarizeSecretForLogs(value: string | undefined): {
+  set: boolean;
+  length: number;
+  fingerprint: string | null;
+} {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) {
+    return {
+      set: false,
+      length: 0,
+      fingerprint: null,
+    };
+  }
+
+  return {
+    set: true,
+    length: trimmed.length,
+    fingerprint: hashFnv1a(trimmed),
+  };
+}
+
+function logAuthConfigSnapshotOnce(details: {
+  tokenUrl: string;
+  maxAttempts: number;
+  retryBaseMs: number;
+  timeoutMs: number;
+  hasAudience: boolean;
+  hasScope: boolean;
+}): void {
+  if (loggedAuthConfigSnapshot || !isDebugLogsEnabled()) {
+    return;
+  }
+
+  const tokenUrl = details.tokenUrl.trim();
+  let tokenUrlHost = "";
+  let tokenUrlPath = "";
+  try {
+    const parsed = new URL(tokenUrl);
+    tokenUrlHost = parsed.host;
+    tokenUrlPath = parsed.pathname;
+  } catch {
+    // leave host/path empty when URL is invalid; summary still logs raw-safe value
+  }
+
+  logDebug("auth_config_snapshot", {
+    keycloakRealm: resolveKeycloakRealmFromEnv(),
+    directusContentSiteKey: (process.env.DIRECTUS_CONTENT_SITE_KEY ?? "").trim(),
+    directusAuthTokenUrl: summarizeUrlForLogs(tokenUrl),
+    directusAuthTokenUrlHost: tokenUrlHost,
+    directusAuthTokenUrlPath: tokenUrlPath,
+    directusAuthAudience: (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim(),
+    directusAuthScope: (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim(),
+    cacheRefreshAuthIssuer: (process.env.CACHE_REFRESH_AUTH_ISSUER ?? "").trim(),
+    cacheRefreshAuthJwksUrl: summarizeUrlForLogs(
+      (process.env.CACHE_REFRESH_AUTH_JWKS_URL ?? "").trim(),
+    ),
+    cacheRefreshAuthAllowedClients: (process.env.CACHE_REFRESH_AUTH_ALLOWED_CLIENTS ?? "").trim(),
+    directusAllowClientHeaderAuthFallback: (process.env.DIRECTUS_ALLOW_CLIENT_HEADER_AUTH_FALLBACK ??
+      "").trim(),
+    directusClientId: summarizeSecretForLogs(process.env.DIRECTUS_CLIENT_ID),
+    directusClientSecret: summarizeSecretForLogs(process.env.DIRECTUS_CLIENT_SECRET),
+    tokenRequestMaxAttempts: details.maxAttempts,
+    tokenRequestRetryBaseMs: details.retryBaseMs,
+    tokenRequestTimeoutMs: details.timeoutMs,
+    tokenRequestHasAudience: details.hasAudience,
+    tokenRequestHasScope: details.hasScope,
+  });
+
+  loggedAuthConfigSnapshot = true;
 }
 
 function isDebugLogsEnabled(): boolean {
@@ -1130,137 +1203,162 @@ async function fetchDirectusAccessToken(): Promise<string> {
     return cachedAccessToken.token;
   }
 
-  const body = new URLSearchParams({
-    grant_type: "client_credentials",
-    client_id: clientId,
-    client_secret: clientSecret,
-  });
-
-  const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
-  const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
-  const maxAttempts = Math.min(
-    5,
-    asPositiveInteger(
-      process.env.DIRECTUS_TOKEN_REQUEST_MAX_ATTEMPTS,
-      DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
-    ),
-  );
-  const retryBaseMs = asPositiveInteger(
-    process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
-    DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
-  );
-  const timeoutMs = Math.min(
-    60000,
-    asPositiveInteger(
-      process.env.DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS,
-      DEFAULT_TOKEN_REQUEST_TIMEOUT_MS,
-    ),
-  );
-  if (audience) {
-    body.set("audience", audience);
-  }
-  if (scope) {
-    body.set("scope", scope);
+  if (inFlightAccessTokenRequest) {
+    logDebug("token_request_join_inflight");
+    return inFlightAccessTokenRequest;
   }
 
-  logDebug("token_request_start", {
-    tokenUrl,
-    tokenUrlSummary: summarizeUrlForLogs(tokenUrl),
-    hasAudience: Boolean(audience),
-    hasScope: Boolean(scope),
-    timeoutMs,
-  });
+  const tokenRequestPromise = (async () => {
+    const body = new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+    });
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
-    try {
-      response = await fetch(tokenUrl, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body,
-        cache: "no-store",
-        signal: controller.signal,
-      });
-    } catch (error) {
-      const retryable = attempt < maxAttempts;
-      logError("token_request_transport_failed", error, {
-        tokenUrl,
-        tokenUrlSummary: summarizeUrlForLogs(tokenUrl),
-        timeoutMs,
-        attempt,
-        maxAttempts,
-        retryable,
-      });
-      if (retryable) {
-        const backoffMs = retryBaseMs * 2 ** (attempt - 1);
-        logDebug("token_request_retry_scheduled", {
-          nextAttempt: attempt + 1,
-          maxAttempts,
-          backoffMs,
-        });
-        await wait(backoffMs);
-        continue;
-      }
-      throw new Error(
-        `Token request failed before receiving response from ${summarizeUrlForLogs(tokenUrl)}: ${stringifyError(error)}`,
-      );
-    } finally {
-      clearTimeout(timeout);
+    const audience = (process.env.DIRECTUS_AUTH_AUDIENCE ?? "").trim();
+    const scope = (process.env.DIRECTUS_AUTH_SCOPE ?? "").trim();
+    const maxAttempts = Math.min(
+      5,
+      asPositiveInteger(
+        process.env.DIRECTUS_TOKEN_REQUEST_MAX_ATTEMPTS,
+        DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS,
+      ),
+    );
+    const retryBaseMs = asPositiveInteger(
+      process.env.DIRECTUS_TOKEN_REQUEST_RETRY_BASE_MS,
+      DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS,
+    );
+    const timeoutMs = Math.min(
+      60000,
+      asPositiveInteger(
+        process.env.DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS,
+        DEFAULT_TOKEN_REQUEST_TIMEOUT_MS,
+      ),
+    );
+    if (audience) {
+      body.set("audience", audience);
+    }
+    if (scope) {
+      body.set("scope", scope);
     }
 
-    if (!response.ok) {
-      const text = await response.text();
-      const retryable =
-        attempt < maxAttempts && RETRYABLE_TOKEN_STATUS_CODES.has(response.status);
+    logAuthConfigSnapshotOnce({
+      tokenUrl,
+      maxAttempts,
+      retryBaseMs,
+      timeoutMs,
+      hasAudience: Boolean(audience),
+      hasScope: Boolean(scope),
+    });
 
-      logError(
-        "token_request_failed",
-        new Error(`HTTP ${response.status} from ${summarizeUrlForLogs(tokenUrl)}`),
-        {
-          status: response.status,
-          body: text.slice(0, 500),
+    logDebug("token_request_start", {
+      tokenUrl,
+      tokenUrlSummary: summarizeUrlForLogs(tokenUrl),
+      hasAudience: Boolean(audience),
+      hasScope: Boolean(scope),
+      timeoutMs,
+    });
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      let response: Response;
+      try {
+        response = await fetch(tokenUrl, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body,
+          cache: "no-store",
+          signal: controller.signal,
+        });
+      } catch (error) {
+        const retryable = attempt < maxAttempts;
+        logError("token_request_transport_failed", error, {
           tokenUrl,
           tokenUrlSummary: summarizeUrlForLogs(tokenUrl),
           timeoutMs,
           attempt,
           maxAttempts,
           retryable,
-        },
-      );
-
-      if (retryable) {
-        const backoffMs = retryBaseMs * 2 ** (attempt - 1);
-        logDebug("token_request_retry_scheduled", {
-          nextAttempt: attempt + 1,
-          maxAttempts,
-          backoffMs,
         });
-        await wait(backoffMs);
-        continue;
+        if (retryable) {
+          const backoffMs = retryBaseMs * 2 ** (attempt - 1);
+          logDebug("token_request_retry_scheduled", {
+            nextAttempt: attempt + 1,
+            maxAttempts,
+            backoffMs,
+          });
+          await wait(backoffMs);
+          continue;
+        }
+        throw new Error(
+          `Token request failed before receiving response from ${summarizeUrlForLogs(tokenUrl)}: ${stringifyError(error)}`,
+        );
+      } finally {
+        clearTimeout(timeout);
       }
 
-      throw new Error(
-        `Token request failed with HTTP ${response.status} from ${summarizeUrlForLogs(tokenUrl)}: ${text || response.statusText}`,
-      );
+      if (!response.ok) {
+        const text = await response.text();
+        const retryable =
+          attempt < maxAttempts && RETRYABLE_TOKEN_STATUS_CODES.has(response.status);
+
+        logError(
+          "token_request_failed",
+          new Error(`HTTP ${response.status} from ${summarizeUrlForLogs(tokenUrl)}`),
+          {
+            status: response.status,
+            body: text.slice(0, 500),
+            tokenUrl,
+            tokenUrlSummary: summarizeUrlForLogs(tokenUrl),
+            timeoutMs,
+            attempt,
+            maxAttempts,
+            retryable,
+          },
+        );
+
+        if (retryable) {
+          const backoffMs = retryBaseMs * 2 ** (attempt - 1);
+          logDebug("token_request_retry_scheduled", {
+            nextAttempt: attempt + 1,
+            maxAttempts,
+            backoffMs,
+          });
+          await wait(backoffMs);
+          continue;
+        }
+
+        throw new Error(
+          `Token request failed with HTTP ${response.status} from ${summarizeUrlForLogs(tokenUrl)}: ${text || response.statusText}`,
+        );
+      }
+
+      const payload = (await response.json()) as TokenPayload;
+      if (!payload.access_token) {
+        throw new Error("Token response did not include access_token.");
+      }
+
+      const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
+      cachedAccessToken = {
+        token: payload.access_token,
+        expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
+      };
+      logDebug("token_request_success", { expiresIn, attempt, maxAttempts });
+      return payload.access_token;
     }
 
-    const payload = (await response.json()) as TokenPayload;
-    if (!payload.access_token) {
-      throw new Error("Token response did not include access_token.");
-    }
+    throw new Error("Token request failed after retry attempts.");
+  })();
 
-    const expiresIn = Math.max(60, Number(payload.expires_in ?? 300));
-    cachedAccessToken = {
-      token: payload.access_token,
-      expiresAtEpoch: now + expiresIn - TOKEN_EXPIRY_SAFETY_SECONDS,
-    };
-    logDebug("token_request_success", { expiresIn, attempt, maxAttempts });
-    return payload.access_token;
+  inFlightAccessTokenRequest = tokenRequestPromise;
+  try {
+    return await tokenRequestPromise;
+  } finally {
+    if (inFlightAccessTokenRequest === tokenRequestPromise) {
+      inFlightAccessTokenRequest = null;
+    }
   }
-
-  throw new Error("Token request failed after retry attempts.");
 }
 
 async function buildHeaders(): Promise<{

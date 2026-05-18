@@ -49,7 +49,7 @@ jobs:
 
           KEYCLOAK_AUTH_HOST_EFFECTIVE="$(printf '%s' "${KEYCLOAK_AUTH_HOST:-}" | xargs)"
           if [ -z "${KEYCLOAK_AUTH_HOST_EFFECTIVE}" ]; then
-            KEYCLOAK_AUTH_HOST_EFFECTIVE="auth.suncoast.systems"
+            KEYCLOAK_AUTH_HOST_EFFECTIVE="auth-origin.suncoast.systems"
           fi
           KEYCLOAK_AUTH_HOST_EFFECTIVE="${KEYCLOAK_AUTH_HOST_EFFECTIVE#http://}"
           KEYCLOAK_AUTH_HOST_EFFECTIVE="${KEYCLOAK_AUTH_HOST_EFFECTIVE#https://}"

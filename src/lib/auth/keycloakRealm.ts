@@ -1,7 +1,7 @@
 export type KeycloakRealm = "internal" | "external";
 
 const DEFAULT_KEYCLOAK_REALM: KeycloakRealm = "external";
-const DEFAULT_KEYCLOAK_HOST = "auth.suncoast.systems";
+const DEFAULT_KEYCLOAK_HOST = "auth-origin.suncoast.systems";
 
 export function normalizeKeycloakRealm(value: string | null | undefined): KeycloakRealm {
   const normalized = (value ?? "").trim().toLowerCase();

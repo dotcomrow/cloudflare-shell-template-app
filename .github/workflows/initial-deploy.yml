@@ -244,6 +244,7 @@ jobs:
           create_or_get_workspace "${{ github.event.repository.name }}-preview" "workspace_id_preview"
 
       - name: Create workspace variables
+        id: create_workspace_vars
         run: |
           set -euo pipefail
 
@@ -294,6 +295,12 @@ jobs:
           fi
           CACHE_REFRESH_AUTH_ISSUER="https://${KEYCLOAK_AUTH_HOST_EFFECTIVE}/realms/${KEYCLOAK_REALM}"
           CACHE_REFRESH_AUTH_JWKS_URL="${CACHE_REFRESH_AUTH_ISSUER}/protocol/openid-connect/certs"
+          DIRECTUS_AUTH_TOKEN_URL="${CACHE_REFRESH_AUTH_ISSUER}/protocol/openid-connect/token"
+
+          echo "cache_refresh_auth_allowed_clients=${CACHE_REFRESH_ALLOWED_CLIENTS}" >> "$GITHUB_OUTPUT"
+          echo "cache_refresh_auth_issuer=${CACHE_REFRESH_AUTH_ISSUER}" >> "$GITHUB_OUTPUT"
+          echo "cache_refresh_auth_jwks_url=${CACHE_REFRESH_AUTH_JWKS_URL}" >> "$GITHUB_OUTPUT"
+          echo "directus_auth_token_url=${DIRECTUS_AUTH_TOKEN_URL}" >> "$GITHUB_OUTPUT"
 
           create_var() {
             local workspace_id="$1"
@@ -347,6 +354,7 @@ jobs:
             create_var "$workspace_id" "cache_refresh_auth_audience_lookup_from_vault" "true" "resolve refresh auth audience from vault" "true"
             create_var "$workspace_id" "keycloak_realm" "$KEYCLOAK_REALM" "keycloak realm selector"
             create_var "$workspace_id" "directus_content_site_key" "$KEYCLOAK_REALM" "content site key"
+            create_var "$workspace_id" "directus_auth_token_url" "$DIRECTUS_AUTH_TOKEN_URL" "directus token endpoint"
             create_var "$workspace_id" "cache_refresh_auth_issuer" "$CACHE_REFRESH_AUTH_ISSUER" "refresh token issuer"
             create_var "$workspace_id" "cache_refresh_auth_jwks_url" "$CACHE_REFRESH_AUTH_JWKS_URL" "refresh token JWKS URL"
             create_var "$workspace_id" "cache_refresh_auth_allowed_clients" "$CACHE_REFRESH_ALLOWED_CLIENTS" "allowed refresh token clients"
@@ -401,7 +409,10 @@ jobs:
           TF_VAR_cache_refresh_auth_audience_lookup_from_vault: "true"
           TF_VAR_keycloak_realm: ${{ toJSON(steps.create_workspaces.outputs.keycloak_realm) }}
           TF_VAR_directus_content_site_key: ${{ toJSON(steps.create_workspaces.outputs.keycloak_realm) }}
-          TF_VAR_cache_refresh_auth_allowed_clients: ${{ toJSON(format('cms-site-{0}', steps.create_workspaces.outputs.keycloak_realm)) }}
+          TF_VAR_directus_auth_token_url: ${{ toJSON(steps.create_workspace_vars.outputs.directus_auth_token_url) }}
+          TF_VAR_cache_refresh_auth_issuer: ${{ toJSON(steps.create_workspace_vars.outputs.cache_refresh_auth_issuer) }}
+          TF_VAR_cache_refresh_auth_jwks_url: ${{ toJSON(steps.create_workspace_vars.outputs.cache_refresh_auth_jwks_url) }}
+          TF_VAR_cache_refresh_auth_allowed_clients: ${{ toJSON(steps.create_workspace_vars.outputs.cache_refresh_auth_allowed_clients) }}
           TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
           TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
           TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}

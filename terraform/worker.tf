@@ -416,6 +416,21 @@ resource "cloudflare_worker_version" "app_production" {
 
   lifecycle {
     precondition {
+      condition     = local.directus_content_site_key_effective == local.keycloak_realm_normalized
+      error_message = "directus_content_site_key resolves to '${local.directus_content_site_key_effective}' but keycloak_realm is '${local.keycloak_realm_normalized}'. Keep them aligned to avoid auth drift."
+    }
+    precondition {
+      condition     = can(regex("/realms/${local.keycloak_realm_normalized}(/|$)", local.directus_auth_token_url_effective))
+      error_message = "directus_auth_token_url must target '/realms/${local.keycloak_realm_normalized}/...'. Current value: ${local.directus_auth_token_url_effective}"
+    }
+    precondition {
+      condition = alltrue([
+        for issuer in split(",", local.cache_refresh_auth_issuer_effective) :
+        can(regex("/realms/${local.keycloak_realm_normalized}$", trimsuffix(trimspace(issuer), "/")))
+      ])
+      error_message = "cache_refresh_auth_issuer must target '/realms/${local.keycloak_realm_normalized}'. Current value: ${local.cache_refresh_auth_issuer_effective}"
+    }
+    precondition {
       condition     = fileexists(local.worker_entry_file)
       error_message = "Missing OpenNext worker entrypoint at ${local.worker_entry_file}. Build the app and copy artifacts into terraform/.open-next before terraform apply."
     }

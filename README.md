@@ -67,15 +67,15 @@ Set this at repository or organization scope:
 - `TFE_AGENT_POOL_ID` (required; Terraform Deploy and Initial Deploy enforce workspace `execution-mode=agent` and this pool id)
 - `KEYCLOAK_REALM` (required; must be `internal` or `external`; workflows fail fast if missing/invalid and propagate this into Terraform `keycloak_realm`)
 - `KEYCLOAK_AUTH_HOST` (optional; defaults to `auth-origin.suncoast.systems`; used by deploy workflows when seeding `directus_auth_token_url`, `cache_refresh_auth_issuer`, and `cache_refresh_auth_jwks_url`)
-- `APP_AUTH_GATEWAY_URL` (optional; defaults to `https://login.suncoast.systems`; workflows register/update auth-gateway app slugs against this URL)
-- `APP_AUTH_GATEWAY_ADMIN_URL` (optional; defaults to `https://auth-origin.suncoast.systems`; used only by workflows for `/v1/apps` auth-gateway registration/update calls)
+- `APP_AUTH_GATEWAY_URL` (optional; defaults to `https://login.suncoast.systems`; browser login gateway URL injected into the Worker)
+- `APP_AUTH_GATEWAY_ADMIN_URL` (optional; defaults to `https://login.suncoast.systems`; passed to Terraform so the Terraform agent can register/update `/v1/apps`)
 - `APP_BASE_DOMAIN` (optional; defaults to `suncoast.systems`; used to derive auth-gateway app base URLs)
 - `APP_AUTH_BASE_URL_PRODUCTION` (optional; explicit production app URL for auth-gateway allowlist; default `https://<repo-name>.<APP_BASE_DOMAIN>`)
 - `APP_AUTH_BASE_URL_PREVIEW` (optional; explicit preview app URL for auth-gateway allowlist; default `https://<repo-name>-preview.<APP_BASE_DOMAIN>`)
 
 Optional GitHub secret:
 
-- `AUTH_GATEWAY_ADMIN_TOKEN` (required only when `/v1/apps` on `APP_AUTH_GATEWAY_ADMIN_URL` is protected; workflows send `Authorization: Bearer <token>` for app registration)
+- `AUTH_GATEWAY_ADMIN_TOKEN` (required only when `/v1/apps` on `APP_AUTH_GATEWAY_ADMIN_URL` is protected; workflows pass this to Terraform as `TF_VAR_app_auth_gateway_admin_token`)
 
 If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
 workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).
@@ -134,6 +134,12 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
 - `app_auth_enabled` (optional; defaults to true when gateway or OIDC browser auth config is present)
 - `app_auth_gateway_url` (optional; default `https://login.suncoast.systems`)
+- `app_auth_gateway_admin_url` (optional; default `https://login.suncoast.systems`; used by Terraform agent for auth-gateway app registration)
+- `app_auth_gateway_admin_token` (optional sensitive; bearer token used by Terraform agent for auth-gateway app registration)
+- `manage_auth_gateway_app_registrations` (default `true`; when enabled, Terraform agent keeps auth-gateway app slugs/base URLs up to date via `/v1/apps`)
+- `app_auth_gateway_request_timeout_seconds` (default `30`; timeout for Terraform agent auth-gateway API requests)
+- `app_auth_base_url_production` (optional; default `https://<project_name>.<domain>` for auth-gateway registration)
+- `app_auth_base_url_preview` (optional; default `https://<project_name>-preview.<domain>` for auth-gateway registration)
 - `app_auth_app_slug_production` (optional; default slugified `project_name`; must exist in auth-gateway allowed apps)
 - `app_auth_app_slug_preview` (optional; default `<slugified project_name>-preview`; must exist in auth-gateway allowed apps)
 - `app_auth_code_param` (optional; default `gateway_code`)

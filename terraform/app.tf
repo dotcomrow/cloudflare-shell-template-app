@@ -17,6 +17,11 @@ locals {
   default_app_auth_app_slug_preview    = "${local.project_name_slug}-preview"
   app_auth_app_slug_production_effective = trimspace(var.app_auth_app_slug_production) != "" ? trimspace(var.app_auth_app_slug_production) : local.default_app_auth_app_slug_production
   app_auth_app_slug_preview_effective    = trimspace(var.app_auth_app_slug_preview) != "" ? trimspace(var.app_auth_app_slug_preview) : local.default_app_auth_app_slug_preview
+  default_app_auth_base_url_production   = "https://${var.project_name}.${var.domain}"
+  default_app_auth_base_url_preview      = "https://${var.project_name}-preview.${var.domain}"
+  app_auth_base_url_production_effective = trimspace(var.app_auth_base_url_production) != "" ? trimspace(var.app_auth_base_url_production) : local.default_app_auth_base_url_production
+  app_auth_base_url_preview_effective    = trimspace(var.app_auth_base_url_preview) != "" ? trimspace(var.app_auth_base_url_preview) : local.default_app_auth_base_url_preview
+  app_auth_gateway_admin_url_effective   = trimspace(var.app_auth_gateway_admin_url) != "" ? trimspace(var.app_auth_gateway_admin_url) : "https://login.suncoast.systems"
 
   default_d1_dev_cache_name         = "${local.project_name_slug}-dev-cache"
   default_d1_prod_cache_name        = "${local.project_name_slug}-prod-cache"

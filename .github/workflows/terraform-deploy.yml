@@ -24,7 +24,6 @@ jobs:
       APP_BASE_DOMAIN: ${{ vars.APP_BASE_DOMAIN }}
       APP_AUTH_BASE_URL_PRODUCTION: ${{ vars.APP_AUTH_BASE_URL_PRODUCTION }}
       APP_AUTH_BASE_URL_PREVIEW: ${{ vars.APP_AUTH_BASE_URL_PREVIEW }}
-      AUTH_GATEWAY_ADMIN_TOKEN: ${{ secrets.AUTH_GATEWAY_ADMIN_TOKEN }}
       TF_REGISTRY_CLIENT_TIMEOUT: "120"
       TF_REGISTRY_DISCOVERY_RETRY: "8"
 
@@ -99,7 +98,7 @@ jobs:
 
           APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="$(printf '%s' "${APP_AUTH_GATEWAY_ADMIN_URL:-}" | xargs)"
           if [ -z "${APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}" ]; then
-            APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="https://auth-origin.suncoast.systems"
+            APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="https://login.suncoast.systems"
           fi
           APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="${APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE%/}"
 
@@ -174,80 +173,6 @@ jobs:
           echo "app_build_timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
           echo "app_build_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "app_build_version=${VERSION}" >> "$GITHUB_OUTPUT"
-
-      - name: Ensure auth-gateway app registrations
-        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
-        run: |
-          set -euo pipefail
-
-          upsert_auth_gateway_app() {
-            local slug="$1"
-            local display_name="$2"
-            local base_url="$3"
-            local get_status create_status update_status
-            local -a auth_headers
-
-            auth_headers=("--header" "Content-Type: application/json")
-            if [ -n "${AUTH_GATEWAY_ADMIN_TOKEN:-}" ]; then
-              auth_headers+=("--header" "Authorization: Bearer ${AUTH_GATEWAY_ADMIN_TOKEN}")
-            fi
-
-            jq -n \
-              --arg slug "$slug" \
-              --arg display_name "$display_name" \
-              --arg base_url "$base_url" \
-              '{
-                slug: $slug,
-                display_name: $display_name,
-                base_url: $base_url,
-                base_urls: [$base_url],
-                enabled: true
-              }' > auth-gateway-app-payload.json
-
-            get_status=$(curl -sS -o auth-gateway-app-get.json -w "%{http_code}" \
-              "${auth_headers[@]}" \
-              "${{ steps.target.outputs.app_auth_gateway_admin_url }}/v1/apps/${slug}")
-
-            if [ "$get_status" = "200" ]; then
-              update_status=$(curl -sS -o auth-gateway-app-update.json -w "%{http_code}" \
-                "${auth_headers[@]}" \
-                --request PUT \
-                --data @auth-gateway-app-payload.json \
-                "${{ steps.target.outputs.app_auth_gateway_admin_url }}/v1/apps/${slug}")
-              if [ "$update_status" != "200" ]; then
-                echo "Failed to update auth-gateway app '${slug}' (HTTP ${update_status})." >&2
-                cat auth-gateway-app-update.json || true
-                exit 1
-              fi
-              return
-            fi
-
-            if [ "$get_status" != "404" ]; then
-              echo "Failed to lookup auth-gateway app '${slug}' (HTTP ${get_status})." >&2
-              cat auth-gateway-app-get.json || true
-              exit 1
-            fi
-
-            create_status=$(curl -sS -o auth-gateway-app-create.json -w "%{http_code}" \
-              "${auth_headers[@]}" \
-              --request POST \
-              --data @auth-gateway-app-payload.json \
-              "${{ steps.target.outputs.app_auth_gateway_admin_url }}/v1/apps")
-            if [ "$create_status" != "201" ]; then
-              echo "Failed to create auth-gateway app '${slug}' (HTTP ${create_status})." >&2
-              cat auth-gateway-app-create.json || true
-              exit 1
-            fi
-          }
-
-          upsert_auth_gateway_app \
-            "${{ steps.target.outputs.app_auth_app_slug_production }}" \
-            "${{ github.event.repository.name }} Production" \
-            "${{ steps.target.outputs.app_auth_base_url_production }}"
-          upsert_auth_gateway_app \
-            "${{ steps.target.outputs.app_auth_app_slug_preview }}" \
-            "${{ github.event.repository.name }} Preview" \
-            "${{ steps.target.outputs.app_auth_base_url_preview }}"
 
       - name: Enforce Terraform agent execution mode
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
@@ -374,8 +299,12 @@ jobs:
           TF_VAR_cache_refresh_auth_jwks_url: ${{ toJSON(steps.target.outputs.cache_refresh_auth_jwks_url) }}
           TF_VAR_cache_refresh_auth_allowed_clients: ${{ toJSON(steps.target.outputs.cache_refresh_auth_allowed_clients) }}
           TF_VAR_app_auth_gateway_url: ${{ toJSON(steps.target.outputs.app_auth_gateway_url) }}
+          TF_VAR_app_auth_gateway_admin_url: ${{ toJSON(steps.target.outputs.app_auth_gateway_admin_url) }}
+          TF_VAR_app_auth_gateway_admin_token: ${{ secrets.AUTH_GATEWAY_ADMIN_TOKEN }}
           TF_VAR_app_auth_app_slug_production: ${{ toJSON(steps.target.outputs.app_auth_app_slug_production) }}
           TF_VAR_app_auth_app_slug_preview: ${{ toJSON(steps.target.outputs.app_auth_app_slug_preview) }}
+          TF_VAR_app_auth_base_url_production: ${{ toJSON(steps.target.outputs.app_auth_base_url_production) }}
+          TF_VAR_app_auth_base_url_preview: ${{ toJSON(steps.target.outputs.app_auth_base_url_preview) }}
           TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
           TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
           TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}

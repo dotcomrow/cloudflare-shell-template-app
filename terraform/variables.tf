@@ -83,6 +83,69 @@ variable "app_auth_gateway_url" {
   }
 }
 
+variable "app_auth_gateway_admin_url" {
+  description = "Auth-gateway admin API base URL used for app registration updates."
+  type        = string
+  default     = "https://login.suncoast.systems"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^https://[^\\s]+$", trimspace(var.app_auth_gateway_admin_url)))
+    error_message = "app_auth_gateway_admin_url must be a valid https URL."
+  }
+}
+
+variable "app_auth_gateway_admin_token" {
+  description = "Optional bearer token for auth-gateway admin API calls."
+  type        = string
+  default     = ""
+  nullable    = false
+  sensitive   = true
+}
+
+variable "manage_auth_gateway_app_registrations" {
+  description = "Set true to have Terraform update auth-gateway app registrations from the Terraform agent runtime."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "app_auth_gateway_request_timeout_seconds" {
+  description = "Timeout in seconds for auth-gateway app registration HTTP requests executed by the Terraform agent."
+  type        = number
+  default     = 30
+  nullable    = false
+
+  validation {
+    condition     = var.app_auth_gateway_request_timeout_seconds >= 5 && var.app_auth_gateway_request_timeout_seconds <= 120
+    error_message = "app_auth_gateway_request_timeout_seconds must be between 5 and 120."
+  }
+}
+
+variable "app_auth_base_url_production" {
+  description = "Optional explicit production app base URL for auth-gateway registration. Defaults to https://<project_name>.<domain>."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.app_auth_base_url_production) == "" || can(regex("^https://[^\\s]+$", trimspace(var.app_auth_base_url_production)))
+    error_message = "app_auth_base_url_production must be a valid https URL when set."
+  }
+}
+
+variable "app_auth_base_url_preview" {
+  description = "Optional explicit preview app base URL for auth-gateway registration. Defaults to https://<project_name>-preview.<domain>."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.app_auth_base_url_preview) == "" || can(regex("^https://[^\\s]+$", trimspace(var.app_auth_base_url_preview)))
+    error_message = "app_auth_base_url_preview must be a valid https URL when set."
+  }
+}
+
 variable "deployment_environment" {
   description = "Target environment for this workspace run: production or preview."
   type        = string

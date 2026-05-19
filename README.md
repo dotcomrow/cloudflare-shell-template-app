@@ -68,13 +68,14 @@ Set this at repository or organization scope:
 - `KEYCLOAK_REALM` (required; must be `internal` or `external`; workflows fail fast if missing/invalid and propagate this into Terraform `keycloak_realm`)
 - `KEYCLOAK_AUTH_HOST` (optional; defaults to `auth-origin.suncoast.systems`; used by deploy workflows when seeding `directus_auth_token_url`, `cache_refresh_auth_issuer`, and `cache_refresh_auth_jwks_url`)
 - `APP_AUTH_GATEWAY_URL` (optional; defaults to `https://login.suncoast.systems`; workflows register/update auth-gateway app slugs against this URL)
+- `APP_AUTH_GATEWAY_ADMIN_URL` (optional; defaults to `https://auth-origin.suncoast.systems`; used only by workflows for `/v1/apps` auth-gateway registration/update calls)
 - `APP_BASE_DOMAIN` (optional; defaults to `suncoast.systems`; used to derive auth-gateway app base URLs)
 - `APP_AUTH_BASE_URL_PRODUCTION` (optional; explicit production app URL for auth-gateway allowlist; default `https://<repo-name>.<APP_BASE_DOMAIN>`)
 - `APP_AUTH_BASE_URL_PREVIEW` (optional; explicit preview app URL for auth-gateway allowlist; default `https://<repo-name>-preview.<APP_BASE_DOMAIN>`)
 
 Optional GitHub secret:
 
-- `AUTH_GATEWAY_ADMIN_TOKEN` (required only when `/v1/apps` on `APP_AUTH_GATEWAY_URL` is protected; workflows send `Authorization: Bearer <token>` for app registration)
+- `AUTH_GATEWAY_ADMIN_TOKEN` (required only when `/v1/apps` on `APP_AUTH_GATEWAY_ADMIN_URL` is protected; workflows send `Authorization: Bearer <token>` for app registration)
 
 If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
 workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).

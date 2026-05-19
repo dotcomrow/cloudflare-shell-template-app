@@ -14,6 +14,7 @@ jobs:
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       KEYCLOAK_AUTH_HOST: ${{ vars.KEYCLOAK_AUTH_HOST }}
       APP_AUTH_GATEWAY_URL: ${{ vars.APP_AUTH_GATEWAY_URL }}
+      APP_AUTH_GATEWAY_ADMIN_URL: ${{ vars.APP_AUTH_GATEWAY_ADMIN_URL }}
       APP_BASE_DOMAIN: ${{ vars.APP_BASE_DOMAIN }}
       APP_AUTH_BASE_URL_PRODUCTION: ${{ vars.APP_AUTH_BASE_URL_PRODUCTION }}
       APP_AUTH_BASE_URL_PREVIEW: ${{ vars.APP_AUTH_BASE_URL_PREVIEW }}
@@ -311,6 +312,12 @@ jobs:
           fi
           AUTH_GATEWAY_URL_EFFECTIVE="${AUTH_GATEWAY_URL_EFFECTIVE%/}"
 
+          AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="$(printf '%s' "${APP_AUTH_GATEWAY_ADMIN_URL:-}" | xargs)"
+          if [ -z "${AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}" ]; then
+            AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="https://auth-origin.suncoast.systems"
+          fi
+          AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="${AUTH_GATEWAY_ADMIN_URL_EFFECTIVE%/}"
+
           validate_https_url() {
             local label="$1"
             local value="$2"
@@ -322,6 +329,7 @@ jobs:
           }
 
           validate_https_url "APP_AUTH_GATEWAY_URL" "${AUTH_GATEWAY_URL_EFFECTIVE}"
+          validate_https_url "APP_AUTH_GATEWAY_ADMIN_URL" "${AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}"
           validate_https_url "APP_AUTH_BASE_URL_PRODUCTION" "${APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE}"
           validate_https_url "APP_AUTH_BASE_URL_PREVIEW" "${APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE}"
 
@@ -375,14 +383,14 @@ jobs:
 
             get_status=$(curl -sS -o auth-gateway-app-get.json -w "%{http_code}" \
               "${auth_headers[@]}" \
-              "${AUTH_GATEWAY_URL_EFFECTIVE}/v1/apps/${slug}")
+              "${AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}/v1/apps/${slug}")
 
             if [ "$get_status" = "200" ]; then
               update_status=$(curl -sS -o auth-gateway-app-update.json -w "%{http_code}" \
                 "${auth_headers[@]}" \
                 --request PUT \
                 --data @auth-gateway-app-payload.json \
-                "${AUTH_GATEWAY_URL_EFFECTIVE}/v1/apps/${slug}")
+                "${AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}/v1/apps/${slug}")
               if [ "$update_status" != "200" ]; then
                 echo "Failed to update auth-gateway app '${slug}' (HTTP ${update_status})." >&2
                 cat auth-gateway-app-update.json || true
@@ -401,7 +409,7 @@ jobs:
               "${auth_headers[@]}" \
               --request POST \
               --data @auth-gateway-app-payload.json \
-              "${AUTH_GATEWAY_URL_EFFECTIVE}/v1/apps")
+              "${AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}/v1/apps")
             if [ "$create_status" != "201" ]; then
               echo "Failed to create auth-gateway app '${slug}' (HTTP ${create_status})." >&2
               cat auth-gateway-app-create.json || true

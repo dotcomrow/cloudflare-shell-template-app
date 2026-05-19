@@ -300,7 +300,7 @@ jobs:
           TF_VAR_cache_refresh_auth_allowed_clients: ${{ toJSON(steps.target.outputs.cache_refresh_auth_allowed_clients) }}
           TF_VAR_app_auth_gateway_url: ${{ toJSON(steps.target.outputs.app_auth_gateway_url) }}
           TF_VAR_app_auth_gateway_admin_url: ${{ toJSON(steps.target.outputs.app_auth_gateway_admin_url) }}
-          TF_VAR_app_auth_gateway_admin_token: ${{ secrets.AUTH_GATEWAY_ADMIN_TOKEN }}
+          TF_VAR_app_auth_gateway_admin_token: ${{ toJSON(secrets.AUTH_GATEWAY_ADMIN_TOKEN) }}
           TF_VAR_app_auth_app_slug_production: ${{ toJSON(steps.target.outputs.app_auth_app_slug_production) }}
           TF_VAR_app_auth_app_slug_preview: ${{ toJSON(steps.target.outputs.app_auth_app_slug_preview) }}
           TF_VAR_app_auth_base_url_production: ${{ toJSON(steps.target.outputs.app_auth_base_url_production) }}

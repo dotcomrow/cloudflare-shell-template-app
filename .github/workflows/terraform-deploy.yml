@@ -20,6 +20,7 @@ jobs:
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       KEYCLOAK_AUTH_HOST: ${{ vars.KEYCLOAK_AUTH_HOST }}
       APP_AUTH_GATEWAY_URL: ${{ vars.APP_AUTH_GATEWAY_URL }}
+      APP_AUTH_GATEWAY_ADMIN_URL: ${{ vars.APP_AUTH_GATEWAY_ADMIN_URL }}
       APP_BASE_DOMAIN: ${{ vars.APP_BASE_DOMAIN }}
       APP_AUTH_BASE_URL_PRODUCTION: ${{ vars.APP_AUTH_BASE_URL_PRODUCTION }}
       APP_AUTH_BASE_URL_PREVIEW: ${{ vars.APP_AUTH_BASE_URL_PREVIEW }}
@@ -96,6 +97,12 @@ jobs:
           fi
           APP_AUTH_GATEWAY_URL_EFFECTIVE="${APP_AUTH_GATEWAY_URL_EFFECTIVE%/}"
 
+          APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="$(printf '%s' "${APP_AUTH_GATEWAY_ADMIN_URL:-}" | xargs)"
+          if [ -z "${APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}" ]; then
+            APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="https://auth-origin.suncoast.systems"
+          fi
+          APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="${APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE%/}"
+
           validate_https_url() {
             local label="$1"
             local value="$2"
@@ -107,6 +114,7 @@ jobs:
           }
 
           validate_https_url "APP_AUTH_GATEWAY_URL" "${APP_AUTH_GATEWAY_URL_EFFECTIVE}"
+          validate_https_url "APP_AUTH_GATEWAY_ADMIN_URL" "${APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}"
           validate_https_url "APP_AUTH_BASE_URL_PRODUCTION" "${APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE}"
           validate_https_url "APP_AUTH_BASE_URL_PREVIEW" "${APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE}"
 
@@ -132,6 +140,7 @@ jobs:
           echo "cache_refresh_auth_jwks_url=${CACHE_REFRESH_AUTH_JWKS_URL}" >> "$GITHUB_OUTPUT"
           echo "directus_auth_token_url=${DIRECTUS_AUTH_TOKEN_URL}" >> "$GITHUB_OUTPUT"
           echo "app_auth_gateway_url=${APP_AUTH_GATEWAY_URL_EFFECTIVE}" >> "$GITHUB_OUTPUT"
+          echo "app_auth_gateway_admin_url=${APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}" >> "$GITHUB_OUTPUT"
           echo "app_auth_app_slug_production=${APP_AUTH_APP_SLUG_PRODUCTION}" >> "$GITHUB_OUTPUT"
           echo "app_auth_app_slug_preview=${APP_AUTH_APP_SLUG_PREVIEW}" >> "$GITHUB_OUTPUT"
           echo "app_auth_base_url_production=${APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE}" >> "$GITHUB_OUTPUT"
@@ -197,14 +206,14 @@ jobs:
 
             get_status=$(curl -sS -o auth-gateway-app-get.json -w "%{http_code}" \
               "${auth_headers[@]}" \
-              "${{ steps.target.outputs.app_auth_gateway_url }}/v1/apps/${slug}")
+              "${{ steps.target.outputs.app_auth_gateway_admin_url }}/v1/apps/${slug}")
 
             if [ "$get_status" = "200" ]; then
               update_status=$(curl -sS -o auth-gateway-app-update.json -w "%{http_code}" \
                 "${auth_headers[@]}" \
                 --request PUT \
                 --data @auth-gateway-app-payload.json \
-                "${{ steps.target.outputs.app_auth_gateway_url }}/v1/apps/${slug}")
+                "${{ steps.target.outputs.app_auth_gateway_admin_url }}/v1/apps/${slug}")
               if [ "$update_status" != "200" ]; then
                 echo "Failed to update auth-gateway app '${slug}' (HTTP ${update_status})." >&2
                 cat auth-gateway-app-update.json || true
@@ -223,7 +232,7 @@ jobs:
               "${auth_headers[@]}" \
               --request POST \
               --data @auth-gateway-app-payload.json \
-              "${{ steps.target.outputs.app_auth_gateway_url }}/v1/apps")
+              "${{ steps.target.outputs.app_auth_gateway_admin_url }}/v1/apps")
             if [ "$create_status" != "201" ]; then
               echo "Failed to create auth-gateway app '${slug}' (HTTP ${create_status})." >&2
               cat auth-gateway-app-create.json || true

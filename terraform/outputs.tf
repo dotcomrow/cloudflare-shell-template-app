@@ -83,6 +83,11 @@ output "active_worker_service" {
   description = "Worker service name targeted by this workspace run."
 }
 
+output "active_auth_gateway_app_slug" {
+  value       = local.active_auth_gateway_app_slug
+  description = "Auth-gateway app slug injected into APP_AUTH_APP_SLUG for this workspace run."
+}
+
 output "worker_observability_enabled" {
   value       = var.enable_worker_observability
   description = "Whether Worker observability is enabled by Terraform."

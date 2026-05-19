@@ -47,6 +47,42 @@ variable "worker_service_name_preview" {
   nullable    = false
 }
 
+variable "app_auth_app_slug_production" {
+  description = "Optional auth-gateway app slug used by production browser login. Defaults to a slugified project_name."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition = trimspace(var.app_auth_app_slug_production) == "" || can(regex("^[a-z0-9][a-z0-9-]*$", trimspace(var.app_auth_app_slug_production)))
+    error_message = "app_auth_app_slug_production must match ^[a-z0-9][a-z0-9-]*$ when set."
+  }
+}
+
+variable "app_auth_app_slug_preview" {
+  description = "Optional auth-gateway app slug used by preview browser login. Defaults to <slugified project_name>-preview."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition = trimspace(var.app_auth_app_slug_preview) == "" || can(regex("^[a-z0-9][a-z0-9-]*$", trimspace(var.app_auth_app_slug_preview)))
+    error_message = "app_auth_app_slug_preview must match ^[a-z0-9][a-z0-9-]*$ when set."
+  }
+}
+
+variable "app_auth_gateway_url" {
+  description = "Auth-gateway base URL used by browser login."
+  type        = string
+  default     = "https://login.suncoast.systems"
+  nullable    = false
+
+  validation {
+    condition = can(regex("^https://[^\\s]+$", trimspace(var.app_auth_gateway_url)))
+    error_message = "app_auth_gateway_url must be a valid https URL."
+  }
+}
+
 variable "deployment_environment" {
   description = "Target environment for this workspace run: production or preview."
   type        = string

@@ -7,7 +7,7 @@ import type { AuthRuntimeConfig } from "@lib/auth/types";
 const AUTO_LOGOUT_MIN_WAIT_MS = 250;
 const SHARED_AUTH_COOKIE_NAME = "suncoast_auth_present";
 const SSO_BOOTSTRAP_ATTEMPT_KEY = "suncoast.auth.sso_bootstrap_attempted";
-const KEYCLOAK_AUTH_HOST = "auth-origin.suncoast.systems";
+const KEYCLOAK_AUTH_HOSTS = new Set(["auth.suncoast.systems", "auth-origin.suncoast.systems"]);
 const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
 
 function readCookieValue(name: string): string {
@@ -41,7 +41,7 @@ function hasAuthHostReferrer(): boolean {
     return false;
   }
   try {
-    return new URL(source).hostname.toLowerCase() === KEYCLOAK_AUTH_HOST;
+    return KEYCLOAK_AUTH_HOSTS.has(new URL(source).hostname.toLowerCase());
   } catch {
     return false;
   }

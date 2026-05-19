@@ -12,7 +12,8 @@ const DEFAULT_GATEWAY_OIDC_CLIENT_ID = "auth-gateway-public";
 const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
 const DEFAULT_GATEWAY_START_PATH = "/start";
 const DEFAULT_GATEWAY_EXCHANGE_PATH = "/v1/auth/exchange";
-const CANONICAL_AUTH_HOST = "auth-origin.suncoast.systems";
+const DEFAULT_BROWSER_AUTH_HOST = "auth.suncoast.systems";
+const CANONICAL_AUTH_HOST = normalizeAuthHost(process.env.APP_AUTH_BROWSER_HOST) ?? DEFAULT_BROWSER_AUTH_HOST;
 const CANONICAL_KEYCLOAK_REALM = resolveKeycloakRealmFromEnv();
 const CANONICAL_AUTH_BASE_PATH = keycloakOidcBasePathForRealm(CANONICAL_KEYCLOAK_REALM);
 const CANONICAL_TOKEN_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/token`;
@@ -29,6 +30,16 @@ function asNonEmptyString(value: string | undefined): string | undefined {
   }
   const normalized = value.trim();
   return normalized.length > 0 ? normalized : undefined;
+}
+
+function normalizeAuthHost(value: string | undefined): string | undefined {
+  const source = asNonEmptyString(value);
+  if (!source) {
+    return undefined;
+  }
+  const withoutProtocol = source.replace(/^https?:\/\//i, "");
+  const candidate = withoutProtocol.split("/")[0]?.trim().toLowerCase() ?? "";
+  return candidate || undefined;
 }
 
 function asBoolean(value: string | undefined, fallback: boolean): boolean {

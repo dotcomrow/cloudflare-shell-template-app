@@ -18,7 +18,7 @@ const initialState: AuthState = {
   error: null,
 };
 
-const KEYCLOAK_ACCOUNT_HOST = "auth-origin.suncoast.systems";
+const KEYCLOAK_ACCOUNT_HOST = "auth.suncoast.systems";
 const DEFAULT_ACCOUNT_PROFILE_REFERRER = "auth-gateway-public";
 const DEFAULT_ACCOUNT_PROFILE_REFERRER_URI_EXTERNAL = keycloakAccountUrlForRealm(
   "external",

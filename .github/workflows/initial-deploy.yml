@@ -13,6 +13,11 @@ jobs:
       TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       KEYCLOAK_AUTH_HOST: ${{ vars.KEYCLOAK_AUTH_HOST }}
+      APP_AUTH_GATEWAY_URL: ${{ vars.APP_AUTH_GATEWAY_URL }}
+      APP_BASE_DOMAIN: ${{ vars.APP_BASE_DOMAIN }}
+      APP_AUTH_BASE_URL_PRODUCTION: ${{ vars.APP_AUTH_BASE_URL_PRODUCTION }}
+      APP_AUTH_BASE_URL_PREVIEW: ${{ vars.APP_AUTH_BASE_URL_PREVIEW }}
+      AUTH_GATEWAY_ADMIN_TOKEN: ${{ secrets.AUTH_GATEWAY_ADMIN_TOKEN }}
     name: "Build and Deploy"
     runs-on: ubuntu-latest
 
@@ -281,6 +286,45 @@ jobs:
           D1_PROD_CACHE_NAME="${PROJECT_SLUG}-prod-cache"
           R2_DEV_MEDIA_CACHE_NAME="${PROJECT_SLUG}-dev-media-cache"
           R2_PROD_MEDIA_CACHE_NAME="${PROJECT_SLUG}-prod-media-cache"
+          APP_AUTH_APP_SLUG_PRODUCTION="${PROJECT_SLUG}"
+          APP_AUTH_APP_SLUG_PREVIEW="${PROJECT_SLUG}-preview"
+
+          APP_BASE_DOMAIN_EFFECTIVE="$(printf '%s' "${APP_BASE_DOMAIN:-}" | xargs)"
+          if [ -z "${APP_BASE_DOMAIN_EFFECTIVE}" ]; then
+            APP_BASE_DOMAIN_EFFECTIVE="suncoast.systems"
+          fi
+
+          DEFAULT_APP_AUTH_BASE_URL_PRODUCTION="https://${{ github.event.repository.name }}.${APP_BASE_DOMAIN_EFFECTIVE}"
+          DEFAULT_APP_AUTH_BASE_URL_PREVIEW="https://${{ github.event.repository.name }}-preview.${APP_BASE_DOMAIN_EFFECTIVE}"
+          APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE="$(printf '%s' "${APP_AUTH_BASE_URL_PRODUCTION:-}" | xargs)"
+          APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE="$(printf '%s' "${APP_AUTH_BASE_URL_PREVIEW:-}" | xargs)"
+          if [ -z "${APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE}" ]; then
+            APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE="${DEFAULT_APP_AUTH_BASE_URL_PRODUCTION}"
+          fi
+          if [ -z "${APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE}" ]; then
+            APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE="${DEFAULT_APP_AUTH_BASE_URL_PREVIEW}"
+          fi
+
+          AUTH_GATEWAY_URL_EFFECTIVE="$(printf '%s' "${APP_AUTH_GATEWAY_URL:-}" | xargs)"
+          if [ -z "${AUTH_GATEWAY_URL_EFFECTIVE}" ]; then
+            AUTH_GATEWAY_URL_EFFECTIVE="https://login.suncoast.systems"
+          fi
+          AUTH_GATEWAY_URL_EFFECTIVE="${AUTH_GATEWAY_URL_EFFECTIVE%/}"
+
+          validate_https_url() {
+            local label="$1"
+            local value="$2"
+
+            if [[ ! "$value" =~ ^https://[^[:space:]]+$ ]]; then
+              echo "${label} must be a valid https URL. Current value: ${value}" >&2
+              exit 1
+            fi
+          }
+
+          validate_https_url "APP_AUTH_GATEWAY_URL" "${AUTH_GATEWAY_URL_EFFECTIVE}"
+          validate_https_url "APP_AUTH_BASE_URL_PRODUCTION" "${APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE}"
+          validate_https_url "APP_AUTH_BASE_URL_PREVIEW" "${APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE}"
+
           CACHE_REFRESH_ALLOWED_CLIENTS="cms-site-${KEYCLOAK_REALM}"
           KEYCLOAK_AUTH_HOST_EFFECTIVE="$(printf '%s' "${KEYCLOAK_AUTH_HOST:-}" | xargs)"
           if [ -z "${KEYCLOAK_AUTH_HOST_EFFECTIVE}" ]; then
@@ -301,6 +345,78 @@ jobs:
           echo "cache_refresh_auth_issuer=${CACHE_REFRESH_AUTH_ISSUER}" >> "$GITHUB_OUTPUT"
           echo "cache_refresh_auth_jwks_url=${CACHE_REFRESH_AUTH_JWKS_URL}" >> "$GITHUB_OUTPUT"
           echo "directus_auth_token_url=${DIRECTUS_AUTH_TOKEN_URL}" >> "$GITHUB_OUTPUT"
+          echo "app_auth_gateway_url=${AUTH_GATEWAY_URL_EFFECTIVE}" >> "$GITHUB_OUTPUT"
+          echo "app_auth_app_slug_production=${APP_AUTH_APP_SLUG_PRODUCTION}" >> "$GITHUB_OUTPUT"
+          echo "app_auth_app_slug_preview=${APP_AUTH_APP_SLUG_PREVIEW}" >> "$GITHUB_OUTPUT"
+
+          upsert_auth_gateway_app() {
+            local slug="$1"
+            local display_name="$2"
+            local base_url="$3"
+            local get_status create_status update_status
+            local -a auth_headers
+
+            auth_headers=("--header" "Content-Type: application/json")
+            if [ -n "${AUTH_GATEWAY_ADMIN_TOKEN:-}" ]; then
+              auth_headers+=("--header" "Authorization: Bearer ${AUTH_GATEWAY_ADMIN_TOKEN}")
+            fi
+
+            jq -n \
+              --arg slug "$slug" \
+              --arg display_name "$display_name" \
+              --arg base_url "$base_url" \
+              '{
+                slug: $slug,
+                display_name: $display_name,
+                base_url: $base_url,
+                base_urls: [$base_url],
+                enabled: true
+              }' > auth-gateway-app-payload.json
+
+            get_status=$(curl -sS -o auth-gateway-app-get.json -w "%{http_code}" \
+              "${auth_headers[@]}" \
+              "${AUTH_GATEWAY_URL_EFFECTIVE}/v1/apps/${slug}")
+
+            if [ "$get_status" = "200" ]; then
+              update_status=$(curl -sS -o auth-gateway-app-update.json -w "%{http_code}" \
+                "${auth_headers[@]}" \
+                --request PUT \
+                --data @auth-gateway-app-payload.json \
+                "${AUTH_GATEWAY_URL_EFFECTIVE}/v1/apps/${slug}")
+              if [ "$update_status" != "200" ]; then
+                echo "Failed to update auth-gateway app '${slug}' (HTTP ${update_status})." >&2
+                cat auth-gateway-app-update.json || true
+                exit 1
+              fi
+              return
+            fi
+
+            if [ "$get_status" != "404" ]; then
+              echo "Failed to lookup auth-gateway app '${slug}' (HTTP ${get_status})." >&2
+              cat auth-gateway-app-get.json || true
+              exit 1
+            fi
+
+            create_status=$(curl -sS -o auth-gateway-app-create.json -w "%{http_code}" \
+              "${auth_headers[@]}" \
+              --request POST \
+              --data @auth-gateway-app-payload.json \
+              "${AUTH_GATEWAY_URL_EFFECTIVE}/v1/apps")
+            if [ "$create_status" != "201" ]; then
+              echo "Failed to create auth-gateway app '${slug}' (HTTP ${create_status})." >&2
+              cat auth-gateway-app-create.json || true
+              exit 1
+            fi
+          }
+
+          upsert_auth_gateway_app \
+            "${APP_AUTH_APP_SLUG_PRODUCTION}" \
+            "${{ github.event.repository.name }} Production" \
+            "${APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE}"
+          upsert_auth_gateway_app \
+            "${APP_AUTH_APP_SLUG_PREVIEW}" \
+            "${{ github.event.repository.name }} Preview" \
+            "${APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE}"
 
           create_var() {
             local workspace_id="$1"
@@ -358,6 +474,9 @@ jobs:
             create_var "$workspace_id" "cache_refresh_auth_issuer" "$CACHE_REFRESH_AUTH_ISSUER" "refresh token issuer"
             create_var "$workspace_id" "cache_refresh_auth_jwks_url" "$CACHE_REFRESH_AUTH_JWKS_URL" "refresh token JWKS URL"
             create_var "$workspace_id" "cache_refresh_auth_allowed_clients" "$CACHE_REFRESH_ALLOWED_CLIENTS" "allowed refresh token clients"
+            create_var "$workspace_id" "app_auth_gateway_url" "$AUTH_GATEWAY_URL_EFFECTIVE" "auth gateway base URL"
+            create_var "$workspace_id" "app_auth_app_slug_production" "$APP_AUTH_APP_SLUG_PRODUCTION" "auth gateway app slug for production login"
+            create_var "$workspace_id" "app_auth_app_slug_preview" "$APP_AUTH_APP_SLUG_PREVIEW" "auth gateway app slug for preview login"
             create_var "$workspace_id" "deployment_environment" "$deployment_environment" "deployment environment"
             create_var "$workspace_id" "d1_dev_cache_name" "$D1_DEV_CACHE_NAME" "preview D1 cache database name"
             create_var "$workspace_id" "d1_prod_cache_name" "$D1_PROD_CACHE_NAME" "production D1 cache database name"
@@ -413,6 +532,9 @@ jobs:
           TF_VAR_cache_refresh_auth_issuer: ${{ toJSON(steps.create_workspace_vars.outputs.cache_refresh_auth_issuer) }}
           TF_VAR_cache_refresh_auth_jwks_url: ${{ toJSON(steps.create_workspace_vars.outputs.cache_refresh_auth_jwks_url) }}
           TF_VAR_cache_refresh_auth_allowed_clients: ${{ toJSON(steps.create_workspace_vars.outputs.cache_refresh_auth_allowed_clients) }}
+          TF_VAR_app_auth_gateway_url: ${{ toJSON(steps.create_workspace_vars.outputs.app_auth_gateway_url) }}
+          TF_VAR_app_auth_app_slug_production: ${{ toJSON(steps.create_workspace_vars.outputs.app_auth_app_slug_production) }}
+          TF_VAR_app_auth_app_slug_preview: ${{ toJSON(steps.create_workspace_vars.outputs.app_auth_app_slug_preview) }}
           TF_VAR_app_build_version: ${{ toJSON(steps.build_meta.outputs.app_build_version) }}
           TF_VAR_app_build_commit: ${{ toJSON(steps.build_meta.outputs.app_build_commit) }}
           TF_VAR_app_build_timestamp: ${{ toJSON(steps.build_meta.outputs.app_build_timestamp) }}

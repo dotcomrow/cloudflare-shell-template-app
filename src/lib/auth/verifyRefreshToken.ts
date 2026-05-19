@@ -10,7 +10,6 @@ import type {
 } from "./verifyRefreshToken/types";
 import { decodeJwtPart, parseCsvValues, parsePositiveInt, toBytes } from "./verifyRefreshToken/utils";
 import {
-  appendJwksUrl,
   issuerMatches,
   resolveExpectedIssuers,
   resolveJwksUrls,
@@ -72,8 +71,11 @@ export async function verifyRefreshBearerToken(
     return { ok: false, error: "Token client is not allowed." };
   }
 
-  let jwksUrls = resolveJwksUrls(expectedIssuers);
-  jwksUrls = appendJwksUrl(jwksUrls, toJwksUrlFromIssuer(payload.iss ?? ""));
+  const jwksUrls = resolveJwksUrls(expectedIssuers);
+  const issuerDerivedJwksUrl = toJwksUrlFromIssuer(payload.iss ?? "");
+  if (issuerDerivedJwksUrl && !jwksUrls.includes(issuerDerivedJwksUrl)) {
+    jwksUrls.push(issuerDerivedJwksUrl);
+  }
   if (jwksUrls.length === 0) {
     return { ok: false, error: "No JWKS URL is configured for token verification." };
   }

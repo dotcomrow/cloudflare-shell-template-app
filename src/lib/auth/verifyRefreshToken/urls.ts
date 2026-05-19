@@ -135,6 +135,11 @@ export function resolveExpectedIssuers(): string[] {
 export function resolveJwksUrls(expectedIssuers: string[]): string[] {
   const urls = new Set<string>();
 
+  const derivedFromToken = deriveJwksUrlFromTokenUrl(process.env.DIRECTUS_AUTH_TOKEN_URL);
+  if (derivedFromToken) {
+    urls.add(derivedFromToken);
+  }
+
   parseCsvValues(process.env.CACHE_REFRESH_AUTH_JWKS_URL)
     .map(normalizeUrl)
     .filter((value): value is string => Boolean(value))
@@ -144,11 +149,6 @@ export function resolveJwksUrls(expectedIssuers: string[]): string[] {
     .map(toJwksUrlFromIssuer)
     .filter((value): value is string => Boolean(value))
     .forEach((value) => urls.add(value));
-
-  const derivedFromToken = deriveJwksUrlFromTokenUrl(process.env.DIRECTUS_AUTH_TOKEN_URL);
-  if (derivedFromToken) {
-    urls.add(derivedFromToken);
-  }
 
   return Array.from(urls);
 }

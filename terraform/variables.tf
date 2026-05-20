@@ -96,11 +96,16 @@ variable "app_auth_gateway_admin_url" {
 }
 
 variable "app_auth_gateway_admin_token" {
-  description = "Optional bearer token for auth-gateway admin API calls."
+  description = "Bearer token for authenticated auth-gateway admin API calls."
   type        = string
   default     = ""
   nullable    = false
   sensitive   = true
+
+  validation {
+    condition     = !var.manage_auth_gateway_app_registrations || trimspace(var.app_auth_gateway_admin_token) != ""
+    error_message = "app_auth_gateway_admin_token must be set when manage_auth_gateway_app_registrations is true."
+  }
 }
 
 variable "manage_auth_gateway_app_registrations" {

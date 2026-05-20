@@ -12,6 +12,13 @@ resource "terraform_data" "auth_gateway_app_registrations" {
 
   depends_on = [cloudflare_workers_deployment.app_production]
 
+  lifecycle {
+    precondition {
+      condition     = trimspace(var.app_auth_gateway_admin_token) != ""
+      error_message = "app_auth_gateway_admin_token is required when manage_auth_gateway_app_registrations is true."
+    }
+  }
+
   provisioner "local-exec" {
     interpreter = ["/bin/sh", "-c"]
 
@@ -37,6 +44,8 @@ base_url_preview = os.environ.get("APP_AUTH_BASE_URL_PREVIEW", "").strip()
 
 if not base_url:
     raise SystemExit("APP_AUTH_GATEWAY_ADMIN_URL is required.")
+if not token:
+    raise SystemExit("APP_AUTH_GATEWAY_ADMIN_TOKEN is required for authenticated auth-gateway /v1/apps writes.")
 if not slug_prod:
     raise SystemExit("APP_AUTH_APP_SLUG_PRODUCTION is required.")
 if not slug_preview:
@@ -49,9 +58,11 @@ if not base_url_preview:
 if not project_name:
     project_name = "App"
 
-headers = {"Content-Type": "application/json"}
-if token:
-    headers["Authorization"] = f"Bearer {token}"
+headers = {
+    "Accept": "application/json",
+    "Content-Type": "application/json",
+    "Authorization": f"Bearer {token}",
+}
 
 apps = [
     {

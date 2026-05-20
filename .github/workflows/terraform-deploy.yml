@@ -38,6 +38,8 @@ jobs:
       - name: Resolve deployment target
         id: target
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        env:
+          AUTH_GATEWAY_ADMIN_TOKEN: ${{ secrets.AUTH_GATEWAY_ADMIN_TOKEN }}
         run: |
           PROD_WORKSPACE="${{ github.event.repository.name }}"
           PREVIEW_WORKSPACE="${{ github.event.repository.name }}-preview"
@@ -116,6 +118,13 @@ jobs:
           validate_https_url "APP_AUTH_GATEWAY_ADMIN_URL" "${APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}"
           validate_https_url "APP_AUTH_BASE_URL_PRODUCTION" "${APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE}"
           validate_https_url "APP_AUTH_BASE_URL_PREVIEW" "${APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE}"
+
+          AUTH_GATEWAY_ADMIN_TOKEN_EFFECTIVE="$(printf '%s' "${AUTH_GATEWAY_ADMIN_TOKEN:-}" | xargs)"
+          if [ -z "${AUTH_GATEWAY_ADMIN_TOKEN_EFFECTIVE}" ]; then
+            echo "Missing required GitHub secret: AUTH_GATEWAY_ADMIN_TOKEN" >&2
+            echo "Auth-gateway app registration writes to ${APP_AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}/v1/apps require bearer auth." >&2
+            exit 1
+          fi
 
           KEYCLOAK_AUTH_HOST_EFFECTIVE="$(printf '%s' "${KEYCLOAK_AUTH_HOST:-}" | xargs)"
           if [ -z "${KEYCLOAK_AUTH_HOST_EFFECTIVE}" ]; then

@@ -644,15 +644,31 @@ function getRedirectUri(config: AuthRuntimeConfig): string {
 }
 
 function getPostLogoutRedirectUri(config: AuthRuntimeConfig, overrideValue?: string): string {
+  const normalizePostLogoutRedirectUri = (value: string): string => {
+    const source = asNonEmptyString(value);
+    if (!source) {
+      return "";
+    }
+    try {
+      const parsed = new URL(source, window.location.origin);
+      if (!parsed.pathname) {
+        parsed.pathname = "/";
+      }
+      return parsed.toString();
+    } catch {
+      return source;
+    }
+  };
+
   const explicitOverride = asNonEmptyString(overrideValue);
   if (explicitOverride) {
-    return explicitOverride;
+    return normalizePostLogoutRedirectUri(explicitOverride);
   }
   const configured = asNonEmptyString(config.postLogoutRedirectUri);
   if (configured) {
-    return configured;
+    return normalizePostLogoutRedirectUri(configured);
   }
-  return window.location.origin;
+  return new URL("/", window.location.origin).toString();
 }
 
 function normalizePath(value: string | undefined, fallback: string): string {

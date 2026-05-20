@@ -307,15 +307,20 @@ jobs:
             APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE="${DEFAULT_APP_AUTH_BASE_URL_PREVIEW}"
           fi
 
+          DEFAULT_AUTH_GATEWAY_URL="https://login.suncoast.systems"
+          if [ "${KEYCLOAK_REALM}" = "internal" ]; then
+            DEFAULT_AUTH_GATEWAY_URL="https://login-internal.suncoast.systems"
+          fi
+
           AUTH_GATEWAY_URL_EFFECTIVE="$(printf '%s' "${APP_AUTH_GATEWAY_URL:-}" | xargs)"
           if [ -z "${AUTH_GATEWAY_URL_EFFECTIVE}" ]; then
-            AUTH_GATEWAY_URL_EFFECTIVE="https://login.suncoast.systems"
+            AUTH_GATEWAY_URL_EFFECTIVE="${DEFAULT_AUTH_GATEWAY_URL}"
           fi
           AUTH_GATEWAY_URL_EFFECTIVE="${AUTH_GATEWAY_URL_EFFECTIVE%/}"
 
           AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="$(printf '%s' "${APP_AUTH_GATEWAY_ADMIN_URL:-}" | xargs)"
           if [ -z "${AUTH_GATEWAY_ADMIN_URL_EFFECTIVE}" ]; then
-            AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="https://login.suncoast.systems"
+            AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="${DEFAULT_AUTH_GATEWAY_URL}"
           fi
           AUTH_GATEWAY_ADMIN_URL_EFFECTIVE="${AUTH_GATEWAY_ADMIN_URL_EFFECTIVE%/}"
 

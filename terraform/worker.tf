@@ -75,7 +75,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "APP_AUTH_GATEWAY_URL"
-      text = var.app_auth_gateway_url
+      text = local.app_auth_gateway_url_effective
     },
     {
       type = "plain_text"

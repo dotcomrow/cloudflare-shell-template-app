@@ -72,25 +72,25 @@ variable "app_auth_app_slug_preview" {
 }
 
 variable "app_auth_gateway_url" {
-  description = "Auth-gateway base URL used by browser login."
+  description = "Auth-gateway base URL used by browser login. Leave empty to default by keycloak_realm (internal -> https://login-internal.suncoast.systems, external -> https://login.suncoast.systems)."
   type        = string
-  default     = "https://login.suncoast.systems"
+  default     = ""
   nullable    = false
 
   validation {
-    condition = can(regex("^https://[^\\s]+$", trimspace(var.app_auth_gateway_url)))
+    condition = trimspace(var.app_auth_gateway_url) == "" || can(regex("^https://[^\\s]+$", trimspace(var.app_auth_gateway_url)))
     error_message = "app_auth_gateway_url must be a valid https URL."
   }
 }
 
 variable "app_auth_gateway_admin_url" {
-  description = "Auth-gateway admin API base URL used for app registration updates."
+  description = "Auth-gateway admin API base URL used for app registration updates. Leave empty to default by keycloak_realm (internal -> https://login-internal.suncoast.systems, external -> https://login.suncoast.systems)."
   type        = string
-  default     = "https://login.suncoast.systems"
+  default     = ""
   nullable    = false
 
   validation {
-    condition     = can(regex("^https://[^\\s]+$", trimspace(var.app_auth_gateway_admin_url)))
+    condition     = trimspace(var.app_auth_gateway_admin_url) == "" || can(regex("^https://[^\\s]+$", trimspace(var.app_auth_gateway_admin_url)))
     error_message = "app_auth_gateway_admin_url must be a valid https URL."
   }
 }

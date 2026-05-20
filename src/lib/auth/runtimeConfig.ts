@@ -6,15 +6,18 @@ import {
 } from "./keycloakRealm";
 
 const DEFAULT_SCOPE = "openid profile email";
-const DEFAULT_GATEWAY_URL = "https://login.suncoast.systems";
+const DEFAULT_GATEWAY_URL_EXTERNAL = "https://login.suncoast.systems";
+const DEFAULT_GATEWAY_URL_INTERNAL = "https://login-internal.suncoast.systems";
 const DEFAULT_GATEWAY_APP_SLUG = "shell";
 const DEFAULT_GATEWAY_OIDC_CLIENT_ID = "auth-gateway-public";
 const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
 const DEFAULT_GATEWAY_START_PATH = "/start";
 const DEFAULT_GATEWAY_EXCHANGE_PATH = "/v1/auth/exchange";
 const DEFAULT_BROWSER_AUTH_HOST = "auth.suncoast.systems";
-const CANONICAL_AUTH_HOST = normalizeAuthHost(process.env.APP_AUTH_BROWSER_HOST) ?? DEFAULT_BROWSER_AUTH_HOST;
 const CANONICAL_KEYCLOAK_REALM = resolveKeycloakRealmFromEnv();
+const DEFAULT_GATEWAY_URL =
+  CANONICAL_KEYCLOAK_REALM === "internal" ? DEFAULT_GATEWAY_URL_INTERNAL : DEFAULT_GATEWAY_URL_EXTERNAL;
+const CANONICAL_AUTH_HOST = normalizeAuthHost(process.env.APP_AUTH_BROWSER_HOST) ?? DEFAULT_BROWSER_AUTH_HOST;
 const CANONICAL_AUTH_BASE_PATH = keycloakOidcBasePathForRealm(CANONICAL_KEYCLOAK_REALM);
 const CANONICAL_TOKEN_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/token`;
 const CANONICAL_AUTHORIZATION_URL = `https://${CANONICAL_AUTH_HOST}${CANONICAL_AUTH_BASE_PATH}/auth`;

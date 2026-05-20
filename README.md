@@ -73,9 +73,9 @@ Set this at repository or organization scope:
 - `APP_AUTH_BASE_URL_PRODUCTION` (optional; explicit production app URL for auth-gateway allowlist; default `https://<repo-name>.<APP_BASE_DOMAIN>`)
 - `APP_AUTH_BASE_URL_PREVIEW` (optional; explicit preview app URL for auth-gateway allowlist; default `https://<repo-name>-preview.<APP_BASE_DOMAIN>`)
 
-Optional GitHub secret:
+Required GitHub secret:
 
-- `AUTH_GATEWAY_ADMIN_TOKEN` (required only when `/v1/apps` on `APP_AUTH_GATEWAY_ADMIN_URL` is protected; workflows pass this to Terraform as `TF_VAR_app_auth_gateway_admin_token`)
+- `AUTH_GATEWAY_ADMIN_TOKEN` (required; workflows pass this to Terraform as `TF_VAR_app_auth_gateway_admin_token` for authenticated `/v1/apps` writes)
 
 If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
 workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).
@@ -135,7 +135,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_auth_enabled` (optional; defaults to true when gateway or OIDC browser auth config is present)
 - `app_auth_gateway_url` (optional; default `https://login.suncoast.systems`)
 - `app_auth_gateway_admin_url` (optional; default `https://login.suncoast.systems`; used by Terraform agent for auth-gateway app registration)
-- `app_auth_gateway_admin_token` (optional sensitive; bearer token used by Terraform agent for auth-gateway app registration)
+- `app_auth_gateway_admin_token` (sensitive; required when `manage_auth_gateway_app_registrations=true`; bearer token used by Terraform agent for auth-gateway app registration)
 - `manage_auth_gateway_app_registrations` (default `true`; when enabled, Terraform agent keeps auth-gateway app slugs/base URLs up to date via `/v1/apps`)
 - `app_auth_gateway_request_timeout_seconds` (default `30`; timeout for Terraform agent auth-gateway API requests)
 - `app_auth_base_url_production` (optional; default `https://<project_name>.<domain>` for auth-gateway registration)

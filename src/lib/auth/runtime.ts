@@ -341,62 +341,6 @@ function parseAccessTokenExpiryMs(token: string): number | null {
   return Math.floor(expSeconds * 1000);
 }
 
-function isClientIdInAudience(payload: Record<string, unknown>, clientId: string): boolean {
-  const normalizedClientId = asNonEmptyString(clientId);
-  if (!normalizedClientId) {
-    return true;
-  }
-
-  const audience = payload.aud;
-  if (typeof audience === "string") {
-    return asNonEmptyString(audience) === normalizedClientId;
-  }
-
-  if (Array.isArray(audience)) {
-    return audience.some((entry) => asNonEmptyString(typeof entry === "string" ? entry : "") === normalizedClientId);
-  }
-
-  return false;
-}
-
-function getSafeIdTokenHintForLogout(token: string, clientId: string): string {
-  if (!token) {
-    return "";
-  }
-
-  const payload = decodeJwtPayload(token);
-  if (!payload || Object.keys(payload).length === 0) {
-    return "";
-  }
-
-  const subject = asNonEmptyString(typeof payload.sub === "string" ? payload.sub : "");
-  const issuer = asNonEmptyString(typeof payload.iss === "string" ? payload.iss : "");
-  if (!subject || !issuer) {
-    return "";
-  }
-
-  const typ = asNonEmptyString(typeof payload.typ === "string" ? payload.typ : "").toLowerCase();
-  if (typ !== "id") {
-    return "";
-  }
-
-  const normalizedClientId = asNonEmptyString(clientId);
-  if (!normalizedClientId) {
-    return token;
-  }
-
-  const azp = asNonEmptyString(typeof payload.azp === "string" ? payload.azp : "");
-  if (azp && azp !== normalizedClientId) {
-    return "";
-  }
-
-  if (!isClientIdInAudience(payload, normalizedClientId)) {
-    return "";
-  }
-
-  return token;
-}
-
 function extractClientIdFromToken(token: string): string {
   const payload = decodeJwtPayload(token);
 
@@ -1338,7 +1282,6 @@ async function refreshProfile(): Promise<AuthProfile | null> {
 async function logout(options?: AuthLogoutOptions): Promise<void> {
   const store = getStore();
   const { config } = store;
-  const idToken = asNonEmptyString(store.state.idToken);
   const configuredClientId = asNonEmptyString(config.clientId);
   const returnTo = getPostLogoutRedirectUri(config, options?.returnTo);
   const localOnly = options?.localOnly === true;
@@ -1365,13 +1308,12 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
   if (logoutUrl) {
     const target = new URL(logoutUrl);
     target.searchParams.set("post_logout_redirect_uri", returnTo);
+    // Avoid forwarding id_token_hint because stale/cross-client ID tokens can trigger
+    // provider-side "Invalid parameter: id_token_hint" failures.
+    target.searchParams.delete("id_token_hint");
 
-    const idTokenHint = getSafeIdTokenHintForLogout(idToken, configuredClientId);
-    if (idTokenHint) {
-      target.searchParams.set("id_token_hint", idTokenHint);
-    }
-
-    const logoutClientId = configuredClientId || (idTokenHint ? extractClientIdFromToken(idTokenHint) : "");
+    const logoutClientId =
+      configuredClientId || extractClientIdFromToken(asNonEmptyString(store.state.idToken));
     if (logoutClientId) {
       target.searchParams.set("client_id", logoutClientId);
     }

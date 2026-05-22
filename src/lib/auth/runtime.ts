@@ -1299,6 +1299,9 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
   const store = getStore();
   const { config } = store;
   const configuredClientId = asNonEmptyString(config.clientId);
+  const currentIdToken = asNonEmptyString(store.state.idToken);
+  const idTokenClientId = extractClientIdFromToken(currentIdToken);
+  const accessTokenClientId = extractClientIdFromToken(asNonEmptyString(store.state.accessToken));
   const returnTo = getPostLogoutRedirectUri(config, options?.returnTo);
   const localOnly = options?.localOnly === true;
 
@@ -1324,14 +1327,22 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
   if (logoutUrl) {
     const target = new URL(logoutUrl);
     target.searchParams.set("post_logout_redirect_uri", returnTo);
-    // Avoid forwarding id_token_hint because stale/cross-client ID tokens can trigger
-    // provider-side "Invalid parameter: id_token_hint" failures.
-    target.searchParams.delete("id_token_hint");
 
+    // Prefer token-derived client IDs so logout parameters stay aligned with
+    // the active browser session when static config drifts.
     const logoutClientId =
-      configuredClientId || extractClientIdFromToken(asNonEmptyString(store.state.idToken));
+      idTokenClientId || configuredClientId || accessTokenClientId;
     if (logoutClientId) {
       target.searchParams.set("client_id", logoutClientId);
+    }
+
+    // Provide a valid id_token_hint when possible so Keycloak can complete
+    // provider logout without stopping on the intermediate confirmation page.
+    const canUseIdTokenHint = Boolean(currentIdToken);
+    if (canUseIdTokenHint) {
+      target.searchParams.set("id_token_hint", currentIdToken);
+    } else {
+      target.searchParams.delete("id_token_hint");
     }
 
     window.location.assign(target.toString());

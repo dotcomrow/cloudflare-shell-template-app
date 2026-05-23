@@ -967,6 +967,15 @@ svg {
   line-height: 1.3;
 }
 
+.shell-page-access-gate__spinner {
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  border: 2px solid rgba(148, 163, 184, 0.45);
+  border-top-color: #93c5fd;
+  animation: shell-page-access-gate-spin 0.9s linear infinite;
+}
+
 .shell-page-access-gate__message {
   margin: 0;
   color: #cbd5e1;
@@ -1007,6 +1016,15 @@ svg {
 .shell-page-access-gate__action:focus-visible {
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
+}
+
+@keyframes shell-page-access-gate-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 html.shell-force-login-pending #cms-root {

@@ -14,6 +14,12 @@ const FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS = 60000;
 const SESSION_KEY_RETURN_TO = "suncoast.auth.return_to";
 const ACCESS_DENIED_TERMINAL_MARKER_KEY = "suncoast.force_login.access_denied_terminal";
 
+type ForceLoginAttemptMarker = {
+  url: string;
+  ts: number;
+  reason?: string;
+};
+
 const initialAuthState: AuthState = {
   status: "idle",
   isAuthenticated: false,
@@ -148,6 +154,24 @@ function markTerminalAccessDenied(url: string): void {
   }
 }
 
+function markForceLoginAttempt(url: string, reason: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  const marker: ForceLoginAttemptMarker = {
+    url: url.trim(),
+    ts: Date.now(),
+    reason: reason.trim(),
+  };
+
+  try {
+    window.sessionStorage.setItem(FORCE_LOGIN_ATTEMPT_MARKER_KEY, JSON.stringify(marker));
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
 function consumeTerminalAccessDenied(url: string): boolean {
   if (typeof window === "undefined") {
     return false;
@@ -235,6 +259,44 @@ function hadRecentForceLoginAttempt(url: string, windowMs: number): boolean {
   }
 }
 
+function getRecentForceLoginAttemptMsRemaining(url: string, windowMs: number): number | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  let raw = "";
+  try {
+    raw = window.sessionStorage.getItem(FORCE_LOGIN_ATTEMPT_MARKER_KEY) ?? "";
+  } catch {
+    return null;
+  }
+
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as ForceLoginAttemptMarker | null;
+    if (!parsed || typeof parsed !== "object") {
+      return null;
+    }
+    if (typeof parsed.url !== "string" || parsed.url.trim() !== url.trim()) {
+      return null;
+    }
+    const timestamp = Number(parsed.ts);
+    if (!Number.isFinite(timestamp) || timestamp <= 0) {
+      return null;
+    }
+    const elapsedMs = Date.now() - timestamp;
+    if (elapsedMs >= windowMs) {
+      return null;
+    }
+    return Math.max(0, windowMs - elapsedMs);
+  } catch {
+    return null;
+  }
+}
+
 export default function PageAccessGate({
   config,
   forceLoginForPageAccess,
@@ -274,6 +336,7 @@ export default function PageAccessGate({
       }
       attemptedLoginRef.current = true;
       loginInFlightRef.current = true;
+      markForceLoginAttempt(window.location.href, "gateway");
       setPhase("redirecting");
       setMessage("Redirecting to sign-in...");
       window.location.assign(gatewayStartUrl);
@@ -341,6 +404,7 @@ export default function PageAccessGate({
     }
     loginInFlightRef.current = true;
     attemptedLoginRef.current = true;
+    markForceLoginAttempt(window.location.href, "runtime");
     setPhase("redirecting");
     setMessage("Redirecting to sign-in...");
     try {
@@ -387,6 +451,11 @@ export default function PageAccessGate({
       return;
     }
 
+    const recentAttemptRemainingMs = getRecentForceLoginAttemptMsRemaining(
+      window.location.href,
+      FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS,
+    );
+
     if (
       !attemptedLoginRef.current &&
       hadRecentForceLoginAttempt(window.location.href, FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS)
@@ -426,9 +495,19 @@ export default function PageAccessGate({
 
     const hasAnyToken = Boolean(authState.accessToken || authState.idToken);
     if (!authState.isAuthenticated || !hasAnyToken) {
+      if (authState.status === "error") {
+        setPhase("error");
+        setMessage(authState.error ?? "Unable to finish sign-in.");
+        return;
+      }
       if (authState.status === "authenticating") {
         setPhase("redirecting");
         setMessage("Redirecting to sign-in...");
+        return;
+      }
+      if (recentAttemptRemainingMs !== null) {
+        setPhase("checking");
+        setMessage("Signing in...");
         return;
       }
       if (!attemptedLoginRef.current) {
@@ -452,6 +531,7 @@ export default function PageAccessGate({
     }
 
     loginInFlightRef.current = false;
+    clearAccessGateMarkers();
     setPhase("allowed");
     setMessage("");
   }, [
@@ -526,7 +606,7 @@ export default function PageAccessGate({
   const showInteractiveActions = !terminalDenied;
   const showTerminalAction = terminalDenied && hasTerminalAction;
   const showActions = !isResolving && (showInteractiveActions || showTerminalAction);
-  const headingText = isResolving ? "Checking access" : phase === "error" ? "Login unavailable" : "Access denied";
+  const headingText = isResolving ? "Signing in" : phase === "error" ? "Login unavailable" : "Access denied";
   const detailText = message
     || (
       isResolving
@@ -547,6 +627,7 @@ export default function PageAccessGate({
         <h2 id="shell-page-access-gate-title" className="shell-page-access-gate__title">
           {headingText}
         </h2>
+        {isResolving ? <span className="shell-page-access-gate__spinner" aria-hidden="true" /> : null}
         <p className="shell-page-access-gate__message">{detailText}</p>
         {showActions ? (
           <div className="shell-page-access-gate__actions">

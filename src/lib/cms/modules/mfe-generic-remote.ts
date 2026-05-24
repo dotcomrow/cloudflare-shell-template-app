@@ -1,5 +1,6 @@
 "use client";
 
+import { hasRequiredRole } from "../../auth/roles";
 import type { CmsModuleDefinition, CmsModuleMountContext, CmsModuleProps } from "./contract";
 import { normalizeModuleProps } from "./contract";
 
@@ -19,6 +20,10 @@ type GenericRemoteProps = {
   async: Record<string, unknown>;
   input: Record<string, unknown>;
   ui: Record<string, unknown>;
+  secured: boolean;
+  requiredRole: string;
+  unauthorizedMessage: string;
+  hideWhenUnauthorized: boolean;
 };
 
 type RemoteVersionRecord = {
@@ -74,6 +79,22 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
   return fallback;
 }
 
+function asBooleanOrNull(value: unknown): boolean | null {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (["1", "true", "yes", "on"].includes(normalized)) {
+      return true;
+    }
+    if (["0", "false", "no", "off"].includes(normalized)) {
+      return false;
+    }
+  }
+  return null;
+}
+
 function pickString(record: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = asString(record[key]);
@@ -92,6 +113,31 @@ function pickObject(record: Record<string, unknown>, keys: string[]): Record<str
     }
   }
   return {};
+}
+
+function pickStringFromRecords(records: Record<string, unknown>[], keys: string[]): string {
+  for (const record of records) {
+    const value = pickString(record, keys);
+    if (value) {
+      return value;
+    }
+  }
+  return "";
+}
+
+function pickBooleanFromRecords(records: Record<string, unknown>[], keys: string[]): boolean | null {
+  for (const record of records) {
+    for (const key of keys) {
+      if (!(key in record)) {
+        continue;
+      }
+      const parsed = asBooleanOrNull(record[key]);
+      if (parsed !== null) {
+        return parsed;
+      }
+    }
+  }
+  return null;
 }
 
 function normalizeChannel(value: string): PublishChannel | null {
@@ -176,9 +222,69 @@ function toVersionRecord(value: unknown): RemoteVersionRecord | null {
 function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
   const parsed = normalizeModuleProps(rawProps);
   const source = asRecord(parsed);
+  const input = pickObject(source, ["input"]);
+  const ui = pickObject(source, ["ui"]);
+  const securityFromSource = pickObject(source, ["security", "access", "authorization", "auth"]);
+  const securityFromInput = pickObject(input, ["security", "access", "authorization", "auth"]);
+  const securityFromUi = pickObject(ui, ["security", "access", "authorization", "auth"]);
+  const securityRecords = [securityFromSource, securityFromInput, securityFromUi];
+  const allRecords = [source, input, ui, ...securityRecords];
 
   const mountStrategyValue = pickString(source, ["mountStrategy", "mount_strategy"]).toLowerCase();
   const mountStrategy = mountStrategyValue === "iframe" ? "iframe" : "module";
+  const secured =
+    pickBooleanFromRecords(
+      [source, input, ui],
+      [
+        "secured",
+        "secure",
+        "requiresSecurity",
+        "requireSecurity",
+        "securityRequired",
+        "requiresAuth",
+        "requireAuth",
+        "authRequired",
+      ],
+    ) ?? pickBooleanFromRecords(
+      securityRecords,
+      [
+        "enabled",
+        "secured",
+        "secure",
+        "required",
+        "requiresSecurity",
+        "requireSecurity",
+        "requiresAuth",
+        "requireAuth",
+        "authRequired",
+      ],
+    ) ?? false;
+  const requiredRole = pickStringFromRecords(allRecords, [
+    "requiredRole",
+    "required_role",
+    "requiredRoleForAccess",
+    "required_role_for_access",
+    "requiredRoleForPageAccess",
+    "required_role_for_page_access",
+    "role",
+  ]);
+  const unauthorizedMessage = pickStringFromRecords(allRecords, [
+    "unauthorizedMessage",
+    "unauthorized_message",
+    "accessDeniedMessage",
+    "access_denied_message",
+    "accessDeniedText",
+    "access_denied_text",
+  ]);
+  const hideWhenUnauthorized =
+    pickBooleanFromRecords(allRecords, [
+      "hideWhenUnauthorized",
+      "hide_when_unauthorized",
+      "hideIfUnauthorized",
+      "hide_if_unauthorized",
+      "hideWhenDenied",
+      "hide_when_denied",
+    ]) ?? false;
 
   return {
     registryKey: pickString(source, ["registryKey", "registry_key", "moduleKey", "module_key"]),
@@ -197,8 +303,12 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
     ]),
     channel: pickString(source, ["channel", "releaseChannel", "release_channel"]),
     async: pickObject(source, ["async"]),
-    input: pickObject(source, ["input"]),
-    ui: pickObject(source, ["ui"]),
+    input,
+    ui,
+    secured,
+    requiredRole,
+    unauthorizedMessage,
+    hideWhenUnauthorized,
   };
 }
 
@@ -545,6 +655,85 @@ function getRemoteRegistryEntry(moduleKey: string): RemoteRegistryEntry | null {
   return entry;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\"", "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function normalizeRequiredRole(value: string): string {
+  const normalized = value.trim();
+  if (!normalized) {
+    return "";
+  }
+  if (normalized.toLowerCase() === "none") {
+    return "";
+  }
+  return normalized;
+}
+
+function isAuthorizedForModule(
+  context: CmsModuleMountContext,
+  moduleProps: GenericRemoteProps,
+): {
+  ok: boolean;
+  message: string;
+  hide: boolean;
+} {
+  if (!moduleProps.secured) {
+    return { ok: true, message: "", hide: false };
+  }
+
+  const accessToken = asString(context.environment.auth?.accessToken);
+  const idToken = asString(context.environment.auth?.idToken);
+  const isAuthenticated =
+    Boolean(context.environment.auth?.isAuthenticated)
+    || Boolean(accessToken || idToken);
+
+  if (!isAuthenticated) {
+    return {
+      ok: false,
+      message: moduleProps.unauthorizedMessage || "Sign in is required to access this module.",
+      hide: moduleProps.hideWhenUnauthorized,
+    };
+  }
+
+  const requiredRole = normalizeRequiredRole(moduleProps.requiredRole);
+  if (!requiredRole) {
+    return { ok: true, message: "", hide: false };
+  }
+
+  if (!hasRequiredRole(requiredRole, accessToken, idToken)) {
+    return {
+      ok: false,
+      message:
+        moduleProps.unauthorizedMessage
+        || `Your account is missing the required role: ${requiredRole}.`,
+      hide: true,
+    };
+  }
+
+  return { ok: true, message: "", hide: false };
+}
+
+function renderUnauthorizedModuleState(
+  context: CmsModuleMountContext,
+  message: string,
+  hide: boolean,
+): void {
+  context.element.dataset.cmsModuleAccess = "denied";
+  if (hide) {
+    context.element.hidden = true;
+    context.element.innerHTML = "";
+    return;
+  }
+  context.element.hidden = false;
+  context.element.innerHTML = `<div class="cms-module-access-denied" role="status">${escapeHtml(message)}</div>`;
+}
+
 function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {
   const mergedUiInput = {
     ...props.input,
@@ -559,6 +748,16 @@ function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {
     manifestUrl: props.manifestUrl,
     version: props.version,
     routeBase: props.routeBase,
+    secured: props.secured,
+    requiredRole: props.requiredRole,
+    unauthorizedMessage: props.unauthorizedMessage,
+    hideWhenUnauthorized: props.hideWhenUnauthorized,
+    security: {
+      enabled: props.secured,
+      requiredRole: props.requiredRole,
+      unauthorizedMessage: props.unauthorizedMessage,
+      hideWhenUnauthorized: props.hideWhenUnauthorized,
+    },
   });
 }
 
@@ -576,6 +775,14 @@ async function mountGenericRemoteModule(
   if (!registryKey) {
     throw new Error("Missing required registryKey for mfe-generic-remote module.");
   }
+
+  const access = isAuthorizedForModule(context, moduleProps);
+  if (!access.ok) {
+    renderUnauthorizedModuleState(context, access.message, access.hide);
+    return;
+  }
+  delete context.element.dataset.cmsModuleAccess;
+  context.element.hidden = false;
 
   const bundleUrl = await resolveBundleUrl(moduleProps, context);
   if (moduleProps.preload) {

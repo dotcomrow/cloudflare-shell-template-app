@@ -674,6 +674,17 @@ svg {
   width: 100%;
 }
 
+.cms-module-access-denied {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--cms-ui-border) 75%, #b91c1c 25%);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--cms-ui-surface) 88%, #fee2e2 12%);
+  color: color-mix(in srgb, var(--cms-ui-text) 70%, #991b1b 30%);
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
 .cms-module-radix-select {
   display: grid;
   gap: 0.5rem;

@@ -335,6 +335,14 @@ Global API for MFEs:
 
 Runtime snapshot also lives at `window.__SUNCOAST_RUNTIME__.auth`.
 
+MFE module access props (for `mfe-generic-remote`):
+
+- Set `secured` (or `requiresAuth`) to `true` in module props to require an authenticated user before the MFE mounts.
+- Set `requiredRole` to require a role found in JWT claims (`roles`, `realm_access.roles`, or `resource_access.*.roles`).
+- Optional `unauthorizedMessage` customizes the denied text.
+- Optional `hideWhenUnauthorized=true` hides the module slot instead of rendering denied text.
+- These values can be provided at root or inside `security`, `input.security`, or `ui.security`.
+
 ## iOS And Android Wrapping (Capacitor)
 
 1. Update `capacitor.config.json` `server.url` to your deployed domain.

@@ -674,6 +674,17 @@ svg {
   width: 100%;
 }
 
+.cms-module-access-denied {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--cms-ui-border) 75%, #b91c1c 25%);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--cms-ui-surface) 88%, #fee2e2 12%);
+  color: color-mix(in srgb, var(--cms-ui-text) 70%, #991b1b 30%);
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
 .cms-module-radix-select {
   display: grid;
   gap: 0.5rem;
@@ -965,6 +976,7 @@ svg {
   margin: 0;
   font-size: 1.05rem;
   line-height: 1.3;
+  text-align: center;
 }
 
 .shell-page-access-gate__spinner {
@@ -974,6 +986,7 @@ svg {
   border: 2px solid rgba(148, 163, 184, 0.45);
   border-top-color: #93c5fd;
   animation: shell-page-access-gate-spin 0.9s linear infinite;
+  justify-self: center;
 }
 
 .shell-page-access-gate__message {
@@ -981,12 +994,14 @@ svg {
   color: #cbd5e1;
   font-size: 0.95rem;
   line-height: 1.45;
+  text-align: center;
 }
 
 .shell-page-access-gate__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+  justify-content: center;
 }
 
 .shell-page-access-gate__action {

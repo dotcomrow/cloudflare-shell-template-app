@@ -976,6 +976,7 @@ svg {
   margin: 0;
   font-size: 1.05rem;
   line-height: 1.3;
+  text-align: center;
 }
 
 .shell-page-access-gate__spinner {
@@ -985,6 +986,7 @@ svg {
   border: 2px solid rgba(148, 163, 184, 0.45);
   border-top-color: #93c5fd;
   animation: shell-page-access-gate-spin 0.9s linear infinite;
+  justify-self: center;
 }
 
 .shell-page-access-gate__message {
@@ -992,12 +994,14 @@ svg {
   color: #cbd5e1;
   font-size: 0.95rem;
   line-height: 1.45;
+  text-align: center;
 }
 
 .shell-page-access-gate__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+  justify-content: center;
 }
 
 .shell-page-access-gate__action {

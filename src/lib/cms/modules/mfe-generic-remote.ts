@@ -140,6 +140,28 @@ function pickBooleanFromRecords(records: Record<string, unknown>[], keys: string
   return null;
 }
 
+function pickRequiredRoleFromRecords(
+  allRecords: Record<string, unknown>[],
+  securityRecords: Record<string, unknown>[],
+): string {
+  // Prefer explicit required-role fields from any recognized record.
+  const explicit = pickStringFromRecords(allRecords, [
+    "requiredRole",
+    "required_role",
+    "requiredRoleForAccess",
+    "required_role_for_access",
+    "requiredRoleForPageAccess",
+    "required_role_for_page_access",
+  ]);
+  if (explicit) {
+    return explicit;
+  }
+
+  // Legacy fallback: only allow generic "role" from security containers.
+  // This prevents unrelated top-level "role" fields from bypassing MFE security.
+  return pickStringFromRecords(securityRecords, ["role"]);
+}
+
 function normalizeChannel(value: string): PublishChannel | null {
   const normalized = value.trim().toLowerCase();
   if (normalized === "preview" || normalized === "prod") {
@@ -259,15 +281,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
         "authRequired",
       ],
     ) ?? false;
-  const requiredRole = pickStringFromRecords(allRecords, [
-    "requiredRole",
-    "required_role",
-    "requiredRoleForAccess",
-    "required_role_for_access",
-    "requiredRoleForPageAccess",
-    "required_role_for_page_access",
-    "role",
-  ]);
+  const requiredRole = pickRequiredRoleFromRecords(allRecords, securityRecords);
   const unauthorizedMessage = pickStringFromRecords(allRecords, [
     "unauthorizedMessage",
     "unauthorized_message",

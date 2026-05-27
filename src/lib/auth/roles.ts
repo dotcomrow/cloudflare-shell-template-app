@@ -86,6 +86,13 @@ export function hasRequiredRole(
   if (!normalizedRequiredRole) {
     return true;
   }
-  const roles = extractRolesFromTokens(accessToken, idToken);
-  return roles.has(normalizedRequiredRole);
+
+  const normalizedAccessToken = asNonEmptyString(accessToken);
+  if (normalizedAccessToken) {
+    const rolesFromAccessToken = extractRolesFromTokens(normalizedAccessToken, "");
+    return rolesFromAccessToken.has(normalizedRequiredRole);
+  }
+
+  const rolesFromIdToken = extractRolesFromTokens("", idToken);
+  return rolesFromIdToken.has(normalizedRequiredRole);
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { purgeAppShellCache, refreshAppShellCache } from "@lib/cms/directus";
 import { verifyRefreshBearerToken } from "@lib/auth/verifyRefreshToken";
+import { createServerLogger, summarizeUrlForLog } from "@lib/cms/logging";
 
 type AuthResult =
   | { ok: true }
@@ -10,6 +11,7 @@ type RefreshMode = "refresh" | "purge" | "purge-and-refresh";
 
 const DEFAULT_REFRESH_MAX_ATTEMPTS = 4;
 const DEFAULT_REFRESH_RETRY_BASE_MS = 500;
+const log = createServerLogger("cache-refresh-api");
 
 function shouldExposeAuthReason(): boolean {
   const value = (process.env.CACHE_REFRESH_AUTH_DEBUG ?? "").trim().toLowerCase();
@@ -129,24 +131,43 @@ async function resolveRefreshMode(request: NextRequest): Promise<RefreshMode> {
 async function authorized(request: NextRequest): Promise<AuthResult> {
   const bearer = request.headers.get("authorization") ?? "";
   if (!bearer.startsWith("Bearer ")) {
+    log.warn("auth_missing_bearer_header", {
+      path: request.nextUrl.pathname,
+      method: request.method,
+    });
     return { ok: false, reason: "Missing bearer token." };
   }
 
   const token = bearer.slice("Bearer ".length).trim();
   if (!token) {
+    log.warn("auth_empty_bearer_token", {
+      path: request.nextUrl.pathname,
+      method: request.method,
+    });
     return { ok: false, reason: "Bearer token is empty." };
   }
 
   const verification = await verifyRefreshBearerToken(token);
   if (!verification.ok) {
     console.error("[cache-refresh] auth_failed", { reason: verification.error });
+    log.warn("auth_verification_failed", {
+      reason: verification.error,
+      path: request.nextUrl.pathname,
+      method: request.method,
+    });
     return { ok: false, reason: verification.error };
   }
 
+  log.debug("auth_verified");
   return { ok: true };
 }
 
 export async function handleRefreshRequest(request: NextRequest) {
+  log.info("request_received", {
+    method: request.method,
+    path: request.nextUrl.pathname,
+    url: summarizeUrlForLog(request.nextUrl.toString()),
+  });
   const auth = await authorized(request);
   if (!auth.ok) {
     const body: Record<string, unknown> = {
@@ -164,8 +185,10 @@ export async function handleRefreshRequest(request: NextRequest) {
   }
 
   const mode = await resolveRefreshMode(request);
+  log.info("refresh_mode_resolved", { mode });
   if (mode === "purge") {
     const result = await purgeAppShellCache();
+    log.info("purge_completed", { ok: result.ok, purgedEntries: result.purgedEntries ?? null });
     return NextResponse.json(result, { status: result.ok ? 200 : 500 });
   }
 
@@ -186,12 +209,23 @@ export async function handleRefreshRequest(request: NextRequest) {
     | null = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    log.info("refresh_attempt_start", {
+      attempt,
+      maxAttempts,
+      mode,
+      assetBaseUrl: summarizeUrlForLog(assetBaseUrl),
+    });
     const result =
       mode === "purge-and-refresh"
         ? await refreshAppShellCache({ purgeAll: true, assetBaseUrl })
         : await refreshAppShellCache({ assetBaseUrl });
 
     if (result.ok) {
+      log.info("refresh_attempt_success", {
+        attempt,
+        maxAttempts,
+        mode,
+      });
       return NextResponse.json(result, { status: 200 });
     }
 
@@ -204,14 +238,30 @@ export async function handleRefreshRequest(request: NextRequest) {
       retryable,
       error: result.error,
     });
+    log.warn("refresh_attempt_failed", {
+      attempt,
+      maxAttempts,
+      mode,
+      retryable,
+      error: result.error,
+    });
 
     if (!retryable) {
       break;
     }
 
+    log.info("refresh_retry_scheduled", {
+      attempt,
+      waitMs: retryBaseMs * 2 ** (attempt - 1),
+    });
     await wait(retryBaseMs * 2 ** (attempt - 1));
   }
 
+  log.error("refresh_exhausted", {
+    mode,
+    maxAttempts,
+    error: lastResult?.error ?? "Refresh failed.",
+  });
   return NextResponse.json(lastResult ?? { ok: false, error: "Refresh failed." }, {
     status: 500,
   });

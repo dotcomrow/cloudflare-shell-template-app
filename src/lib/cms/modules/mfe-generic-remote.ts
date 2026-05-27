@@ -3,6 +3,11 @@
 import { hasRequiredRole } from "../../auth/roles";
 import type { CmsModuleDefinition, CmsModuleMountContext, CmsModuleProps } from "./contract";
 import { normalizeModuleProps } from "./contract";
+import {
+  createClientLogger,
+  summarizeAuthStateForLog,
+  summarizeUrlForLog,
+} from "@lib/cms/logging";
 
 type PublishChannel = "preview" | "prod";
 
@@ -45,6 +50,7 @@ type RemoteRegistryEntry = Record<string, unknown>;
 type RemoteMountFunction = CmsModuleDefinition["mount"];
 
 const loadedBundleScripts = new Map<string, Promise<void>>();
+const log = createClientLogger("mfe-generic-remote");
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -142,22 +148,15 @@ function pickBooleanFromRecords(records: Record<string, unknown>[], keys: string
 
 function pickRequiredRoleFromRecords(
   allRecords: Record<string, unknown>[],
-  securityRecords: Record<string, unknown>[],
 ): string {
-  // Prefer explicit required-role fields from any recognized record.
-  const explicit = pickStringFromRecords(allRecords, [
+  // Only honor explicit module-scoped required-role fields.
+  // Do not infer from generic "role" fields to avoid cross-scope coupling.
+  return pickStringFromRecords(allRecords, [
     "requiredRole",
     "required_role",
     "requiredRoleForAccess",
     "required_role_for_access",
   ]);
-  if (explicit) {
-    return explicit;
-  }
-
-  // Legacy fallback: only allow generic "role" from security containers.
-  // This prevents unrelated top-level "role" fields from bypassing MFE security.
-  return pickStringFromRecords(securityRecords, ["role"]);
 }
 
 function normalizeRequiredRoleCandidate(value: string): string {
@@ -290,7 +289,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       "authRequired",
     ],
   );
-  const requiredRole = pickRequiredRoleFromRecords(allRecords, securityRecords);
+  const requiredRole = pickRequiredRoleFromRecords(allRecords);
   const roleRequiresSecurity = Boolean(normalizeRequiredRoleCandidate(requiredRole));
   const secured =
     securedFromTopLevel === true || securedFromNested === true || roleRequiresSecurity
@@ -343,6 +342,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
 }
 
 async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
+  log.debug("fetch_json_start", { url: summarizeUrlForLog(url) });
   const response = await fetch(url, {
     method: "GET",
     headers: {
@@ -352,9 +352,17 @@ async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
   });
 
   if (!response.ok) {
+    log.error("fetch_json_failed", {
+      status: response.status,
+      url: summarizeUrlForLog(url),
+    });
     throw new Error(`Request failed (${response.status}) for ${url}`);
   }
 
+  log.debug("fetch_json_success", {
+    status: response.status,
+    url: summarizeUrlForLog(url),
+  });
   return (await response.json()) as T;
 }
 
@@ -707,6 +715,9 @@ function isAuthorizedForModule(
   hide: boolean;
 } {
   if (!moduleProps.secured) {
+    log.debug("module_access_bypass_unsecured", {
+      registryKey: moduleProps.registryKey,
+    });
     return { ok: true, message: "", hide: false };
   }
 
@@ -717,6 +728,10 @@ function isAuthorizedForModule(
     || Boolean(accessToken || idToken);
 
   if (!isAuthenticated) {
+    log.warn("module_access_denied_not_authenticated", {
+      registryKey: moduleProps.registryKey,
+      auth: summarizeAuthStateForLog(context.environment.auth as unknown as Record<string, unknown>),
+    });
     return {
       ok: false,
       message: moduleProps.unauthorizedMessage || "Sign in is required to access this module.",
@@ -726,10 +741,20 @@ function isAuthorizedForModule(
 
   const requiredRole = normalizeRequiredRole(moduleProps.requiredRole);
   if (!requiredRole) {
+    log.info("module_access_granted_no_role_required", {
+      registryKey: moduleProps.registryKey,
+      secured: moduleProps.secured,
+    });
     return { ok: true, message: "", hide: false };
   }
 
   if (!hasRequiredRole(requiredRole, accessToken, idToken)) {
+    log.warn("module_access_denied_missing_role", {
+      registryKey: moduleProps.registryKey,
+      requiredRole,
+      hideWhenUnauthorized: moduleProps.hideWhenUnauthorized,
+      auth: summarizeAuthStateForLog(context.environment.auth as unknown as Record<string, unknown>),
+    });
     return {
       ok: false,
       message:
@@ -739,6 +764,10 @@ function isAuthorizedForModule(
     };
   }
 
+  log.info("module_access_granted", {
+    registryKey: moduleProps.registryKey,
+    requiredRole,
+  });
   return { ok: true, message: "", hide: false };
 }
 
@@ -751,6 +780,9 @@ function renderUnauthorizedModuleState(
   if (hide) {
     context.element.hidden = true;
     context.element.innerHTML = "";
+    log.info("module_access_denied_hidden", {
+      moduleKey: context.moduleKey,
+    });
     return;
   }
   context.element.hidden = false;
@@ -760,6 +792,9 @@ function renderUnauthorizedModuleState(
       <p class="cms-module-access-denied__message">${escapeHtml(message)}</p>
     </section>
   `;
+  log.info("module_access_denied_rendered_message", {
+    moduleKey: context.moduleKey,
+  });
 }
 
 function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {
@@ -793,6 +828,15 @@ async function mountGenericRemoteModule(
   context: CmsModuleMountContext,
   moduleProps: GenericRemoteProps,
 ): Promise<void | (() => void)> {
+  log.info("module_mount_start", {
+    moduleKey: context.moduleKey,
+    registryKey: moduleProps.registryKey,
+    manifestUrl: summarizeUrlForLog(moduleProps.manifestUrl),
+    version: moduleProps.version,
+    channel: moduleProps.channel,
+    secured: moduleProps.secured,
+    requiredRole: moduleProps.requiredRole,
+  });
   if (moduleProps.mountStrategy !== "module") {
     throw new Error(
       `Mount strategy '${moduleProps.mountStrategy}' is not supported by the shell runtime.`,
@@ -813,22 +857,34 @@ async function mountGenericRemoteModule(
   context.element.hidden = false;
 
   const bundleUrl = await resolveBundleUrl(moduleProps, context);
+  log.info("module_bundle_resolved", {
+    registryKey,
+    bundleUrl: summarizeUrlForLog(bundleUrl),
+  });
   if (moduleProps.preload) {
     void ensureRemoteScriptLoaded(bundleUrl);
+    log.debug("module_bundle_preload_started", { registryKey });
   }
   await ensureRemoteScriptLoaded(bundleUrl);
+  log.info("module_bundle_loaded", { registryKey });
 
   if (context.signal.aborted) {
+    log.warn("module_mount_aborted", { registryKey });
     return;
   }
 
   const registryEntry = getRemoteRegistryEntry(registryKey);
   if (!registryEntry) {
+    log.error("module_registry_entry_missing", { registryKey });
     throw new Error(`Remote module '${registryKey}' did not register in SuncoastMfeRegistry.`);
   }
 
   const remoteDefinition = resolveRemoteDefinitionFromEntry(registryEntry, moduleProps);
   if (!remoteDefinition) {
+    log.error("module_remote_definition_missing_export", {
+      registryKey,
+      entryExport: moduleProps.entryExport,
+    });
     throw new Error(
       `Remote module '${registryKey}' does not expose a usable mount export '${moduleProps.entryExport}'.`,
     );
@@ -839,11 +895,16 @@ async function mountGenericRemoteModule(
     ? normalizeModuleProps(remoteDefinition.resolveProps(remoteProps))
     : remoteProps;
 
-  return remoteDefinition.mount({
+  const cleanup = await remoteDefinition.mount({
     ...context,
     moduleKey: registryKey,
     props: resolvedRemoteProps,
   });
+  log.info("module_mount_success", {
+    registryKey,
+    resolvedModuleKey: registryKey,
+  });
+  return cleanup;
 }
 
 export const mfeGenericRemoteModule: CmsModuleDefinition = {
@@ -852,7 +913,19 @@ export const mfeGenericRemoteModule: CmsModuleDefinition = {
   provider: "mfe",
   componentType: "mfe.remote",
   supportsAsyncConfig: true,
-  resolveProps: (rawProps: unknown): CmsModuleProps => normalizeGenericRemoteProps(rawProps),
+  resolveProps: (rawProps: unknown): CmsModuleProps => {
+    const normalized = normalizeGenericRemoteProps(rawProps);
+    log.debug("resolve_props", {
+      registryKey: normalized.registryKey,
+      secured: normalized.secured,
+      requiredRole: normalized.requiredRole,
+      hideWhenUnauthorized: normalized.hideWhenUnauthorized,
+      version: normalized.version,
+      channel: normalized.channel,
+      manifestUrl: summarizeUrlForLog(normalized.manifestUrl),
+    });
+    return normalized;
+  },
   mount: async (context) => {
     const moduleProps = normalizeGenericRemoteProps(context.props);
     return mountGenericRemoteModule(context, moduleProps);

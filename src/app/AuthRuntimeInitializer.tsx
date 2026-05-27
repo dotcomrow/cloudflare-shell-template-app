@@ -3,12 +3,19 @@
 import { useEffect } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig } from "@lib/auth/types";
+import {
+  createClientLogger,
+  summarizeAuthConfigForLog,
+  summarizeAuthStateForLog,
+  summarizeUrlForLog,
+} from "@lib/cms/logging";
 
 const AUTO_LOGOUT_MIN_WAIT_MS = 250;
 const SHARED_AUTH_COOKIE_NAME = "suncoast_auth_present";
 const SSO_BOOTSTRAP_ATTEMPT_KEY = "suncoast.auth.sso_bootstrap_attempted";
 const KEYCLOAK_AUTH_HOSTS = new Set(["auth.suncoast.systems", "auth-origin.suncoast.systems"]);
 const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
+const log = createClientLogger("auth-runtime-initializer");
 
 function readCookieValue(name: string): string {
   if (typeof document === "undefined") {
@@ -90,6 +97,10 @@ function hasInlineAuthCallbackParams(config: AuthRuntimeConfig): boolean {
 export default function AuthRuntimeInitializer({ config }: { config: AuthRuntimeConfig }) {
   useEffect(() => {
     const auth = ensureSuncoastAuth(config);
+    log.info("initializer_started", {
+      config: summarizeAuthConfigForLog(config as unknown as Record<string, unknown>),
+      state: summarizeAuthStateForLog(auth.getState() as unknown as Record<string, unknown>),
+    });
 
     let logoutTimer: number | null = null;
     let active = true;
@@ -125,9 +136,11 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
         return;
       }
       logoutInFlight = true;
+      log.info("auto_logout_start");
       try {
         await auth.logout();
       } catch {
+        log.error("auto_logout_failed");
         logoutInFlight = false;
       }
     };
@@ -137,10 +150,12 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
         return;
       }
       localLogoutInFlight = true;
+      log.info("local_logout_start");
       try {
         await auth.logout({ localOnly: true });
       } catch {
         // Ignore local logout failures; next focus/refresh will retry.
+        log.warn("local_logout_failed");
       } finally {
         localLogoutInFlight = false;
       }
@@ -155,6 +170,7 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       if (delayMs === null) {
         return;
       }
+      log.debug("auto_logout_scheduled", { delayMs });
       logoutTimer = window.setTimeout(() => {
         const state = auth.getState();
         if (!state.isAuthenticated || !state.accessToken) {
@@ -178,6 +194,7 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       if (hasSharedAuthHintCookie()) {
         return;
       }
+      log.info("shared_cookie_signout_sync_triggered");
       void runLocalLogout();
     };
 
@@ -200,8 +217,14 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       }
 
       markSsoBootstrapAttempted();
+      log.info("sso_bootstrap_login_triggered", {
+        hasSharedAuthHintCookie: hasSharedAuthHintCookie(),
+        hasAuthHostReferrer: hasAuthHostReferrer(),
+        returnTo: summarizeUrlForLog(window.location.href),
+      });
       void auth.login({ returnTo: window.location.href }).catch(() => {
         // Keep attempt marker set so a failing login bootstrap does not loop.
+        log.warn("sso_bootstrap_login_failed");
       });
     };
 
@@ -214,17 +237,28 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       }
 
       callbackInFlight = true;
+      log.info("inline_callback_handling_started", {
+        callbackUrl: summarizeUrlForLog(window.location.href),
+      });
       void auth
         .handleRedirectCallback(window.location.href)
         .then((result) => {
           callbackHandled = true;
           if (!active || !result.ok) {
+            log.warn("inline_callback_handling_failed", {
+              ok: result.ok,
+              error: result.error,
+            });
             return;
           }
+          log.info("inline_callback_handling_succeeded", {
+            returnTo: summarizeUrlForLog(result.returnTo),
+          });
           window.location.replace(result.returnTo || "/");
         })
         .catch(() => {
           callbackHandled = true;
+          log.error("inline_callback_handling_exception");
         })
         .finally(() => {
           callbackInFlight = false;
@@ -232,11 +266,15 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
     };
 
     const unsubscribe = auth.subscribe(() => {
+      log.debug("auth_state_changed", {
+        state: summarizeAuthStateForLog(auth.getState() as unknown as Record<string, unknown>),
+      });
       scheduleLogout();
       maybeSyncLocalSignOutFromSharedCookie();
     });
 
     const onWindowFocus = () => {
+      log.debug("window_focus_sync");
       maybeHandleInlineAuthCallback();
       scheduleLogout();
       maybeSyncLocalSignOutFromSharedCookie();
@@ -254,6 +292,7 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
       clearLogoutTimer();
       unsubscribe();
       window.removeEventListener("focus", onWindowFocus);
+      log.info("initializer_stopped");
     };
   }, [
     config,

@@ -2,6 +2,7 @@
 
 import { decodeModuleProps, normalizeModuleProps } from "./contract";
 import { getCmsModuleDefinition } from "./registry";
+import { createClientLogger, summarizeAuthStateForLog } from "@lib/cms/logging";
 
 type MountedModule = {
   abortController: AbortController;
@@ -9,6 +10,8 @@ type MountedModule = {
 };
 
 const mountedModules = new WeakMap<HTMLElement, MountedModule>();
+const log = createClientLogger("cms-modules-runtime");
+let hasLoggedEnvironmentSnapshot = false;
 
 function asString(value: string | undefined): string {
   return value ? value.trim() : "";
@@ -156,7 +159,7 @@ function readEnvironment() {
   const cmsRoot = document.getElementById("cms-root");
   const globalGraphql = readGraphqlFromRuntimeGlobal();
   const globalAuth = readAuthFromRuntimeGlobal();
-  return {
+  const environment = {
     cacheKey: asString(cmsRoot?.dataset.cacheKey),
     contentHash: asString(cmsRoot?.dataset.contentHash),
     source: asString(cmsRoot?.dataset.source),
@@ -175,21 +178,39 @@ function readEnvironment() {
       profile: globalAuth.profile ?? null,
     },
   };
+  if (!hasLoggedEnvironmentSnapshot) {
+    hasLoggedEnvironmentSnapshot = true;
+    log.info("environment_snapshot", {
+      cacheKey: environment.cacheKey,
+      contentHash: environment.contentHash,
+      source: environment.source,
+      graphql: {
+        hasHttpUrl: Boolean(environment.graphql.httpUrl),
+        hasWsUrl: Boolean(environment.graphql.wsUrl),
+        hasAuthToken: Boolean(environment.graphql.authToken),
+      },
+      auth: summarizeAuthStateForLog(environment.auth as unknown as Record<string, unknown>),
+    });
+  }
+  return environment;
 }
 
 async function mountModuleElement(element: HTMLElement): Promise<void> {
   if (mountedModules.has(element)) {
+    log.debug("mount_skipped_already_mounted");
     return;
   }
 
   const moduleKey = asString(element.dataset.cmsModuleKey);
   if (!moduleKey) {
+    log.warn("mount_skipped_missing_module_key");
     return;
   }
 
   const definition = getCmsModuleDefinition(moduleKey);
   if (!definition) {
     element.dataset.cmsModuleStatus = "missing-definition";
+    log.error("mount_failed_missing_definition", { moduleKey });
     return;
   }
 
@@ -200,6 +221,11 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
   );
 
   const abortController = new AbortController();
+  log.info("mount_start", {
+    moduleKey,
+    componentType: definition.componentType,
+    provider: definition.provider,
+  });
   try {
     const maybeCleanup = await definition.mount({
       element,
@@ -213,6 +239,7 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
       if (typeof maybeCleanup === "function") {
         maybeCleanup();
       }
+      log.warn("mount_aborted_before_complete", { moduleKey });
       return;
     }
 
@@ -221,24 +248,29 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
       cleanup: typeof maybeCleanup === "function" ? maybeCleanup : undefined,
     });
     element.dataset.cmsModuleStatus = "mounted";
+    log.info("mount_success", { moduleKey });
   } catch (error) {
     element.dataset.cmsModuleStatus = "mount-failed";
     const message = error instanceof Error ? error.message : "Unknown module mount error.";
     if (process.env.NODE_ENV !== "production") {
       console.error("[cms-modules] mount_failed", { moduleKey, message });
     }
+    log.error("mount_failed", { moduleKey, message });
   }
 }
 
 export async function hydrateCmsModules(rootNode?: ParentNode): Promise<void> {
   const root = rootNode ?? document;
   const moduleElements = root.querySelectorAll<HTMLElement>("[data-cms-module-key]");
+  log.info("hydrate_start", { moduleCount: moduleElements.length });
   await Promise.all(Array.from(moduleElements).map((element) => mountModuleElement(element)));
+  log.info("hydrate_complete", { moduleCount: moduleElements.length });
 }
 
 export function unmountCmsModules(rootNode?: ParentNode): void {
   const root = rootNode ?? document;
   const moduleElements = root.querySelectorAll<HTMLElement>("[data-cms-module-key]");
+  log.info("unmount_start", { moduleCount: moduleElements.length });
   moduleElements.forEach((element) => {
     const mounted = mountedModules.get(element);
     if (!mounted) {
@@ -251,4 +283,5 @@ export function unmountCmsModules(rootNode?: ParentNode): void {
     mountedModules.delete(element);
     element.dataset.cmsModuleStatus = "unmounted";
   });
+  log.info("unmount_complete");
 }

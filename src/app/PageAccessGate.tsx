@@ -4,6 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import { hasRequiredRole } from "@lib/auth/roles";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
+import {
+  createClientLogger,
+  summarizeAuthConfigForLog,
+  summarizeAuthStateForLog,
+  summarizeUrlForLog,
+} from "@lib/cms/logging";
 
 type GatePhase = "allowed" | "checking" | "redirecting" | "denied" | "error";
 const DEFAULT_GATEWAY_START_PATH = "/start";
@@ -13,6 +19,7 @@ const FORCE_LOGIN_ATTEMPT_MARKER_KEY = "suncoast.force_login.bootstrap_attempt";
 const FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS = 60000;
 const SESSION_KEY_RETURN_TO = "suncoast.auth.return_to";
 const ACCESS_DENIED_TERMINAL_MARKER_KEY = "suncoast.force_login.access_denied_terminal";
+const log = createClientLogger("page-access-gate");
 
 type ForceLoginAttemptMarker = {
   url: string;
@@ -323,6 +330,7 @@ export default function PageAccessGate({
   const [authReady, setAuthReady] = useState(false);
   const [terminalDenied, setTerminalDenied] = useState(false);
   const authRef = useRef<ReturnType<typeof ensureSuncoastAuth> | null>(null);
+  const previousPhaseRef = useRef<GatePhase | null>(null);
   const attemptedLoginRef = useRef(false);
   const loginInFlightRef = useRef(false);
   const logoutInFlightRef = useRef(false);
@@ -332,6 +340,9 @@ export default function PageAccessGate({
       rememberReturnToCurrentPage();
       const gatewayStartUrl = getGatewayStartUrl(config, getAuthCallbackUrl(config));
       if (!gatewayStartUrl) {
+        log.warn("gateway_login_start_url_missing", {
+          config: summarizeAuthConfigForLog(config as unknown as Record<string, unknown>),
+        });
         return false;
       }
       attemptedLoginRef.current = true;
@@ -339,11 +350,28 @@ export default function PageAccessGate({
       markForceLoginAttempt(window.location.href, "gateway");
       setPhase("redirecting");
       setMessage("Redirecting to sign-in...");
+      log.info("redirecting_to_gateway_login", {
+        gatewayStartUrl: summarizeUrlForLog(gatewayStartUrl),
+      });
       window.location.assign(gatewayStartUrl);
       return true;
     },
     [config],
   );
+
+  useEffect(() => {
+    const previousPhase = previousPhaseRef.current;
+    if (previousPhase !== phase) {
+      previousPhaseRef.current = phase;
+      log.info("gate_phase_changed", {
+        previousPhase,
+        phase,
+        message,
+        requiredRole,
+        authState: summarizeAuthStateForLog(authState as unknown as Record<string, unknown>),
+      });
+    }
+  }, [authState, message, phase, requiredRole]);
 
   useEffect(() => {
     if (typeof document === "undefined") {
@@ -365,8 +393,17 @@ export default function PageAccessGate({
     authRef.current = auth;
     setAuthReady(true);
     setAuthState(auth.getState());
+    log.info("gate_auth_initialized", {
+      config: summarizeAuthConfigForLog(config as unknown as Record<string, unknown>),
+      state: summarizeAuthStateForLog(auth.getState() as unknown as Record<string, unknown>),
+      forceLoginForPageAccess,
+      requiredRole,
+    });
     const unsubscribe = auth.subscribe((nextState) => {
       setAuthState(nextState);
+      log.debug("gate_auth_state_update", {
+        state: summarizeAuthStateForLog(nextState as unknown as Record<string, unknown>),
+      });
     });
     return () => {
       unsubscribe();
@@ -374,6 +411,7 @@ export default function PageAccessGate({
       if (authRef.current === auth) {
         authRef.current = null;
       }
+      log.info("gate_auth_unsubscribed");
     };
   }, [
     config,
@@ -395,11 +433,14 @@ export default function PageAccessGate({
     config.profileReferrerUriInternal,
     config.redirectUri,
     config.postLogoutRedirectUri,
+    forceLoginForPageAccess,
+    requiredRole,
   ]);
 
   const startLogin = useCallback(async (): Promise<boolean> => {
     const auth = authRef.current;
     if (!auth || loginInFlightRef.current) {
+      log.warn("runtime_login_unavailable_fallback_gateway");
       return startGatewayLogin();
     }
     loginInFlightRef.current = true;
@@ -407,10 +448,17 @@ export default function PageAccessGate({
     markForceLoginAttempt(window.location.href, "runtime");
     setPhase("redirecting");
     setMessage("Redirecting to sign-in...");
+    log.info("runtime_login_started", {
+      returnTo: summarizeUrlForLog(window.location.href),
+    });
     try {
       await auth.login({ returnTo: window.location.href });
+      log.info("runtime_login_triggered");
       return true;
     } catch (error) {
+      log.warn("runtime_login_failed", {
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
       if (startGatewayLogin()) {
         return true;
       }
@@ -423,6 +471,7 @@ export default function PageAccessGate({
 
   useEffect(() => {
     if (!forceLoginForPageAccess) {
+      log.debug("gate_bypassed_force_login_disabled");
       setPhase("allowed");
       setMessage("");
       setTerminalDenied(false);
@@ -434,6 +483,7 @@ export default function PageAccessGate({
           return;
         }
       }
+      log.error("gate_auth_not_configured");
       setPhase("error");
       setMessage("This page requires login, but auth login endpoints are not configured.");
       return;
@@ -446,6 +496,7 @@ export default function PageAccessGate({
     }
 
     if (logoutInFlightRef.current) {
+      log.debug("gate_waiting_logout_inflight");
       setPhase("redirecting");
       setMessage("Signing out...");
       return;
@@ -467,6 +518,7 @@ export default function PageAccessGate({
       attemptedLoginRef.current = true;
       loginInFlightRef.current = true;
       logoutInFlightRef.current = false;
+      log.warn("gate_terminal_access_denied_marker_consumed");
       setTerminalDenied(true);
       setPhase("denied");
       setMessage("Access denied.");
@@ -474,6 +526,7 @@ export default function PageAccessGate({
     }
 
     if (terminalDenied) {
+      log.warn("gate_terminal_access_denied");
       setPhase("denied");
       setMessage("Access denied.");
       return;
@@ -483,10 +536,12 @@ export default function PageAccessGate({
       if (authState.isAuthenticated) {
         // Callback exchange finished and tokens are available.
       } else if (authState.status === "error") {
+        log.error("gate_callback_error_state", { error: authState.error });
         setPhase("error");
         setMessage(authState.error ?? "Unable to finish sign-in.");
         return;
       } else {
+        log.debug("gate_callback_in_progress");
         setPhase("checking");
         setMessage("Finishing sign-in...");
         return;
@@ -496,24 +551,29 @@ export default function PageAccessGate({
     const hasAnyToken = Boolean(authState.accessToken || authState.idToken);
     if (!authState.isAuthenticated || !hasAnyToken) {
       if (authState.status === "error") {
+        log.error("gate_auth_error_state", { error: authState.error });
         setPhase("error");
         setMessage(authState.error ?? "Unable to finish sign-in.");
         return;
       }
       if (authState.status === "authenticating") {
+        log.debug("gate_waiting_authenticating");
         setPhase("redirecting");
         setMessage("Redirecting to sign-in...");
         return;
       }
       if (recentAttemptRemainingMs !== null) {
+        log.debug("gate_waiting_recent_attempt", { recentAttemptRemainingMs });
         setPhase("checking");
         setMessage("Signing in...");
         return;
       }
       if (!attemptedLoginRef.current) {
+        log.info("gate_trigger_login_attempt");
         void startLogin();
         return;
       }
+      log.warn("gate_denied_no_tokens_after_attempt");
       setPhase("denied");
       setMessage("Sign in is required to access this page.");
       return;
@@ -522,6 +582,10 @@ export default function PageAccessGate({
     if (requiredRole) {
       const allowed = hasRequiredRole(requiredRole, authState.accessToken, authState.idToken);
       if (!allowed) {
+        log.warn("gate_denied_missing_required_role", {
+          requiredRole,
+          authState: summarizeAuthStateForLog(authState as unknown as Record<string, unknown>),
+        });
         setPhase("denied");
         setMessage(
           `Your signed-in account is missing the required role: ${requiredRole}. If multiple identity providers are configured, choose "Try Another Sign-In" to use a different provider. If only one provider is configured, this account is not allowed to access this page.`,
@@ -530,11 +594,13 @@ export default function PageAccessGate({
       }
     }
 
+    log.info("gate_access_allowed");
     loginInFlightRef.current = false;
     clearAccessGateMarkers();
     setPhase("allowed");
     setMessage("");
   }, [
+    authState,
     authState.accessToken,
     authState.error,
     authState.idToken,
@@ -562,10 +628,14 @@ export default function PageAccessGate({
     logoutInFlightRef.current = true;
     setPhase("redirecting");
     setMessage("Signing out...");
+    log.info("gate_try_another_signin");
     try {
       await auth.logout();
       return;
     } catch (error) {
+      log.error("gate_try_another_signin_failed", {
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
       setBusy(false);
       loginInFlightRef.current = false;
       logoutInFlightRef.current = false;
@@ -587,9 +657,13 @@ export default function PageAccessGate({
     markTerminalAccessDenied(window.location.href);
     setPhase("redirecting");
     setMessage("Signing out...");
+    log.info("gate_signout_requested");
     try {
       await auth.logout();
     } catch (error) {
+      log.error("gate_signout_failed", {
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
       setBusy(false);
       loginInFlightRef.current = false;
       logoutInFlightRef.current = false;

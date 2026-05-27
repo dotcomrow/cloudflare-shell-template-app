@@ -11,6 +11,13 @@ import type {
   AuthTokenResponse,
   SuncoastAuthApi,
 } from "./types";
+import {
+  createClientLogger,
+  summarizeAuthConfigForLog,
+  summarizeAuthStateForLog,
+  summarizeTokenForLog,
+  summarizeUrlForLog,
+} from "@lib/cms/logging";
 
 const STORAGE_KEY_ACCESS_TOKEN = "suncoast.auth.access_token";
 const STORAGE_KEY_REFRESH_TOKEN = "suncoast.auth.refresh_token";
@@ -74,6 +81,7 @@ const defaultState: AuthState = {
 };
 
 let authStore: AuthStore | null = null;
+const log = createClientLogger("auth-runtime");
 
 function asNonEmptyString(value: string | undefined | null): string {
   if (typeof value !== "string") {
@@ -623,6 +631,12 @@ function applyState(partial: Partial<AuthState>, shouldPersist = true): AuthStat
   updateRuntimeGlobal(next);
   notifyListeners(next);
   dispatchAuthEvents(previous.accessToken, next);
+  log.debug("state_applied", {
+    shouldPersist,
+    previous: summarizeAuthStateForLog(previous as unknown as Record<string, unknown>),
+    next: summarizeAuthStateForLog(next as unknown as Record<string, unknown>),
+    partialKeys: Object.keys(partial),
+  });
   return next;
 }
 
@@ -752,6 +766,10 @@ function getStore(): AuthStore {
     listeners: new Set<AuthStateListener>(),
     refreshPromise: null,
   };
+  log.info("store_initialized", {
+    config: summarizeAuthConfigForLog(config as unknown as Record<string, unknown>),
+    state: summarizeAuthStateForLog(authStore.state as unknown as Record<string, unknown>),
+  });
   return authStore;
 }
 
@@ -765,6 +783,9 @@ function configureStore(config: Partial<AuthRuntimeConfig>): AuthRuntimeConfig {
   if (typeof window !== "undefined" && (window as WindowWithSuncoast).__SUNCOAST_AUTH__) {
     (window as WindowWithSuncoast).__SUNCOAST_AUTH__!.config = merged;
   }
+  log.info("config_updated", {
+    config: summarizeAuthConfigForLog(merged as unknown as Record<string, unknown>),
+  });
   return merged;
 }
 
@@ -773,6 +794,9 @@ function syncStateFromStorage(): AuthState {
   const nextState = readStateFromStorage();
   store.state = nextState;
   updateRuntimeGlobal(nextState);
+  log.debug("state_synced_from_storage", {
+    state: summarizeAuthStateForLog(nextState as unknown as Record<string, unknown>),
+  });
   return nextState;
 }
 
@@ -781,6 +805,10 @@ async function fetchUserInfo(accessToken: string): Promise<AuthProfile | null> {
   if (!accessToken || !config.userInfoUrl) {
     return null;
   }
+  log.debug("userinfo_fetch_start", {
+    userInfoUrl: summarizeUrlForLog(config.userInfoUrl),
+    accessToken: summarizeTokenForLog(accessToken),
+  });
   try {
     const response = await fetch(config.userInfoUrl, {
       method: "GET",
@@ -791,11 +819,19 @@ async function fetchUserInfo(accessToken: string): Promise<AuthProfile | null> {
       cache: "no-store",
     });
     if (!response.ok) {
+      log.warn("userinfo_fetch_failed_status", {
+        status: response.status,
+        userInfoUrl: summarizeUrlForLog(config.userInfoUrl),
+      });
       return null;
     }
     const payload = (await response.json()) as Record<string, unknown>;
+    log.debug("userinfo_fetch_success", {
+      profileKeyCount: Object.keys(payload).length,
+    });
     return normalizeProfile(payload);
   } catch {
+    log.warn("userinfo_fetch_failed_exception");
     return null;
   }
 }
@@ -941,6 +977,12 @@ async function beginLogin(options?: AuthLoginOptions): Promise<void> {
 
   const returnTo = asNonEmptyString(options?.returnTo) || window.location.href;
   const redirectUri = getRedirectUri(config);
+  log.info("login_start", {
+    enabled: config.enabled,
+    gatewayEnabled: isGatewayAuthEnabled(config),
+    returnTo: summarizeUrlForLog(returnTo),
+    redirectUri: summarizeUrlForLog(redirectUri),
+  });
 
   if (isGatewayAuthEnabled(config)) {
     const startUrl = getGatewayStartUrl(config, redirectUri);
@@ -953,6 +995,10 @@ async function beginLogin(options?: AuthLoginOptions): Promise<void> {
       error: null,
     });
 
+    log.info("login_redirect_gateway", {
+      startUrl: summarizeUrlForLog(startUrl),
+      appSlug: config.gatewayAppSlug,
+    });
     window.location.assign(startUrl);
     return;
   }
@@ -986,6 +1032,10 @@ async function beginLogin(options?: AuthLoginOptions): Promise<void> {
     error: null,
   });
 
+  log.info("login_redirect_oauth", {
+    authorizationUrl: summarizeUrlForLog(authorizationUrl.toString()),
+    audienceConfigured: Boolean(config.audience),
+  });
   window.location.assign(authorizationUrl.toString());
 }
 
@@ -999,8 +1049,16 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
   const error = asNonEmptyString(activeUrl.searchParams.get("error"));
   const incomingState = asNonEmptyString(activeUrl.searchParams.get("state"));
   const returnTo = readSessionValue(SESSION_KEY_RETURN_TO) || window.location.origin;
+  log.info("callback_received", {
+    callbackUrl: summarizeUrlForLog(activeUrl.toString()),
+    hasGatewayCode: Boolean(gatewayCode),
+    hasCode: Boolean(code),
+    hasError: Boolean(error),
+    returnTo: summarizeUrlForLog(returnTo),
+  });
 
   if (!gatewayCode && !code && !error) {
+    log.warn("callback_missing_params");
     return {
       ok: false,
       state: store.state,
@@ -1022,6 +1080,7 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       profile: null,
     });
     clearSessionKeys();
+    log.warn("callback_error_param", { error: reason });
     return {
       ok: false,
       state: nextState,
@@ -1036,6 +1095,7 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       error: "Auth is not enabled in this environment.",
     });
     clearSessionKeys();
+    log.warn("callback_auth_disabled");
     return {
       ok: false,
       state: nextState,
@@ -1051,6 +1111,7 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
         error: "Auth gateway callback code was not provided.",
       });
       clearSessionKeys();
+      log.warn("callback_gateway_missing_code");
       return {
         ok: false,
         state: nextState,
@@ -1066,6 +1127,10 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       });
 
       const tokenResponse = await exchangeGatewayCodeForToken(gatewayCode);
+      log.info("callback_gateway_exchange_success", {
+        accessToken: summarizeTokenForLog(tokenResponse.access_token),
+        hasRefreshToken: Boolean(asNonEmptyString(tokenResponse.refresh_token)),
+      });
       const nextState = applyState(mapTokenResponseToStateUpdate(tokenResponse));
       const fetchedProfile = await fetchUserInfo(nextState.accessToken);
       if (fetchedProfile) {
@@ -1077,6 +1142,10 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       }
 
       clearSessionKeys();
+      log.info("callback_complete_success", {
+        mode: "gateway",
+        state: summarizeAuthStateForLog(getStore().state as unknown as Record<string, unknown>),
+      });
       return {
         ok: true,
         state: getStore().state,
@@ -1098,6 +1167,7 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
         profile: null,
       });
       clearSessionKeys();
+      log.error("callback_gateway_exchange_failed", { error: message });
       return {
         ok: false,
         state: nextState,
@@ -1114,6 +1184,7 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       error: "Auth callback state validation failed.",
     });
     clearSessionKeys();
+    log.warn("callback_state_validation_failed");
     return {
       ok: false,
       state: nextState,
@@ -1129,6 +1200,7 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       error: "Missing PKCE verifier for auth callback.",
     });
     clearSessionKeys();
+    log.warn("callback_missing_pkce_verifier");
     return {
       ok: false,
       state: nextState,
@@ -1143,6 +1215,7 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       error: "Auth callback code was not provided.",
     });
     clearSessionKeys();
+    log.warn("callback_missing_code");
     return {
       ok: false,
       state: nextState,
@@ -1158,6 +1231,10 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
     });
 
     const tokenResponse = await exchangeAuthorizationCodeForToken(code, verifier, getRedirectUri(config));
+    log.info("callback_oauth_exchange_success", {
+      accessToken: summarizeTokenForLog(tokenResponse.access_token),
+      hasRefreshToken: Boolean(asNonEmptyString(tokenResponse.refresh_token)),
+    });
     const nextState = applyState(mapTokenResponseToStateUpdate(tokenResponse));
     const fetchedProfile = await fetchUserInfo(nextState.accessToken);
     if (fetchedProfile) {
@@ -1169,6 +1246,10 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
     }
 
     clearSessionKeys();
+    log.info("callback_complete_success", {
+      mode: "oauth",
+      state: summarizeAuthStateForLog(getStore().state as unknown as Record<string, unknown>),
+    });
     return {
       ok: true,
       state: getStore().state,
@@ -1190,6 +1271,7 @@ async function completeLoginFromCallback(callbackUrl?: string): Promise<AuthCall
       profile: null,
     });
     clearSessionKeys();
+    log.error("callback_oauth_exchange_failed", { error: message });
     return {
       ok: false,
       state: nextState,
@@ -1203,21 +1285,32 @@ async function refreshSession(force = false): Promise<boolean> {
   const store = getStore();
 
   if (!force && isAccessTokenUsable(store.state.accessToken, store.state.expiresAt)) {
+    log.debug("refresh_skipped_token_still_usable", { force });
     return true;
   }
 
   const refreshToken = asNonEmptyString(store.state.refreshToken);
   if (!refreshToken) {
+    log.warn("refresh_skipped_missing_refresh_token", { force });
     return false;
   }
 
   if (store.refreshPromise) {
+    log.debug("refresh_join_inflight");
     return store.refreshPromise;
   }
 
+  log.info("refresh_start", {
+    force,
+    state: summarizeAuthStateForLog(store.state as unknown as Record<string, unknown>),
+  });
   store.refreshPromise = (async () => {
     try {
       const refreshed = await requestRefreshToken(refreshToken);
+      log.info("refresh_exchange_success", {
+        accessToken: summarizeTokenForLog(refreshed.access_token),
+        hasRefreshToken: Boolean(asNonEmptyString(refreshed.refresh_token)),
+      });
       const nextState = applyState(mapTokenResponseToStateUpdate(refreshed));
       const fetchedProfile = await fetchUserInfo(nextState.accessToken);
       if (fetchedProfile) {
@@ -1242,11 +1335,13 @@ async function refreshSession(force = false): Promise<boolean> {
         profile: null,
       });
       clearPersistedAuthState();
+      log.error("refresh_failed", { error: message });
       return false;
     } finally {
       if (authStore) {
         authStore.refreshPromise = null;
       }
+      log.debug("refresh_finished");
     }
   })();
 
@@ -1313,6 +1408,16 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
   const accessTokenClientId = extractClientIdFromToken(asNonEmptyString(store.state.accessToken));
   const returnTo = getPostLogoutRedirectUri(config, options?.returnTo);
   const localOnly = options?.localOnly === true;
+  const logoutUrl = asNonEmptyString(config.logoutUrl);
+  log.info("logout_start", {
+    localOnly,
+    configuredLogoutUrl: summarizeUrlForLog(logoutUrl),
+    returnTo: summarizeUrlForLog(returnTo),
+    hasIdToken: Boolean(currentIdToken),
+    configuredClientId,
+    idTokenClientId,
+    accessTokenClientId,
+  });
 
   applyState({
     status: "ready",
@@ -1329,10 +1434,10 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
   dispatchLogoutEvent(localOnly);
 
   if (localOnly) {
+    log.info("logout_complete_local_only");
     return;
   }
 
-  const logoutUrl = asNonEmptyString(config.logoutUrl);
   if (logoutUrl) {
     const target = new URL(logoutUrl);
     target.searchParams.set("post_logout_redirect_uri", returnTo);
@@ -1355,9 +1460,17 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
     }
 
     window.location.assign(target.toString());
+    log.info("logout_redirect_provider", {
+      logoutUrl: summarizeUrlForLog(target.toString()),
+      usedClientId: logoutClientId,
+      hasIdTokenHint: canUseIdTokenHint,
+    });
     return;
   }
 
+  log.info("logout_redirect_local_return", {
+    returnTo: summarizeUrlForLog(returnTo),
+  });
   window.location.assign(returnTo);
 }
 
@@ -1439,6 +1552,10 @@ export function ensureSuncoastAuth(config?: Partial<AuthRuntimeConfig>): Suncoas
 
   updateRuntimeGlobal(store.state);
   dispatchAuthEvents(store.state.accessToken, store.state);
+  log.debug("ensure_auth_ready", {
+    config: summarizeAuthConfigForLog(store.config as unknown as Record<string, unknown>),
+    state: summarizeAuthStateForLog(store.state as unknown as Record<string, unknown>),
+  });
   return currentWindow.__SUNCOAST_AUTH__;
 }
 

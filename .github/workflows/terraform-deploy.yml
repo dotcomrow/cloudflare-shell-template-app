@@ -11,6 +11,7 @@ permissions: write-all
 
 jobs:
   deploy:
+    if: ${{ vars.KEYCLOAK_REALM != '' && vars.TFE_PROJECT != '' }}
     name: Apply Terraform
     runs-on: ubuntu-latest
     env:

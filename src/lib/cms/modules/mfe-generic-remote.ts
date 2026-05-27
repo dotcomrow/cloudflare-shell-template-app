@@ -712,7 +712,7 @@ function isAuthorizedForModule(
       message:
         moduleProps.unauthorizedMessage
         || `Your account is missing the required role: ${requiredRole}.`,
-      hide: true,
+      hide: moduleProps.hideWhenUnauthorized,
     };
   }
 
@@ -731,7 +731,12 @@ function renderUnauthorizedModuleState(
     return;
   }
   context.element.hidden = false;
-  context.element.innerHTML = `<div class="cms-module-access-denied" role="status">${escapeHtml(message)}</div>`;
+  context.element.innerHTML = `
+    <section class="cms-module-access-denied" role="status" aria-live="polite">
+      <h3 class="cms-module-access-denied__title">Access Restricted</h3>
+      <p class="cms-module-access-denied__message">${escapeHtml(message)}</p>
+    </section>
+  `;
 }
 
 function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {

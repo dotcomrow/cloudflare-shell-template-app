@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { type AppShellContent, type AppShellSection } from "@lib/cms/directus";
+import { createClientLogger } from "@lib/cms/logging";
 
 type PersistedPayload = {
   cachedAt: string;
@@ -9,6 +10,7 @@ type PersistedPayload = {
 };
 
 const CLIENT_CACHE_KEY = "suncoast:cms:app-shell:v1";
+const log = createClientLogger("app-shell-client");
 
 function asText(value: unknown, fallback = ""): string {
   if (typeof value === "string") {
@@ -84,6 +86,7 @@ function loadPersistedContent(): AppShellContent | null {
       error: "Using device-cached content while network cache is unavailable.",
     };
   } catch {
+    log.warn("device_cache_read_failed");
     return null;
   }
 }
@@ -95,8 +98,14 @@ function persistContent(content: AppShellContent): void {
       content,
     };
     localStorage.setItem(CLIENT_CACHE_KEY, JSON.stringify(payload));
+    log.debug("device_cache_persisted", {
+      cacheKey: content.cacheKey,
+      sectionCount: content.sections.length,
+      hasHero: Boolean(content.hero),
+    });
   } catch {
     // Ignore write errors for private browsing / device storage policies.
+    log.warn("device_cache_persist_failed");
   }
 }
 
@@ -110,15 +119,34 @@ export default function AppShellClient({
 
   useEffect(() => {
     if (hasRenderableContent(initialContent)) {
+      log.info("initial_content_renderable", {
+        cacheKey: initialContent.cacheKey,
+        cacheState: initialContent.cacheState,
+        source: initialContent.source,
+        sectionCount: initialContent.sections.length,
+        hasHero: Boolean(initialContent.hero),
+      });
       persistContent(initialContent);
       return;
     }
 
     const fallback = loadPersistedContent();
     if (fallback) {
+      log.warn("using_device_cache_fallback", {
+        fallbackCacheKey: fallback.cacheKey,
+        fallbackCacheState: fallback.cacheState,
+        sectionCount: fallback.sections.length,
+      });
       setContent(fallback);
       setUsedDeviceCache(true);
+      return;
     }
+
+    log.warn("no_renderable_content_and_no_device_fallback", {
+      cacheKey: initialContent.cacheKey,
+      cacheState: initialContent.cacheState,
+      source: initialContent.source,
+    });
   }, [initialContent]);
 
   const heroTitle = asText(content.hero?.title, "Directus App Shell");

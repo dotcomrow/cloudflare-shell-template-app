@@ -525,6 +525,9 @@ function buildOpenObserveRumInitScript(config: Record<string, unknown>): string 
     : "openobserveRum.init";
   var payload = Object.assign({}, config);
   delete payload.__initPath;
+  delete payload.__forwardShellLogs;
+  delete payload.__logEventName;
+  delete payload.__logEventMethodPath;
 
   function resolvePath(path) {
     var cursor = window;
@@ -583,10 +586,65 @@ function buildOpenObserveRumInitScript(config: Record<string, unknown>): string 
 })();`;
 }
 
+type ClientLogLevel = "debug" | "info" | "warn" | "error";
+
 function asNonEmptyString(value: string | undefined): string | undefined {
   if (typeof value !== "string") return undefined;
   const normalized = value.trim();
   return normalized.length > 0 ? normalized : undefined;
+}
+
+function parseBooleanFlag(value: string | undefined, fallback: boolean): boolean {
+  if (!value) {
+    return fallback;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) {
+    return true;
+  }
+  if (["0", "false", "no", "off"].includes(normalized)) {
+    return false;
+  }
+  return fallback;
+}
+
+function parseLogLevel(value: string | undefined, fallback: ClientLogLevel): ClientLogLevel {
+  if (!value) {
+    return fallback;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (
+    normalized === "debug" ||
+    normalized === "info" ||
+    normalized === "warn" ||
+    normalized === "error"
+  ) {
+    return normalized;
+  }
+  return fallback;
+}
+
+function parseNumberInRange(
+  value: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (!value) {
+    return fallback;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.max(min, Math.min(max, parsed));
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  return value as Record<string, unknown>;
 }
 
 function resolveShellBuildStamp(): string {
@@ -800,11 +858,90 @@ export default async function HomePage() {
     ? buildGoogleAnalyticsBootstrapScript(gaMeasurementId)
     : "";
   const openObserveRumScriptUrl = content.analyticsOpenObserveRumScriptUrl ?? "";
-  const openObserveRumConfig = content.analyticsOpenObserveRumConfig;
+  const openObserveRumConfig = asRecord(content.analyticsOpenObserveRumConfig);
   const openObserveRumInitScript =
-    openObserveRumScriptUrl && openObserveRumConfig
-      ? buildOpenObserveRumInitScript(openObserveRumConfig)
-      : "";
+    openObserveRumScriptUrl ? buildOpenObserveRumInitScript(openObserveRumConfig) : "";
+  const clientLogMinLevel = parseLogLevel(
+    asNonEmptyString(process.env.APP_LOG_CLIENT_MIN_LEVEL) ??
+      asNonEmptyString(process.env.NEXT_PUBLIC_SUNCOAST_LOG_LEVEL),
+    "debug",
+  );
+  const rumForwardFromContent =
+    typeof openObserveRumConfig.__forwardShellLogs === "boolean"
+      ? String(openObserveRumConfig.__forwardShellLogs)
+      : asNonEmptyString(
+          typeof openObserveRumConfig.__forwardShellLogs === "string"
+            ? openObserveRumConfig.__forwardShellLogs
+            : undefined,
+        );
+  const rumEventNameFromContent = asNonEmptyString(
+    typeof openObserveRumConfig.__logEventName === "string"
+      ? openObserveRumConfig.__logEventName
+      : undefined,
+  );
+  const rumEventMethodPathFromContent = asNonEmptyString(
+    typeof openObserveRumConfig.__logEventMethodPath === "string"
+      ? openObserveRumConfig.__logEventMethodPath
+      : undefined,
+  );
+  const clientLogRumEnabled = parseBooleanFlag(
+    rumForwardFromContent ??
+      asNonEmptyString(process.env.APP_LOG_CLIENT_RUM_ENABLED),
+    Boolean(openObserveRumScriptUrl),
+  );
+  const clientLogRumMinLevel = parseLogLevel(
+    asNonEmptyString(process.env.APP_LOG_CLIENT_RUM_MIN_LEVEL) ??
+      asNonEmptyString(process.env.NEXT_PUBLIC_SUNCOAST_LOG_RUM_MIN_LEVEL),
+    "warn",
+  );
+  const clientLogRumEventName =
+    rumEventNameFromContent ??
+    asNonEmptyString(process.env.APP_LOG_CLIENT_RUM_EVENT_NAME) ??
+    "suncoast.shell.log";
+  const clientLogRumEventMethodPath =
+    rumEventMethodPathFromContent ??
+    asNonEmptyString(process.env.APP_LOG_CLIENT_RUM_EVENT_METHOD_PATH) ??
+    "";
+  const clientLogServerEnabled = parseBooleanFlag(
+    asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_ENABLED),
+    false,
+  );
+  const clientLogServerMinLevel = parseLogLevel(
+    asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_MIN_LEVEL),
+    "warn",
+  );
+  const clientLogServerEndpoint =
+    asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_ENDPOINT) ?? "/api/log/events";
+  const clientLogServerSampleRate = parseNumberInRange(
+    asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_SAMPLE_RATE),
+    1,
+    0,
+    1,
+  );
+  const clientLogServerBatchSize = Math.floor(
+    parseNumberInRange(
+      asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_BATCH_SIZE),
+      20,
+      1,
+      100,
+    ),
+  );
+  const clientLogServerFlushMs = Math.floor(
+    parseNumberInRange(
+      asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_FLUSH_MS),
+      1500,
+      200,
+      60000,
+    ),
+  );
+  const clientLogServerMaxQueue = Math.floor(
+    parseNumberInRange(
+      asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_MAX_QUEUE),
+      200,
+      20,
+      2000,
+    ),
+  );
   const runtimeGraphqlHttpUrl = resolveRuntimeGraphqlHttpUrl();
   const runtimeGraphqlWsUrl = resolveRuntimeGraphqlWsUrl(runtimeGraphqlHttpUrl);
   const moduleRuntimeBootstrapScript = buildModuleRuntimeBootstrapScript();
@@ -894,6 +1031,18 @@ export default async function HomePage() {
         data-auth-post-logout-redirect-uri={authConfig.postLogoutRedirectUri}
         data-force-login-for-page-access={forceLoginForPageAccess ? "true" : "false"}
         data-required-role-for-page-access={requiredRoleForPageAccess || undefined}
+        data-log-client-min-level={clientLogMinLevel}
+        data-log-rum-enabled={clientLogRumEnabled ? "true" : "false"}
+        data-log-rum-min-level={clientLogRumMinLevel}
+        data-log-rum-event-name={clientLogRumEventName}
+        data-log-rum-event-method-path={clientLogRumEventMethodPath || undefined}
+        data-log-server-enabled={clientLogServerEnabled ? "true" : "false"}
+        data-log-server-min-level={clientLogServerMinLevel}
+        data-log-server-endpoint={clientLogServerEndpoint}
+        data-log-server-sample-rate={String(clientLogServerSampleRate)}
+        data-log-server-batch-size={String(clientLogServerBatchSize)}
+        data-log-server-flush-ms={String(clientLogServerFlushMs)}
+        data-log-server-max-queue={String(clientLogServerMaxQueue)}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
       <AuthRuntimeInitializer config={authConfig} />

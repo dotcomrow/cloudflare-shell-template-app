@@ -146,17 +146,35 @@ function pickBooleanFromRecords(records: Record<string, unknown>[], keys: string
   return null;
 }
 
-function pickRequiredRoleFromRecords(
-  allRecords: Record<string, unknown>[],
-): string {
-  // Only honor explicit module-scoped required-role fields.
-  // Do not infer from generic "role" fields to avoid cross-scope coupling.
-  return pickStringFromRecords(allRecords, [
+function pickRequiredRoleFromRecords(records: Record<string, unknown>[]): string {
+  return pickStringFromRecords(records, [
     "requiredRole",
     "required_role",
     "requiredRoleForAccess",
     "required_role_for_access",
   ]);
+}
+
+function pickRequiredRoleForModule(records: {
+  source: Record<string, unknown>;
+  input: Record<string, unknown>;
+  ui: Record<string, unknown>;
+  securityRecords: Record<string, unknown>[];
+}): string {
+  // Security-scoped role fields must override any stale top-level role fields.
+  const fromSecurity = pickRequiredRoleFromRecords(records.securityRecords);
+  if (fromSecurity) {
+    return fromSecurity;
+  }
+
+  // Next prefer module input/ui configuration over top-level fields.
+  const fromInputUi = pickRequiredRoleFromRecords([records.input, records.ui]);
+  if (fromInputUi) {
+    return fromInputUi;
+  }
+
+  // Finally fall back to top-level source.
+  return pickRequiredRoleFromRecords([records.source]);
 }
 
 function normalizeRequiredRoleCandidate(value: string): string {
@@ -258,7 +276,6 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
   const securityFromInput = pickObject(input, ["security", "access", "authorization", "auth"]);
   const securityFromUi = pickObject(ui, ["security", "access", "authorization", "auth"]);
   const securityRecords = [securityFromSource, securityFromInput, securityFromUi];
-  const allRecords = [source, input, ui, ...securityRecords];
 
   const mountStrategyValue = pickString(source, ["mountStrategy", "mount_strategy"]).toLowerCase();
   const mountStrategy = mountStrategyValue === "iframe" ? "iframe" : "module";
@@ -289,7 +306,13 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       "authRequired",
     ],
   );
-  const requiredRole = pickRequiredRoleFromRecords(allRecords);
+  const requiredRole = pickRequiredRoleForModule({
+    source,
+    input,
+    ui,
+    securityRecords,
+  });
+  const unauthorizedMessageCandidates = [source, input, ui, ...securityRecords];
   const roleRequiresSecurity = Boolean(normalizeRequiredRoleCandidate(requiredRole));
   const secured =
     securedFromTopLevel === true || securedFromNested === true || roleRequiresSecurity
@@ -297,7 +320,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       : securedFromTopLevel === false || securedFromNested === false
         ? false
         : false;
-  const unauthorizedMessage = pickStringFromRecords(allRecords, [
+  const unauthorizedMessage = pickStringFromRecords(unauthorizedMessageCandidates, [
     "unauthorizedMessage",
     "unauthorized_message",
     "accessDeniedMessage",
@@ -306,7 +329,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
     "access_denied_text",
   ]);
   const hideWhenUnauthorized =
-    pickBooleanFromRecords(allRecords, [
+    pickBooleanFromRecords(unauthorizedMessageCandidates, [
       "hideWhenUnauthorized",
       "hide_when_unauthorized",
       "hideIfUnauthorized",

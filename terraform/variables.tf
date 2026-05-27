@@ -795,14 +795,14 @@ variable "directus_cache_key" {
 variable "directus_cache_ttl_seconds" {
   description = "How long cached content remains fresh in D1"
   type        = string
-  default     = "3600"
+  default     = "120"
   nullable    = false
 }
 
 variable "directus_cache_allow_runtime_refresh" {
   description = "Set false so user requests do not fetch Directus origin directly"
   type        = string
-  default     = "false"
+  default     = "true"
   nullable    = false
 }
 

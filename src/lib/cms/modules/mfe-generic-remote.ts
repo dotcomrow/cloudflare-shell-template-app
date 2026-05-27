@@ -140,6 +140,37 @@ function pickBooleanFromRecords(records: Record<string, unknown>[], keys: string
   return null;
 }
 
+function pickRequiredRoleFromRecords(
+  allRecords: Record<string, unknown>[],
+  securityRecords: Record<string, unknown>[],
+): string {
+  // Prefer explicit required-role fields from any recognized record.
+  const explicit = pickStringFromRecords(allRecords, [
+    "requiredRole",
+    "required_role",
+    "requiredRoleForAccess",
+    "required_role_for_access",
+  ]);
+  if (explicit) {
+    return explicit;
+  }
+
+  // Legacy fallback: only allow generic "role" from security containers.
+  // This prevents unrelated top-level "role" fields from bypassing MFE security.
+  return pickStringFromRecords(securityRecords, ["role"]);
+}
+
+function normalizeRequiredRoleCandidate(value: string): string {
+  const normalized = value.trim();
+  if (!normalized) {
+    return "";
+  }
+  if (normalized.toLowerCase() === "none") {
+    return "";
+  }
+  return normalized;
+}
+
 function normalizeChannel(value: string): PublishChannel | null {
   const normalized = value.trim().toLowerCase();
   if (normalized === "preview" || normalized === "prod") {
@@ -232,42 +263,41 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
 
   const mountStrategyValue = pickString(source, ["mountStrategy", "mount_strategy"]).toLowerCase();
   const mountStrategy = mountStrategyValue === "iframe" ? "iframe" : "module";
+  const securedFromTopLevel = pickBooleanFromRecords(
+    [source, input, ui],
+    [
+      "secured",
+      "secure",
+      "requiresSecurity",
+      "requireSecurity",
+      "securityRequired",
+      "requiresAuth",
+      "requireAuth",
+      "authRequired",
+    ],
+  );
+  const securedFromNested = pickBooleanFromRecords(
+    securityRecords,
+    [
+      "enabled",
+      "secured",
+      "secure",
+      "required",
+      "requiresSecurity",
+      "requireSecurity",
+      "requiresAuth",
+      "requireAuth",
+      "authRequired",
+    ],
+  );
+  const requiredRole = pickRequiredRoleFromRecords(allRecords, securityRecords);
+  const roleRequiresSecurity = Boolean(normalizeRequiredRoleCandidate(requiredRole));
   const secured =
-    pickBooleanFromRecords(
-      [source, input, ui],
-      [
-        "secured",
-        "secure",
-        "requiresSecurity",
-        "requireSecurity",
-        "securityRequired",
-        "requiresAuth",
-        "requireAuth",
-        "authRequired",
-      ],
-    ) ?? pickBooleanFromRecords(
-      securityRecords,
-      [
-        "enabled",
-        "secured",
-        "secure",
-        "required",
-        "requiresSecurity",
-        "requireSecurity",
-        "requiresAuth",
-        "requireAuth",
-        "authRequired",
-      ],
-    ) ?? false;
-  const requiredRole = pickStringFromRecords(allRecords, [
-    "requiredRole",
-    "required_role",
-    "requiredRoleForAccess",
-    "required_role_for_access",
-    "requiredRoleForPageAccess",
-    "required_role_for_page_access",
-    "role",
-  ]);
+    securedFromTopLevel === true || securedFromNested === true || roleRequiresSecurity
+      ? true
+      : securedFromTopLevel === false || securedFromNested === false
+        ? false
+        : false;
   const unauthorizedMessage = pickStringFromRecords(allRecords, [
     "unauthorizedMessage",
     "unauthorized_message",
@@ -665,14 +695,7 @@ function escapeHtml(value: string): string {
 }
 
 function normalizeRequiredRole(value: string): string {
-  const normalized = value.trim();
-  if (!normalized) {
-    return "";
-  }
-  if (normalized.toLowerCase() === "none") {
-    return "";
-  }
-  return normalized;
+  return normalizeRequiredRoleCandidate(value);
 }
 
 function isAuthorizedForModule(
@@ -712,7 +735,7 @@ function isAuthorizedForModule(
       message:
         moduleProps.unauthorizedMessage
         || `Your account is missing the required role: ${requiredRole}.`,
-      hide: true,
+      hide: moduleProps.hideWhenUnauthorized,
     };
   }
 
@@ -731,7 +754,12 @@ function renderUnauthorizedModuleState(
     return;
   }
   context.element.hidden = false;
-  context.element.innerHTML = `<div class="cms-module-access-denied" role="status">${escapeHtml(message)}</div>`;
+  context.element.innerHTML = `
+    <section class="cms-module-access-denied" role="status" aria-live="polite">
+      <h3 class="cms-module-access-denied__title">Access Restricted</h3>
+      <p class="cms-module-access-denied__message">${escapeHtml(message)}</p>
+    </section>
+  `;
 }
 
 function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {

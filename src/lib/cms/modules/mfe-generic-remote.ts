@@ -150,8 +150,6 @@ function pickRequiredRoleFromRecords(
     "required_role",
     "requiredRoleForAccess",
     "required_role_for_access",
-    "requiredRoleForPageAccess",
-    "required_role_for_page_access",
   ]);
   if (explicit) {
     return explicit;
@@ -160,6 +158,17 @@ function pickRequiredRoleFromRecords(
   // Legacy fallback: only allow generic "role" from security containers.
   // This prevents unrelated top-level "role" fields from bypassing MFE security.
   return pickStringFromRecords(securityRecords, ["role"]);
+}
+
+function normalizeRequiredRoleCandidate(value: string): string {
+  const normalized = value.trim();
+  if (!normalized) {
+    return "";
+  }
+  if (normalized.toLowerCase() === "none") {
+    return "";
+  }
+  return normalized;
 }
 
 function normalizeChannel(value: string): PublishChannel | null {
@@ -254,34 +263,41 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
 
   const mountStrategyValue = pickString(source, ["mountStrategy", "mount_strategy"]).toLowerCase();
   const mountStrategy = mountStrategyValue === "iframe" ? "iframe" : "module";
-  const secured =
-    pickBooleanFromRecords(
-      [source, input, ui],
-      [
-        "secured",
-        "secure",
-        "requiresSecurity",
-        "requireSecurity",
-        "securityRequired",
-        "requiresAuth",
-        "requireAuth",
-        "authRequired",
-      ],
-    ) ?? pickBooleanFromRecords(
-      securityRecords,
-      [
-        "enabled",
-        "secured",
-        "secure",
-        "required",
-        "requiresSecurity",
-        "requireSecurity",
-        "requiresAuth",
-        "requireAuth",
-        "authRequired",
-      ],
-    ) ?? false;
+  const securedFromTopLevel = pickBooleanFromRecords(
+    [source, input, ui],
+    [
+      "secured",
+      "secure",
+      "requiresSecurity",
+      "requireSecurity",
+      "securityRequired",
+      "requiresAuth",
+      "requireAuth",
+      "authRequired",
+    ],
+  );
+  const securedFromNested = pickBooleanFromRecords(
+    securityRecords,
+    [
+      "enabled",
+      "secured",
+      "secure",
+      "required",
+      "requiresSecurity",
+      "requireSecurity",
+      "requiresAuth",
+      "requireAuth",
+      "authRequired",
+    ],
+  );
   const requiredRole = pickRequiredRoleFromRecords(allRecords, securityRecords);
+  const roleRequiresSecurity = Boolean(normalizeRequiredRoleCandidate(requiredRole));
+  const secured =
+    securedFromTopLevel === true || securedFromNested === true || roleRequiresSecurity
+      ? true
+      : securedFromTopLevel === false || securedFromNested === false
+        ? false
+        : false;
   const unauthorizedMessage = pickStringFromRecords(allRecords, [
     "unauthorizedMessage",
     "unauthorized_message",
@@ -679,14 +695,7 @@ function escapeHtml(value: string): string {
 }
 
 function normalizeRequiredRole(value: string): string {
-  const normalized = value.trim();
-  if (!normalized) {
-    return "";
-  }
-  if (normalized.toLowerCase() === "none") {
-    return "";
-  }
-  return normalized;
+  return normalizeRequiredRoleCandidate(value);
 }
 
 function isAuthorizedForModule(

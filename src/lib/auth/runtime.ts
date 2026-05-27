@@ -802,9 +802,18 @@ async function fetchUserInfo(accessToken: string): Promise<AuthProfile | null> {
 
 function mapTokenResponseToStateUpdate(response: Partial<AuthTokenResponse>): Partial<AuthState> {
   const current = getStore().state;
+  const hasAccessTokenInResponse = typeof response.access_token === "string";
+  const hasIdTokenInResponse = typeof response.id_token === "string";
   const accessToken = asNonEmptyString(response.access_token ?? current.accessToken);
   const refreshToken = asNonEmptyString(response.refresh_token ?? current.refreshToken);
-  const idToken = asNonEmptyString(response.id_token ?? current.idToken);
+  let idToken = hasIdTokenInResponse
+    ? asNonEmptyString(response.id_token)
+    : asNonEmptyString(current.idToken);
+  // Token-exchange/refresh responses may omit id_token. When access token changes, keep
+  // authorization tied to the active access token instead of a potentially stale id token.
+  if (hasAccessTokenInResponse && !hasIdTokenInResponse) {
+    idToken = "";
+  }
   const tokenExpiresAt = parseAccessTokenExpiryMs(accessToken);
 
   const expiresInRaw = response.expires_in;

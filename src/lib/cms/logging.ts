@@ -27,6 +27,7 @@ const DEFAULT_CLIENT_SERVER_SAMPLE_RATE = 1;
 const DEFAULT_CLIENT_SERVER_BATCH_SIZE = 20;
 const DEFAULT_CLIENT_SERVER_FLUSH_INTERVAL_MS = 1500;
 const DEFAULT_CLIENT_SERVER_MAX_QUEUE = 200;
+const UNKNOWN_BUILD_STAMP = "unknown";
 
 type TokenSummary = {
   present: boolean;
@@ -94,6 +95,10 @@ let cachedClientTransportConfig: ClientTransportConfig | null = null;
 let clientServerQueue: ClientLogEnvelope[] = [];
 let clientServerFlushTimer: number | null = null;
 let clientServerFlushInFlight = false;
+let cachedClientBuildStamp: string | null = null;
+let cachedServerBuildStamp: string | null = null;
+let hasLoggedBuildStampClient = false;
+let hasLoggedBuildStampServer = false;
 
 function asNonEmptyString(value: unknown): string {
   if (typeof value !== "string") {
@@ -397,6 +402,7 @@ function readClientLogContext(): Record<string, unknown> | undefined {
     ? document.getElementById("cms-root")
     : null;
   const siteTag = asNonEmptyString(root?.dataset.siteTag);
+  const shellBuildStamp = asNonEmptyString(root?.dataset.shellBuildStamp);
   const source = asNonEmptyString(root?.dataset.source);
   const result: Record<string, unknown> = {
     path: window.location.pathname,
@@ -409,7 +415,96 @@ function readClientLogContext(): Record<string, unknown> | undefined {
   if (source) {
     result.contentSource = source;
   }
+  if (shellBuildStamp) {
+    result.shellBuildStamp = shellBuildStamp;
+  }
   return result;
+}
+
+function resolveServerBuildStamp(): string {
+  if (cachedServerBuildStamp) {
+    return cachedServerBuildStamp;
+  }
+
+  const version = asNonEmptyString(
+    (typeof process !== "undefined"
+      ? process.env.APP_BUILD_VERSION
+        ?? process.env.npm_package_version
+      : undefined) as string | undefined,
+  );
+  const commit = asNonEmptyString(
+    (typeof process !== "undefined"
+      ? process.env.APP_BUILD_COMMIT
+        ?? process.env.GITHUB_SHA
+        ?? process.env.VERCEL_GIT_COMMIT_SHA
+        ?? process.env.CF_PAGES_COMMIT_SHA
+      : undefined) as string | undefined,
+  );
+  const timestamp = asNonEmptyString(
+    (typeof process !== "undefined"
+      ? process.env.APP_BUILD_TIMESTAMP
+        ?? process.env.BUILD_TIMESTAMP
+      : undefined) as string | undefined,
+  );
+
+  if (!version && !commit && !timestamp) {
+    cachedServerBuildStamp = UNKNOWN_BUILD_STAMP;
+    return cachedServerBuildStamp;
+  }
+
+  const commitPart = commit ? `+${commit.slice(0, 7)}` : "";
+  const timePart = timestamp ? `@${timestamp}` : "";
+  cachedServerBuildStamp = `${version || "unknown"}${commitPart}${timePart}`;
+  return cachedServerBuildStamp;
+}
+
+function resolveClientBuildStamp(): string {
+  if (cachedClientBuildStamp && cachedClientBuildStamp !== UNKNOWN_BUILD_STAMP) {
+    return cachedClientBuildStamp;
+  }
+
+  if (typeof document !== "undefined") {
+    const root = document.getElementById("cms-root");
+    const fromDataset = asNonEmptyString(root?.dataset.shellBuildStamp);
+    if (fromDataset) {
+      cachedClientBuildStamp = fromDataset;
+      return cachedClientBuildStamp;
+    }
+  }
+
+  const fromEnv = asNonEmptyString(
+    (typeof process !== "undefined"
+      ? process.env.NEXT_PUBLIC_APP_BUILD_STAMP
+        ?? process.env.NEXT_PUBLIC_SUNCOAST_BUILD_STAMP
+      : undefined) as string | undefined,
+  );
+  if (fromEnv) {
+    cachedClientBuildStamp = fromEnv;
+    return cachedClientBuildStamp;
+  }
+
+  cachedClientBuildStamp = UNKNOWN_BUILD_STAMP;
+  return cachedClientBuildStamp;
+}
+
+function resolveBuildStamp(channel: LogChannel): string {
+  return channel === "client" ? resolveClientBuildStamp() : resolveServerBuildStamp();
+}
+
+function ensureBuildStampLogged(channel: LogChannel): void {
+  const alreadyLogged = channel === "client" ? hasLoggedBuildStampClient : hasLoggedBuildStampServer;
+  if (alreadyLogged) {
+    return;
+  }
+
+  const buildStamp = resolveBuildStamp(channel);
+  console.info(`[suncoast-shell][${channel}] build_stamp`, { buildStamp });
+
+  if (channel === "client") {
+    hasLoggedBuildStampClient = true;
+    return;
+  }
+  hasLoggedBuildStampServer = true;
 }
 
 function resolvePath(root: unknown, path: string): unknown {
@@ -846,6 +941,7 @@ function emitConsole(
   event: string,
   details?: Record<string, unknown>,
 ): void {
+  ensureBuildStampLogged(channel);
   const method =
     level === "error"
       ? console.error

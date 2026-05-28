@@ -27,6 +27,7 @@ type GenericRemoteProps = {
   ui: Record<string, unknown>;
   secured: boolean;
   requiredRole: string;
+  requiredRoleSource: string;
   unauthorizedMessage: string;
   hideWhenUnauthorized: boolean;
 };
@@ -157,24 +158,23 @@ function pickRequiredRoleFromRecords(records: Record<string, unknown>[]): string
 
 function pickRequiredRoleForModule(records: {
   source: Record<string, unknown>;
-  input: Record<string, unknown>;
-  ui: Record<string, unknown>;
-  securityRecords: Record<string, unknown>[];
-}): string {
-  // Security-scoped role fields must override any stale top-level role fields.
-  const fromSecurity = pickRequiredRoleFromRecords(records.securityRecords);
-  if (fromSecurity) {
-    return fromSecurity;
+  securityRecords: Array<{ label: string; record: Record<string, unknown> }>;
+}): { role: string; source: string } {
+  // Canonical setting lives at top-level module props.
+  const fromTopLevel = pickRequiredRoleFromRecords([records.source]);
+  if (fromTopLevel) {
+    return { role: fromTopLevel, source: "source" };
   }
 
-  // Next prefer module input/ui configuration over top-level fields.
-  const fromInputUi = pickRequiredRoleFromRecords([records.input, records.ui]);
-  if (fromInputUi) {
-    return fromInputUi;
+  // Backward-compat fallback: explicit nested security objects only.
+  for (const entry of records.securityRecords) {
+    const fromSecurity = pickRequiredRoleFromRecords([entry.record]);
+    if (fromSecurity) {
+      return { role: fromSecurity, source: entry.label };
+    }
   }
 
-  // Finally fall back to top-level source.
-  return pickRequiredRoleFromRecords([records.source]);
+  return { role: "", source: "none" };
 }
 
 function normalizeRequiredRoleCandidate(value: string): string {
@@ -275,12 +275,17 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
   const securityFromSource = pickObject(source, ["security", "access", "authorization", "auth"]);
   const securityFromInput = pickObject(input, ["security", "access", "authorization", "auth"]);
   const securityFromUi = pickObject(ui, ["security", "access", "authorization", "auth"]);
-  const securityRecords = [securityFromSource, securityFromInput, securityFromUi];
+  const securityRecords: Array<{ label: string; record: Record<string, unknown> }> = [
+    { label: "security.source", record: securityFromSource },
+    { label: "security.input", record: securityFromInput },
+    { label: "security.ui", record: securityFromUi },
+  ];
+  const securityRecordValues = securityRecords.map((entry) => entry.record);
 
   const mountStrategyValue = pickString(source, ["mountStrategy", "mount_strategy"]).toLowerCase();
   const mountStrategy = mountStrategyValue === "iframe" ? "iframe" : "module";
   const securedFromTopLevel = pickBooleanFromRecords(
-    [source, input, ui],
+    [source],
     [
       "secured",
       "secure",
@@ -293,7 +298,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
     ],
   );
   const securedFromNested = pickBooleanFromRecords(
-    securityRecords,
+    securityRecordValues,
     [
       "enabled",
       "secured",
@@ -306,13 +311,18 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       "authRequired",
     ],
   );
-  const requiredRole = pickRequiredRoleForModule({
+  const roleResolution = pickRequiredRoleForModule({
+    source,
+    securityRecords,
+  });
+  const requiredRole = roleResolution.role;
+  const requiredRoleSource = roleResolution.source;
+  const unauthorizedMessageCandidates: Record<string, unknown>[] = [
     source,
     input,
     ui,
-    securityRecords,
-  });
-  const unauthorizedMessageCandidates = [source, input, ui, ...securityRecords];
+    ...securityRecordValues,
+  ];
   const roleRequiresSecurity = Boolean(normalizeRequiredRoleCandidate(requiredRole));
   const secured =
     securedFromTopLevel === true || securedFromNested === true || roleRequiresSecurity
@@ -320,7 +330,9 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       : securedFromTopLevel === false || securedFromNested === false
         ? false
         : false;
-  const unauthorizedMessage = pickStringFromRecords(unauthorizedMessageCandidates, [
+  const unauthorizedMessage = pickStringFromRecords(
+    unauthorizedMessageCandidates,
+    [
     "unauthorizedMessage",
     "unauthorized_message",
     "accessDeniedMessage",
@@ -329,14 +341,17 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
     "access_denied_text",
   ]);
   const hideWhenUnauthorized =
-    pickBooleanFromRecords(unauthorizedMessageCandidates, [
-      "hideWhenUnauthorized",
-      "hide_when_unauthorized",
-      "hideIfUnauthorized",
-      "hide_if_unauthorized",
-      "hideWhenDenied",
-      "hide_when_denied",
-    ]) ?? false;
+    pickBooleanFromRecords(
+      unauthorizedMessageCandidates,
+      [
+        "hideWhenUnauthorized",
+        "hide_when_unauthorized",
+        "hideIfUnauthorized",
+        "hide_if_unauthorized",
+        "hideWhenDenied",
+        "hide_when_denied",
+      ],
+    ) ?? false;
 
   return {
     registryKey: pickString(source, ["registryKey", "registry_key", "moduleKey", "module_key"]),
@@ -359,6 +374,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
     ui,
     secured,
     requiredRole,
+    requiredRoleSource,
     unauthorizedMessage,
     hideWhenUnauthorized,
   };
@@ -859,6 +875,7 @@ async function mountGenericRemoteModule(
     channel: moduleProps.channel,
     secured: moduleProps.secured,
     requiredRole: moduleProps.requiredRole,
+    requiredRoleSource: moduleProps.requiredRoleSource,
   });
   if (moduleProps.mountStrategy !== "module") {
     throw new Error(
@@ -942,6 +959,7 @@ export const mfeGenericRemoteModule: CmsModuleDefinition = {
       registryKey: normalized.registryKey,
       secured: normalized.secured,
       requiredRole: normalized.requiredRole,
+      requiredRoleSource: normalized.requiredRoleSource,
       hideWhenUnauthorized: normalized.hideWhenUnauthorized,
       version: normalized.version,
       channel: normalized.channel,

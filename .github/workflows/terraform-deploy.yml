@@ -44,10 +44,10 @@ jobs:
             "TFE_PROJECT|__PLACEHOLDER_TFE_PROJECT__|true|none|true"
             "APP_BASE_DOMAIN|suncoast.systems|false|none|false"
             "KEYCLOAK_AUTH_HOST|auth-origin.suncoast.systems|false|none|false"
-            "APP_AUTH_GATEWAY_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_URL__|false|none|false"
-            "APP_AUTH_GATEWAY_ADMIN_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_ADMIN_URL__|false|none|false"
-            "APP_AUTH_BASE_URL_PRODUCTION|__PLACEHOLDER_APP_AUTH_BASE_URL_PRODUCTION__|false|none|false"
-            "APP_AUTH_BASE_URL_PREVIEW|__PLACEHOLDER_APP_AUTH_BASE_URL_PREVIEW__|false|none|false"
+            "APP_AUTH_GATEWAY_URL||false|none|false"
+            "APP_AUTH_GATEWAY_ADMIN_URL||false|none|false"
+            "APP_AUTH_BASE_URL_PRODUCTION||false|none|false"
+            "APP_AUTH_BASE_URL_PREVIEW||false|none|false"
           )
 
           missing_required=()

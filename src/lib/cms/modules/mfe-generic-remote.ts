@@ -150,9 +150,7 @@ function pickBooleanFromRecords(records: Record<string, unknown>[], keys: string
 function pickRequiredRoleFromRecords(records: Record<string, unknown>[]): string {
   return pickStringFromRecords(records, [
     "requiredRole",
-    "required_role",
     "requiredRoleForAccess",
-    "required_role_for_access",
   ]);
 }
 
@@ -791,6 +789,7 @@ function isAuthorizedForModule(
     log.warn("module_access_denied_missing_role", {
       registryKey: moduleProps.registryKey,
       requiredRole,
+      requiredRoleSource: moduleProps.requiredRoleSource,
       hideWhenUnauthorized: moduleProps.hideWhenUnauthorized,
       auth: summarizeAuthStateForLog(context.environment.auth as unknown as Record<string, unknown>),
     });
@@ -806,6 +805,7 @@ function isAuthorizedForModule(
   log.info("module_access_granted", {
     registryKey: moduleProps.registryKey,
     requiredRole,
+    requiredRoleSource: moduleProps.requiredRoleSource,
   });
   return { ok: true, message: "", hide: false };
 }

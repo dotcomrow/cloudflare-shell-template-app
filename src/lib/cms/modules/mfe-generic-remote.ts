@@ -156,20 +156,18 @@ function pickRequiredRoleFromRecords(records: Record<string, unknown>[]): string
 
 function pickRequiredRoleForModule(records: {
   source: Record<string, unknown>;
-  securityRecords: Array<{ label: string; record: Record<string, unknown> }>;
+  securityRecord: Record<string, unknown>;
 }): { role: string; source: string } {
-  // Canonical setting lives at top-level module props.
+  // Canonical setting lives in source.security (or legacy source.access/auth containers).
+  const fromSecurity = pickRequiredRoleFromRecords([records.securityRecord]);
+  if (fromSecurity) {
+    return { role: fromSecurity, source: "source.security" };
+  }
+
+  // Backward-compat fallback: top-level module fields.
   const fromTopLevel = pickRequiredRoleFromRecords([records.source]);
   if (fromTopLevel) {
     return { role: fromTopLevel, source: "source" };
-  }
-
-  // Backward-compat fallback: explicit nested security objects only.
-  for (const entry of records.securityRecords) {
-    const fromSecurity = pickRequiredRoleFromRecords([entry.record]);
-    if (fromSecurity) {
-      return { role: fromSecurity, source: entry.label };
-    }
   }
 
   return { role: "", source: "none" };
@@ -270,18 +268,29 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
   const source = asRecord(parsed);
   const input = pickObject(source, ["input"]);
   const ui = pickObject(source, ["ui"]);
-  const securityFromSource = pickObject(source, ["security", "access", "authorization", "auth"]);
-  const securityFromInput = pickObject(input, ["security", "access", "authorization", "auth"]);
-  const securityFromUi = pickObject(ui, ["security", "access", "authorization", "auth"]);
-  const securityRecords: Array<{ label: string; record: Record<string, unknown> }> = [
-    { label: "security.source", record: securityFromSource },
-    { label: "security.input", record: securityFromInput },
-    { label: "security.ui", record: securityFromUi },
-  ];
-  const securityRecordValues = securityRecords.map((entry) => entry.record);
+  const securityFromSourcePrimary = pickObject(source, ["security"]);
+  const securityFromSourceLegacy = pickObject(source, ["access", "authorization", "auth"]);
+  const securityFromSource =
+    Object.keys(securityFromSourcePrimary).length > 0
+      ? securityFromSourcePrimary
+      : securityFromSourceLegacy;
 
   const mountStrategyValue = pickString(source, ["mountStrategy", "mount_strategy"]).toLowerCase();
   const mountStrategy = mountStrategyValue === "iframe" ? "iframe" : "module";
+  const securedFromSecurityContainer = pickBooleanFromRecords(
+    [securityFromSource],
+    [
+      "enabled",
+      "secured",
+      "secure",
+      "required",
+      "requiresSecurity",
+      "requireSecurity",
+      "requiresAuth",
+      "requireAuth",
+      "authRequired",
+    ],
+  );
   const securedFromTopLevel = pickBooleanFromRecords(
     [source],
     [
@@ -295,42 +304,20 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       "authRequired",
     ],
   );
-  const securedFromNested = pickBooleanFromRecords(
-    securityRecordValues,
-    [
-      "enabled",
-      "secured",
-      "secure",
-      "required",
-      "requiresSecurity",
-      "requireSecurity",
-      "requiresAuth",
-      "requireAuth",
-      "authRequired",
-    ],
-  );
   const roleResolution = pickRequiredRoleForModule({
     source,
-    securityRecords,
+    securityRecord: securityFromSource,
   });
   const requiredRole = roleResolution.role;
   const requiredRoleSource = roleResolution.source;
-  const unauthorizedMessageCandidates: Record<string, unknown>[] = [
-    source,
-    input,
-    ui,
-    ...securityRecordValues,
-  ];
   const roleRequiresSecurity = Boolean(normalizeRequiredRoleCandidate(requiredRole));
   const secured =
-    securedFromTopLevel === true || securedFromNested === true || roleRequiresSecurity
+    securedFromSecurityContainer === true || securedFromTopLevel === true || roleRequiresSecurity
       ? true
-      : securedFromTopLevel === false || securedFromNested === false
+      : securedFromSecurityContainer === false || securedFromTopLevel === false
         ? false
         : false;
-  const unauthorizedMessage = pickStringFromRecords(
-    unauthorizedMessageCandidates,
-    [
+  const unauthorizedMessageFromSecurity = pickStringFromRecords([securityFromSource], [
     "unauthorizedMessage",
     "unauthorized_message",
     "accessDeniedMessage",
@@ -338,9 +325,31 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
     "accessDeniedText",
     "access_denied_text",
   ]);
+  const unauthorizedMessage =
+    unauthorizedMessageFromSecurity
+    || pickStringFromRecords([source, input, ui], [
+    "unauthorizedMessage",
+    "unauthorized_message",
+    "accessDeniedMessage",
+    "access_denied_message",
+    "accessDeniedText",
+    "access_denied_text",
+  ]);
+  const hideFromSecurity = pickBooleanFromRecords(
+    [securityFromSource],
+    [
+      "hideWhenUnauthorized",
+      "hide_when_unauthorized",
+      "hideIfUnauthorized",
+      "hide_if_unauthorized",
+      "hideWhenDenied",
+      "hide_when_denied",
+    ],
+  );
   const hideWhenUnauthorized =
-    pickBooleanFromRecords(
-      unauthorizedMessageCandidates,
+    hideFromSecurity
+    ?? pickBooleanFromRecords(
+      [source, input, ui],
       [
         "hideWhenUnauthorized",
         "hide_when_unauthorized",

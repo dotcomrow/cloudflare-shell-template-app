@@ -1005,6 +1005,7 @@ export default async function HomePage() {
         data-cache-key={content.cacheKey}
         data-release-channel={content.releaseChannel}
         data-content-hash={content.contentHash}
+        data-shell-build-stamp={shellBuildStamp}
         data-graphql-http-url={runtimeGraphqlHttpUrl}
         data-graphql-ws-url={runtimeGraphqlWsUrl}
         data-theme-mode-default={defaultThemeMode}

@@ -789,6 +789,20 @@ function isAuthorizedForModule(
   }
 
   const requiredRole = normalizeRequiredRole(moduleProps.requiredRole);
+  if (!requiredRole && moduleProps.requiredRoleSource === "none") {
+    log.warn("module_access_denied_missing_security_role_config", {
+      registryKey: moduleProps.registryKey,
+      secured: moduleProps.secured,
+      requiredRoleSource: moduleProps.requiredRoleSource,
+    });
+    return {
+      ok: false,
+      message:
+        moduleProps.unauthorizedMessage
+        || "Module security is enabled but no required role is configured.",
+      hide: moduleProps.hideWhenUnauthorized,
+    };
+  }
   const legacyTopLevelRequiredRole = normalizeRequiredRole(moduleProps.legacyTopLevelRequiredRole);
   if (!requiredRole && legacyTopLevelRequiredRole) {
     log.warn("module_access_denied_legacy_role_only", {

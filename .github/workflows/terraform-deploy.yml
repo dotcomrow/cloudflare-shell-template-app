@@ -11,13 +11,13 @@ permissions: write-all
 
 jobs:
   deploy:
-    if: ${{ vars.KEYCLOAK_REALM != '' && vars.TFE_PROJECT != '' }}
     name: Apply Terraform
     runs-on: ubuntu-latest
     env:
       TF_CLOUD_ORGANIZATION: ${{ github.repository_owner }}
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
       TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
+      TFE_PROJECT: ${{ vars.TFE_PROJECT }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       KEYCLOAK_AUTH_HOST: ${{ vars.KEYCLOAK_AUTH_HOST }}
       APP_AUTH_GATEWAY_URL: ${{ vars.APP_AUTH_GATEWAY_URL }}
@@ -29,8 +29,77 @@ jobs:
       TF_REGISTRY_DISCOVERY_RETRY: "8"
 
     steps:
+      - name: Resolve workflow variable defaults
+        id: workflow_vars
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Extend this list as needed: NAME|DEFAULT_PLACEHOLDER|REQUIRED(true/false)|TRANSFORM(none/lower)
+          VARIABLE_SPECS=(
+            "KEYCLOAK_REALM|__PLACEHOLDER_KEYCLOAK_REALM__|true|lower"
+            "TFE_PROJECT|__PLACEHOLDER_TFE_PROJECT__|true|none"
+            "APP_BASE_DOMAIN|suncoast.systems|false|none"
+            "KEYCLOAK_AUTH_HOST|auth-origin.suncoast.systems|false|none"
+            "APP_AUTH_GATEWAY_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_URL__|false|none"
+            "APP_AUTH_GATEWAY_ADMIN_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_ADMIN_URL__|false|none"
+            "APP_AUTH_BASE_URL_PRODUCTION|__PLACEHOLDER_APP_AUTH_BASE_URL_PRODUCTION__|false|none"
+            "APP_AUTH_BASE_URL_PREVIEW|__PLACEHOLDER_APP_AUTH_BASE_URL_PREVIEW__|false|none"
+          )
+
+          missing_required=()
+
+          apply_default() {
+            local name="$1"
+            local default_value="$2"
+            local required="$3"
+            local transform="$4"
+            local raw="${!name:-}"
+            local value
+            local source="configured"
+
+            value="$(printf '%s' "${raw}" | xargs)"
+            if [ -z "${value}" ]; then
+              value="${default_value}"
+              source="placeholder"
+            fi
+
+            if [ "${transform}" = "lower" ]; then
+              value="$(printf '%s' "${value}" | tr '[:upper:]' '[:lower:]')"
+            fi
+
+            printf '%s=%s\n' "${name}" "${value}" >> "$GITHUB_ENV"
+            printf '%s_effective=%s\n' "${name}" "${value}" >> "$GITHUB_OUTPUT"
+            printf '%s_source=%s\n' "${name}" "${source}" >> "$GITHUB_OUTPUT"
+
+            if [ "${required}" = "true" ] && [ "${source}" = "placeholder" ]; then
+              missing_required+=("${name}")
+            fi
+          }
+
+          for spec in "${VARIABLE_SPECS[@]}"; do
+            IFS='|' read -r name default_value required transform <<<"${spec}"
+            apply_default "${name}" "${default_value}" "${required}" "${transform}"
+          done
+
+          if [ "${#missing_required[@]}" -gt 0 ]; then
+            missing_csv="$(IFS=,; printf '%s' "${missing_required[*]}")"
+            echo "required_present=false" >> "$GITHUB_OUTPUT"
+            echo "missing_required=${missing_csv}" >> "$GITHUB_OUTPUT"
+            echo "::warning::Missing required variables: ${missing_csv}. Placeholder values were set; deploy steps will be skipped."
+          else
+            echo "required_present=true" >> "$GITHUB_OUTPUT"
+            echo "missing_required=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip deploy when required variables are missing
+        if: ${{ steps.workflow_vars.outputs.required_present != 'true' }}
+        run: |
+          echo "Skipping deploy; missing required variables: ${{ steps.workflow_vars.outputs.missing_required }}"
+
       - name: Check state of initial-deploy workflow
         id: check_state
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: |
           echo "initial_deploy_state=$(gh api -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' /repos/${{ github.repository_owner }}/${{ github.event.repository.name }}/actions/workflows/initial-deploy.yml | jq -r '.state')" >> $GITHUB_OUTPUT
         env:

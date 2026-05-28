@@ -26,28 +26,71 @@ jobs:
       - name: Resolve workflow variable defaults
         id: workflow_vars
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
-          # Extend this list as needed: NAME|DEFAULT_PLACEHOLDER|REQUIRED(true/false)|TRANSFORM(none/lower)
+          # Extend this list as needed:
+          # NAME|DEFAULT_PLACEHOLDER|REQUIRED(true/false)|TRANSFORM(none/lower)|PERSIST_IF_MISSING(true/false)
           VARIABLE_SPECS=(
-            "KEYCLOAK_REALM|__PLACEHOLDER_KEYCLOAK_REALM__|true|lower"
-            "TFE_PROJECT|__PLACEHOLDER_TFE_PROJECT__|true|none"
-            "APP_BASE_DOMAIN|suncoast.systems|false|none"
-            "KEYCLOAK_AUTH_HOST|auth-origin.suncoast.systems|false|none"
-            "APP_AUTH_GATEWAY_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_URL__|false|none"
-            "APP_AUTH_GATEWAY_ADMIN_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_ADMIN_URL__|false|none"
-            "APP_AUTH_BASE_URL_PRODUCTION|__PLACEHOLDER_APP_AUTH_BASE_URL_PRODUCTION__|false|none"
-            "APP_AUTH_BASE_URL_PREVIEW|__PLACEHOLDER_APP_AUTH_BASE_URL_PREVIEW__|false|none"
+            "KEYCLOAK_REALM|__PLACEHOLDER_KEYCLOAK_REALM__|true|lower|true"
+            "TFE_PROJECT|__PLACEHOLDER_TFE_PROJECT__|true|none|true"
+            "APP_BASE_DOMAIN|suncoast.systems|false|none|false"
+            "KEYCLOAK_AUTH_HOST|auth-origin.suncoast.systems|false|none|false"
+            "APP_AUTH_GATEWAY_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_URL__|false|none|false"
+            "APP_AUTH_GATEWAY_ADMIN_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_ADMIN_URL__|false|none|false"
+            "APP_AUTH_BASE_URL_PRODUCTION|__PLACEHOLDER_APP_AUTH_BASE_URL_PRODUCTION__|false|none|false"
+            "APP_AUTH_BASE_URL_PREVIEW|__PLACEHOLDER_APP_AUTH_BASE_URL_PREVIEW__|false|none|false"
           )
 
           missing_required=()
+
+          persist_repo_variable_if_missing() {
+            local name="$1"
+            local value="$2"
+            local api_base="/repos/${GITHUB_REPOSITORY}/actions/variables"
+            if ! command -v gh >/dev/null 2>&1; then
+              echo "::warning::gh CLI not available. Could not persist repository variable '${name}'."
+              return 0
+            fi
+            if [ -z "${GH_TOKEN:-}" ]; then
+              echo "::warning::GH_TOKEN is unavailable. Could not persist repository variable '${name}'."
+              return 0
+            fi
+
+            if gh api --silent \
+              -X PATCH \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "${api_base}/${name}" \
+              -f name="${name}" \
+              -f value="${value}" >/dev/null 2>&1; then
+              echo "::notice::Updated repository variable '${name}' with placeholder/default value."
+              return 0
+            fi
+
+            if gh api --silent \
+              -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "${api_base}" \
+              -f name="${name}" \
+              -f value="${value}" >/dev/null 2>&1; then
+              echo "::notice::Created repository variable '${name}' with placeholder/default value."
+              return 0
+            fi
+
+            echo "::warning::Failed to persist repository variable '${name}'. Using runtime placeholder only."
+            return 0
+          }
 
           apply_default() {
             local name="$1"
             local default_value="$2"
             local required="$3"
             local transform="$4"
+            local persist_if_missing="$5"
             local raw="${!name:-}"
             local value
             local source="configured"
@@ -62,6 +105,10 @@ jobs:
               value="$(printf '%s' "${value}" | tr '[:upper:]' '[:lower:]')"
             fi
 
+            if [ "${source}" = "placeholder" ] && [ "${persist_if_missing}" = "true" ]; then
+              persist_repo_variable_if_missing "${name}" "${value}"
+            fi
+
             printf '%s=%s\n' "${name}" "${value}" >> "$GITHUB_ENV"
             printf '%s_effective=%s\n' "${name}" "${value}" >> "$GITHUB_OUTPUT"
             printf '%s_source=%s\n' "${name}" "${source}" >> "$GITHUB_OUTPUT"
@@ -72,8 +119,8 @@ jobs:
           }
 
           for spec in "${VARIABLE_SPECS[@]}"; do
-            IFS='|' read -r name default_value required transform <<<"${spec}"
-            apply_default "${name}" "${default_value}" "${required}" "${transform}"
+            IFS='|' read -r name default_value required transform persist_if_missing <<<"${spec}"
+            apply_default "${name}" "${default_value}" "${required}" "${transform}" "${persist_if_missing}"
           done
 
           if [ "${#missing_required[@]}" -gt 0 ]; then

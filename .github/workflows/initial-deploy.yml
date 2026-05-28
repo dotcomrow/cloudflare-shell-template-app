@@ -194,13 +194,42 @@ jobs:
         id: lookup_project_id
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: |
+            set -euo pipefail
+
             curl \
             --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
             --header "Content-Type: application/vnd.api+json" \
             --request GET \
             --output project_output.txt \
-            https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/projects
-            echo "project_id=$(jq -r --arg name \"${TFE_PROJECT}\" '.data[] | select(.attributes.name | test($name; "i")) | .id' project_output.txt)" >> $GITHUB_OUTPUT
+            "https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/projects?page%5Bsize%5D=100"
+
+            PROJECT_NAME="$(printf '%s' "${TFE_PROJECT:-}" | xargs)"
+            if [ -z "${PROJECT_NAME}" ]; then
+              echo "TFE_PROJECT is not set."
+              exit 1
+            fi
+
+            PROJECT_ID="$(jq -r --arg name "${PROJECT_NAME}" '
+              (.data // [])
+              | map(select((.attributes.name // "" | ascii_downcase) == ($name | ascii_downcase)))
+              | .[0].id // empty
+            ' project_output.txt)"
+
+            if [ -z "${PROJECT_ID}" ]; then
+              PROJECT_ID="$(jq -r --arg name "${PROJECT_NAME}" '
+                (.data // [])
+                | map(select((.attributes.name // "" | ascii_downcase) | contains($name | ascii_downcase)))
+                | .[0].id // empty
+              ' project_output.txt)"
+            fi
+
+            if [ -z "${PROJECT_ID}" ]; then
+              echo "Unable to resolve Terraform Cloud project id for '${PROJECT_NAME}'. Available projects:"
+              jq -r '(.data // [])[] | " - \(.attributes.name // "<unnamed>")"' project_output.txt || true
+              exit 1
+            fi
+
+            echo "project_id=${PROJECT_ID}" >> "$GITHUB_OUTPUT"
 
       - name: Create workspaces
         id: create_workspaces

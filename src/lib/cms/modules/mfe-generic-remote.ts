@@ -28,6 +28,7 @@ type GenericRemoteProps = {
   secured: boolean;
   requiredRole: string;
   requiredRoleSource: string;
+  legacyTopLevelRequiredRole: string;
   unauthorizedMessage: string;
   hideWhenUnauthorized: boolean;
 };
@@ -147,27 +148,23 @@ function pickBooleanFromRecords(records: Record<string, unknown>[], keys: string
   return null;
 }
 
-function pickRequiredRoleFromRecords(records: Record<string, unknown>[]): string {
-  return pickStringFromRecords(records, [
-    "requiredRole",
-    "requiredRoleForAccess",
-  ]);
+function pickRequiredRoleFromRecords(
+  records: Record<string, unknown>[],
+  keys: string[] = ["requiredRole", "requiredRoleForAccess"],
+): string {
+  return pickStringFromRecords(records, keys);
 }
 
-function pickRequiredRoleForModule(records: {
-  source: Record<string, unknown>;
-  securityRecord: Record<string, unknown>;
-}): { role: string; source: string } {
+function pickRequiredRoleForModule(
+  securityRecord: Record<string, unknown>,
+): { role: string; source: string } {
   // Canonical setting lives in source.security (or legacy source.access/auth containers).
-  const fromSecurity = pickRequiredRoleFromRecords([records.securityRecord]);
+  const fromSecurity = pickRequiredRoleFromRecords(
+    [securityRecord],
+    ["requiredRole", "requiredRoleForAccess", "role"],
+  );
   if (fromSecurity) {
     return { role: fromSecurity, source: "source.security" };
-  }
-
-  // Backward-compat fallback: top-level module fields.
-  const fromTopLevel = pickRequiredRoleFromRecords([records.source]);
-  if (fromTopLevel) {
-    return { role: fromTopLevel, source: "source" };
   }
 
   return { role: "", source: "none" };
@@ -304,12 +301,10 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       "authRequired",
     ],
   );
-  const roleResolution = pickRequiredRoleForModule({
-    source,
-    securityRecord: securityFromSource,
-  });
+  const roleResolution = pickRequiredRoleForModule(securityFromSource);
   const requiredRole = roleResolution.role;
   const requiredRoleSource = roleResolution.source;
+  const topLevelRequiredRole = pickRequiredRoleFromRecords([source]);
   const roleRequiresSecurity = Boolean(normalizeRequiredRoleCandidate(requiredRole));
   const secured =
     securedFromSecurityContainer === true || securedFromTopLevel === true || roleRequiresSecurity
@@ -360,6 +355,13 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       ],
     ) ?? false;
 
+  if (!requiredRole && topLevelRequiredRole) {
+    log.warn("top_level_required_role_ignored", {
+      registryKey: pickString(source, ["registryKey", "registry_key", "moduleKey", "module_key"]),
+      topLevelRequiredRole,
+    });
+  }
+
   return {
     registryKey: pickString(source, ["registryKey", "registry_key", "moduleKey", "module_key"]),
     manifestUrl: pickString(source, ["manifestUrl", "manifest_url"]),
@@ -382,6 +384,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
     secured,
     requiredRole,
     requiredRoleSource,
+    legacyTopLevelRequiredRole: !requiredRole ? topLevelRequiredRole : "",
     unauthorizedMessage,
     hideWhenUnauthorized,
   };
@@ -786,6 +789,20 @@ function isAuthorizedForModule(
   }
 
   const requiredRole = normalizeRequiredRole(moduleProps.requiredRole);
+  const legacyTopLevelRequiredRole = normalizeRequiredRole(moduleProps.legacyTopLevelRequiredRole);
+  if (!requiredRole && legacyTopLevelRequiredRole) {
+    log.warn("module_access_denied_legacy_role_only", {
+      registryKey: moduleProps.registryKey,
+      legacyTopLevelRequiredRole,
+    });
+    return {
+      ok: false,
+      message:
+        moduleProps.unauthorizedMessage
+        || "Module access role configuration is out of date. Re-save this module configuration.",
+      hide: moduleProps.hideWhenUnauthorized,
+    };
+  }
   if (!requiredRole) {
     log.info("module_access_granted_no_role_required", {
       registryKey: moduleProps.registryKey,
@@ -861,6 +878,7 @@ function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {
     routeBase: props.routeBase,
     secured: props.secured,
     requiredRole: props.requiredRole,
+    legacyTopLevelRequiredRole: props.legacyTopLevelRequiredRole,
     unauthorizedMessage: props.unauthorizedMessage,
     hideWhenUnauthorized: props.hideWhenUnauthorized,
     security: {
@@ -969,6 +987,7 @@ export const mfeGenericRemoteModule: CmsModuleDefinition = {
       secured: normalized.secured,
       requiredRole: normalized.requiredRole,
       requiredRoleSource: normalized.requiredRoleSource,
+      legacyTopLevelRequiredRole: normalized.legacyTopLevelRequiredRole,
       hideWhenUnauthorized: normalized.hideWhenUnauthorized,
       version: normalized.version,
       channel: normalized.channel,

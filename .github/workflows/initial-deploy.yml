@@ -7,11 +7,11 @@ permissions: write-all
 
 jobs:
   deploy:
-    if: ${{ vars.KEYCLOAK_REALM != '' && vars.TFE_PROJECT != '' }}
     env:
       TF_CLOUD_ORGANIZATION: ${{ github.repository_owner }}
       TF_API_TOKEN: ${{ secrets.TFE_TOKEN }}
       TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
+      TFE_PROJECT: ${{ vars.TFE_PROJECT }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
       KEYCLOAK_AUTH_HOST: ${{ vars.KEYCLOAK_AUTH_HOST }}
       APP_AUTH_GATEWAY_URL: ${{ vars.APP_AUTH_GATEWAY_URL }}
@@ -23,34 +23,109 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Resolve workflow variable defaults
+        id: workflow_vars
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Extend this list as needed: NAME|DEFAULT_PLACEHOLDER|REQUIRED(true/false)|TRANSFORM(none/lower)
+          VARIABLE_SPECS=(
+            "KEYCLOAK_REALM|__PLACEHOLDER_KEYCLOAK_REALM__|true|lower"
+            "TFE_PROJECT|__PLACEHOLDER_TFE_PROJECT__|true|none"
+            "APP_BASE_DOMAIN|suncoast.systems|false|none"
+            "KEYCLOAK_AUTH_HOST|auth-origin.suncoast.systems|false|none"
+            "APP_AUTH_GATEWAY_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_URL__|false|none"
+            "APP_AUTH_GATEWAY_ADMIN_URL|__PLACEHOLDER_APP_AUTH_GATEWAY_ADMIN_URL__|false|none"
+            "APP_AUTH_BASE_URL_PRODUCTION|__PLACEHOLDER_APP_AUTH_BASE_URL_PRODUCTION__|false|none"
+            "APP_AUTH_BASE_URL_PREVIEW|__PLACEHOLDER_APP_AUTH_BASE_URL_PREVIEW__|false|none"
+          )
+
+          missing_required=()
+
+          apply_default() {
+            local name="$1"
+            local default_value="$2"
+            local required="$3"
+            local transform="$4"
+            local raw="${!name:-}"
+            local value
+            local source="configured"
+
+            value="$(printf '%s' "${raw}" | xargs)"
+            if [ -z "${value}" ]; then
+              value="${default_value}"
+              source="placeholder"
+            fi
+
+            if [ "${transform}" = "lower" ]; then
+              value="$(printf '%s' "${value}" | tr '[:upper:]' '[:lower:]')"
+            fi
+
+            printf '%s=%s\n' "${name}" "${value}" >> "$GITHUB_ENV"
+            printf '%s_effective=%s\n' "${name}" "${value}" >> "$GITHUB_OUTPUT"
+            printf '%s_source=%s\n' "${name}" "${source}" >> "$GITHUB_OUTPUT"
+
+            if [ "${required}" = "true" ] && [ "${source}" = "placeholder" ]; then
+              missing_required+=("${name}")
+            fi
+          }
+
+          for spec in "${VARIABLE_SPECS[@]}"; do
+            IFS='|' read -r name default_value required transform <<<"${spec}"
+            apply_default "${name}" "${default_value}" "${required}" "${transform}"
+          done
+
+          if [ "${#missing_required[@]}" -gt 0 ]; then
+            missing_csv="$(IFS=,; printf '%s' "${missing_required[*]}")"
+            echo "required_present=false" >> "$GITHUB_OUTPUT"
+            echo "missing_required=${missing_csv}" >> "$GITHUB_OUTPUT"
+            echo "::warning::Missing required variables: ${missing_csv}. Placeholder values were set; deploy steps will be skipped."
+          else
+            echo "required_present=true" >> "$GITHUB_OUTPUT"
+            echo "missing_required=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip deploy when required variables are missing
+        if: ${{ steps.workflow_vars.outputs.required_present != 'true' }}
+        run: |
+          echo "Skipping initial deploy; missing required variables: ${{ steps.workflow_vars.outputs.missing_required }}"
+
       - name: Checkout
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Setup Node.js
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: npm ci
 
       - name: Build OpenNext worker artifacts
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: npm run cf:build
 
       - name: Bundle worker entrypoint with Wrangler
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: |
           rm -rf terraform/.open-next
           mkdir -p terraform/.open-next
           WRANGLER_LOG=error npx wrangler deploy --dry-run --outdir terraform/.open-next --config wrangler.jsonc --env production
 
       - name: Stage Worker static assets for Terraform Cloud
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: |
           rm -rf terraform/.open-next/assets
           cp -R .open-next/assets terraform/.open-next/assets
 
       - name: Resolve build metadata
         id: build_meta
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: |
           TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           SHORT_SHA="${GITHUB_SHA::12}"
@@ -61,6 +136,7 @@ jobs:
           echo "app_build_version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Get next version
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         uses: reecetech/version-increment@a29aa752dc3b8118a2dc2ed93faf0e95a73a9c7e
         id: version
         with:
@@ -69,6 +145,7 @@ jobs:
 
       - name: Lookup Project ID
         id: lookup_project_id
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: |
             curl \
             --header "Authorization: Bearer ${{ secrets.TFE_TOKEN }}" \
@@ -76,16 +153,17 @@ jobs:
             --request GET \
             --output project_output.txt \
             https://app.terraform.io/api/v2/organizations/${{ github.repository_owner }}/projects
-            echo "project_id=$(jq -r --arg name '${{ vars.TFE_PROJECT }}' '.data[] | select(.attributes.name | test($name; "i")) | .id' project_output.txt)" >> $GITHUB_OUTPUT
+            echo "project_id=$(jq -r --arg name \"${TFE_PROJECT}\" '.data[] | select(.attributes.name | test($name; "i")) | .id' project_output.txt)" >> $GITHUB_OUTPUT
 
       - name: Create workspaces
         id: create_workspaces
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: |
           set -euo pipefail
 
           PROJECT_ID="${{ steps.lookup_project_id.outputs.project_id }}"
           if [ -z "$PROJECT_ID" ] || [ "$PROJECT_ID" = "null" ]; then
-            echo "Unable to resolve Terraform Cloud project id for '${{ vars.TFE_PROJECT }}'."
+            echo "Unable to resolve Terraform Cloud project id for '${TFE_PROJECT}'."
             exit 1
           fi
 
@@ -251,6 +329,7 @@ jobs:
 
       - name: Create workspace variables
         id: create_workspace_vars
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         env:
           AUTH_GATEWAY_ADMIN_TOKEN: ${{ secrets.AUTH_GATEWAY_ADMIN_TOKEN }}
         run: |
@@ -447,6 +526,7 @@ jobs:
           create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_preview }}" "preview"
 
       - name: Create release
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -472,14 +552,15 @@ jobs:
 
       - uses: hashicorp/tfc-workflows-github/actions/upload-configuration@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: upload
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         with:
           workspace: ${{ github.event.repository.name }}
           directory: terraform
 
       - name: Create Apply Run
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' && (success() || failure()) }}
         uses: hashicorp/tfc-workflows-github/actions/create-run@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: apply-run
-        if: success() || failure()
         env:
           TF_VAR_manage_d1_resources: "true"
           TF_VAR_manage_r2_resources: "true"
@@ -507,6 +588,7 @@ jobs:
           plan_only: false
 
       - name: Disable initial workflow
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: |
             gh api \
                 --method PUT \

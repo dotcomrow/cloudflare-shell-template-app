@@ -157,6 +157,7 @@ function pickRequiredRoleFromRecords(
 
 function pickRequiredRoleForModule(
   securityRecord: Record<string, unknown>,
+  sourceRecord: Record<string, unknown>,
 ): { role: string; source: string } {
   // Canonical setting lives in source.security (or legacy source.access/auth containers).
   const fromSecurity = pickRequiredRoleFromRecords(
@@ -165,6 +166,15 @@ function pickRequiredRoleForModule(
   );
   if (fromSecurity) {
     return { role: fromSecurity, source: "source.security" };
+  }
+
+  // Backward compatibility for older saved modules that only set top-level keys.
+  const fromTopLevel = pickRequiredRoleFromRecords(
+    [sourceRecord],
+    ["requiredRole", "requiredRoleForAccess", "role"],
+  );
+  if (fromTopLevel) {
+    return { role: fromTopLevel, source: "source.top_level" };
   }
 
   return { role: "", source: "none" };
@@ -301,7 +311,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       "authRequired",
     ],
   );
-  const roleResolution = pickRequiredRoleForModule(securityFromSource);
+  const roleResolution = pickRequiredRoleForModule(securityFromSource, source);
   const requiredRole = roleResolution.role;
   const requiredRoleSource = roleResolution.source;
   const topLevelRequiredRole = pickRequiredRoleFromRecords([source]);
@@ -355,8 +365,8 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
       ],
     ) ?? false;
 
-  if (!requiredRole && topLevelRequiredRole) {
-    log.warn("top_level_required_role_ignored", {
+  if (requiredRoleSource === "source.top_level" && topLevelRequiredRole) {
+    log.warn("top_level_required_role_compat_mode", {
       registryKey: pickString(source, ["registryKey", "registry_key", "moduleKey", "module_key"]),
       topLevelRequiredRole,
     });
@@ -384,7 +394,7 @@ function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
     secured,
     requiredRole,
     requiredRoleSource,
-    legacyTopLevelRequiredRole: !requiredRole ? topLevelRequiredRole : "",
+    legacyTopLevelRequiredRole: requiredRoleSource === "none" ? topLevelRequiredRole : "",
     unauthorizedMessage,
     hideWhenUnauthorized,
   };

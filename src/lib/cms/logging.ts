@@ -36,6 +36,7 @@ type TokenSummary = {
   expIso: string | null;
   audCount: number;
   roleCount: number;
+  roles: string[];
   hasHasuraClaims: boolean;
 };
 
@@ -690,7 +691,7 @@ function readTokenExpIso(payload: Record<string, unknown>): string | null {
   return new Date(expSeconds * 1000).toISOString();
 }
 
-function collectRoleCount(payload: Record<string, unknown>): number {
+function collectRoleNames(payload: Record<string, unknown>): string[] {
   const roles = new Set<string>();
   const addRoleEntries = (value: unknown) => {
     if (!Array.isArray(value)) {
@@ -719,7 +720,7 @@ function collectRoleCount(payload: Record<string, unknown>): number {
       addRoleEntries((entry as Record<string, unknown>).roles);
     }
   }
-  return roles.size;
+  return Array.from(roles).sort((left, right) => left.localeCompare(right));
 }
 
 export function summarizeTokenForLog(tokenValue: unknown): TokenSummary {
@@ -732,6 +733,7 @@ export function summarizeTokenForLog(tokenValue: unknown): TokenSummary {
       expIso: null,
       audCount: 0,
       roleCount: 0,
+      roles: [],
       hasHasuraClaims: false,
     };
   }
@@ -748,6 +750,7 @@ export function summarizeTokenForLog(tokenValue: unknown): TokenSummary {
     payload["https://hasura.io/jwt/claims"] &&
       typeof payload["https://hasura.io/jwt/claims"] === "object",
   );
+  const roleNames = collectRoleNames(payload);
 
   return {
     present: true,
@@ -755,7 +758,8 @@ export function summarizeTokenForLog(tokenValue: unknown): TokenSummary {
     fingerprint: hashFnv1a(token),
     expIso: readTokenExpIso(payload),
     audCount,
-    roleCount: collectRoleCount(payload),
+    roleCount: roleNames.length,
+    roles: roleNames,
     hasHasuraClaims,
   };
 }

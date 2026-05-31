@@ -391,6 +391,34 @@ svg {
   overflow-wrap: anywhere;
 }
 
+.shell-auth-control__roles-label {
+  margin-top: 0.1rem;
+}
+
+.shell-auth-control__roles-list {
+  border: 1px solid var(--cms-ui-border);
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--cms-ui-surface) 86%, #111827 14%);
+  padding: 0.32rem;
+  max-height: 7.25rem;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+}
+
+.shell-auth-control__role-chip {
+  display: inline-block;
+  padding: 0.1rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--cms-ui-border);
+  background: var(--cms-ui-elevated);
+  color: var(--cms-ui-text);
+  font-size: 0.67rem;
+  line-height: 1.25;
+  font-weight: 600;
+}
+
 .shell-auth-control__menu-action {
   all: unset;
   box-sizing: border-box;

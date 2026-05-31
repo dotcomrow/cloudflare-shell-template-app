@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import { keycloakAccountUrlForRealm } from "@lib/auth/keycloakRealm";
+import { extractRolesFromTokens } from "@lib/auth/roles";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
 import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
@@ -396,6 +397,14 @@ export default function ShellAuthProfileButton({
   ]);
   const buttonLabel = state.isAuthenticated ? uiText.authProfileLabel : uiText.authGuestLabel;
   const activeError = state.error || localError;
+  const detectedRoles = useMemo(() => {
+    if (!state.isAuthenticated) {
+      return [] as string[];
+    }
+    return Array.from(extractRolesFromTokens(state.accessToken, state.idToken)).sort((left, right) =>
+      left.localeCompare(right),
+    );
+  }, [state.accessToken, state.idToken, state.isAuthenticated]);
   const normalizedBuildStamp = (buildStamp ?? "").trim();
   const effectiveBuildStamp = useMemo(() => {
     const normalizedLower = normalizedBuildStamp.toLowerCase();
@@ -579,6 +588,22 @@ export default function ShellAuthProfileButton({
               {normalizedSiteTag ? (
                 <p className="shell-auth-control__meta">{`Site tag: ${normalizedSiteTag}`}</p>
               ) : null}
+              <p className="shell-auth-control__meta shell-auth-control__roles-label">
+                {formatShellUiText(uiText.authRolesLabel, {
+                  count: detectedRoles.length,
+                })}
+              </p>
+              {detectedRoles.length > 0 ? (
+                <div className="shell-auth-control__roles-list">
+                  {detectedRoles.map((role) => (
+                    <span key={role} className="shell-auth-control__role-chip">
+                      {role}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="shell-auth-control__meta">{uiText.authRolesNone}</p>
+              )}
               {accountProfileUrl ? (
                 <a
                   href={accountProfileUrl}

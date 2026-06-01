@@ -10,8 +10,6 @@ export type ShellUiText = {
   authNotSignedIn: string;
   authSignedInAs: string;
   authUnknownUser: string;
-  authRolesLabel: string;
-  authRolesNone: string;
   authSignIn: string;
   authSigningIn: string;
   authProfile: string;
@@ -43,8 +41,6 @@ const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
     authNotSignedIn: "Not signed in",
     authSignedInAs: "Signed in as {user}",
     authUnknownUser: "user",
-    authRolesLabel: "Roles ({count})",
-    authRolesNone: "No roles detected",
     authSignIn: "Sign in",
     authSigningIn: "Signing in...",
     authProfile: "Profile",

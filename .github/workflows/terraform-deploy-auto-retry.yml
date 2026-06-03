@@ -40,10 +40,25 @@ jobs:
           BRANCH: ${{ matrix.branch }}
           WORKFLOW_RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
           TARGET_WORKFLOW_NAME: "Terraform Deploy"
           TARGET_WORKFLOW_FILE: "terraform-deploy.yml"
+          MAX_RETRY_ATTEMPTS: ${{ vars.TERRAFORM_AUTO_RETRY_MAX_ATTEMPTS || 10 }}
         run: |
           set -euo pipefail
+
+          sanitize_positive_int() {
+            local raw="$1"
+            local default_value="$2"
+            if [[ "${raw}" =~ ^[1-9][0-9]*$ ]]; then
+              printf '%s' "${raw}"
+              return 0
+            fi
+            printf '%s' "${default_value}"
+          }
+
+          MAX_RETRY_ATTEMPTS="$(sanitize_positive_int "${MAX_RETRY_ATTEMPTS:-10}" "10")"
+          echo "Configured max retry attempts: ${MAX_RETRY_ATTEMPTS}"
 
           should_monitor_branch() {
             if [ "${EVENT_NAME}" != "workflow_run" ]; then
@@ -71,32 +86,106 @@ jobs:
               --json databaseId,status,conclusion,createdAt,url,event || echo "[]"
           }
 
+          run_status_json() {
+            local run_id="$1"
+            gh run view -R "${OWNER}/${REPO}" "${run_id}" --json status,conclusion,createdAt,url,headBranch || echo "{}"
+          }
+
           dispatch_branch() {
             echo "Dispatching ${TARGET_WORKFLOW_NAME} on branch '${BRANCH}'."
             gh api --method POST "/repos/${OWNER}/${REPO}/actions/workflows/${TARGET_WORKFLOW_FILE}/dispatches" -f ref="${BRANCH}" >/dev/null
           }
 
-          monitor_branch_until_success() {
-            local latest_json
-            local run_id
-            local latest_status
-            local run_conclusion
-            local previous_failed_run_id=""
-            local wait_count=0
+          dispatch_branch_with_limit() {
+            local source_run_id="${1:-}"
+            retry_attempt="$((retry_attempt + 1))"
+            if [ "${retry_attempt}" -gt "${MAX_RETRY_ATTEMPTS}" ]; then
+              echo "Reached retry attempt limit (${MAX_RETRY_ATTEMPTS}) for branch '${BRANCH}'. Stopping retries."
+              return 1
+            fi
+            if [ -n "${source_run_id}" ]; then
+              echo "Dispatching retry attempt ${retry_attempt}/${MAX_RETRY_ATTEMPTS} after run ${source_run_id} on '${BRANCH}'."
+            else
+              echo "Dispatching retry attempt ${retry_attempt}/${MAX_RETRY_ATTEMPTS} on '${BRANCH}'."
+            fi
+            dispatch_branch
+          }
 
+          wait_for_new_run_id() {
+            local previous_run_id="$1"
+            local wait_count=0
             while true; do
+              sleep 15
               latest_json="$(latest_run_json)"
               if [ -z "${latest_json}" ] || [ "$(echo "${latest_json}" | jq 'length')" -eq 0 ]; then
-                echo "No ${TARGET_WORKFLOW_NAME} runs found for '${BRANCH}'. Waiting 20s."
-                sleep 20
                 continue
               fi
 
-              run_id="$(echo "${latest_json}" | jq -r '.[0].databaseId')"
-              latest_status="$(echo "${latest_json}" | jq -r '.[0].status')"
-              run_conclusion="$(echo "${latest_json}" | jq -r '.[0].conclusion // ""')"
+              local latest_run_id
+              latest_run_id="$(echo "${latest_json}" | jq -r '.[0].databaseId')"
+              if [ -z "${latest_run_id}" ] || [ "${latest_run_id}" = "null" ]; then
+                continue
+              fi
 
-              echo "Branch '${BRANCH}' latest run=${run_id} status=${latest_status} conclusion=${run_conclusion}"
+              if [ "${latest_run_id}" != "${previous_run_id}" ]; then
+                echo "Detected new ${TARGET_WORKFLOW_NAME} run ${latest_run_id} on '${BRANCH}'."
+                printf '%s' "${latest_run_id}"
+                return 0
+              fi
+
+              wait_count=$((wait_count + 1))
+              if [ "${wait_count}" -ge 40 ]; then
+                echo "Dispatched run not visible yet on '${BRANCH}'. Re-dispatching."
+                if ! dispatch_branch_with_limit "${previous_run_id}"; then
+                  return 1
+                fi
+                wait_count=0
+              fi
+            done
+          }
+
+          monitor_branch_until_success() {
+            local active_run_id="${WORKFLOW_RUN_ID:-}"
+            local run_json
+            local latest_status
+            local run_conclusion
+
+            if [ -z "${active_run_id}" ]; then
+              local bootstrap_json="$(latest_run_json)"
+              if [ -z "${bootstrap_json}" ] || [ "$(echo "${bootstrap_json}" | jq 'length')" -eq 0 ]; then
+                echo "No ${TARGET_WORKFLOW_NAME} runs found for '${BRANCH}'. Waiting 20s."
+                sleep 20
+                active_run_id=""
+              else
+                active_run_id="$(echo "${bootstrap_json}" | jq -r '.[0].databaseId')"
+              fi
+            fi
+
+            local retry_attempt=0
+
+            while true; do
+              if [ -z "${active_run_id}" ]; then
+                sleep 20
+                local bootstrap_json="$(latest_run_json)"
+                if [ -z "${bootstrap_json}" ] || [ "$(echo "${bootstrap_json}" | jq 'length')" -eq 0 ]; then
+                  echo "No ${TARGET_WORKFLOW_NAME} runs found for '${BRANCH}'. Waiting 20s."
+                  continue
+                fi
+                active_run_id="$(echo "${bootstrap_json}" | jq -r '.[0].databaseId')"
+                continue
+              fi
+
+              run_json="$(run_status_json "${active_run_id}")"
+              if [ -z "${run_json}" ] || [ "${run_json}" = "{}" ]; then
+                echo "Run ${active_run_id} no longer available. Falling back to latest for '${BRANCH}'."
+                active_run_id=""
+                continue
+              fi
+
+              latest_status="$(echo "${run_json}" | jq -r '.status')"
+              run_conclusion="$(echo "${run_json}" | jq -r '.conclusion // ""')"
+
+              echo "Branch '${BRANCH}' active run=${active_run_id} status=${latest_status} conclusion=${run_conclusion}"
 
               if [ "${latest_status}" = "in_progress" ] || [ "${latest_status}" = "queued" ]; then
                 sleep 20
@@ -104,40 +193,19 @@ jobs:
               fi
 
               if [ "${run_conclusion}" = "success" ]; then
-                echo "Branch '${BRANCH}' latest run succeeded. Retry loop complete."
+                echo "Run ${active_run_id} succeeded. Retry loop complete."
                 return 0
               fi
 
               if [ "${run_conclusion}" = "failure" ] || [ "${run_conclusion}" = "cancelled" ] || [ "${run_conclusion}" = "timed_out" ] || [ "${run_conclusion}" = "startup_failure" ]; then
-                if [ "${previous_failed_run_id}" = "${run_id}" ]; then
-                  sleep 20
-                  continue
+                if ! dispatch_branch_with_limit "${active_run_id}"; then
+                  return 1
                 fi
 
-                previous_failed_run_id="${run_id}"
-                dispatch_branch
-                wait_count=0
-
-                while true; do
-                  sleep 15
-                  latest_json="$(latest_run_json)"
-                  if [ -z "${latest_json}" ] || [ "$(echo "${latest_json}" | jq 'length')" -eq 0 ]; then
-                    continue
-                  fi
-
-                  run_id="$(echo "${latest_json}" | jq -r '.[0].databaseId')"
-                  if [ "${run_id}" != "${previous_failed_run_id}" ]; then
-                    echo "Detected new ${TARGET_WORKFLOW_NAME} run ${run_id} on '${BRANCH}'."
-                    break
-                  fi
-
-                  wait_count=$((wait_count + 1))
-                  if [ "${wait_count}" -ge 40 ]; then
-                    echo "Dispatched run not visible yet on '${BRANCH}'. Re-dispatching."
-                    dispatch_branch
-                    wait_count=0
-                  fi
-                done
+                active_run_id="$(wait_for_new_run_id "${active_run_id}")"
+                if [ -z "${active_run_id}" ]; then
+                  return 1
+                fi
                 continue
               fi
 

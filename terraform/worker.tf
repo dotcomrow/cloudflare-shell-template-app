@@ -408,11 +408,6 @@ resource "cloudflare_worker_version" "app_production" {
       text = tostring(var.cache_refresh_auth_jwks_stale_max_age_ms)
     },
     {
-      type = "plain_text"
-      name = "GCP_LOGGING_PROJECT_ID"
-      text = var.GCP_LOGGING_PROJECT_ID
-    },
-    {
       type = "secret_text"
       name = "DIRECTUS_CLIENT_ID"
       text = local.directus_client_id_effective
@@ -427,10 +422,6 @@ resource "cloudflare_worker_version" "app_production" {
       name = "CACHE_REFRESH_AUTH_JWKS_URL"
       text = local.cache_refresh_auth_jwks_url_effective
     },
-    {
-      type = "secret_text"
-      name = "GCP_LOGGING_CREDENTIALS"
-      text = var.GCP_LOGGING_CREDENTIALS
     }
   ]
 

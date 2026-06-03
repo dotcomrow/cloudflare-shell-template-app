@@ -205,8 +205,6 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_media_cache_control` (optional, default `public, max-age=31536000, immutable`)
 - `cache_refresh_auth_issuer` (optional override; defaults to `https://<keycloak_auth_hostname>/realms/<keycloak_realm>`)
 - `cache_refresh_auth_jwks_url` (sensitive recommended)
-- `GCP_LOGGING_PROJECT_ID`
-- `GCP_LOGGING_CREDENTIALS` (sensitive)
 - plus existing non-secret app vars (`domain`, `project_name`, etc.)
 
 By default, the template derives D1/R2 names from `project_name`:

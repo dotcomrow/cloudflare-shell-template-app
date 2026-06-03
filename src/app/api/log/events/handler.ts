@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerLogger } from "@lib/cms/logging";
-import {
-  type BrowserClientLogEvent,
-  forwardBrowserLogsToGcp,
-} from "@lib/server/gcpLogging";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
+type BrowserClientLogEvent = {
+  timestamp: string;
+  channel?: string;
+  level: LogLevel;
+  scope: string;
+  event: string;
+  details?: Record<string, unknown>;
+  context?: Record<string, unknown>;
+};
 
 const DEFAULT_MAX_REQUEST_BYTES = 128 * 1024;
 const DEFAULT_MAX_EVENTS = 120;
@@ -264,36 +269,17 @@ export async function handleLogEventsRequest(request: NextRequest) {
     }
   }
 
-  const gcpResult = await forwardBrowserLogsToGcp(acceptedEvents, {
+  log.debug("gcp_forward_skipped", {
     source,
-    requestPath: request.nextUrl.pathname,
-    userAgent: truncateString(request.headers.get("user-agent") ?? "", 200),
-    requestId: request.headers.get("cf-ray") ?? undefined,
+    reason: "disabled",
   });
-
-  if (gcpResult.sent) {
-    log.info("gcp_forward_success", { count: gcpResult.count, source });
-  } else if (gcpResult.error) {
-    log.warn("gcp_forward_failed", {
-      source,
-      reason: gcpResult.reason,
-      error: gcpResult.error,
-    });
-  } else {
-    log.debug("gcp_forward_skipped", {
-      source,
-      reason: gcpResult.reason,
-    });
-  }
 
   return NextResponse.json(
     {
       ok: true,
       acceptedCount: acceptedEvents.length,
       droppedCount: rawEvents.length - acceptedEvents.length,
-      gcp: gcpResult.sent
-        ? { sent: true, count: gcpResult.count }
-        : { sent: false, reason: gcpResult.reason },
+      gcp: { sent: false, reason: "disabled" },
     },
     {
       status: 202,

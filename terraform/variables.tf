@@ -1055,18 +1055,6 @@ variable "cache_refresh_auth_jwks_stale_max_age_ms" {
   }
 }
 
-variable "GCP_LOGGING_PROJECT_ID" {
-  description = "GCP logging project id"
-  type        = string
-  nullable    = false
-}
-
-variable "GCP_LOGGING_CREDENTIALS" {
-  description = "GCP logging credentials"
-  type        = string
-  nullable    = false
-}
-
 variable "d1_dev_cache_name" {
   description = "Optional override for preview D1 CACHE database name. Defaults to <project_name>-dev-cache."
   type        = string

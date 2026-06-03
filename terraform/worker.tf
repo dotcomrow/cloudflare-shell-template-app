@@ -422,7 +422,6 @@ resource "cloudflare_worker_version" "app_production" {
       name = "CACHE_REFRESH_AUTH_JWKS_URL"
       text = local.cache_refresh_auth_jwks_url_effective
     },
-    }
   ]
 
   lifecycle {

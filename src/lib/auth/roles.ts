@@ -46,33 +46,23 @@ function collectRoleStrings(value: unknown, sink: Set<string>): void {
   }
 }
 
-function collectRolesFromPayload(payload: Record<string, unknown>, sink: Set<string>): void {
-  collectRoleStrings(payload.roles, sink);
+function collectSuncoastRolesFromPayload(payload: Record<string, unknown>, sink: Set<string>): void {
+  collectRoleStrings(payload.suncoast_roles, sink);
+  collectRoleStrings(payload.suncoastRoles, sink);
 
-  const realmAccess = payload.realm_access;
-  if (realmAccess && typeof realmAccess === "object" && !Array.isArray(realmAccess)) {
-    collectRoleStrings((realmAccess as Record<string, unknown>).roles, sink);
-  }
-
-  const resourceAccess = payload.resource_access;
-  if (resourceAccess && typeof resourceAccess === "object" && !Array.isArray(resourceAccess)) {
-    const resources = resourceAccess as Record<string, unknown>;
-    for (const resourceValue of Object.values(resources)) {
-      if (!resourceValue || typeof resourceValue !== "object" || Array.isArray(resourceValue)) {
-        continue;
-      }
-      collectRoleStrings((resourceValue as Record<string, unknown>).roles, sink);
-    }
+  const suncoast = payload.suncoast;
+  if (suncoast && typeof suncoast === "object" && !Array.isArray(suncoast)) {
+    collectRoleStrings((suncoast as Record<string, unknown>).roles, sink);
   }
 }
 
 export function extractRolesFromTokens(accessToken: string, idToken: string): Set<string> {
   const roles = new Set<string>();
   if (accessToken) {
-    collectRolesFromPayload(decodeJwtPayload(accessToken), roles);
+    collectSuncoastRolesFromPayload(decodeJwtPayload(accessToken), roles);
   }
   if (idToken) {
-    collectRolesFromPayload(decodeJwtPayload(idToken), roles);
+    collectSuncoastRolesFromPayload(decodeJwtPayload(idToken), roles);
   }
   return roles;
 }

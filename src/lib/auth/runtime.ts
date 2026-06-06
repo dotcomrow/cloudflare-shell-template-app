@@ -1185,20 +1185,23 @@ function readClientHintsProfile(): RuntimeClientHint {
       "wow64",
     ])
     .then((details) => {
+      const detailHints = details as Record<string, unknown>;
       const next: RuntimeClientHint = {
         ...direct,
-        mobile: typeof details.mobile === "boolean" ? details.mobile : direct.mobile,
-        platform: typeof details.platform === "string" ? details.platform : direct.platform,
+        mobile: typeof detailHints.mobile === "boolean" ? detailHints.mobile : direct.mobile,
+        platform: typeof detailHints.platform === "string" ? detailHints.platform : direct.platform,
         platformVersion:
-          typeof details.platformVersion === "string" ? details.platformVersion : direct.platformVersion,
-        architecture: typeof details.architecture === "string" ? details.architecture : direct.architecture,
-        bitness: typeof details.bitness === "string" ? details.bitness : direct.bitness,
-        model: typeof details.model === "string" ? details.model : direct.model,
-        formFactor: typeof details.formFactor === "string" ? details.formFactor : direct.formFactor,
-        wow64: typeof details.wow64 === "boolean" ? details.wow64 : direct.wow64,
-        uaFullVersion: typeof details.uaFullVersion === "string" ? details.uaFullVersion : direct.uaFullVersion,
-        brands: Array.isArray(details.brands) ? details.brands : direct.brands,
-        fullVersionList: Array.isArray(details.fullVersionList) ? details.fullVersionList : direct.fullVersionList,
+          typeof detailHints.platformVersion === "string" ? detailHints.platformVersion : direct.platformVersion,
+        architecture: typeof detailHints.architecture === "string" ? detailHints.architecture : direct.architecture,
+        bitness: typeof detailHints.bitness === "string" ? detailHints.bitness : direct.bitness,
+        model: typeof detailHints.model === "string" ? detailHints.model : direct.model,
+        formFactor: typeof detailHints.formFactor === "string" ? detailHints.formFactor : direct.formFactor,
+        wow64: typeof detailHints.wow64 === "boolean" ? detailHints.wow64 : direct.wow64,
+        uaFullVersion: typeof detailHints.uaFullVersion === "string" ? detailHints.uaFullVersion : direct.uaFullVersion,
+        brands: Array.isArray(detailHints.brands) ? detailHints.brands : direct.brands,
+        fullVersionList: Array.isArray(detailHints.fullVersionList)
+          ? detailHints.fullVersionList
+          : direct.fullVersionList,
       };
 
       runtimeDeviceProfileExtras = {
@@ -1206,7 +1209,7 @@ function readClientHintsProfile(): RuntimeClientHint {
         clientHints: next,
       };
       runtimeDeviceProfileAsyncAt = Date.now();
-      if (typeof window !== "undefined" && window.dispatchEvent) {
+      if (typeof window !== "undefined") {
         emitRuntimeDeviceProfileEvent(mergeWithDeviceProfileCache(computeRuntimeDeviceProfile()));
       }
     })
@@ -1253,6 +1256,7 @@ function readCapabilitiesProfile(): RuntimeCapabilityProfile {
   const has = <T extends unknown>(value: T): boolean => value !== undefined && value !== null;
 
   const nav = navigator;
+  const serviceWorker = (nav as { serviceWorker?: unknown }).serviceWorker as Record<string, unknown> | undefined;
 
   return {
     webSocketSupported: has(window.WebSocket),
@@ -1262,9 +1266,7 @@ function readCapabilitiesProfile(): RuntimeCapabilityProfile {
     sessionStorageSupported: hasStorage(window.sessionStorage),
     geolocationSupported: has((nav as { geolocation?: unknown }).geolocation),
     mediaDevicesSupported: has((nav as { mediaDevices?: unknown }).mediaDevices),
-    pushManagerSupported:
-      has((nav as { serviceWorker?: { pushManager?: unknown } }).serviceWorker) &&
-      has((navigator.serviceWorker as ServiceWorkerContainer | undefined)?.pushManager),
+    pushManagerSupported: has(serviceWorker) && has((serviceWorker as Record<string, unknown> | undefined)?.pushManager),
     webTransportSupported: has((window as { WebTransport?: unknown }).WebTransport),
     wakeLockSupported: has((navigator as { wakeLock?: unknown }).wakeLock),
     webglSupported: has(window.WebGLRenderingContext),
@@ -1352,7 +1354,7 @@ function readPerformanceProfile(): RuntimePerformanceProfile {
     cpuCores,
     deviceMemoryGB,
     cpuBenchmarkScore: estimateCpuBenchmark(),
-    estimatedPerformanceClass: estimatePerformanceClass(cpuCores, deviceMemoryGB),
+    estimatedPerformanceClass: estimatePerformanceClass(cpuCores ?? null, deviceMemoryGB ?? null),
     platformHardwareConcurrency: typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : null,
     runtimeMemory: performanceMemory
       ? {
@@ -1600,15 +1602,13 @@ function computeRuntimeDeviceProfile(): RuntimeDeviceProfile {
     return false;
   })();
 
-  const connection = navigatorRef.connection as
-    | {
-        effectiveType?: string;
-        type?: string;
-        downlink?: number;
-        rtt?: number;
-        saveData?: boolean;
-      }
-    | undefined;
+  const connection = (navigatorRef as { connection?: {
+    effectiveType?: string;
+    type?: string;
+    downlink?: number;
+    rtt?: number;
+    saveData?: boolean;
+  } }).connection;
 
   return {
     asOf: now,

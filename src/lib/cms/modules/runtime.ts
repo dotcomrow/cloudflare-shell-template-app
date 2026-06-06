@@ -1,20 +1,251 @@
 "use client";
 
 import { decodeModuleProps, normalizeModuleProps } from "./contract";
+import type { CmsModuleDefinition, CmsModuleStyleSpec } from "./contract";
 import { getCmsModuleDefinition } from "./registry";
 import { createClientLogger, summarizeAuthStateForLog } from "@lib/cms/logging";
 
 type MountedModule = {
   abortController: AbortController;
   cleanup?: () => void;
+  styleKeys: string[];
+};
+
+type StyleContainer = Document | ShadowRoot;
+type ModuleStyleRecord = {
+  node: HTMLStyleElement | HTMLLinkElement;
+  refCount: number;
 };
 
 const mountedModules = new WeakMap<HTMLElement, MountedModule>();
 const log = createClientLogger("cms-modules-runtime");
 let hasLoggedEnvironmentSnapshot = false;
+const moduleStyleRegistry = new Map<string, ModuleStyleRecord>();
+const styleContainerIds = new WeakMap<object, string>();
+let styleContainerCounter = 0;
 
-function asString(value: string | undefined): string {
-  return value ? value.trim() : "";
+function asStyleContainer(element: HTMLElement): StyleContainer {
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot ? root : document;
+}
+
+function getStyleContainerId(container: StyleContainer): string {
+  if (container === document) {
+    return "document";
+  }
+  const id = styleContainerIds.get(container);
+  if (id) {
+    return id;
+  }
+  const next = `shadow-root-${++styleContainerCounter}`;
+  styleContainerIds.set(container, next);
+  return next;
+}
+
+function hashString(value: string): string {
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
+  }
+  return hash.toString(16);
+}
+
+function normalizeStyleSpec(value: unknown): CmsModuleStyleSpec | null {
+  if (typeof value === "string") {
+    const candidate = asString(value);
+    if (!candidate) {
+      return null;
+    }
+    const looksLikeUrl = /^(https?:\/\/|\/|\.\.\/|\.\.?|\.\/|[^{}\n]*\.css\b)/i.test(candidate);
+    return looksLikeUrl ? { kind: "url", url: candidate } : { kind: "inline", css: candidate };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const candidate = value as Record<string, unknown>;
+  const kind = asString(candidate.kind).toLowerCase();
+  const media = asString(candidate.media);
+  if (kind === "url") {
+    const href = asString(candidate.url);
+    if (!href) {
+      return null;
+    }
+    return media ? { kind: "url", url: href, media } : { kind: "url", url: href };
+  }
+  const css = asString(candidate.css);
+  if (css) {
+    return media ? { kind: "inline", css, media } : { kind: "inline", css };
+  }
+  const valueString = asString(candidate.value);
+  if (valueString) {
+    return media ? { kind: "inline", css: valueString, media } : { kind: "inline", css: valueString };
+  }
+  const href = asString(candidate.href);
+  if (href) {
+    return media ? { kind: "url", url: href, media } : { kind: "url", url: href };
+  }
+  return null;
+}
+
+function normalizeStyleSpecs(rawValue: unknown): CmsModuleStyleSpec[] {
+  if (!Array.isArray(rawValue)) {
+    return [];
+  }
+  return rawValue
+    .map(normalizeStyleSpec)
+    .filter((entry): entry is CmsModuleStyleSpec => {
+      if (entry === null) {
+        return false;
+      }
+      if (entry.kind === "inline") {
+        return Boolean(entry.css);
+      }
+      return Boolean(entry.url);
+    });
+}
+
+function stableStyleKey(
+  container: StyleContainer,
+  moduleKey: string,
+  version: string,
+  spec: CmsModuleStyleSpec,
+  index: number,
+): string {
+  const containerId = getStyleContainerId(container);
+  const payload = spec.kind === "inline" ? spec.css || "" : spec.url || "";
+  return `${containerId}::${moduleKey}@${version}::${spec.kind}::${index}::${hashString(payload)}`;
+}
+
+function findStyleNodeByKey(
+  container: StyleContainer,
+  styleKey: string,
+): HTMLStyleElement | HTMLLinkElement | null {
+  const byAttribute = container.querySelector<HTMLStyleElement | HTMLLinkElement>(
+    `[data-cms-module-style-key="${styleKey}"]`,
+  );
+  return byAttribute ?? null;
+}
+
+function ensureStyleNodeInjected(
+  container: StyleContainer,
+  styleKey: string,
+  spec: CmsModuleStyleSpec,
+): void {
+  const existingNode = moduleStyleRegistry.get(styleKey)?.node;
+  if (existingNode?.isConnected) {
+    return;
+  }
+
+  const inDomNode = findStyleNodeByKey(container, styleKey);
+  if (inDomNode?.isConnected) {
+    const existingRecord = moduleStyleRegistry.get(styleKey);
+    if (existingRecord) {
+      existingRecord.refCount += 1;
+    } else {
+      moduleStyleRegistry.set(styleKey, {
+        node: inDomNode,
+        refCount: 1,
+      });
+    }
+    return;
+  }
+
+  if (spec.kind === "inline") {
+    const styleNode = document.createElement("style");
+    styleNode.dataset.cmsModuleStyleKey = styleKey;
+    if (spec.media) {
+      styleNode.media = spec.media;
+    }
+    styleNode.textContent = spec.css || "";
+    container.append(styleNode);
+    moduleStyleRegistry.set(styleKey, { node: styleNode, refCount: 1 });
+    return;
+  }
+
+  const linkNode = document.createElement("link");
+  linkNode.rel = "stylesheet";
+  linkNode.dataset.cmsModuleStyleKey = styleKey;
+  if (spec.media) {
+    linkNode.media = spec.media;
+  }
+  linkNode.href = spec.url || "";
+  container.append(linkNode);
+  moduleStyleRegistry.set(styleKey, { node: linkNode, refCount: 1 });
+}
+
+function loadModuleStyleSpecs(
+  element: HTMLElement,
+  moduleKey: string,
+  version: string,
+  specs: CmsModuleStyleSpec[],
+): string[] {
+  const container = asStyleContainer(element);
+  const styleKeys: string[] = [];
+  specs.forEach((spec, index) => {
+    const styleKey = stableStyleKey(container, moduleKey, version, spec, index);
+    const existingRecord = moduleStyleRegistry.get(styleKey);
+    if (existingRecord) {
+      existingRecord.refCount += 1;
+      return styleKeys.push(styleKey);
+    }
+
+    ensureStyleNodeInjected(container, styleKey, spec);
+    const afterInsert = moduleStyleRegistry.get(styleKey);
+    if (afterInsert) {
+      styleKeys.push(styleKey);
+    }
+  });
+  return styleKeys;
+}
+
+function safeCallStyleGetter(definition: unknown, receiver: unknown): CmsModuleStyleSpec[] {
+  if (typeof definition !== "function") {
+    return [];
+  }
+  try {
+    const styles = definition.call(receiver);
+    return normalizeStyleSpecs(styles);
+  } catch {
+    return [];
+  }
+}
+
+export function ensureModuleStyles(
+  element: HTMLElement,
+  definition: CmsModuleDefinition,
+): string[] {
+  if (!definition.getStyles) {
+    return [];
+  }
+  const styleSpecs = safeCallStyleGetter(definition.getStyles, definition);
+  if (styleSpecs.length === 0) {
+    return [];
+  }
+  return loadModuleStyleSpecs(element, definition.moduleKey, definition.version, styleSpecs);
+}
+
+export function releaseModuleStyles(styleKeys: string[]): void {
+  for (const styleKey of styleKeys) {
+    const record = moduleStyleRegistry.get(styleKey);
+    if (!record) {
+      continue;
+    }
+    record.refCount -= 1;
+    if (record.refCount > 0) {
+      continue;
+    }
+    if (record.node.isConnected) {
+      record.node.remove();
+    }
+    moduleStyleRegistry.delete(styleKey);
+  }
+}
+
+function asString(value: unknown): string {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value.trim();
 }
 
 function asBoolean(value: unknown): boolean {
@@ -221,6 +452,7 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
   );
 
   const abortController = new AbortController();
+  const styleKeys = ensureModuleStyles(element, definition);
   log.info("mount_start", {
     moduleKey,
     componentType: definition.componentType,
@@ -239,6 +471,7 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
       if (typeof maybeCleanup === "function") {
         maybeCleanup();
       }
+      releaseModuleStyles(styleKeys);
       log.warn("mount_aborted_before_complete", { moduleKey });
       return;
     }
@@ -246,11 +479,13 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
     mountedModules.set(element, {
       abortController,
       cleanup: typeof maybeCleanup === "function" ? maybeCleanup : undefined,
+      styleKeys,
     });
     element.dataset.cmsModuleStatus = "mounted";
     log.info("mount_success", { moduleKey });
   } catch (error) {
     element.dataset.cmsModuleStatus = "mount-failed";
+    releaseModuleStyles(styleKeys);
     const message = error instanceof Error ? error.message : "Unknown module mount error.";
     if (process.env.NODE_ENV !== "production") {
       console.error("[cms-modules] mount_failed", { moduleKey, message });
@@ -280,6 +515,7 @@ export function unmountCmsModules(rootNode?: ParentNode): void {
     if (typeof mounted.cleanup === "function") {
       mounted.cleanup();
     }
+    releaseModuleStyles(mounted.styleKeys);
     mountedModules.delete(element);
     element.dataset.cmsModuleStatus = "unmounted";
   });

@@ -23,6 +23,7 @@ let hasLoggedEnvironmentSnapshot = false;
 const moduleStyleRegistry = new Map<string, ModuleStyleRecord>();
 const styleContainerIds = new WeakMap<object, string>();
 let styleContainerCounter = 0;
+let cachedStyleNonce: string | null | undefined;
 
 function asStyleContainer(element: HTMLElement): StyleContainer {
   const root = element.getRootNode();
@@ -35,6 +36,42 @@ function asStyleContainer(element: HTMLElement): StyleContainer {
 
 function appendStyleNode(container: StyleContainer, node: HTMLStyleElement | HTMLLinkElement): void {
   (container as ParentNode).appendChild(node);
+}
+
+function getStyleNonce(): string | null {
+  if (cachedStyleNonce !== undefined) {
+    return cachedStyleNonce;
+  }
+
+  const scriptWithNonce = Array.from(document.querySelectorAll("script")).find((candidate) => {
+    const script = candidate as HTMLScriptElement;
+    return Boolean(script.nonce);
+  });
+  if (scriptWithNonce && scriptWithNonce.nonce) {
+    cachedStyleNonce = scriptWithNonce.nonce;
+    return cachedStyleNonce;
+  }
+
+  const metaWithNonce = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]');
+  if (metaWithNonce?.content) {
+    cachedStyleNonce = metaWithNonce.content.trim();
+    return cachedStyleNonce;
+  }
+
+  cachedStyleNonce = null;
+  return null;
+}
+
+function applyStyleNonce(node: HTMLStyleElement): void {
+  const nonce = getStyleNonce();
+  if (nonce) {
+    node.nonce = nonce;
+    return;
+  }
+
+  log.warn("module_styles_nonce_missing", {
+    container: getStyleContainerId(document.head ?? (document as unknown as StyleContainer)),
+  });
 }
 
 function getStyleContainerId(container: StyleContainer): string {
@@ -169,6 +206,7 @@ function ensureStyleNodeInjected(
     if (spec.media) {
       styleNode.media = spec.media;
     }
+    applyStyleNonce(styleNode);
     styleNode.textContent = spec.css || "";
     appendStyleNode(container, styleNode);
     moduleStyleRegistry.set(styleKey, { node: styleNode, refCount: 1 });

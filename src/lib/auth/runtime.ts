@@ -33,6 +33,7 @@ const AUTH_STATE_EVENT = "suncoast-auth-state";
 const AUTH_TOKEN_EVENT = "suncoast-auth-token";
 const AUTH_LOGOUT_EVENT = "auth-logout";
 const AUTH_LOGOUT_EVENT_LEGACY = "suncoast-auth-logout";
+const RUNTIME_DEVICE_PROFILE_EVENT = "suncoast-runtime-device-profile";
 const DEFAULT_SCOPE = "openid profile email";
 const DEFAULT_CALLBACK_PATH = "/auth/callback";
 const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
@@ -54,6 +55,200 @@ type RuntimeAuthSnapshot = {
   user: AuthProfile | null;
 };
 
+type RuntimeDeviceOrientation = "portrait" | "landscape" | "unknown";
+type RuntimePointerMode = "fine" | "coarse" | "none" | "mixed" | "unknown";
+type RuntimeBrowserFamily = "chrome" | "safari" | "firefox" | "edge" | "unknown";
+type RuntimeClientHint = {
+  mobile?: boolean;
+  platform?: string;
+  platformVersion?: string;
+  architecture?: string;
+  bitness?: string;
+  model?: string;
+  formFactor?: string;
+  wow64?: boolean;
+  uaFullVersion?: string;
+  brands?: Array<{ brand: string; version: string }>;
+  fullVersionList?: Array<{ brand: string; version: string }>;
+};
+type RuntimeColorProfile = {
+  preferDarkMode?: boolean;
+  prefersForcedColors?: boolean;
+  prefersReducedMotion?: boolean;
+  prefersHighContrast?: "more" | "less" | "no-preference" | "custom" | "unknown";
+  invertColors?: boolean;
+};
+type RuntimeCapabilityProfile = {
+  webSocketSupported?: boolean;
+  serviceWorkerSupported?: boolean;
+  indexedDbSupported?: boolean;
+  localStorageSupported?: boolean;
+  sessionStorageSupported?: boolean;
+  geolocationSupported?: boolean;
+  mediaDevicesSupported?: boolean;
+  pushManagerSupported?: boolean;
+  webTransportSupported?: boolean;
+  wakeLockSupported?: boolean;
+  webglSupported?: boolean;
+  hasSecureContext?: boolean;
+  crossOriginIsolated?: boolean;
+  fullscreenAvailable?: boolean;
+  notificationsSupported?: boolean;
+};
+type RuntimeWebGLProfile = {
+  supported?: boolean;
+  version?: string;
+  vendor?: string;
+  renderer?: string;
+  maxTextureSize?: number;
+  maxViewportWidth?: number;
+  maxViewportHeight?: number;
+};
+type RuntimePerformanceProfile = {
+  cpuCores?: number | null;
+  deviceMemoryGB?: number | null;
+  estimatedPerformanceClass?: "low" | "mid" | "high" | "unknown";
+  platformHardwareConcurrency?: number | null;
+  cpuBenchmarkScore?: number;
+  runtimeMemory?: {
+    jsHeapSizeLimit?: number;
+    totalJSHeapSize?: number;
+    usedJSHeapSize?: number;
+  } | null;
+};
+type RuntimeLocationProfile = {
+  timezone?: string;
+  timezoneOffsetMinutes?: number;
+  locale?: string;
+  resolvedLanguages?: string[];
+  pageVisibility?: DocumentVisibilityState;
+  online?: boolean;
+  protocol?: string;
+  hostname?: string;
+  pathname?: string;
+  referrer?: string;
+};
+type RuntimeDisplayProfile = {
+  orientation?: {
+    angle?: number | null;
+    type?: string | null;
+  };
+  colorDepth?: number;
+  pixelDepth?: number;
+  outerWidth?: number;
+  outerHeight?: number;
+  innerWidth?: number;
+  innerHeight?: number;
+};
+type RuntimeResourceProfile = {
+  storage?: {
+    localStorageSupported?: boolean;
+    sessionStorageSupported?: boolean;
+    storageAvailable?: boolean;
+    estimatedQuotaBytes?: number;
+    estimatedUsageBytes?: number;
+  };
+  clipboard?: {
+    readTextSupported?: boolean;
+    writeTextSupported?: boolean;
+  };
+  media?: {
+    codecs?: string[];
+    hasAudioContext?: boolean;
+    audioContextSampleRate?: number;
+    audioContextState?: string;
+    hasMediaDevices?: boolean;
+  };
+  documentMeta?: {
+    referrer?: string;
+    title?: string;
+    doctype?: string;
+    visibility?: DocumentVisibilityState;
+    readyState?: DocumentReadyState;
+    languageList?: string[];
+  };
+};
+type RuntimeBatteryProfile = {
+  supported?: boolean;
+  charging?: boolean;
+  level?: number;
+  chargingTime?: number;
+  dischargingTime?: number;
+};
+
+type RuntimeDeviceProfile = {
+  asOf: number;
+  viewport: {
+    width: number;
+    height: number;
+    orientation: RuntimeDeviceOrientation;
+  };
+  screen: {
+    width: number;
+    height: number;
+    availWidth: number;
+    availHeight: number;
+    colorDepth: number;
+    pixelDepth: number;
+  };
+  device: {
+    isTouchDevice: boolean;
+    hasFinePointer: boolean;
+    hasCoarsePointer: boolean;
+    hasHover: boolean;
+    hasPointer: boolean;
+    hasAnyPointerFine: boolean;
+    hasAnyPointerCoarse: boolean;
+    anyHover: boolean;
+    anyNoHover: boolean;
+    pointerMode: RuntimePointerMode;
+    maxTouchPoints: number;
+    supportsTouchEvents: boolean;
+    prefersReducedMotion: boolean;
+    prefersContrast: "more" | "less" | "no-preference" | "custom";
+    pixelRatio: number;
+    dpr: number;
+    devicePixelRatio: number;
+    isMobileLikely: boolean;
+    isDesktopLikely: boolean;
+    isMouseLikely: boolean;
+    isStandalone: boolean;
+  };
+  os: {
+    userAgent: string;
+    platform: string;
+    vendor: string;
+    language: string;
+    languages: string[];
+    timezoneOffsetMinutes: number;
+    isWindows: boolean;
+    isMac: boolean;
+    isIos: boolean;
+    isAndroid: boolean;
+    browser: RuntimeBrowserFamily;
+    online: boolean;
+    cookieEnabled: boolean;
+    hardwareConcurrency: number | null;
+    deviceMemory: number | null;
+  };
+  network: {
+    type: string;
+    effectiveType: string;
+    downlink: number;
+    rtt: number;
+    saveData: boolean;
+  };
+  clientHints?: RuntimeClientHint;
+  colorProfile?: RuntimeColorProfile;
+  capabilities?: RuntimeCapabilityProfile;
+  webgl?: RuntimeWebGLProfile;
+  battery?: RuntimeBatteryProfile;
+  performanceProfile?: RuntimePerformanceProfile;
+  location?: RuntimeLocationProfile;
+  display?: RuntimeDisplayProfile;
+  resourceProfile?: RuntimeResourceProfile;
+};
+
 type AuthStore = {
   config: AuthRuntimeConfig;
   state: AuthState;
@@ -65,6 +260,11 @@ type WindowWithSuncoast = Window & {
   __SUNCOAST_AUTH__?: SuncoastAuthApi;
   __SUNCOAST_RUNTIME__?: {
     auth?: RuntimeAuthSnapshot;
+    authApi?: SuncoastAuthApi;
+    deviceProfile?: RuntimeDeviceProfile;
+    displayProfile?: RuntimeDeviceProfile;
+    getDeviceProfile?: () => RuntimeDeviceProfile;
+    getDisplayProfile?: () => RuntimeDeviceProfile;
     [key: string]: unknown;
   };
 };
@@ -82,6 +282,16 @@ const defaultState: AuthState = {
 
 let authStore: AuthStore | null = null;
 const log = createClientLogger("auth-runtime");
+const RUNTIME_DEVICE_PROFILE_ASYNC_TTL_MS = 30_000;
+
+type RuntimeDeviceProfileCache = Partial<
+  Pick<RuntimeDeviceProfile, "clientHints" | "colorProfile" | "capabilities" | "webgl" | "battery" | "performanceProfile" | "location" | "display">
+  & { resourceProfile: RuntimeResourceProfile }
+>;
+
+let runtimeDeviceProfileExtras: RuntimeDeviceProfileCache = {};
+let runtimeDeviceProfileAsyncAt = 0;
+let runtimeDeviceProfileAsyncRunning = false;
 
 function asNonEmptyString(value: string | undefined | null): string {
   if (typeof value !== "string") {
@@ -538,6 +748,965 @@ function toAuthSnapshot(state: AuthState): RuntimeAuthSnapshot {
   };
 }
 
+let hasRuntimeDeviceListeners = false;
+let runtimeDeviceProfileSyncLogged = false;
+
+export function getRuntimeDeviceProfileSnapshot(): RuntimeDeviceProfile {
+  return getDeviceProfileSnapshot();
+}
+
+export function getRuntimeDisplayProfileSnapshot(): RuntimeDeviceProfile {
+  return getDeviceProfileSnapshot();
+}
+
+function emitRuntimeDeviceProfileEvent(profile: RuntimeDeviceProfile): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.dispatchEvent(
+      new CustomEvent(RUNTIME_DEVICE_PROFILE_EVENT, {
+        detail: {
+          deviceProfile: profile,
+          displayProfile: profile,
+        },
+      }),
+    );
+  } catch {
+    // Ignore event dispatch failures.
+  }
+}
+
+function logRuntimeDeviceProfileDetected(profile: RuntimeDeviceProfile, reason: string): void {
+  try {
+    log.info("runtime_device_profile_detected", {
+      reason,
+      asOf: profile.asOf,
+      pointerMode: profile.device?.pointerMode,
+      isTouchDevice: profile.device?.isTouchDevice,
+      hasFinePointer: profile.device?.hasFinePointer,
+      hasCoarsePointer: profile.device?.hasCoarsePointer,
+      hasHover: profile.device?.hasHover,
+      isMobileLikely: profile.device?.isMobileLikely,
+      isDesktopLikely: profile.device?.isDesktopLikely,
+      viewportWidth: profile.viewport?.width,
+      viewportHeight: profile.viewport?.height,
+      screenWidth: profile.screen?.width,
+      screenHeight: profile.screen?.height,
+      hasStorage: Boolean(profile.resourceProfile?.storage?.storageAvailable),
+      storageQuotaBytes: profile.resourceProfile?.storage?.estimatedQuotaBytes ?? null,
+      hasClipboardRead: Boolean(profile.resourceProfile?.clipboard?.readTextSupported),
+      hasClipboardWrite: Boolean(profile.resourceProfile?.clipboard?.writeTextSupported),
+      mediaCodecCount: Array.isArray(profile.resourceProfile?.media?.codecs)
+        ? profile.resourceProfile.media.codecs.length
+        : 0,
+      hasAudioContext: Boolean(profile.resourceProfile?.media?.hasAudioContext),
+      hasBattery: Boolean(profile.battery?.supported),
+    });
+  } catch {
+    // Ignore log formatting issues.
+  }
+}
+
+function normalizeRuntimeNumber(value: unknown, fallback = 0): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const parsed = Number.parseFloat(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return fallback;
+}
+
+function safeMatchMedia(query: string): boolean {
+  try {
+    if (typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia(query).matches;
+  } catch {
+    return false;
+  }
+}
+
+function safeDocumentMeta(): RuntimeResourceProfile["documentMeta"] {
+  const documentReferrer = (() => {
+    try {
+      return document.referrer;
+    } catch {
+      return "";
+    }
+  })();
+
+  const visibility = (() => {
+    try {
+      return document.visibilityState;
+    } catch {
+      return "hidden" as DocumentVisibilityState;
+    }
+  })();
+
+  const readyState = (() => {
+    try {
+      return document.readyState;
+    } catch {
+      return "loading" as DocumentReadyState;
+    }
+  })();
+
+  const doctype = (() => {
+    try {
+      return document.doctype?.name || "";
+    } catch {
+      return "";
+    }
+  })();
+
+  return {
+    referrer: documentReferrer || undefined,
+    title: document.title || undefined,
+    doctype,
+    visibility,
+    readyState,
+    languageList: (() => {
+      const values = (() => {
+        try {
+          const getter = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
+          return typeof getter === "function" ? getter("language") : [];
+        } catch {
+          return [];
+        }
+      })();
+      return safeStringArray(values || []);
+    })(),
+  };
+}
+
+function readClipboardProfile(): RuntimeResourceProfile["clipboard"] {
+  const clipboard = (navigator as { clipboard?: { readText?: () => Promise<string>; writeText?: (text: string) => Promise<void> } }).clipboard;
+  if (!clipboard) {
+    return {
+      readTextSupported: false,
+      writeTextSupported: false,
+    };
+  }
+  return {
+    readTextSupported: typeof clipboard.readText === "function",
+    writeTextSupported: typeof clipboard.writeText === "function",
+  };
+}
+
+function readMediaProfile(): RuntimeResourceProfile["media"] {
+  const media = document.createElement("audio");
+  const video = document.createElement("video");
+  const codecs: string[] = [];
+
+  const audioCodecs = [
+    "audio/mp4; codecs=\"mp4a.40.2\"",
+    "audio/webm; codecs=\"opus\"",
+    "audio/wav",
+  ];
+  const videoCodecs = [
+    "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"",
+    "video/mp4; codecs=\"hev1.1.6.L93.B0\"",
+    "video/webm; codecs=\"vp9\"",
+    "video/webm; codecs=\"vp8\"",
+    "video/ogg; codecs=\"theora\"",
+  ];
+
+  const checkCodec = (mediaElement: HTMLMediaElement, candidate: string): void => {
+    try {
+      const result = mediaElement.canPlayType(candidate);
+      if (result === "probably" || result === "maybe") {
+        codecs.push(candidate);
+      }
+    } catch {
+      // Ignore codec probe failures.
+    }
+  };
+
+  for (const codec of audioCodecs) {
+    checkCodec(media, codec);
+  }
+  for (const codec of videoCodecs) {
+    checkCodec(video, codec);
+  }
+
+  const AudioContextCtor = (window as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
+    || (window as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  let audioContextSampleRate: number | undefined;
+  let audioContextState: string | undefined;
+  if (typeof AudioContextCtor === "function") {
+    try {
+      const context = new AudioContextCtor();
+      if (typeof context.sampleRate === "number") {
+        audioContextSampleRate = context.sampleRate;
+      }
+      if (typeof context.state === "string") {
+        audioContextState = context.state;
+      }
+      if (typeof context.close === "function") {
+        void context.close();
+      }
+    } catch {
+      // Ignore audio context probe failures.
+    }
+  }
+
+  return {
+    codecs: codecs.slice(0, 20),
+    hasAudioContext: typeof AudioContextCtor === "function",
+    audioContextSampleRate,
+    audioContextState,
+    hasMediaDevices: typeof (navigator as { mediaDevices?: { enumerateDevices?: () => Promise<unknown[]> } }).mediaDevices?.enumerateDevices === "function",
+  };
+}
+
+function readStorageProfile(): Promise<RuntimeResourceProfile["storage"]> {
+  const localStorageSupported = (() => {
+    try {
+      window.localStorage.setItem("__suncoast_runtime_probe__", "1");
+      window.localStorage.removeItem("__suncoast_runtime_probe__");
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  const sessionStorageSupported = (() => {
+    try {
+      window.sessionStorage.setItem("__suncoast_runtime_probe__", "1");
+      window.sessionStorage.removeItem("__suncoast_runtime_probe__");
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  const storageContainer = (navigator as { storage?: { estimate?: () => Promise<{ quota?: number; usage?: number }> } }).storage;
+  if (!storageContainer || typeof storageContainer.estimate !== "function") {
+    return Promise.resolve({
+      localStorageSupported,
+      sessionStorageSupported,
+      storageAvailable: Boolean(localStorageSupported || sessionStorageSupported),
+      estimatedQuotaBytes: undefined,
+      estimatedUsageBytes: undefined,
+    });
+  }
+
+  return storageContainer
+    .estimate()
+    .then((estimate) => ({
+      localStorageSupported,
+      sessionStorageSupported,
+      storageAvailable: Boolean(localStorageSupported || sessionStorageSupported),
+      estimatedQuotaBytes:
+        typeof estimate.quota === "number" && Number.isFinite(estimate.quota) ? Math.max(0, estimate.quota) : undefined,
+      estimatedUsageBytes:
+        typeof estimate.usage === "number" && Number.isFinite(estimate.usage) ? Math.max(0, estimate.usage) : undefined,
+    }))
+    .catch(() => ({
+      localStorageSupported,
+      sessionStorageSupported,
+      storageAvailable: Boolean(localStorageSupported || sessionStorageSupported),
+      estimatedQuotaBytes: undefined,
+      estimatedUsageBytes: undefined,
+    }));
+}
+
+function normalizeBrowserFamily(userAgent: string): RuntimeBrowserFamily {
+  const candidate = userAgent.toLowerCase();
+  if (candidate.includes("edg/")) {
+    return "edge";
+  }
+  if (candidate.includes("chrome/")) {
+    return "chrome";
+  }
+  if (candidate.includes("firefox/")) {
+    return "firefox";
+  }
+  if (candidate.includes("safari/")) {
+    return "safari";
+  }
+  return "unknown";
+}
+
+function normalizeContrastPreference(prefers: string): "more" | "less" | "no-preference" | "custom" {
+  if (prefers === "more") {
+    return "more";
+  }
+  if (prefers === "less") {
+    return "less";
+  }
+  if (prefers === "no-preference") {
+    return "no-preference";
+  }
+  return "custom";
+}
+
+function mergeWithDeviceProfileCache(profile: RuntimeDeviceProfile): RuntimeDeviceProfile {
+  return {
+    ...profile,
+    clientHints: {
+      ...(profile.clientHints || {}),
+      ...(runtimeDeviceProfileExtras.clientHints || {}),
+    },
+    colorProfile: {
+      ...(profile.colorProfile || {}),
+      ...(runtimeDeviceProfileExtras.colorProfile || {}),
+    },
+    capabilities: {
+      ...(profile.capabilities || {}),
+      ...(runtimeDeviceProfileExtras.capabilities || {}),
+    },
+    webgl: {
+      ...(profile.webgl || {}),
+      ...(runtimeDeviceProfileExtras.webgl || {}),
+    },
+    battery: {
+      ...(profile.battery || {}),
+      ...(runtimeDeviceProfileExtras.battery || {}),
+    },
+    performanceProfile: {
+      ...(profile.performanceProfile || {}),
+      ...(runtimeDeviceProfileExtras.performanceProfile || {}),
+    },
+    location: {
+      ...(profile.location || {}),
+      ...(runtimeDeviceProfileExtras.location || {}),
+    },
+    display: {
+      ...(profile.display || {}),
+      ...(runtimeDeviceProfileExtras.display || {}),
+    },
+    resourceProfile: {
+      ...(profile.resourceProfile || {}),
+      ...(runtimeDeviceProfileExtras.resourceProfile || {}),
+    },
+  };
+}
+
+function readDeviceModelFromUserAgent(userAgent: string): string {
+  const ua = userAgent.toLowerCase();
+  const matchAndroidModel = /android[^;]*;\s*([^;)]+)$/i.exec(userAgent);
+  if (matchAndroidModel?.[1]) {
+    return matchAndroidModel[1].trim();
+  }
+
+  if (/iphone/.test(ua)) {
+    return "iPhone";
+  }
+  if (/ipad/.test(ua)) {
+    return "iPad";
+  }
+  if (/ipod/.test(ua)) {
+    return "iPod";
+  }
+  if (/macintosh|mac os x/.test(ua)) {
+    return "Mac";
+  }
+  if (/windows/.test(ua)) {
+    return "Windows";
+  }
+
+  return "";
+}
+
+function estimatePerformanceClass(cpuCores: number | null, deviceMemoryGB: number | null): "low" | "mid" | "high" {
+  const cores = cpuCores ?? 2;
+  const memory = deviceMemoryGB ?? 2;
+  if (cores <= 2 && memory <= 3) {
+    return "low";
+  }
+  if (cores >= 6 && memory >= 8) {
+    return "high";
+  }
+  return "mid";
+}
+
+function safeStringArray(values: string[] | undefined): string[] {
+  if (!Array.isArray(values)) {
+    return [];
+  }
+  return values
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => value.length > 0);
+}
+
+function readClientHintsProfile(): RuntimeClientHint {
+  const hintsRaw = (navigator as { userAgentData?: { getHighEntropyValues?: (hints: string[]) => Promise<{ platform?: string; platformVersion?: string; architecture?: string; bitness?: string; model?: string; uaFullVersion?: string; fullVersionList?: Array<{ brand: string; version: string }>; formFactor?: string; wow64?: boolean; brands?: Array<{ brand: string; version: string }> }>; mobile?: boolean; platform?: string; platformVersion?: string; architecture?: string; bitness?: string; model?: string; uaFullVersion?: string; fullVersionList?: Array<{ brand: string; version: string }>; formFactor?: string; wow64?: boolean; brands?: Array<{ brand: string; version: string }> }; })
+    .userAgentData;
+  if (!hintsRaw) {
+    return {};
+  }
+
+  const direct: RuntimeClientHint = {
+    mobile: typeof hintsRaw.mobile === "boolean" ? hintsRaw.mobile : undefined,
+    platform: typeof hintsRaw.platform === "string" ? hintsRaw.platform : undefined,
+    platformVersion: typeof hintsRaw.platformVersion === "string" ? hintsRaw.platformVersion : undefined,
+    architecture: typeof hintsRaw.architecture === "string" ? hintsRaw.architecture : undefined,
+    bitness: typeof hintsRaw.bitness === "string" ? hintsRaw.bitness : undefined,
+    model: typeof hintsRaw.model === "string" ? hintsRaw.model : undefined,
+    formFactor: typeof hintsRaw.formFactor === "string" ? hintsRaw.formFactor : undefined,
+    wow64: typeof hintsRaw.wow64 === "boolean" ? hintsRaw.wow64 : undefined,
+    uaFullVersion: typeof hintsRaw.uaFullVersion === "string" ? hintsRaw.uaFullVersion : undefined,
+    brands: Array.isArray((hintsRaw as { brands?: unknown }).brands)
+      ? (hintsRaw as { brands?: Array<{ brand: string; version: string }> }).brands
+      : [],
+    fullVersionList: Array.isArray((hintsRaw as { fullVersionList?: unknown }).fullVersionList)
+      ? (hintsRaw as { fullVersionList?: Array<{ brand: string; version: string }> }).fullVersionList
+      : [],
+  };
+
+  const modelFromUa = readDeviceModelFromUserAgent(navigator.userAgent || "");
+  if (!direct.model && modelFromUa) {
+    direct.model = modelFromUa;
+  }
+
+  if (typeof hintsRaw.getHighEntropyValues !== "function") {
+    return direct;
+  }
+
+  void hintsRaw
+    .getHighEntropyValues([
+      "platform",
+      "platformVersion",
+      "architecture",
+      "bitness",
+      "model",
+      "mobile",
+      "formFactor",
+      "uaFullVersion",
+      "fullVersionList",
+      "brands",
+      "wow64",
+    ])
+    .then((details) => {
+      const next: RuntimeClientHint = {
+        ...direct,
+        mobile: typeof details.mobile === "boolean" ? details.mobile : direct.mobile,
+        platform: typeof details.platform === "string" ? details.platform : direct.platform,
+        platformVersion:
+          typeof details.platformVersion === "string" ? details.platformVersion : direct.platformVersion,
+        architecture: typeof details.architecture === "string" ? details.architecture : direct.architecture,
+        bitness: typeof details.bitness === "string" ? details.bitness : direct.bitness,
+        model: typeof details.model === "string" ? details.model : direct.model,
+        formFactor: typeof details.formFactor === "string" ? details.formFactor : direct.formFactor,
+        wow64: typeof details.wow64 === "boolean" ? details.wow64 : direct.wow64,
+        uaFullVersion: typeof details.uaFullVersion === "string" ? details.uaFullVersion : direct.uaFullVersion,
+        brands: Array.isArray(details.brands) ? details.brands : direct.brands,
+        fullVersionList: Array.isArray(details.fullVersionList) ? details.fullVersionList : direct.fullVersionList,
+      };
+
+      runtimeDeviceProfileExtras = {
+        ...runtimeDeviceProfileExtras,
+        clientHints: next,
+      };
+      runtimeDeviceProfileAsyncAt = Date.now();
+      if (typeof window !== "undefined" && window.dispatchEvent) {
+        emitRuntimeDeviceProfileEvent(mergeWithDeviceProfileCache(computeRuntimeDeviceProfile()));
+      }
+    })
+    .catch(() => {
+      // High-entropy hints are optional.
+    });
+
+  return direct;
+}
+
+function readColorProfile(): RuntimeColorProfile {
+  return {
+    preferDarkMode: safeMatchMedia("(prefers-color-scheme: dark)"),
+    prefersForcedColors: safeMatchMedia("(forced-colors: active)"),
+    prefersReducedMotion: safeMatchMedia("(prefers-reduced-motion: reduce)"),
+    prefersHighContrast: normalizeContrastPreference(
+      safeMatchMedia("(prefers-contrast: more)")
+        ? "more"
+        : safeMatchMedia("(prefers-contrast: less)")
+          ? "less"
+          : safeMatchMedia("(prefers-contrast: no-preference)")
+            ? "no-preference"
+            : "custom",
+    ),
+    invertColors: safeMatchMedia("(inverted-colors: inverted)"),
+  };
+}
+
+function readCapabilitiesProfile(): RuntimeCapabilityProfile {
+  const hasStorage = (storeLike: Storage | undefined): boolean => {
+    try {
+      if (!storeLike) {
+        return false;
+      }
+      const token = "__suncoast_runtime_probe__";
+      storeLike.setItem(token, token);
+      storeLike.removeItem(token);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const has = <T extends unknown>(value: T): boolean => value !== undefined && value !== null;
+
+  const nav = navigator;
+
+  return {
+    webSocketSupported: has(window.WebSocket),
+    serviceWorkerSupported: has((nav as { serviceWorker?: unknown }).serviceWorker),
+    indexedDbSupported: has(window.indexedDB),
+    localStorageSupported: hasStorage(window.localStorage),
+    sessionStorageSupported: hasStorage(window.sessionStorage),
+    geolocationSupported: has((nav as { geolocation?: unknown }).geolocation),
+    mediaDevicesSupported: has((nav as { mediaDevices?: unknown }).mediaDevices),
+    pushManagerSupported:
+      has((nav as { serviceWorker?: { pushManager?: unknown } }).serviceWorker) &&
+      has((navigator.serviceWorker as ServiceWorkerContainer | undefined)?.pushManager),
+    webTransportSupported: has((window as { WebTransport?: unknown }).WebTransport),
+    wakeLockSupported: has((navigator as { wakeLock?: unknown }).wakeLock),
+    webglSupported: has(window.WebGLRenderingContext),
+    hasSecureContext: window.isSecureContext,
+    crossOriginIsolated: window.crossOriginIsolated,
+    fullscreenAvailable: document.fullscreenEnabled,
+    notificationsSupported: has((window as { Notification?: unknown }).Notification),
+  };
+}
+
+function readWebGLProfile(): RuntimeWebGLProfile {
+  let context: WebGLRenderingContext | WebGL2RenderingContext | null = null;
+  try {
+    const canvas = document.createElement("canvas");
+    context =
+      (canvas.getContext("webgl2") as WebGL2RenderingContext | null) ??
+      (canvas.getContext("webgl") as WebGLRenderingContext | null);
+
+    if (!context) {
+      return { supported: false };
+    }
+
+    const viewport = context.getParameter(context.MAX_VIEWPORT_DIMS) as number[] | Int32Array;
+    const maxTextureSize = context.getParameter(context.MAX_TEXTURE_SIZE) as number;
+    const vendor = context.getParameter(context.VENDOR) as string;
+    const renderer = context.getParameter(context.RENDERER) as string;
+    const version = context.getParameter(context.VERSION) as string;
+
+    return {
+      supported: true,
+      version,
+      vendor,
+      renderer,
+      maxTextureSize: Number.isFinite(maxTextureSize) ? maxTextureSize : undefined,
+      maxViewportWidth: Array.isArray(viewport) || ArrayBuffer.isView(viewport) ? Number(viewport[0] ?? 0) : undefined,
+      maxViewportHeight: Array.isArray(viewport) || ArrayBuffer.isView(viewport) ? Number(viewport[1] ?? 0) : undefined,
+    };
+  } catch {
+    return { supported: false };
+  } finally {
+    if (context) {
+      const canvas = context.canvas as HTMLCanvasElement | null;
+      if (canvas && canvas.parentElement) {
+        canvas.parentElement.removeChild(canvas);
+      }
+    }
+  }
+}
+
+function readPerformanceProfile(): RuntimePerformanceProfile {
+  const estimateCpuBenchmark = () => {
+    try {
+      const iterations = 60_000;
+      const start = performance.now();
+      let value = 0;
+      for (let i = 0; i < iterations; i += 1) {
+        value += Math.sqrt(i);
+      }
+      const elapsed = performance.now() - start;
+      if (elapsed <= 0) {
+        return undefined;
+      }
+      return Math.max(1, Math.round((iterations / elapsed) * 100));
+    } catch {
+      return undefined;
+    }
+  };
+
+  const nav = navigator;
+  const cpuCores =
+    typeof nav.hardwareConcurrency === "number"
+      ? nav.hardwareConcurrency
+      : null;
+  const deviceMemoryGB =
+    typeof (nav as { deviceMemory?: number }).deviceMemory === "number"
+      ? (nav as { deviceMemory?: number }).deviceMemory
+      : null;
+  const performanceMemory =
+    typeof (performance as { memory?: { jsHeapSizeLimit?: number; totalJSHeapSize?: number; usedJSHeapSize?: number } }).memory ===
+    "object"
+      ? (performance as { memory?: { jsHeapSizeLimit?: number; totalJSHeapSize?: number; usedJSHeapSize?: number } }).memory
+      : null;
+
+  return {
+    cpuCores,
+    deviceMemoryGB,
+    cpuBenchmarkScore: estimateCpuBenchmark(),
+    estimatedPerformanceClass: estimatePerformanceClass(cpuCores, deviceMemoryGB),
+    platformHardwareConcurrency: typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : null,
+    runtimeMemory: performanceMemory
+      ? {
+          jsHeapSizeLimit: performanceMemory.jsHeapSizeLimit,
+          totalJSHeapSize: performanceMemory.totalJSHeapSize,
+          usedJSHeapSize: performanceMemory.usedJSHeapSize,
+        }
+      : null,
+  };
+}
+
+function readLocationProfile(): RuntimeLocationProfile {
+  const resolvedLanguages = (() => {
+    try {
+      const languagesGetter = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
+      if (typeof languagesGetter !== "function") {
+        return [];
+      }
+      return languagesGetter("language");
+    } catch {
+      return [];
+    }
+  })();
+
+  return {
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+    locale: navigator.language,
+    resolvedLanguages: safeStringArray(resolvedLanguages),
+    pageVisibility: document.visibilityState,
+    online: navigator.onLine,
+    protocol: window.location.protocol,
+    hostname: window.location.hostname,
+    pathname: window.location.pathname,
+    referrer: document.referrer,
+  };
+}
+
+function readDisplayProfile(): RuntimeDisplayProfile {
+  const orientation = (() => {
+    const screenOrientation =
+      (window.screen as unknown as { orientation?: { angle?: number; type?: string } }).orientation;
+    if (screenOrientation && typeof screenOrientation.angle === "number") {
+      return {
+        angle: normalizeRuntimeNumber(screenOrientation.angle, 0),
+        type: typeof screenOrientation.type === "string" ? screenOrientation.type : null,
+      };
+    }
+    return {
+      angle: 0,
+      type: null,
+    };
+  })();
+
+  return {
+    orientation,
+    colorDepth: Math.max(1, window.screen.colorDepth || 0),
+    pixelDepth: Math.max(1, window.screen.pixelDepth || 0),
+    outerWidth: Math.max(1, window.outerWidth || 0),
+    outerHeight: Math.max(1, window.outerHeight || 0),
+    innerWidth: Math.max(1, window.innerWidth || 0),
+    innerHeight: Math.max(1, window.innerHeight || 0),
+  };
+}
+
+function refreshBatteryProfile(): Promise<RuntimeBatteryProfile | undefined> {
+  return new Promise((resolve) => {
+    const nav = navigator as { getBattery?: () => Promise<{ charging?: boolean; level?: number; chargingTime?: number; dischargingTime?: number }> };
+    const getBattery = nav.getBattery;
+    if (typeof getBattery !== "function") {
+      resolve({ supported: false });
+      return;
+    }
+
+    getBattery()
+      .then((manager) => {
+        const battery: RuntimeBatteryProfile = {
+          supported: true,
+          charging: typeof manager.charging === "boolean" ? manager.charging : undefined,
+          level:
+            typeof manager.level === "number" ? Math.round(Math.max(0, Math.min(1, manager.level)) * 100) : undefined,
+          chargingTime:
+            typeof manager.chargingTime === "number" && Number.isFinite(manager.chargingTime)
+              ? manager.chargingTime
+              : undefined,
+          dischargingTime:
+            typeof manager.dischargingTime === "number" && Number.isFinite(manager.dischargingTime)
+              ? manager.dischargingTime
+              : undefined,
+        };
+        resolve(battery);
+      })
+      .catch(() => {
+        resolve({ supported: true });
+      });
+  });
+}
+
+function hydrateAsyncRuntimeProfile(): void {
+  if (runtimeDeviceProfileAsyncRunning) {
+    return;
+  }
+  const now = Date.now();
+  if (runtimeDeviceProfileAsyncAt && now - runtimeDeviceProfileAsyncAt < RUNTIME_DEVICE_PROFILE_ASYNC_TTL_MS) {
+    return;
+  }
+
+  runtimeDeviceProfileAsyncRunning = true;
+  runtimeDeviceProfileAsyncAt = now;
+
+  const clientHints = readClientHintsProfile();
+  const colorProfile = readColorProfile();
+  const capabilities = readCapabilitiesProfile();
+  const webgl = readWebGLProfile();
+  const performanceProfile = readPerformanceProfile();
+  const location = readLocationProfile();
+  const display = readDisplayProfile();
+  const clipboard = readClipboardProfile();
+  const media = readMediaProfile();
+
+  runtimeDeviceProfileExtras = {
+    ...runtimeDeviceProfileExtras,
+    clientHints,
+    colorProfile,
+    capabilities,
+    webgl,
+    performanceProfile,
+    location,
+    display,
+  };
+
+  void Promise.all([
+    refreshBatteryProfile(),
+    readStorageProfile(),
+  ])
+    .then(([battery, storage]) => {
+      runtimeDeviceProfileExtras.battery = battery;
+      runtimeDeviceProfileExtras.resourceProfile = {
+        ...runtimeDeviceProfileExtras.resourceProfile,
+        clipboard,
+        media,
+        storage,
+        documentMeta: safeDocumentMeta(),
+      };
+      const mergedProfile = mergeWithDeviceProfileCache(computeRuntimeDeviceProfile());
+      emitRuntimeDeviceProfileEvent(mergedProfile);
+      logRuntimeDeviceProfileDetected(mergedProfile, "async");
+      log.debug("runtime_device_profile_async", {
+        hasClientHints: Boolean(clientHints.mobile || clientHints.platform || clientHints.model),
+        hasBattery: Boolean(battery?.supported),
+        hasWebGL: Boolean(webgl?.supported),
+        hasStorageQuota: Boolean(storage?.estimatedQuotaBytes || storage?.estimatedUsageBytes),
+        mediaCodecs: media?.codecs?.length || 0,
+      });
+    })
+    .catch(() => {
+      runtimeDeviceProfileExtras.resourceProfile = {
+        ...runtimeDeviceProfileExtras.resourceProfile,
+        clipboard,
+        media,
+        documentMeta: safeDocumentMeta(),
+      };
+      const mergedProfile = mergeWithDeviceProfileCache(computeRuntimeDeviceProfile());
+      emitRuntimeDeviceProfileEvent(mergedProfile);
+      logRuntimeDeviceProfileDetected(mergedProfile, "async_fallback");
+    })
+    .finally(() => {
+      runtimeDeviceProfileAsyncRunning = false;
+      runtimeDeviceProfileAsyncAt = Date.now();
+    });
+}
+
+function computeRuntimeDeviceProfile(): RuntimeDeviceProfile {
+  const now = Date.now();
+  const navigatorRef = window.navigator;
+  const userAgent = typeof navigatorRef.userAgent === "string" ? navigatorRef.userAgent : "";
+  const ua = userAgent.toLowerCase();
+
+  const hasCoarsePointer = safeMatchMedia("(pointer: coarse)");
+  const hasFinePointer = safeMatchMedia("(pointer: fine)");
+  const hasPointer = !safeMatchMedia("(pointer: none)");
+  const hasHover = safeMatchMedia("(hover: hover)");
+  const hasAnyPointerFine = safeMatchMedia("(any-pointer: fine)");
+  const hasAnyPointerCoarse = safeMatchMedia("(any-pointer: coarse)");
+  const anyHover = safeMatchMedia("(any-hover: hover)");
+  const anyNoHover = safeMatchMedia("(any-hover: none)");
+  const hasTouchEvents = "ontouchstart" in window;
+  const maxTouchPoints = Math.max(
+    0,
+    typeof navigatorRef.maxTouchPoints === "number" ? navigatorRef.maxTouchPoints : 0,
+  );
+  const isTouchDevice = maxTouchPoints > 0 || hasTouchEvents || hasCoarsePointer;
+
+  const viewportWidth = Math.max(1, window.innerWidth || window.document.documentElement?.clientWidth || 0);
+  const viewportHeight = Math.max(1, window.innerHeight || window.document.documentElement?.clientHeight || 0);
+  const orientation: RuntimeDeviceOrientation = viewportWidth >= viewportHeight ? "landscape" : "portrait";
+
+  let pointerMode: RuntimePointerMode = "unknown";
+  if (hasCoarsePointer && hasFinePointer) {
+    pointerMode = "mixed";
+  } else if (hasFinePointer) {
+    pointerMode = "fine";
+  } else if (hasCoarsePointer) {
+    pointerMode = "coarse";
+  } else if (!hasPointer) {
+    pointerMode = "none";
+  }
+
+  const prefersReducedMotion = (() => {
+    if (!window.matchMedia) {
+      return false;
+    }
+    try {
+      return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch {
+      return false;
+    }
+  })();
+
+  const prefersContrast = (() => {
+    if (!window.matchMedia) {
+      return "custom" as const;
+    }
+    try {
+      if (window.matchMedia("(prefers-contrast: more)").matches) {
+        return "more" as const;
+      }
+      if (window.matchMedia("(prefers-contrast: less)").matches) {
+        return "less" as const;
+      }
+      if (window.matchMedia("(prefers-contrast: no-preference)").matches) {
+        return "no-preference" as const;
+      }
+    } catch {
+      return "custom" as const;
+    }
+    return "custom" as const;
+  })();
+
+  const standaloneViaNavigator = (() => {
+    const navigatorAny = navigator as unknown as { standalone?: boolean };
+    if (typeof navigatorAny.standalone === "boolean") {
+      return navigatorAny.standalone;
+    }
+    return false;
+  })();
+
+  const connection = navigatorRef.connection as
+    | {
+        effectiveType?: string;
+        type?: string;
+        downlink?: number;
+        rtt?: number;
+        saveData?: boolean;
+      }
+    | undefined;
+
+  return {
+    asOf: now,
+    viewport: {
+      width: viewportWidth,
+      height: viewportHeight,
+      orientation,
+    },
+    screen: {
+      width: Math.max(1, window.screen.width),
+      height: Math.max(1, window.screen.height),
+      availWidth: Math.max(1, window.screen.availWidth),
+      availHeight: Math.max(1, window.screen.availHeight),
+      colorDepth: Math.max(1, window.screen.colorDepth || 0),
+      pixelDepth: Math.max(1, window.screen.pixelDepth || 0),
+    },
+    device: {
+      isTouchDevice,
+      hasFinePointer,
+      hasCoarsePointer,
+      hasHover,
+      hasPointer,
+      hasAnyPointerFine,
+      hasAnyPointerCoarse,
+      anyHover,
+      anyNoHover,
+      pointerMode,
+      maxTouchPoints,
+      supportsTouchEvents: hasTouchEvents,
+      prefersReducedMotion,
+      prefersContrast: normalizeContrastPreference(prefersContrast),
+      pixelRatio: normalizeRuntimeNumber(window.devicePixelRatio, 1),
+      dpr: normalizeRuntimeNumber(window.devicePixelRatio, 1),
+      devicePixelRatio: normalizeRuntimeNumber(window.devicePixelRatio, 1),
+      isMobileLikely: viewportWidth <= 800 || isTouchDevice,
+      isDesktopLikely: viewportWidth > 1024 && !isTouchDevice,
+      isMouseLikely: hasFinePointer,
+      isStandalone: standaloneViaNavigator || safeMatchMedia("(display-mode: standalone)") || false,
+    },
+    os: {
+      userAgent,
+      platform: navigatorRef.platform || "",
+      vendor: navigatorRef.vendor || "",
+      language: navigatorRef.language || "",
+      languages: [...(navigatorRef.languages || [])],
+      timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+      isWindows: ua.includes("win") || ua.includes("windows"),
+      isMac: ua.includes("mac") || ua.includes("macintosh"),
+      isIos: /iphone|ipad|ipod/.test(ua),
+      isAndroid: ua.includes("android"),
+      browser: normalizeBrowserFamily(userAgent),
+      online: navigator.onLine,
+      cookieEnabled: navigator.cookieEnabled,
+      hardwareConcurrency:
+        typeof navigatorRef.hardwareConcurrency === "number" ? navigatorRef.hardwareConcurrency : null,
+      deviceMemory:
+        typeof (navigatorRef as { deviceMemory?: number }).deviceMemory === "number"
+          ? normalizeRuntimeNumber((navigatorRef as { deviceMemory?: number }).deviceMemory)
+          : null,
+    },
+    network: {
+      type: (connection?.type ?? "") as string,
+      effectiveType: (connection?.effectiveType ?? "") as string,
+      downlink: normalizeRuntimeNumber(connection?.downlink),
+      rtt: normalizeRuntimeNumber(connection?.rtt),
+      saveData: connection?.saveData === true,
+    },
+  };
+}
+
+function getDeviceProfileSnapshot(): RuntimeDeviceProfile {
+  const profile = computeRuntimeDeviceProfile();
+  const mergedProfile = mergeWithDeviceProfileCache(profile);
+  if (!runtimeDeviceProfileSyncLogged) {
+    runtimeDeviceProfileSyncLogged = true;
+    logRuntimeDeviceProfileDetected(mergedProfile, "sync_snapshot");
+  }
+  hydrateAsyncRuntimeProfile();
+  return mergedProfile;
+}
+
+function installRuntimeDeviceProfileListeners(): void {
+  if (hasRuntimeDeviceListeners || typeof window === "undefined") {
+    return;
+  }
+  hasRuntimeDeviceListeners = true;
+
+  const refresh = () => {
+    if (!authStore) {
+      return;
+    }
+    updateRuntimeGlobal(authStore.state);
+  };
+
+  window.addEventListener("resize", refresh, { passive: true });
+  window.addEventListener("orientationchange", refresh);
+}
+
 function updateRuntimeGlobal(state: AuthState): void {
   if (typeof window === "undefined") {
     return;
@@ -547,9 +1716,16 @@ function updateRuntimeGlobal(state: AuthState): void {
     target.__SUNCOAST_RUNTIME__ = {};
   }
   target.__SUNCOAST_RUNTIME__.auth = toAuthSnapshot(state);
+  const deviceProfile = getDeviceProfileSnapshot();
+  target.__SUNCOAST_RUNTIME__.deviceProfile = deviceProfile;
+  target.__SUNCOAST_RUNTIME__.displayProfile = deviceProfile;
+  target.__SUNCOAST_RUNTIME__.getDeviceProfile = getRuntimeDeviceProfileSnapshot;
+  target.__SUNCOAST_RUNTIME__.getDisplayProfile = getRuntimeDisplayProfileSnapshot;
   if (target.__SUNCOAST_AUTH__) {
     target.__SUNCOAST_RUNTIME__.authApi = target.__SUNCOAST_AUTH__;
   }
+
+  emitRuntimeDeviceProfileEvent(deviceProfile);
 }
 
 function notifyListeners(state: AuthState): void {
@@ -1550,6 +2726,7 @@ export function ensureSuncoastAuth(config?: Partial<AuthRuntimeConfig>): Suncoas
     currentWindow.__SUNCOAST_AUTH__.accessToken = store.state.accessToken;
   }
 
+  installRuntimeDeviceProfileListeners();
   updateRuntimeGlobal(store.state);
   dispatchAuthEvents(store.state.accessToken, store.state);
   log.debug("ensure_auth_ready", {

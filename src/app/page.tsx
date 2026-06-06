@@ -640,6 +640,27 @@ function parseNumberInRange(
   return Math.max(min, Math.min(max, parsed));
 }
 
+function ensureRenderedScriptNonces(rawHtml: string, nonce: string | undefined): string {
+  if (!rawHtml || !nonce) {
+    return rawHtml;
+  }
+  const safeNonce = nonce.trim();
+  if (!safeNonce) {
+    return rawHtml;
+  }
+
+  return rawHtml.replace(/<script\b([^>]*)>/gi, (match, attrs) => {
+    const attributes = String(attrs);
+    if (/\bnonce\s*=/.test(attributes)) {
+      return match;
+    }
+    if (attributes.trim().length === 0) {
+      return `<script nonce="${safeNonce}">`;
+    }
+    return `<script${attributes} nonce="${safeNonce}">`;
+  });
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return {};
@@ -843,7 +864,7 @@ export default async function HomePage() {
   if (content.renderedHtml.trim().length === 0) {
     throw new Error(content.error ?? "No CMS HTML content is configured for this page.");
   }
-  const renderedHtml = content.renderedHtml;
+  const renderedHtml = ensureRenderedScriptNonces(content.renderedHtml, nonce);
   if (!content.themeMode || !content.themeSwitcherPosition || !content.themeSwitcherDockDirection) {
     throw new Error("Required theme/widget settings are missing from CMS page configuration.");
   }

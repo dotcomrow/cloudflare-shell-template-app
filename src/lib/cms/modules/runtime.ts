@@ -11,7 +11,7 @@ type MountedModule = {
   styleKeys: string[];
 };
 
-type StyleContainer = Document | ShadowRoot;
+type StyleContainer = Document | ShadowRoot | HTMLHeadElement;
 type ModuleStyleRecord = {
   node: HTMLStyleElement | HTMLLinkElement;
   refCount: number;
@@ -26,7 +26,11 @@ let styleContainerCounter = 0;
 
 function asStyleContainer(element: HTMLElement): StyleContainer {
   const root = element.getRootNode();
-  return root instanceof ShadowRoot ? root : document;
+  if (root instanceof ShadowRoot) {
+    return root;
+  }
+
+  return document.head ?? (document.documentElement as HTMLHtmlElement) ?? document;
 }
 
 function getStyleContainerId(container: StyleContainer): string {

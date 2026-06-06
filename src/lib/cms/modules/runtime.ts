@@ -33,6 +33,10 @@ function asStyleContainer(element: HTMLElement): StyleContainer {
   return document.head ?? (document.documentElement as HTMLHtmlElement) ?? document;
 }
 
+function appendStyleNode(container: StyleContainer, node: HTMLStyleElement | HTMLLinkElement): void {
+  (container as ParentNode).appendChild(node);
+}
+
 function getStyleContainerId(container: StyleContainer): string {
   if (container === document) {
     return "document";
@@ -166,7 +170,7 @@ function ensureStyleNodeInjected(
       styleNode.media = spec.media;
     }
     styleNode.textContent = spec.css || "";
-    container.append(styleNode);
+    appendStyleNode(container, styleNode);
     moduleStyleRegistry.set(styleKey, { node: styleNode, refCount: 1 });
     log.debug("style_injected_inline", {
       styleKey,
@@ -185,7 +189,7 @@ function ensureStyleNodeInjected(
     linkNode.media = spec.media;
   }
   linkNode.href = spec.url || "";
-  container.append(linkNode);
+  appendStyleNode(container, linkNode);
   moduleStyleRegistry.set(styleKey, { node: linkNode, refCount: 1 });
   log.debug("style_injected_url", {
     styleKey,

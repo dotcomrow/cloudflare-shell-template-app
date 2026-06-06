@@ -8,6 +8,7 @@ import {
   summarizeAuthStateForLog,
   summarizeUrlForLog,
 } from "@lib/cms/logging";
+import { ensureModuleStyles, releaseModuleStyles } from "./runtime";
 
 type PublishChannel = "preview" | "prod";
 
@@ -985,17 +986,30 @@ async function mountGenericRemoteModule(
   const resolvedRemoteProps = remoteDefinition.resolveProps
     ? normalizeModuleProps(remoteDefinition.resolveProps(remoteProps))
     : remoteProps;
+  const remoteStyles = ensureModuleStyles(context.element, remoteDefinition);
 
-  const cleanup = await remoteDefinition.mount({
-    ...context,
-    moduleKey: registryKey,
-    props: resolvedRemoteProps,
-  });
+  let cleanup: unknown;
+  try {
+    cleanup = await remoteDefinition.mount({
+      ...context,
+      moduleKey: registryKey,
+      props: resolvedRemoteProps,
+    });
+  } catch (error) {
+    releaseModuleStyles(remoteStyles);
+    throw error;
+  }
+  const handleCleanup = (): void => {
+    if (typeof cleanup === "function") {
+      cleanup();
+    }
+    releaseModuleStyles(remoteStyles);
+  };
   log.info("module_mount_success", {
     registryKey,
     resolvedModuleKey: registryKey,
   });
-  return cleanup;
+  return handleCleanup;
 }
 
 export const mfeGenericRemoteModule: CmsModuleDefinition = {

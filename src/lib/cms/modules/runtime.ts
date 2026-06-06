@@ -104,6 +104,10 @@ function normalizeStyleSpecs(rawValue: unknown): CmsModuleStyleSpec[] {
     });
 }
 
+function summarizeStyleSpec(spec: CmsModuleStyleSpec): string {
+  return spec.kind === "inline" ? `inline:${hashString(spec.css || "")}` : `url:${spec.url || ""}`;
+}
+
 function stableStyleKey(
   container: StyleContainer,
   moduleKey: string,
@@ -133,6 +137,7 @@ function ensureStyleNodeInjected(
 ): void {
   const existingNode = moduleStyleRegistry.get(styleKey)?.node;
   if (existingNode?.isConnected) {
+    log.debug("style_injection_skipped_existing_node", { styleKey });
     return;
   }
 
@@ -159,6 +164,13 @@ function ensureStyleNodeInjected(
     styleNode.textContent = spec.css || "";
     container.append(styleNode);
     moduleStyleRegistry.set(styleKey, { node: styleNode, refCount: 1 });
+    log.debug("style_injected_inline", {
+      styleKey,
+      kind: spec.kind,
+      media: spec.media || "",
+      preview: summarizeStyleSpec(spec).slice(0, 110),
+      container: getStyleContainerId(container),
+    });
     return;
   }
 
@@ -171,6 +183,13 @@ function ensureStyleNodeInjected(
   linkNode.href = spec.url || "";
   container.append(linkNode);
   moduleStyleRegistry.set(styleKey, { node: linkNode, refCount: 1 });
+  log.debug("style_injected_url", {
+    styleKey,
+    kind: spec.kind,
+    media: spec.media || "",
+    href: spec.url || "",
+    container: getStyleContainerId(container),
+  });
 }
 
 function loadModuleStyleSpecs(
@@ -186,6 +205,12 @@ function loadModuleStyleSpecs(
     const existingRecord = moduleStyleRegistry.get(styleKey);
     if (existingRecord) {
       existingRecord.refCount += 1;
+      log.debug("style_refcount_incremented", {
+        styleKey,
+        moduleKey,
+        version,
+        count: existingRecord.refCount,
+      });
       return styleKeys.push(styleKey);
     }
 
@@ -205,7 +230,13 @@ function safeCallStyleGetter(definition: unknown, receiver: unknown): CmsModuleS
   try {
     const styles = definition.call(receiver);
     return normalizeStyleSpecs(styles);
-  } catch {
+  } catch (error) {
+    log.warn("style_getter_failed", {
+      error:
+        error instanceof Error
+          ? { name: error.name, message: error.message }
+          : { message: String(error) },
+    });
     return [];
   }
 }
@@ -215,12 +246,32 @@ export function ensureModuleStyles(
   definition: CmsModuleDefinition,
 ): string[] {
   if (!definition.getStyles) {
+    log.debug("module_styles_disabled_no_getter", {
+      moduleKey: definition.moduleKey,
+      componentType: definition.componentType,
+      provider: definition.provider,
+      version: definition.version,
+    });
     return [];
   }
   const styleSpecs = safeCallStyleGetter(definition.getStyles, definition);
   if (styleSpecs.length === 0) {
+    log.debug("module_styles_none", {
+      moduleKey: definition.moduleKey,
+      componentType: definition.componentType,
+      provider: definition.provider,
+      version: definition.version,
+    });
     return [];
   }
+  log.info("module_styles_apply", {
+    moduleKey: definition.moduleKey,
+    version: definition.version,
+    count: styleSpecs.length,
+    kinds: styleSpecs.map((item) => item.kind),
+    provider: definition.provider,
+    componentType: definition.componentType,
+  });
   return loadModuleStyleSpecs(element, definition.moduleKey, definition.version, styleSpecs);
 }
 
@@ -232,12 +283,19 @@ export function releaseModuleStyles(styleKeys: string[]): void {
     }
     record.refCount -= 1;
     if (record.refCount > 0) {
+      log.debug("module_style_release_refcount_decremented", {
+        styleKey,
+        count: record.refCount,
+      });
       continue;
     }
     if (record.node.isConnected) {
       record.node.remove();
     }
     moduleStyleRegistry.delete(styleKey);
+    log.debug("module_style_release_removed_node", {
+      styleKey,
+    });
   }
 }
 

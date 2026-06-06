@@ -687,6 +687,10 @@ function buildMountOnlyDefinition(
   moduleKey: string,
   version: string,
   mount: RemoteMountFunction,
+  options: {
+    getStyles?: CmsModuleDefinition["getStyles"];
+    resolveProps?: CmsModuleDefinition["resolveProps"];
+  } = {},
 ): CmsModuleDefinition {
   return {
     moduleKey: moduleKey || "mfe-generic-remote",
@@ -695,7 +699,34 @@ function buildMountOnlyDefinition(
     componentType: "mfe.remote",
     supportsAsyncConfig: true,
     mount,
+    resolveProps: options.resolveProps,
+    getStyles: options.getStyles,
   };
+}
+
+function extractStylesGetter(entry: RemoteRegistryEntry): CmsModuleDefinition["getStyles"] | undefined {
+  const candidate = entry.getStyles;
+  if (typeof candidate === "function") {
+    return candidate as CmsModuleDefinition["getStyles"];
+  }
+  return undefined;
+}
+
+function attachDefinitionDefaults(
+  entry: RemoteRegistryEntry,
+  definition: CmsModuleDefinition,
+): CmsModuleDefinition {
+  const getStyles = definition.getStyles ?? extractStylesGetter(entry);
+  if (getStyles && definition.getStyles !== getStyles) {
+    log.debug("remote_definition_attached_entry_getStyles", {
+      moduleKey: definition.moduleKey,
+      version: definition.version,
+      hasResolveProps: Boolean(definition.resolveProps),
+    });
+  }
+  return getStyles && definition.getStyles !== getStyles
+    ? { ...definition, getStyles }
+    : definition;
 }
 
 function resolveRemoteDefinitionFromEntry(
@@ -706,23 +737,56 @@ function resolveRemoteDefinitionFromEntry(
   const exportValue = exportName ? entry[exportName] : undefined;
 
   if (isModuleDefinition(exportValue)) {
-    return exportValue;
+    log.debug("remote_definition_resolved", {
+      registryKey: props.registryKey,
+      entryExport: exportName,
+      source: "entryExport",
+      hasGetStyles: Boolean((exportValue as CmsModuleDefinition).getStyles),
+      hasResolveProps: Boolean((exportValue as CmsModuleDefinition).resolveProps),
+    });
+    return attachDefinitionDefaults(entry, exportValue);
   }
 
   if (exportName === "createCmsModuleDefinition" && typeof exportValue === "function") {
     const definition = (exportValue as (moduleKey?: string) => unknown)(props.registryKey || undefined);
     if (isModuleDefinition(definition)) {
-      return definition;
+      const resolved = attachDefinitionDefaults(entry, definition);
+      log.debug("remote_definition_resolved", {
+        registryKey: props.registryKey,
+        entryExport: exportName,
+        source: "createCmsModuleDefinition",
+        hasGetStyles: Boolean(resolved.getStyles),
+        hasResolveProps: Boolean(resolved.resolveProps),
+      });
+      return resolved;
     }
   }
 
   const exportMount = toMountFunction(exportValue);
   if (exportName === "mount" && exportMount) {
-    return buildMountOnlyDefinition(props.registryKey, props.version, exportMount);
+    const resolved = buildMountOnlyDefinition(props.registryKey, props.version, exportMount, {
+      getStyles: extractStylesGetter(entry),
+    });
+    log.debug("remote_definition_resolved", {
+      registryKey: props.registryKey,
+      entryExport: exportName,
+      source: "entryExportMountFallback",
+      hasGetStyles: Boolean(resolved.getStyles),
+      hasResolveProps: Boolean(resolved.resolveProps),
+    });
+    return resolved;
   }
 
   if (isModuleDefinition(entry.cmsModuleDefinition)) {
-    return entry.cmsModuleDefinition;
+    const resolved = attachDefinitionDefaults(entry, entry.cmsModuleDefinition);
+    log.debug("remote_definition_resolved", {
+      registryKey: props.registryKey,
+      entryExport: exportName,
+      source: "entryCmsModuleDefinition",
+      hasGetStyles: Boolean(resolved.getStyles),
+      hasResolveProps: Boolean(resolved.resolveProps),
+    });
+    return resolved;
   }
 
   if (typeof entry.createCmsModuleDefinition === "function") {
@@ -730,15 +794,38 @@ function resolveRemoteDefinitionFromEntry(
       entry.createCmsModuleDefinition as (moduleKey?: string) => unknown
     )(props.registryKey || undefined);
     if (isModuleDefinition(definition)) {
-      return definition;
+      const resolved = attachDefinitionDefaults(entry, definition);
+      log.debug("remote_definition_resolved", {
+        registryKey: props.registryKey,
+        entryExport: exportName,
+        source: "entryCreateCmsModuleDefinition",
+        hasGetStyles: Boolean(resolved.getStyles),
+        hasResolveProps: Boolean(resolved.resolveProps),
+      });
+      return resolved;
     }
   }
 
   const fallbackMount = toMountFunction(entry.mount);
   if (fallbackMount) {
-    return buildMountOnlyDefinition(props.registryKey, props.version, fallbackMount);
+    const resolved = buildMountOnlyDefinition(props.registryKey, props.version, fallbackMount, {
+      getStyles: extractStylesGetter(entry),
+    });
+    log.debug("remote_definition_resolved", {
+      registryKey: props.registryKey,
+      entryExport: exportName,
+      source: "entryMountFallback",
+      hasGetStyles: Boolean(resolved.getStyles),
+      hasResolveProps: Boolean(resolved.resolveProps),
+    });
+    return resolved;
   }
 
+  log.warn("remote_definition_not_resolved", {
+    registryKey: props.registryKey,
+    entryExport: exportName,
+    entryKeys: Object.keys(entry),
+  });
   return null;
 }
 
@@ -986,7 +1073,24 @@ async function mountGenericRemoteModule(
   const resolvedRemoteProps = remoteDefinition.resolveProps
     ? normalizeModuleProps(remoteDefinition.resolveProps(remoteProps))
     : remoteProps;
+  if (remoteDefinition.getStyles) {
+    log.debug("module_style_getter_attached", {
+      registryKey,
+      hasGetStyles: true,
+      componentType: remoteDefinition.componentType,
+    });
+  } else {
+    log.debug("module_style_getter_missing", {
+      registryKey,
+      componentType: remoteDefinition.componentType,
+      source: "mfe-generic-remote",
+    });
+  }
   const remoteStyles = ensureModuleStyles(context.element, remoteDefinition);
+  log.debug("module_style_keys", {
+    registryKey,
+    remoteStylesCount: remoteStyles.length,
+  });
 
   let cleanup: unknown;
   try {

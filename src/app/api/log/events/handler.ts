@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServerLogger } from "@lib/cms/logging";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
+type OpenObserveIngestKind = "rum" | "log";
 type BrowserClientLogEvent = {
   timestamp: string;
   channel?: string;
@@ -12,12 +13,20 @@ type BrowserClientLogEvent = {
   context?: Record<string, unknown>;
 };
 
+type ForwardResult = {
+  sent: boolean;
+  status?: number;
+  reason?: string;
+};
+
 const DEFAULT_MAX_REQUEST_BYTES = 128 * 1024;
 const DEFAULT_MAX_EVENTS = 120;
 const DEFAULT_MAX_STRING_LENGTH = 320;
 const MAX_SANITIZE_DEPTH = 4;
 const MAX_SANITIZE_ARRAY_ITEMS = 30;
 const MAX_SANITIZE_OBJECT_KEYS = 50;
+const DEFAULT_OPENOBSERVE_PROXY_RUM_PATH = "/v1/rum";
+const DEFAULT_OPENOBSERVE_PROXY_LOG_PATH = "/v1/logs";
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
   Pragma: "no-cache",
@@ -40,12 +49,51 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function readPositiveInt(
+  value: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const parsed = Number.parseInt(value ?? "", 10);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.max(min, Math.min(max, parsed));
+}
+
 function truncateString(value: string, max = DEFAULT_MAX_STRING_LENGTH): string {
   if (value.length <= max) {
     return value;
   }
   return `${value.slice(0, max)}...[truncated:${value.length}]`;
 }
+
+function normalizePath(value: unknown): string {
+  const normalized = asNonEmptyString(value);
+  if (!normalized) {
+    return "";
+  }
+  const compact = normalized.trim();
+  if (!compact.startsWith("/")) {
+    return `/${compact}`;
+  }
+  return compact.replace(/\/+$/, "").replace(/\/+\//g, "/");
+}
+
+function readOpenObservePath(value: string | undefined, fallback: string): string {
+  return normalizePath(value) || normalizePath(fallback);
+}
+
+const OPENOBSERVE_PROXY_URL = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_PROXY_URL);
+const OPENOBSERVE_PROXY_RUM_PATH = readOpenObservePath(
+  process.env.APP_LOG_OPENOBSERVE_PROXY_RUM_PATH,
+  DEFAULT_OPENOBSERVE_PROXY_RUM_PATH,
+);
+const OPENOBSERVE_PROXY_LOG_PATH = readOpenObservePath(
+  process.env.APP_LOG_OPENOBSERVE_PROXY_LOG_PATH,
+  DEFAULT_OPENOBSERVE_PROXY_LOG_PATH,
+);
 
 function normalizeLevel(value: unknown): LogLevel | null {
   if (typeof value !== "string") {
@@ -61,19 +109,6 @@ function normalizeLevel(value: unknown): LogLevel | null {
     return normalized;
   }
   return null;
-}
-
-function readPositiveInt(
-  value: string | undefined,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const parsed = Number.parseInt(value ?? "", 10);
-  if (!Number.isFinite(parsed)) {
-    return fallback;
-  }
-  return Math.max(min, Math.min(max, parsed));
 }
 
 function sanitizeValue(value: unknown, depth = 0): unknown {
@@ -157,6 +192,95 @@ function levelCounts(events: BrowserClientLogEvent[]): Record<LogLevel, number> 
     counts[event.level] += 1;
   }
   return counts;
+}
+
+function joinPathWithBase(baseUrl: URL, suffix: string): string {
+  const normalizedSuffix = normalizePath(suffix) || "/";
+  const basePath = baseUrl.pathname;
+  if (!basePath || basePath === "/") {
+    baseUrl.pathname = normalizedSuffix;
+    return baseUrl.toString();
+  }
+  const trimmedBase = basePath.endsWith("/") ? basePath.slice(0, -1) : basePath;
+  baseUrl.pathname = `${trimmedBase}${normalizedSuffix}`;
+  return baseUrl.toString();
+}
+
+function resolveOpenObserveProxyUrl(kind: OpenObserveIngestKind): string {
+  if (!OPENOBSERVE_PROXY_URL) {
+    return "";
+  }
+
+  let parsedBase: URL;
+  try {
+    parsedBase = new URL(OPENOBSERVE_PROXY_URL);
+  } catch {
+    return "";
+  }
+
+  const targetPath = kind === "rum" ? OPENOBSERVE_PROXY_RUM_PATH : OPENOBSERVE_PROXY_LOG_PATH;
+  if (!targetPath) {
+    return "";
+  }
+  return joinPathWithBase(parsedBase, targetPath);
+}
+
+function summarizeForwardError(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "unknown";
+  }
+  if (typeof value === "string") {
+    return truncateString(value, 240);
+  }
+  try {
+    return truncateString(JSON.stringify(value), 240);
+  } catch {
+    return "unknown";
+  }
+}
+
+async function forwardToOpenObserveProxy(
+  kind: OpenObserveIngestKind,
+  body: string,
+): Promise<ForwardResult> {
+  const proxyUrl = resolveOpenObserveProxyUrl(kind);
+  if (!proxyUrl) {
+    return {
+      sent: false,
+      reason: OPENOBSERVE_PROXY_URL ? "disabled_invalid_target" : "disabled_no_url",
+    };
+  }
+
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+
+  try {
+    const response = await fetch(proxyUrl, {
+      method: "POST",
+      headers,
+      body,
+      keepalive: true,
+    });
+
+    if (!response.ok) {
+      return {
+        sent: false,
+        status: response.status,
+        reason: `upstream_${response.status}`,
+      };
+    }
+
+    return {
+      sent: true,
+      status: response.status,
+    };
+  } catch (error) {
+    return {
+      sent: false,
+      reason: summarizeForwardError(error),
+    };
+  }
 }
 
 export async function handleLogEventsRequest(request: NextRequest) {
@@ -269,20 +393,152 @@ export async function handleLogEventsRequest(request: NextRequest) {
     }
   }
 
-  log.debug("gcp_forward_skipped", {
+  const openObservePayload = JSON.stringify({
     source,
-    reason: "disabled",
+    sentAt: asNonEmptyString((payload as { sentAt?: unknown }).sentAt) || new Date().toISOString(),
+    acceptedCount: acceptedEvents.length,
+    droppedCount: rawEvents.length - acceptedEvents.length,
+    counts,
+    events: acceptedEvents,
   });
+
+  const forwardResult = await forwardToOpenObserveProxy("log", openObservePayload);
+
+  if (!forwardResult.sent) {
+    log.warn("openobserve_forward_failed", {
+      source,
+      reason: forwardResult.reason,
+      status: forwardResult.status,
+      path: request.nextUrl.pathname,
+    });
+  } else {
+    log.debug("openobserve_forward_succeeded", {
+      source,
+      status: forwardResult.status,
+      path: request.nextUrl.pathname,
+    });
+  }
 
   return NextResponse.json(
     {
       ok: true,
       acceptedCount: acceptedEvents.length,
       droppedCount: rawEvents.length - acceptedEvents.length,
-      gcp: { sent: false, reason: "disabled" },
+      openobserve: {
+        sent: forwardResult.sent,
+        reason: forwardResult.reason,
+        status: forwardResult.status,
+      },
     },
     {
       status: 202,
+      headers: NO_STORE_HEADERS,
+    },
+  );
+}
+
+export async function handleRumEventsRequest(request: NextRequest) {
+  const maxRequestBytes = readPositiveInt(
+    process.env.APP_LOG_INGEST_MAX_REQUEST_BYTES,
+    DEFAULT_MAX_REQUEST_BYTES,
+    1024,
+    1024 * 1024,
+  );
+
+  const rawBody = await request.text();
+  if (rawBody.length > maxRequestBytes) {
+    log.warn("rum_request_rejected_body_too_large", {
+      path: request.nextUrl.pathname,
+      length: rawBody.length,
+      maxRequestBytes,
+    });
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Payload too large.",
+      },
+      {
+        status: 413,
+        headers: NO_STORE_HEADERS,
+      },
+    );
+  }
+
+  if (!rawBody.trim()) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "No payload provided.",
+      },
+      {
+        status: 400,
+        headers: NO_STORE_HEADERS,
+      },
+    );
+  }
+
+  try {
+    JSON.parse(rawBody);
+  } catch {
+    log.warn("rum_request_rejected_invalid_json", {
+      path: request.nextUrl.pathname,
+      length: rawBody.length,
+    });
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Invalid JSON payload.",
+      },
+      {
+        status: 400,
+        headers: NO_STORE_HEADERS,
+      },
+    );
+  }
+
+  const forwardResult = await forwardToOpenObserveProxy("rum", rawBody);
+  if (!forwardResult.sent) {
+    log.warn("openobserve_rum_forward_failed", {
+      path: request.nextUrl.pathname,
+      reason: forwardResult.reason,
+      status: forwardResult.status,
+    });
+  } else {
+    log.debug("openobserve_rum_forward_succeeded", {
+      path: request.nextUrl.pathname,
+      status: forwardResult.status,
+    });
+  }
+
+  return NextResponse.json(
+    {
+      ok: true,
+      openobserve: {
+        sent: forwardResult.sent,
+        reason: forwardResult.reason,
+        status: forwardResult.status,
+      },
+    },
+    {
+      status: 202,
+      headers: NO_STORE_HEADERS,
+    },
+  );
+}
+
+export async function handleLogProxyRequest(request: NextRequest) {
+  const path = request.nextUrl.pathname.replace(/\/+$/, "").toLowerCase();
+  if (path.endsWith("/v1/rum")) {
+    return handleRumEventsRequest(request);
+  }
+
+  return NextResponse.json(
+    {
+      ok: false,
+      error: "Unsupported telemetry route.",
+    },
+    {
+      status: 404,
       headers: NO_STORE_HEADERS,
     },
   );

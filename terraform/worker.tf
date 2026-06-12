@@ -334,6 +334,61 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_LOG_CLIENT_SERVER_ENABLED"
+      text = tostring(var.app_log_client_server_enabled)
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_CLIENT_SERVER_MIN_LEVEL"
+      text = var.app_log_client_server_min_level
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_CLIENT_SERVER_ENDPOINT"
+      text = var.app_log_client_server_endpoint
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_CLIENT_SERVER_SAMPLE_RATE"
+      text = tostring(var.app_log_client_server_sample_rate)
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_CLIENT_SERVER_BATCH_SIZE"
+      text = tostring(var.app_log_client_server_batch_size)
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_CLIENT_SERVER_FLUSH_MS"
+      text = tostring(var.app_log_client_server_flush_ms)
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_CLIENT_SERVER_MAX_QUEUE"
+      text = tostring(var.app_log_client_server_max_queue)
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_PROXY_URL"
+      text = var.app_log_openobserve_proxy_url
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_RUM_ENDPOINT"
+      text = var.app_log_openobserve_rum_endpoint
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_PROXY_RUM_PATH"
+      text = var.app_log_openobserve_proxy_rum_path
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_PROXY_LOG_PATH"
+      text = var.app_log_openobserve_proxy_log_path
+    },
+    {
+      type = "plain_text"
       name = "APP_HTML_CACHE_CONTROL"
       text = var.app_html_cache_control
     },

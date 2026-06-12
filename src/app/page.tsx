@@ -515,75 +515,164 @@ gtag('js', new Date());
 gtag('config', ${measurementIdJson});`;
 }
 
-function buildOpenObserveRumInitScript(config: Record<string, unknown>): string {
-  const configJson = JSON.stringify(config ?? {});
-  return `(function () {
-  var rawConfig = ${configJson};
-  var config = (rawConfig && typeof rawConfig === "object") ? rawConfig : {};
-  var initPath = typeof config.__initPath === "string" && config.__initPath.trim().length > 0
-    ? config.__initPath.trim()
-    : "openobserveRum.init";
-  var payload = Object.assign({}, config);
-  delete payload.__initPath;
-  delete payload.__forwardShellLogs;
-  delete payload.__logEventName;
-  delete payload.__logEventMethodPath;
-
-  function resolvePath(path) {
-    var cursor = window;
-    var segments = String(path || "").split(".");
-    for (var i = 0; i < segments.length; i += 1) {
-      var segment = segments[i];
-      if (!segment) return undefined;
-      cursor = cursor ? cursor[segment] : undefined;
+function sanitizeRumConfigForBrowser(value: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!key || key.startsWith("__")) {
+      continue;
     }
-    return cursor;
+    if (entry === undefined || entry === null) {
+      continue;
+    }
+    if (typeof entry === "string" && /<|>/.test(entry)) {
+      continue;
+    }
+    result[key] = entry;
   }
+  return result;
+}
 
-  function resolveInit() {
-    var candidates = [
-      initPath,
-      "openobserveRum.init",
-      "openobserve.init",
-      "OpenObserve.init",
-      "O2Rum.init"
-    ];
+function normalizePath(value: unknown): string {
+  const normalized = asNonEmptyString(typeof value === "string" ? value : undefined);
+  if (!normalized) {
+    return "";
+  }
+  const compact = normalized.trim();
+  if (!compact.startsWith("/")) {
+    return "";
+  }
+  if (/^\/\/[^/]/.test(compact)) {
+    return "";
+  }
+  return compact.replace(/\/+$/, "").replace(/\/+\//g, "/");
+}
 
-    for (var i = 0; i < candidates.length; i += 1) {
-      var fn = resolvePath(candidates[i]);
-      if (typeof fn === "function") {
-        return fn;
+function resolveOpenObserveRumEndpoint(
+  openObserveRumConfig: Record<string, unknown>,
+  fallbackEndpoint: string,
+): string {
+  const normalizeRumEndpoint = (rawEndpoint: unknown): string => {
+    const normalized = asNonEmptyString(
+      typeof rawEndpoint === "string" ? rawEndpoint : undefined,
+    );
+    if (!normalized) {
+      return "";
+    }
+
+    const withoutQuery = normalized.split(/[?#]/, 1)[0].trim();
+    if (!withoutQuery) {
+      return "";
+    }
+
+    if (withoutQuery.startsWith("/")) {
+      const noQuery = normalizePath(withoutQuery);
+      const lowerNoQuery = noQuery.toLowerCase();
+      if (lowerNoQuery === "/") {
+        return "/v1/rum";
       }
+      if (lowerNoQuery.includes("/v1/rum")) {
+        return noQuery;
+      }
+      return `${noQuery}/v1/rum`;
     }
-    return undefined;
+
+    return "";
+  };
+
+  const normalizedFallback = asNonEmptyString(fallbackEndpoint);
+  const fallback = normalizeRumEndpoint(normalizedFallback);
+  if (fallback) {
+    return fallback;
   }
 
-  function attemptInit() {
-    var initFn = resolveInit();
-    if (typeof initFn !== "function") {
+  const candidates = [
+    openObserveRumConfig.endpoint,
+    openObserveRumConfig.ingestUrl,
+    openObserveRumConfig.ingest_url,
+    openObserveRumConfig.endpointUrl,
+    openObserveRumConfig.url,
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeRumEndpoint(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  return "";
+}
+
+function buildOpenObserveRumBootstrapScript(
+  openObserveRumConfig: Record<string, unknown>,
+  fallbackEndpoint: string,
+): string {
+  const sanitized = sanitizeRumConfigForBrowser(openObserveRumConfig);
+  const endpoint = resolveOpenObserveRumEndpoint(sanitized, fallbackEndpoint);
+  if (!endpoint) {
+    return "";
+  }
+
+  const config = {
+    ...sanitized,
+    endpoint,
+  };
+  const configJson = JSON.stringify(config);
+
+  return `(function () {
+    var root = document.getElementById("cms-root");
+    if (!root) {
+      return;
+    }
+
+    var config = ${configJson};
+    if (!config || typeof config !== "object") {
+      return;
+    }
+
+    try {
+      root.dataset.openobserveRumConfig = JSON.stringify(config);
+    } catch (_error) {}
+
+    function tryInit() {
+      var initCandidates = [
+        window.openobserveRum,
+        window.O2Rum,
+        window.OpenObserve,
+        window.Openobserve,
+        window.O2,
+      ];
+      for (var index = 0; index < initCandidates.length; index++) {
+        var candidate = initCandidates[index];
+        if (!candidate || typeof candidate !== "object") {
+          continue;
+        }
+        if (typeof candidate.init === "function") {
+          try {
+            candidate.init(config);
+          } catch (_error) {}
+          return true;
+        }
+        if (typeof candidate.track === "function" && typeof candidate.addEvent === "function") {
+          return true;
+        }
+      }
       return false;
     }
-    try {
-      initFn(payload);
-    } catch (_error) {
-      return true;
-    }
-    return true;
-  }
 
-  if (attemptInit()) {
-    return;
-  }
-
-  var attempts = 0;
-  var maxAttempts = 60;
-  var intervalId = setInterval(function () {
-    attempts += 1;
-    if (attemptInit() || attempts >= maxAttempts) {
-      clearInterval(intervalId);
+    var attempts = 0;
+    var maxAttempts = 60;
+    if (tryInit()) {
+      return;
     }
-  }, 250);
-})();`;
+
+    var intervalId = setInterval(function () {
+      attempts += 1;
+      if (tryInit() || attempts >= maxAttempts) {
+        clearInterval(intervalId);
+      }
+    }, 250);
+  })();`;
 }
 
 type ClientLogLevel = "debug" | "info" | "warn" | "error";
@@ -878,10 +967,15 @@ export default async function HomePage() {
   const gaBootstrapScript = gaMeasurementId
     ? buildGoogleAnalyticsBootstrapScript(gaMeasurementId)
     : "";
-  const openObserveRumScriptUrl = content.analyticsOpenObserveRumScriptUrl ?? "";
   const openObserveRumConfig = asRecord(content.analyticsOpenObserveRumConfig);
-  const openObserveRumInitScript =
-    openObserveRumScriptUrl ? buildOpenObserveRumInitScript(openObserveRumConfig) : "";
+  const openObserveRumScriptUrl = asNonEmptyString(content.analyticsOpenObserveRumScriptUrl);
+  const openObserveRumProxyUrl =
+    asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_RUM_ENDPOINT) ??
+    asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_ENDPOINT) ??
+    "/api/log/events";
+  const openObserveRumBootstrapScript = openObserveRumScriptUrl
+    ? buildOpenObserveRumBootstrapScript(openObserveRumConfig, openObserveRumProxyUrl ?? "")
+    : "";
   const clientLogMinLevel = parseLogLevel(
     asNonEmptyString(process.env.APP_LOG_CLIENT_MIN_LEVEL) ??
       asNonEmptyString(process.env.NEXT_PUBLIC_SUNCOAST_LOG_LEVEL),
@@ -1118,20 +1212,22 @@ export default async function HomePage() {
         </>
       ) : null}
       {openObserveRumScriptUrl ? (
-        <Script
-          id="cms-openobserve-rum-src"
-          strategy="afterInteractive"
-          src={openObserveRumScriptUrl}
-          nonce={nonce}
-        />
-      ) : null}
-      {openObserveRumInitScript ? (
-        <Script
-          id="cms-openobserve-rum-init"
-          strategy="afterInteractive"
-          nonce={nonce}
-          dangerouslySetInnerHTML={{ __html: openObserveRumInitScript }}
-        />
+        <>
+          <Script
+            id="cms-openobserve-rum-script"
+            strategy="afterInteractive"
+            nonce={nonce}
+            src={openObserveRumScriptUrl}
+          />
+          {openObserveRumBootstrapScript ? (
+            <Script
+              id="cms-openobserve-rum-bootstrap"
+              strategy="afterInteractive"
+              nonce={nonce}
+              dangerouslySetInnerHTML={{ __html: openObserveRumBootstrapScript }}
+            />
+          ) : null}
+        </>
       ) : null}
     </>
   );

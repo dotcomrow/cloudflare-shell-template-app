@@ -873,6 +873,123 @@ variable "app_google_ads_client_id" {
   nullable    = false
 }
 
+variable "app_log_client_server_enabled" {
+  description = "Set true to send client logs from browser logger to APP_LOG_CLIENT_SERVER_ENDPOINT."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "app_log_client_server_min_level" {
+  description = "Minimum client log level sent to /api/log/events via browser logger transport."
+  type        = string
+  default     = "warn"
+  nullable    = false
+
+  validation {
+    condition     = contains(["debug", "info", "warn", "error"], var.app_log_client_server_min_level)
+    error_message = "app_log_client_server_min_level must be one of debug, info, warn, error."
+  }
+}
+
+variable "app_log_client_server_endpoint" {
+  description = "Client logger server endpoint. Keep this as a same-origin path for /api/log/events."
+  type        = string
+  default     = "/api/log/events"
+  nullable    = false
+}
+
+variable "app_log_client_server_sample_rate" {
+  description = "Sampling rate (0..1) for client logger server transport."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.app_log_client_server_sample_rate >= 0 && var.app_log_client_server_sample_rate <= 1
+    error_message = "app_log_client_server_sample_rate must be between 0 and 1."
+  }
+}
+
+variable "app_log_client_server_batch_size" {
+  description = "Client log batch size when sending to APP_LOG_CLIENT_SERVER_ENDPOINT."
+  type        = number
+  default     = 20
+  nullable    = false
+
+  validation {
+    condition     = var.app_log_client_server_batch_size >= 1 && var.app_log_client_server_batch_size <= 100
+    error_message = "app_log_client_server_batch_size must be between 1 and 100."
+  }
+}
+
+variable "app_log_client_server_flush_ms" {
+  description = "Client log flush interval in ms for APP_LOG_CLIENT_SERVER_ENDPOINT batching."
+  type        = number
+  default     = 1500
+  nullable    = false
+
+  validation {
+    condition     = var.app_log_client_server_flush_ms >= 200 && var.app_log_client_server_flush_ms <= 60000
+    error_message = "app_log_client_server_flush_ms must be between 200 and 60000."
+  }
+}
+
+variable "app_log_client_server_max_queue" {
+  description = "Max client-side queue depth for logs awaiting upload to APP_LOG_CLIENT_SERVER_ENDPOINT."
+  type        = number
+  default     = 200
+  nullable    = false
+
+  validation {
+    condition     = var.app_log_client_server_max_queue >= 20 && var.app_log_client_server_max_queue <= 2000
+    error_message = "app_log_client_server_max_queue must be between 20 and 2000."
+  }
+}
+
+variable "app_log_openobserve_proxy_url" {
+  description = "Required OpenObserve proxy base URL used by server-side telemetry forwarding."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_log_openobserve_rum_endpoint" {
+  description = "Same-origin endpoint inside this app where browser telemetry is posted."
+  type        = string
+  default     = "/api/log/events/v1/rum"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^/", trimspace(var.app_log_openobserve_rum_endpoint)))
+    error_message = "app_log_openobserve_rum_endpoint must be a same-origin path beginning with /."
+  }
+}
+
+variable "app_log_openobserve_proxy_rum_path" {
+  description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives RUM payloads."
+  type        = string
+  default     = "/v1/rum"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^/", trimspace(var.app_log_openobserve_proxy_rum_path)))
+    error_message = "app_log_openobserve_proxy_rum_path must begin with /."
+  }
+}
+
+variable "app_log_openobserve_proxy_log_path" {
+  description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives shell log payloads."
+  type        = string
+  default     = "/v1/logs"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^/", trimspace(var.app_log_openobserve_proxy_log_path)))
+    error_message = "app_log_openobserve_proxy_log_path must begin with /."
+  }
+}
+
 variable "app_html_cache_control" {
   description = "Optional Cache-Control value applied to HTML/document responses."
   type        = string

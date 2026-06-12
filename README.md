@@ -22,6 +22,12 @@ Homepage origin query uses GraphQL read-items mutations generated from:
 The shell fetches the page row, resolves `layout_template_key`, fetches the template HTML/CSS,
 renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directly.
 
+## Server-side browser log ingress
+
+- Browser logger calls in the shell send structured payloads to `POST /api/log/events`.
+- `src/app/api/log/events/handler.ts` validates payload shape and size, then forwards accepted browser logs and RUM events to the server-side OpenObserve proxy.
+- RUM events are sent by the browser to `APP_LOG_OPENOBSERVE_RUM_ENDPOINT` (default `/api/log/events/v1/rum`) and forwarded to `APP_LOG_OPENOBSERVE_PROXY_URL`.
+
 ## Browser Cache Versioning
 
 - HTML responses default to `Cache-Control: public, max-age=0, must-revalidate` (override with `app_html_cache_control`).
@@ -172,12 +178,16 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_page_openobserve_rum_config_field` (default `analytics_openobserve_rum_config`)
 - `app_monitoring_script_src` (optional URL)
 - `app_monitoring_script_inline` (optional inline JS)
+- `app_log_openobserve_proxy_url` (required for telemetry forwarding)
+- `app_log_openobserve_rum_endpoint` (optional; same-origin RUM proxy endpoint, default `/api/log/events/v1/rum`)
+- `app_log_openobserve_proxy_rum_path` (optional; default `/v1/rum`)
+- `app_log_openobserve_proxy_log_path` (optional; default `/v1/logs`)
 - `app_log_client_min_level` (optional; `debug|info|warn|error`, default `debug`)
 - `app_log_client_rum_enabled` (optional; default `true` when OpenObserve RUM script URL is configured)
 - `app_log_client_rum_min_level` (optional; default `warn`)
 - `app_log_client_rum_event_name` (optional; default `suncoast.shell.log`)
 - `app_log_client_rum_event_method_path` (optional; override global method path, for example `openobserveRum.addEvent`)
-- `app_log_client_server_enabled` (optional; default `false`; sends client logs to `/api/log/events`)
+- `app_log_client_server_enabled` (optional; default `true`; sends client logs to `/api/log/events`)
 - `app_log_client_server_min_level` (optional; default `warn`)
 - `app_log_client_server_endpoint` (optional; default `/api/log/events`)
 - `app_log_client_server_sample_rate` (optional; range `0..1`, default `1`)
@@ -227,6 +237,9 @@ state yet, import that DNS record before enabling `manage_keycloak_auth_dns_reco
 When `manage_keycloak_tunnel_config=true`, Terraform manages tunnel ingress config
 for that tunnel id. Use a dedicated tunnel (or one shared config owner) to avoid
 overwriting rules managed elsewhere.
+
+`APP_LOG_OPENOBSERVE_PROXY_URL` must be set explicitly to your OpenObserve proxy base endpoint.
+You can usually leave `app_log_openobserve_rum_endpoint`, `app_log_openobserve_proxy_rum_path`, `app_log_openobserve_proxy_log_path`, and `app_log_client_server_endpoint` unset and rely on defaults.
 
 For preview branch deploys, attach the same required secrets/variables (or variable
 sets) to the preview workspace as production.

@@ -990,6 +990,13 @@ variable "app_log_openobserve_proxy_log_path" {
   }
 }
 
+variable "app_log_openobserve_browser_rum_version" {
+  description = "Browser RUM SDK package version used by the frontend build proxying workflow."
+  type        = string
+  default     = "0.3.1"
+  nullable    = false
+}
+
 variable "app_html_cache_control" {
   description = "Optional Cache-Control value applied to HTML/document responses."
   type        = string

@@ -389,6 +389,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_BROWSER_RUM_VERSION"
+      text = var.app_log_openobserve_browser_rum_version
+    },
+    {
+      type = "plain_text"
       name = "APP_HTML_CACHE_CONTROL"
       text = var.app_html_cache_control
     },

@@ -182,6 +182,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_log_openobserve_rum_endpoint` (optional; same-origin RUM proxy endpoint, default `/api/log/events/v1/rum`)
 - `app_log_openobserve_proxy_rum_path` (optional; default `/v1/rum`)
 - `app_log_openobserve_proxy_log_path` (optional; default `/v1/logs`)
+- `app_log_openobserve_browser_rum_version` (optional; default `0.3.1`)
 - `app_log_client_min_level` (optional; `debug|info|warn|error`, default `debug`)
 - `app_log_client_rum_enabled` (optional; default `true` when OpenObserve RUM script URL is configured)
 - `app_log_client_rum_min_level` (optional; default `warn`)

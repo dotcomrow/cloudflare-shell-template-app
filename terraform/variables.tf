@@ -954,6 +954,14 @@ variable "app_log_openobserve_proxy_url" {
   nullable    = false
 }
 
+variable "app_log_openobserve_proxy_hmac_secret" {
+  description = "Shared HMAC secret used by the shell Worker to sign requests for OpenObserve proxy validation."
+  type        = string
+  default     = ""
+  nullable    = false
+  sensitive   = true
+}
+
 variable "app_log_openobserve_rum_endpoint" {
   description = "Same-origin endpoint inside this app where browser telemetry is posted."
   type        = string

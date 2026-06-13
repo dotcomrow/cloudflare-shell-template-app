@@ -373,6 +373,11 @@ resource "cloudflare_worker_version" "app_production" {
       text = var.app_log_openobserve_proxy_url
     },
     {
+      type = "secret_text"
+      name = "APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET"
+      text = var.app_log_openobserve_proxy_hmac_secret
+    },
+    {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_RUM_ENDPOINT"
       text = var.app_log_openobserve_rum_endpoint

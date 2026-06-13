@@ -179,6 +179,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_monitoring_script_src` (optional URL)
 - `app_monitoring_script_inline` (optional inline JS)
 - `app_log_openobserve_proxy_url` (required for telemetry forwarding)
+- `app_log_openobserve_proxy_hmac_secret` (required to authenticate telemetry requests at the proxy layer; never send this to clients)
 - `app_log_openobserve_rum_endpoint` (optional; same-origin RUM proxy endpoint, default `/api/log/events/v1/rum`)
 - `app_log_openobserve_proxy_rum_path` (optional; default `/v1/rum`)
 - `app_log_openobserve_proxy_log_path` (optional; default `/v1/logs`)
@@ -240,6 +241,7 @@ for that tunnel id. Use a dedicated tunnel (or one shared config owner) to avoid
 overwriting rules managed elsewhere.
 
 `APP_LOG_OPENOBSERVE_PROXY_URL` must be set explicitly to your OpenObserve proxy base endpoint.
+Set `APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET` (mapped from `app_log_openobserve_proxy_hmac_secret`) to the shared secret expected by `/v1/rum` and `/v1/logs`.
 You can usually leave `app_log_openobserve_rum_endpoint`, `app_log_openobserve_proxy_rum_path`, `app_log_openobserve_proxy_log_path`, and `app_log_client_server_endpoint` unset and rely on defaults.
 
 For preview branch deploys, attach the same required secrets/variables (or variable

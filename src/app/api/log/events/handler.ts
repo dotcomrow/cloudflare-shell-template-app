@@ -27,6 +27,9 @@ const MAX_SANITIZE_ARRAY_ITEMS = 30;
 const MAX_SANITIZE_OBJECT_KEYS = 50;
 const DEFAULT_OPENOBSERVE_PROXY_RUM_PATH = "/v1/rum";
 const DEFAULT_OPENOBSERVE_PROXY_LOG_PATH = "/v1/logs";
+const RUM_PROXY_TIMESTAMP_HEADER = "x-rum-timestamp";
+const RUM_PROXY_SIGNATURE_HEADER = "x-rum-signature";
+const RUM_PROXY_ORIGIN_HEADER = "origin";
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
   Pragma: "no-cache",
@@ -93,6 +96,9 @@ const OPENOBSERVE_PROXY_RUM_PATH = readOpenObservePath(
 const OPENOBSERVE_PROXY_LOG_PATH = readOpenObservePath(
   process.env.APP_LOG_OPENOBSERVE_PROXY_LOG_PATH,
   DEFAULT_OPENOBSERVE_PROXY_LOG_PATH,
+);
+const OPENOBSERVE_PROXY_HMAC_SECRET = asNonEmptyString(
+  process.env.APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET,
 );
 
 function normalizeLevel(value: unknown): LogLevel | null {
@@ -239,8 +245,62 @@ function summarizeForwardError(value: unknown): string {
   }
 }
 
+function base64UrlEncode(arrayBuffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(arrayBuffer);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function buildOpenObserveProxyHeaders(
+  request: NextRequest,
+  body: string,
+): Promise<Record<string, string>> {
+  if (!OPENOBSERVE_PROXY_HMAC_SECRET) {
+    return {};
+  }
+
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi?.subtle) {
+    log.warn("rum_signature_crypto_missing", {
+      hasCrypto: typeof cryptoApi !== "undefined",
+      hasSubtle: !!cryptoApi?.subtle,
+    });
+    return {};
+  }
+
+  try {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const message = `${timestamp}|${body}`;
+    const key = new TextEncoder().encode(OPENOBSERVE_PROXY_HMAC_SECRET);
+    const value = new TextEncoder().encode(message);
+    const signatureKey = await cryptoApi.subtle.importKey(
+      "raw",
+      key,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const signature = await cryptoApi.subtle.sign("HMAC", signatureKey, value);
+
+    return {
+      [RUM_PROXY_TIMESTAMP_HEADER]: timestamp,
+      [RUM_PROXY_SIGNATURE_HEADER]: base64UrlEncode(signature),
+      [RUM_PROXY_ORIGIN_HEADER]: request.nextUrl.origin,
+    };
+  } catch (error) {
+    log.warn("rum_signature_build_failed", {
+      reason: summarizeForwardError(error),
+    });
+    return {};
+  }
+}
+
 async function forwardToOpenObserveProxy(
   kind: OpenObserveIngestKind,
+  request: NextRequest,
   body: string,
 ): Promise<ForwardResult> {
   const proxyUrl = resolveOpenObserveProxyUrl(kind);
@@ -254,6 +314,21 @@ async function forwardToOpenObserveProxy(
   const headers: Record<string, string> = {
     "content-type": "application/json",
   };
+
+  const proxyAuthHeaders = await buildOpenObserveProxyHeaders(request, body);
+  if (
+    !proxyAuthHeaders[RUM_PROXY_TIMESTAMP_HEADER] ||
+    !proxyAuthHeaders[RUM_PROXY_SIGNATURE_HEADER]
+  ) {
+    return {
+      sent: false,
+      reason: OPENOBSERVE_PROXY_HMAC_SECRET ? "signature_build_failed" : "missing_proxy_signature_secret",
+    };
+  }
+
+  for (const [headerKey, headerValue] of Object.entries(proxyAuthHeaders)) {
+    headers[headerKey] = headerValue;
+  }
 
   try {
     const response = await fetch(proxyUrl, {
@@ -402,7 +477,7 @@ export async function handleLogEventsRequest(request: NextRequest) {
     events: acceptedEvents,
   });
 
-  const forwardResult = await forwardToOpenObserveProxy("log", openObservePayload);
+  const forwardResult = await forwardToOpenObserveProxy("log", request, openObservePayload);
 
   if (!forwardResult.sent) {
     log.warn("openobserve_forward_failed", {
@@ -496,7 +571,7 @@ export async function handleRumEventsRequest(request: NextRequest) {
     );
   }
 
-  const forwardResult = await forwardToOpenObserveProxy("rum", rawBody);
+  const forwardResult = await forwardToOpenObserveProxy("rum", request, rawBody);
   if (!forwardResult.sent) {
     log.warn("openobserve_rum_forward_failed", {
       path: request.nextUrl.pathname,

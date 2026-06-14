@@ -27,6 +27,10 @@ const MAX_SANITIZE_ARRAY_ITEMS = 30;
 const MAX_SANITIZE_OBJECT_KEYS = 50;
 const DEFAULT_OPENOBSERVE_PROXY_RUM_PATH = "/v1/rum";
 const DEFAULT_OPENOBSERVE_PROXY_LOG_PATH = "/v1/logs";
+const LEGACY_OPENOBSERVE_UPSTREAM_PATHS: Record<OpenObserveIngestKind, string> = {
+  rum: "/api/default/rum",
+  log: "/api/default/logs",
+};
 const RUM_PROXY_TIMESTAMP_HEADER = "x-rum-timestamp";
 const RUM_PROXY_SIGNATURE_HEADER = "x-rum-signature";
 const RUM_PROXY_ORIGIN_HEADER = "origin";
@@ -82,6 +86,26 @@ function normalizePath(value: unknown): string {
     return `/${compact}`;
   }
   return compact.replace(/\/+$/, "").replace(/\/+\//g, "/");
+}
+
+function resolveProxyPath(basePath: string, targetPath: string): string {
+  const normalizedBase = normalizePath(basePath);
+  const normalizedTarget = normalizePath(targetPath) || "/";
+
+  if (!normalizedBase || normalizedBase === "/") {
+    return normalizedTarget;
+  }
+
+  if (
+    normalizedBase === normalizedTarget ||
+    (normalizedBase.length > normalizedTarget.length &&
+      normalizedBase.endsWith(normalizedTarget) &&
+      normalizedBase.charAt(normalizedBase.length - normalizedTarget.length - 1) === "/")
+  ) {
+    return normalizedBase;
+  }
+
+  return `${normalizedBase}${normalizedTarget}`;
 }
 
 function readOpenObservePath(value: string | undefined, fallback: string): string {
@@ -200,18 +224,6 @@ function levelCounts(events: BrowserClientLogEvent[]): Record<LogLevel, number> 
   return counts;
 }
 
-function joinPathWithBase(baseUrl: URL, suffix: string): string {
-  const normalizedSuffix = normalizePath(suffix) || "/";
-  const basePath = baseUrl.pathname;
-  if (!basePath || basePath === "/") {
-    baseUrl.pathname = normalizedSuffix;
-    return baseUrl.toString();
-  }
-  const trimmedBase = basePath.endsWith("/") ? basePath.slice(0, -1) : basePath;
-  baseUrl.pathname = `${trimmedBase}${normalizedSuffix}`;
-  return baseUrl.toString();
-}
-
 function resolveOpenObserveProxyUrl(kind: OpenObserveIngestKind): string {
   if (!OPENOBSERVE_PROXY_URL) {
     return "";
@@ -228,7 +240,23 @@ function resolveOpenObserveProxyUrl(kind: OpenObserveIngestKind): string {
   if (!targetPath) {
     return "";
   }
-  return joinPathWithBase(parsedBase, targetPath);
+
+  const normalizedTarget = normalizePath(targetPath);
+  if (!normalizedTarget) {
+    return "";
+  }
+
+  const legacyUpstreamPath = LEGACY_OPENOBSERVE_UPSTREAM_PATHS[kind];
+  const basePath = parsedBase.pathname || "";
+  const stripLegacyPath =
+    legacyUpstreamPath && basePath.endsWith(legacyUpstreamPath)
+      ? basePath.slice(0, -legacyUpstreamPath.length)
+      : basePath;
+
+  const normalizedBasePath = normalizePath(stripLegacyPath) || "/";
+  const resolvedPath = resolveProxyPath(normalizedBasePath, normalizedTarget);
+  parsedBase.pathname = resolvedPath;
+  return parsedBase.toString();
 }
 
 function summarizeForwardError(value: unknown): string {
@@ -605,6 +633,9 @@ export async function handleLogProxyRequest(request: NextRequest) {
   const path = request.nextUrl.pathname.replace(/\/+$/, "").toLowerCase();
   if (path.endsWith("/v1/rum")) {
     return handleRumEventsRequest(request);
+  }
+  if (path.endsWith("/v1/logs")) {
+    return handleLogEventsRequest(request);
   }
 
   return NextResponse.json(

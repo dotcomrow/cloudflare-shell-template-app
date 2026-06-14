@@ -458,6 +458,11 @@ async function forwardToOpenObserveProxy(
       reason: summarizeForwardError(error),
     };
   }
+
+  return {
+    sent: false,
+    reason: "upstream_forward_failed",
+  };
 }
 
 export async function handleLogEventsRequest(request: NextRequest) {

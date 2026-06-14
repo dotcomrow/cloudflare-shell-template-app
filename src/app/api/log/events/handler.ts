@@ -27,6 +27,10 @@ const MAX_SANITIZE_ARRAY_ITEMS = 30;
 const MAX_SANITIZE_OBJECT_KEYS = 50;
 const DEFAULT_OPENOBSERVE_PROXY_RUM_PATH = "/v1/rum";
 const DEFAULT_OPENOBSERVE_PROXY_LOG_PATH = "/v1/logs";
+const LEGACY_OPENOBSERVE_UPSTREAM_PATHS: Record<OpenObserveIngestKind, string> = {
+  rum: "/api/default/rum",
+  log: "/api/default/logs",
+};
 const RUM_PROXY_TIMESTAMP_HEADER = "x-rum-timestamp";
 const RUM_PROXY_SIGNATURE_HEADER = "x-rum-signature";
 const RUM_PROXY_ORIGIN_HEADER = "origin";
@@ -82,6 +86,94 @@ function normalizePath(value: unknown): string {
     return `/${compact}`;
   }
   return compact.replace(/\/+$/, "").replace(/\/+\//g, "/");
+}
+
+function resolveProxyPath(basePath: string, targetPath: string): string {
+  const normalizedBase = normalizePath(basePath);
+  const normalizedTarget = normalizePath(targetPath) || "/";
+
+  if (!normalizedBase || normalizedBase === "/") {
+    return normalizedTarget;
+  }
+
+  if (
+    normalizedBase === normalizedTarget ||
+    (normalizedBase.length > normalizedTarget.length &&
+      normalizedBase.endsWith(normalizedTarget) &&
+      normalizedBase.charAt(normalizedBase.length - normalizedTarget.length - 1) === "/")
+  ) {
+    return normalizedBase;
+  }
+
+  return `${normalizedBase}${normalizedTarget}`;
+}
+
+function stripPathSuffix(basePath: string, suffix: string): string {
+  const normalizedBase = normalizePath(basePath) || "/";
+  const normalizedSuffix = normalizePath(suffix);
+  if (!normalizedSuffix || normalizedSuffix === "/") {
+    return normalizedBase;
+  }
+  if (normalizedBase === normalizedSuffix) {
+    return "/";
+  }
+  if (
+    normalizedBase.length > normalizedSuffix.length &&
+    normalizedBase.endsWith(normalizedSuffix) &&
+    normalizedBase.charAt(normalizedBase.length - normalizedSuffix.length - 1) === "/"
+  ) {
+    const stripped = normalizedBase.slice(0, -normalizedSuffix.length);
+    return stripped || "/";
+  }
+  return normalizedBase;
+}
+
+function buildOpenObserveProxyUrlCandidates(
+  baseUrl: URL,
+  kind: OpenObserveIngestKind,
+): string[] {
+  const targetPath =
+    kind === "rum" ? OPENOBSERVE_PROXY_RUM_PATH : OPENOBSERVE_PROXY_LOG_PATH;
+  if (!targetPath) {
+    return [];
+  }
+
+  const normalizedTarget = normalizePath(targetPath);
+  if (!normalizedTarget) {
+    return [];
+  }
+
+  const basePath = normalizePath(baseUrl.pathname) || "/";
+  const legacyPath = LEGACY_OPENOBSERVE_UPSTREAM_PATHS[kind];
+  const endpointBaseSuffix = `/api/log/events${normalizedTarget}`;
+
+  const orderedBasePaths: string[] = [
+    stripPathSuffix(basePath, endpointBaseSuffix),
+    stripPathSuffix(basePath, legacyPath),
+    stripPathSuffix(basePath, normalizedTarget),
+    basePath,
+    "/",
+  ];
+
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  for (const candidateBasePath of orderedBasePaths) {
+    const normalizedCandidate = resolveProxyPath(candidateBasePath, normalizedTarget);
+    const compact = normalizePath(normalizedCandidate) || normalizedTarget;
+    if (!compact || seen.has(compact)) {
+      continue;
+    }
+    seen.add(compact);
+    paths.push(compact);
+  }
+
+  return paths.map((pathname) => {
+    const candidateUrl = new URL(baseUrl.toString());
+    candidateUrl.pathname = pathname;
+    candidateUrl.search = "";
+    candidateUrl.hash = "";
+    return candidateUrl.toString();
+  });
 }
 
 function readOpenObservePath(value: string | undefined, fallback: string): string {
@@ -200,35 +292,27 @@ function levelCounts(events: BrowserClientLogEvent[]): Record<LogLevel, number> 
   return counts;
 }
 
-function joinPathWithBase(baseUrl: URL, suffix: string): string {
-  const normalizedSuffix = normalizePath(suffix) || "/";
-  const basePath = baseUrl.pathname;
-  if (!basePath || basePath === "/") {
-    baseUrl.pathname = normalizedSuffix;
-    return baseUrl.toString();
+function resolveOpenObserveProxyUrl(kind: OpenObserveIngestKind): string {
+  const candidates = resolveOpenObserveProxyUrlCandidates(kind);
+  if (candidates.length === 0) {
+    return "";
   }
-  const trimmedBase = basePath.endsWith("/") ? basePath.slice(0, -1) : basePath;
-  baseUrl.pathname = `${trimmedBase}${normalizedSuffix}`;
-  return baseUrl.toString();
+  return candidates[0];
 }
 
-function resolveOpenObserveProxyUrl(kind: OpenObserveIngestKind): string {
+function resolveOpenObserveProxyUrlCandidates(kind: OpenObserveIngestKind): string[] {
   if (!OPENOBSERVE_PROXY_URL) {
-    return "";
+    return [];
   }
 
   let parsedBase: URL;
   try {
     parsedBase = new URL(OPENOBSERVE_PROXY_URL);
   } catch {
-    return "";
+    return [];
   }
 
-  const targetPath = kind === "rum" ? OPENOBSERVE_PROXY_RUM_PATH : OPENOBSERVE_PROXY_LOG_PATH;
-  if (!targetPath) {
-    return "";
-  }
-  return joinPathWithBase(parsedBase, targetPath);
+  return buildOpenObserveProxyUrlCandidates(parsedBase, kind);
 }
 
 function summarizeForwardError(value: unknown): string {
@@ -303,8 +387,8 @@ async function forwardToOpenObserveProxy(
   request: NextRequest,
   body: string,
 ): Promise<ForwardResult> {
-  const proxyUrl = resolveOpenObserveProxyUrl(kind);
-  if (!proxyUrl) {
+  const proxyUrls = resolveOpenObserveProxyUrlCandidates(kind);
+  if (proxyUrls.length === 0) {
     return {
       sent: false,
       reason: OPENOBSERVE_PROXY_URL ? "disabled_invalid_target" : "disabled_no_url",
@@ -331,25 +415,43 @@ async function forwardToOpenObserveProxy(
   }
 
   try {
-    const response = await fetch(proxyUrl, {
-      method: "POST",
-      headers,
-      body,
-      keepalive: true,
-    });
+    let lastFailure: ForwardResult | null = null;
 
-    if (!response.ok) {
-      return {
-        sent: false,
+    for (const [index, proxyUrl] of proxyUrls.entries()) {
+      const response = await fetch(proxyUrl, {
+        method: "POST",
+        headers,
+        body,
+        keepalive: true,
+      });
+
+      if (response.ok) {
+        return {
+          sent: true,
+          status: response.status,
+        };
+      }
+
+      const candidateResult = {
+        sent: false as const,
         status: response.status,
         reason: `upstream_${response.status}`,
       };
+      if (response.status !== 404 || index + 1 >= proxyUrls.length) {
+        return candidateResult;
+      }
+      lastFailure = candidateResult;
+      log.warn("openobserve_forward_retry_candidate_failed", {
+        path: request.nextUrl.pathname,
+        status: response.status,
+        attemptedPath: proxyUrl,
+        nextPath: proxyUrls[index + 1] ?? null,
+      });
     }
 
-    return {
-      sent: true,
-      status: response.status,
-    };
+    if (lastFailure) {
+      return lastFailure;
+    }
   } catch (error) {
     return {
       sent: false,
@@ -605,6 +707,9 @@ export async function handleLogProxyRequest(request: NextRequest) {
   const path = request.nextUrl.pathname.replace(/\/+$/, "").toLowerCase();
   if (path.endsWith("/v1/rum")) {
     return handleRumEventsRequest(request);
+  }
+  if (path.endsWith("/v1/logs")) {
+    return handleLogEventsRequest(request);
   }
 
   return NextResponse.json(

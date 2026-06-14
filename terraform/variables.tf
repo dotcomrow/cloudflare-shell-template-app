@@ -241,9 +241,9 @@ variable "enable_workers_dev_previews" {
 }
 
 variable "enable_worker_observability" {
-  description = "Set true to keep Cloudflare Worker Observability enabled."
+  description = "Set true to keep Cloudflare Worker Observability enabled. Requires trace propagation feature enabled on the Cloudflare account."
   type        = bool
-  default     = true
+  default     = false
   nullable    = false
 }
 
@@ -260,9 +260,9 @@ variable "worker_observability_head_sampling_rate" {
 }
 
 variable "enable_worker_observability_logs" {
-  description = "Set true to enable Worker observability logs."
+  description = "Set true to enable Worker observability logs. Requires trace propagation feature enabled on the Cloudflare account."
   type        = bool
-  default     = true
+  default     = false
   nullable    = false
 }
 
@@ -279,9 +279,9 @@ variable "worker_observability_logs_head_sampling_rate" {
 }
 
 variable "enable_worker_observability_invocation_logs" {
-  description = "Set true to keep Worker invocation logs enabled in Observability."
+  description = "Set true to keep Worker invocation logs enabled in Observability. Requires trace propagation feature enabled on the Cloudflare account."
   type        = bool
-  default     = true
+  default     = false
   nullable    = false
 }
 

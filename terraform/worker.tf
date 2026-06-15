@@ -384,6 +384,16 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_CLIENT_TOKEN"
+      text = var.app_log_openobserve_client_token
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_APPLICATION_ID"
+      text = trimspace(var.app_log_openobserve_application_id) != "" ? var.app_log_openobserve_application_id : var.project_name
+    },
+    {
+      type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_PROXY_RUM_PATH"
       text = var.app_log_openobserve_proxy_rum_path
     },

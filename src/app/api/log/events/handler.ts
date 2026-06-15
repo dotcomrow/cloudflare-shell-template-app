@@ -786,25 +786,6 @@ export async function handleRumEventsRequest(request: NextRequest) {
     );
   }
 
-  try {
-    JSON.parse(rawBody);
-  } catch {
-    log.warn("rum_request_rejected_invalid_json", {
-      path: request.nextUrl.pathname,
-      length: rawBody.length,
-    });
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Invalid JSON payload.",
-      },
-      {
-        status: 400,
-        headers: NO_STORE_HEADERS,
-      },
-    );
-  }
-
   const forwardResult = await forwardToOpenObserveProxy("rum", request, rawBody);
   if (!forwardResult.sent) {
     log.warn("openobserve_rum_forward_failed", {

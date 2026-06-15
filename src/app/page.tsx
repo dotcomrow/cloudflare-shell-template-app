@@ -537,6 +537,14 @@ function normalizeOpenObserveRumConfig(value: Record<string, unknown>): Record<s
   if (typeof normalized.trackViews === "boolean" && typeof normalized.trackViewsManually !== "boolean") {
     normalized.trackViewsManually = !normalized.trackViews;
   }
+
+  if (typeof normalized.proxy !== "string" && typeof normalized.endpoint === "string") {
+    const endpoint = normalized.endpoint.trim();
+    if (endpoint) {
+      normalized.proxy = endpoint;
+    }
+  }
+
   return normalized;
 }
 

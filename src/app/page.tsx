@@ -641,7 +641,7 @@ function buildOpenObserveRumBootstrapScript(
   const config = {
     ...sanitized,
     endpoint,
-  };
+  } as { endpoint: string; proxy?: string; [key: string]: unknown };
   if (typeof config.proxy !== "string" || !config.proxy.trim()) {
     config.proxy = endpoint;
   }

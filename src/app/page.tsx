@@ -538,6 +538,25 @@ function normalizeOpenObserveRumConfig(value: Record<string, unknown>): Record<s
     normalized.trackViewsManually = !normalized.trackViews;
   }
 
+  if (typeof normalized.trackViews !== "boolean") {
+    normalized.trackViews = true;
+  }
+  if (typeof normalized.trackResources !== "boolean") {
+    normalized.trackResources = true;
+  }
+  if (typeof normalized.trackLongTasks !== "boolean") {
+    normalized.trackLongTasks = true;
+  }
+  if (typeof normalized.trackUserInteractions !== "boolean") {
+    normalized.trackUserInteractions = true;
+  }
+  if (typeof normalized.sessionSampleRate !== "number") {
+    normalized.sessionSampleRate = 100;
+  }
+  if (typeof normalized.sessionReplaySampleRate !== "number") {
+    normalized.sessionReplaySampleRate = 0;
+  }
+
   if (typeof normalized.proxy !== "string" && typeof normalized.endpoint === "string") {
     const endpoint = normalized.endpoint.trim();
     if (endpoint) {
@@ -682,9 +701,6 @@ function buildOpenObserveRumBootstrapScript(
             candidate.init(config);
             return true;
           } catch (_error) {}
-        }
-        if (typeof candidate.track === "function" && typeof candidate.addEvent === "function") {
-          return true;
         }
       }
       return false;

@@ -132,25 +132,29 @@ function buildOpenObserveProxyUrlCandidates(
   baseUrl: URL,
   kind: OpenObserveIngestKind,
 ): string[] {
-  const targetPath =
+  const preferredTargetPath =
     kind === "rum" ? OPENOBSERVE_PROXY_RUM_PATH : OPENOBSERVE_PROXY_LOG_PATH;
-  if (!targetPath) {
+  const fallbackTargetPath = LEGACY_OPENOBSERVE_UPSTREAM_PATHS[kind];
+  const targetPaths = [...new Set([preferredTargetPath, fallbackTargetPath].filter(Boolean))];
+  if (targetPaths.length === 0) {
     return [];
   }
-
-  const normalizedTarget = normalizePath(targetPath);
-  if (!normalizedTarget) {
+  const normalizedTargetPaths = targetPaths
+    .map((path) => normalizePath(path))
+    .filter((path): path is string => Boolean(path));
+  if (normalizedTargetPaths.length === 0) {
     return [];
   }
 
   const basePath = normalizePath(baseUrl.pathname) || "/";
   const legacyPath = LEGACY_OPENOBSERVE_UPSTREAM_PATHS[kind];
-  const endpointBaseSuffix = `/api/log/events${normalizedTarget}`;
+  const canonicalTargetPath = normalizedTargetPaths[0] || "/";
+  const endpointBaseSuffix = `/api/log/events${canonicalTargetPath}`;
 
   const orderedBasePaths: string[] = [
     stripPathSuffix(basePath, endpointBaseSuffix),
     stripPathSuffix(basePath, legacyPath),
-    stripPathSuffix(basePath, normalizedTarget),
+    stripPathSuffix(basePath, canonicalTargetPath),
     basePath,
     "/",
   ];
@@ -158,13 +162,15 @@ function buildOpenObserveProxyUrlCandidates(
   const seen = new Set<string>();
   const paths: string[] = [];
   for (const candidateBasePath of orderedBasePaths) {
-    const normalizedCandidate = resolveProxyPath(candidateBasePath, normalizedTarget);
-    const compact = normalizePath(normalizedCandidate) || normalizedTarget;
-    if (!compact || seen.has(compact)) {
-      continue;
+    for (const normalizedTarget of normalizedTargetPaths) {
+      const normalizedCandidate = resolveProxyPath(candidateBasePath, normalizedTarget);
+      const compact = normalizePath(normalizedCandidate);
+      if (!compact || seen.has(compact)) {
+        continue;
+      }
+      seen.add(compact);
+      paths.push(compact);
     }
-    seen.add(compact);
-    paths.push(compact);
   }
 
   return paths.map((pathname) => {

@@ -545,6 +545,15 @@ function normalizeOpenObserveRumConfig(value: Record<string, unknown>): Record<s
     }
   }
 
+  if (typeof normalized.proxy === "string") {
+    const trimmedProxy = normalized.proxy.trim();
+    if (!trimmedProxy) {
+      delete normalized.proxy;
+    } else {
+      normalized.proxy = trimmedProxy;
+    }
+  }
+
   return normalized;
 }
 
@@ -633,6 +642,10 @@ function buildOpenObserveRumBootstrapScript(
     ...sanitized,
     endpoint,
   };
+  if (typeof config.proxy !== "string" || !config.proxy.trim()) {
+    config.proxy = endpoint;
+  }
+
   const configJson = JSON.stringify(config);
 
   return `(function () {

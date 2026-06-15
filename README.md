@@ -181,6 +181,8 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_log_openobserve_proxy_url` (required for telemetry forwarding)
 - `app_log_openobserve_proxy_hmac_secret` (required to authenticate telemetry requests at the proxy layer; never send this to clients)
 - `app_log_openobserve_rum_endpoint` (optional; same-origin RUM proxy endpoint, default `/api/log/events/v1/rum`)
+- `app_log_openobserve_client_token` (required by browser RUM SDK for automatic event capture)
+- `app_log_openobserve_application_id` (optional; fallback for `applicationId` if CMS config omits it)
 - `app_log_openobserve_proxy_rum_path` (optional; default `/v1/rum`)
 - `app_log_openobserve_proxy_log_path` (optional; default `/v1/logs`)
 - `app_log_openobserve_browser_rum_version` (optional; default `0.3.1`)

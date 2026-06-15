@@ -1019,6 +1019,26 @@ export default async function HomePage() {
     asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_RUM_ENDPOINT) ??
     asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_ENDPOINT) ??
     "/api/log/events";
+  const openObserveRumClientToken = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_CLIENT_TOKEN);
+  const openObserveRumApplicationId = asNonEmptyString(
+    process.env.APP_LOG_OPENOBSERVE_APPLICATION_ID,
+  );
+  if (
+    openObserveRumClientToken &&
+    !asNonEmptyString(
+      typeof openObserveRumConfig.clientToken === "string" ? openObserveRumConfig.clientToken : undefined,
+    )
+  ) {
+    openObserveRumConfig.clientToken = openObserveRumClientToken;
+  }
+  if (
+    openObserveRumApplicationId &&
+    !asNonEmptyString(
+      typeof openObserveRumConfig.applicationId === "string" ? openObserveRumConfig.applicationId : undefined,
+    )
+  ) {
+    openObserveRumConfig.applicationId = openObserveRumApplicationId;
+  }
   const openObserveRumBootstrapScript = openObserveRumScriptUrl
     ? buildOpenObserveRumBootstrapScript(openObserveRumConfig, openObserveRumProxyUrl ?? "")
     : "";

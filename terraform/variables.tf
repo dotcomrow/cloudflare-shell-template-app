@@ -986,6 +986,20 @@ variable "app_log_openobserve_proxy_rum_path" {
   }
 }
 
+variable "app_log_openobserve_client_token" {
+  description = "OpenObserve browser RUM client token injected into init config."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_log_openobserve_application_id" {
+  description = "OpenObserve RUM application identifier; if unset, deployment uses project_name."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "app_log_openobserve_proxy_log_path" {
   description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives shell log payloads."
   type        = string

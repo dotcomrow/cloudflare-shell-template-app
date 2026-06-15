@@ -641,6 +641,7 @@ function buildOpenObserveRumBootstrapScript(
         window.OpenObserve,
         window.Openobserve,
         window.O2,
+        window.OO_RUM,
       ];
       for (var index = 0; index < initCandidates.length; index++) {
         var candidate = initCandidates[index];

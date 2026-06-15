@@ -532,6 +532,14 @@ function sanitizeRumConfigForBrowser(value: Record<string, unknown>): Record<str
   return result;
 }
 
+function normalizeOpenObserveRumConfig(value: Record<string, unknown>): Record<string, unknown> {
+  const normalized = sanitizeRumConfigForBrowser(value);
+  if (typeof normalized.trackViews === "boolean" && typeof normalized.trackViewsManually !== "boolean") {
+    normalized.trackViewsManually = !normalized.trackViews;
+  }
+  return normalized;
+}
+
 function normalizePath(value: unknown): string {
   const normalized = asNonEmptyString(typeof value === "string" ? value : undefined);
   if (!normalized) {
@@ -607,7 +615,7 @@ function buildOpenObserveRumBootstrapScript(
   openObserveRumConfig: Record<string, unknown>,
   fallbackEndpoint: string,
 ): string {
-  const sanitized = sanitizeRumConfigForBrowser(openObserveRumConfig);
+  const sanitized = normalizeOpenObserveRumConfig(openObserveRumConfig);
   const endpoint = resolveOpenObserveRumEndpoint(sanitized, fallbackEndpoint);
   if (!endpoint) {
     return "";
@@ -651,8 +659,8 @@ function buildOpenObserveRumBootstrapScript(
         if (typeof candidate.init === "function") {
           try {
             candidate.init(config);
+            return true;
           } catch (_error) {}
-          return true;
         }
         if (typeof candidate.track === "function" && typeof candidate.addEvent === "function") {
           return true;

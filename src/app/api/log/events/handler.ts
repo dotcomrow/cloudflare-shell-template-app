@@ -25,8 +25,8 @@ const DEFAULT_MAX_STRING_LENGTH = 320;
 const MAX_SANITIZE_DEPTH = 4;
 const MAX_SANITIZE_ARRAY_ITEMS = 30;
 const MAX_SANITIZE_OBJECT_KEYS = 50;
-const DEFAULT_OPENOBSERVE_PROXY_RUM_PATH = "/rum/v1/default/rum";
-const DEFAULT_OPENOBSERVE_PROXY_LOG_PATH = "/rum/v1/default/logs";
+const DEFAULT_OPENOBSERVE_PROXY_RUM_PATH = "/api/default/rum/_json";
+const DEFAULT_OPENOBSERVE_PROXY_LOG_PATH = "/api/default/logs/_json";
 const OPENOBSERVE_CLIENT_EVENT_PATH_BASE = "/api/log/events";
 const DEFAULT_OPENOBSERVE_ORGANIZATION = "default";
 const LEGACY_OPENOBSERVE_UPSTREAM_PATHS: Record<OpenObserveIngestKind, string[]> = {
@@ -105,22 +105,40 @@ function normalizePath(value: unknown): string {
   return compact.replace(/\/+$/, "").replace(/\/+\//g, "/");
 }
 
-function isRumApiPath(path: string): boolean {
-  const normalized = normalizePath(path);
+function normalizePathWithoutJsonAlias(value: unknown): string {
+  const normalized = normalizePath(value);
   if (!normalized) {
-    return false;
+    return "";
   }
-  return normalized === "/v1/rum" || normalized === `${OPENOBSERVE_CLIENT_EVENT_PATH_BASE}/v1/rum`;
+  if (!normalized.endsWith("/_json")) {
+    return normalized;
+  }
+  return normalized.slice(0, -5);
+}
+
+function isLegacyPathMatch(
+  path: string,
+  expected: ReadonlyArray<string>,
+): boolean {
+  const normalized = normalizePath(path);
+  const canonical = normalizePathWithoutJsonAlias(normalized);
+  return expected.some((candidate) => candidate === normalized || candidate === canonical);
+}
+
+function isRumApiPath(path: string): boolean {
+  return isLegacyPathMatch(path, [
+    "/v1/rum",
+    `${OPENOBSERVE_CLIENT_EVENT_PATH_BASE}/v1/rum`,
+    ...LEGACY_OPENOBSERVE_UPSTREAM_PATHS.rum,
+  ]);
 }
 
 function isLogApiPath(path: string): boolean {
-  const normalized = normalizePath(path);
-  if (!normalized) {
-    return false;
-  }
-  return (
-    normalized === "/v1/logs" || normalized === `${OPENOBSERVE_CLIENT_EVENT_PATH_BASE}/v1/logs`
-  );
+  return isLegacyPathMatch(path, [
+    "/v1/logs",
+    `${OPENOBSERVE_CLIENT_EVENT_PATH_BASE}/v1/logs`,
+    ...LEGACY_OPENOBSERVE_UPSTREAM_PATHS.log,
+  ]);
 }
 
 function buildOpenObserveClientEndpointPathCandidates(suffix: "rum" | "logs"): string[] {

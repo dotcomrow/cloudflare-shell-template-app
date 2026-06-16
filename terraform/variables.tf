@@ -977,7 +977,7 @@ variable "app_log_openobserve_rum_endpoint" {
 variable "app_log_openobserve_proxy_rum_path" {
   description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives RUM payloads."
   type        = string
-  default     = "/v1/rum"
+  default     = "/api/default/rum/_json"
   nullable    = false
 
   validation {
@@ -1003,7 +1003,7 @@ variable "app_log_openobserve_application_id" {
 variable "app_log_openobserve_proxy_log_path" {
   description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives shell log payloads."
   type        = string
-  default     = "/v1/logs"
+  default     = "/api/default/logs/_json"
   nullable    = false
 
   validation {

@@ -19,11 +19,6 @@ import ThemeModeSelector from "./ThemeModeSelector";
 
 export const dynamic = "force-dynamic";
 
-const DEFAULT_GRAPHQL_HTTP_URLS = {
-  dev: "https://cf-suncoast-graphql-proxy.dev.suncoast.systems/graphql",
-  prod: "https://cf-suncoast-graphql-proxy.prod.suncoast.systems/graphql",
-} as const;
-
 const GRAPHQL_AUTH_TOKEN_STORAGE_KEYS = [
   "suncoast.auth.access_token",
   "suncoast.auth.token",
@@ -45,14 +40,6 @@ function allowRuntimeOriginFallback(): boolean {
 
   const normalized = value.trim().toLowerCase();
   return ["1", "true", "yes", "on"].includes(normalized);
-}
-
-function normalizeRuntimeEnvironment(value: string | undefined): "dev" | "prod" {
-  const normalized = (value ?? "").trim().toLowerCase();
-  if (normalized === "prod" || normalized === "production") {
-    return "prod";
-  }
-  return "dev";
 }
 
 function resolveSiteTag(value: string | undefined): "internal" | "external" | "" {
@@ -103,16 +90,37 @@ function toWebSocketUrl(httpUrl: string): string {
   }
 }
 
-function resolveRuntimeGraphqlHttpUrl(): string {
+function resolveRequestProtocol(requestHeaders: Headers): string {
+  const rawProtocol = asNonEmptyString(requestHeaders.get("x-forwarded-proto"));
+  if (!rawProtocol) {
+    return "https";
+  }
+
+  const preferred = rawProtocol.split(",")[0]?.trim().toLowerCase();
+  if (preferred === "http" || preferred === "http:") {
+    return "http";
+  }
+  if (preferred === "https" || preferred === "https:") {
+    return "https";
+  }
+  return "https";
+}
+
+function resolveRuntimeGraphqlHttpUrl(requestHeaders: Headers): string {
   const explicit = asNonEmptyString(process.env.APP_GRAPHQL_HTTP_URL);
   if (explicit) {
     return explicit;
   }
 
-  const runtimeEnvironment = normalizeRuntimeEnvironment(process.env.ENVIRONMENT);
-  return runtimeEnvironment === "dev"
-    ? DEFAULT_GRAPHQL_HTTP_URLS.dev
-    : DEFAULT_GRAPHQL_HTTP_URLS.prod;
+  const host = asNonEmptyString(requestHeaders.get("x-forwarded-host"))
+    || asNonEmptyString(requestHeaders.get("host"));
+
+  if (!host) {
+    return "/graphql";
+  }
+
+  const protocol = resolveRequestProtocol(requestHeaders);
+  return `${protocol}://${host}/graphql`;
 }
 
 function resolveRuntimeGraphqlWsUrl(httpUrl: string): string {
@@ -1123,7 +1131,7 @@ export default async function HomePage() {
       2000,
     ),
   );
-  const runtimeGraphqlHttpUrl = resolveRuntimeGraphqlHttpUrl();
+  const runtimeGraphqlHttpUrl = resolveRuntimeGraphqlHttpUrl(requestHeaders);
   const runtimeGraphqlWsUrl = resolveRuntimeGraphqlWsUrl(runtimeGraphqlHttpUrl);
   const moduleRuntimeBootstrapScript = buildModuleRuntimeBootstrapScript();
   const authConfig = resolveAuthRuntimeConfig();

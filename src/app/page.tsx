@@ -731,7 +731,7 @@ function buildOpenObserveRumBootstrapScript(
 
 type ClientLogLevel = "debug" | "info" | "warn" | "error";
 
-function asNonEmptyString(value: string | undefined): string | undefined {
+function asNonEmptyString(value: string | null | undefined): string | undefined {
   if (typeof value !== "string") return undefined;
   const normalized = value.trim();
   return normalized.length > 0 ? normalized : undefined;

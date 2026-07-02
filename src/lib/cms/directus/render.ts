@@ -180,6 +180,7 @@ function buildSlotHtmlMap(
   sections: AppShellSection[],
 ): Record<string, string> {
   const slotMap: Record<string, string[]> = {};
+  const hasConfiguredHeroSlot = sections.some((section) => resolveSlotName(section) === "hero");
   const pushSlot = (slot: string, html: string) => {
     if (!slotMap[slot]) {
       slotMap[slot] = [];
@@ -188,7 +189,7 @@ function buildSlotHtmlMap(
   };
 
   const heroHtml = renderHeroHtml(hero);
-  if (heroHtml) {
+  if (heroHtml && !hasConfiguredHeroSlot) {
     pushSlot("hero", heroHtml);
   }
 

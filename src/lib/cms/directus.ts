@@ -2394,13 +2394,7 @@ async function fetchOriginContent(
     try {
       const graphBlocks = await fetchSectionsFromBlockCollections(queryConfig, layoutConfig);
       if (graphBlocks.hero) {
-        hero = {
-          ...pageHero,
-          ...graphBlocks.hero,
-          title: asOptionalString(graphBlocks.hero.title) ?? pageHero.title,
-          subtitle: asOptionalString(graphBlocks.hero.subtitle) ?? pageHero.subtitle,
-          body: asOptionalString(graphBlocks.hero.body) ?? pageHero.body,
-        };
+        hero = graphBlocks.hero;
       }
       sections = graphBlocks.sections;
       logDebug("origin_blocks_graph_fetch_used", {

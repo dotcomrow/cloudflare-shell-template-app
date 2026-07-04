@@ -38,6 +38,7 @@ import {
   DEFAULT_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD,
   DEFAULT_PAGE_HEAD_THEME_COLOR_FIELD,
   DEFAULT_PAGE_HEAD_TITLE_FIELD,
+  DEFAULT_PAGE_LAYOUT_CHROME_FIELD,
   DEFAULT_PAGE_LAYOUT_FIELD,
   DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
   DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
@@ -304,6 +305,7 @@ function buildContentHash(
     | "themeCssLight"
     | "themeCssDark"
     | "layoutTemplateKey"
+    | "layoutChrome"
     | "themePackageKey"
     | "themeMode"
     | "widgetDockEnabled"
@@ -342,6 +344,7 @@ function buildContentHash(
     themeCssLight: content.themeCssLight ?? "",
     themeCssDark: content.themeCssDark ?? "",
     layoutTemplateKey: content.layoutTemplateKey ?? "",
+    layoutChrome: content.layoutChrome ?? "carded",
     themePackageKey: content.themePackageKey ?? "",
     themeMode: content.themeMode ?? "",
     widgetDockEnabled:
@@ -748,6 +751,14 @@ function normalizeThemeMode(value: unknown): "auto" | "light" | "dark" | undefin
   return undefined;
 }
 
+function normalizeLayoutChrome(value: unknown): "carded" | "bare" {
+  const chrome = asOptionalString(value)?.trim().toLowerCase();
+  if (chrome === "bare" || chrome === "borderless" || chrome === "none") {
+    return "bare";
+  }
+  return "carded";
+}
+
 function normalizeWidgetDockEnabled(value: unknown): boolean | undefined {
   if (typeof value === "boolean") {
     return value;
@@ -974,6 +985,10 @@ function readLayoutConfig(): CmsLayoutConfig {
     pageLayoutField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_LAYOUT_FIELD,
       DEFAULT_PAGE_LAYOUT_FIELD,
+    ),
+    pageLayoutChromeField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_LAYOUT_CHROME_FIELD,
+      DEFAULT_PAGE_LAYOUT_CHROME_FIELD,
     ),
     templateKeyField: sanitizeIdentifier(
       process.env.DIRECTUS_LAYOUT_TEMPLATE_KEY_FIELD,
@@ -2297,6 +2312,7 @@ async function fetchOriginContent(
     "seo_description",
     "release_channel",
     layoutConfig.pageLayoutField,
+    layoutConfig.pageLayoutChromeField,
     themeConfig.pageThemeField,
     themeConfig.pageThemeModeField,
     themeConfig.pageWidgetDockEnabledField,
@@ -2421,6 +2437,7 @@ async function fetchOriginContent(
   }
 
   const layoutTemplateKey = asOptionalString(record[layoutConfig.pageLayoutField]);
+  const layoutChrome = normalizeLayoutChrome(record[layoutConfig.pageLayoutChromeField]);
   const themePackageKey = asOptionalString(record[themeConfig.pageThemeField]);
   const themeMode = normalizeThemeMode(record[themeConfig.pageThemeModeField]);
   const widgetDockEnabled = normalizeWidgetDockEnabled(record[themeConfig.pageWidgetDockEnabledField]);
@@ -2549,6 +2566,7 @@ async function fetchOriginContent(
     themeCssLight,
     themeCssDark,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
+    layoutChrome,
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
     widgetDockEnabled,
@@ -2589,6 +2607,7 @@ async function fetchOriginContent(
     themeCssLight,
     themeCssDark,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
+    layoutChrome,
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
     widgetDockEnabled,
@@ -2643,6 +2662,7 @@ export async function fetchAppShellOriginContent(): Promise<AppShellContent> {
       hero: null,
       sections: [],
       renderedHtml: "",
+      layoutChrome: "carded",
       fetchedAt: new Date().toISOString(),
       error: error instanceof Error ? error.message : "Unable to load content from origin.",
       source: "origin",
@@ -2690,6 +2710,7 @@ function sanitizeCachedContent(
       : undefined;
   const layoutTemplateKey =
     typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
+  const layoutChrome = normalizeLayoutChrome(raw.layoutChrome);
   const themePackageKey =
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
   const themeMode = normalizeThemeMode(raw.themeMode);
@@ -2757,6 +2778,7 @@ function sanitizeCachedContent(
           themeCssLight,
           themeCssDark,
           layoutTemplateKey,
+          layoutChrome,
           themePackageKey,
           themeMode,
           widgetDockEnabled,
@@ -2797,6 +2819,7 @@ function sanitizeCachedContent(
     themeCssLight,
     themeCssDark,
     layoutTemplateKey,
+    layoutChrome,
     themePackageKey,
     themeMode,
     widgetDockEnabled,
@@ -2970,6 +2993,7 @@ function cacheMissResponse(
     hero: null,
     sections: [],
     renderedHtml: "",
+    layoutChrome: "carded",
     fetchedAt: new Date().toISOString(),
     error: reason,
     source: "cache",

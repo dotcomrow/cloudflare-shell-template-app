@@ -50,6 +50,7 @@ export type CmsLayoutConfig = {
   collection: string;
   fields: string[];
   pageLayoutField: string;
+  pageLayoutChromeField: string;
   templateKeyField: string;
   htmlField: string;
   cssField: string;
@@ -134,6 +135,7 @@ export type AppShellContent = {
   themeCssLight?: string;
   themeCssDark?: string;
   layoutTemplateKey?: string;
+  layoutChrome?: "carded" | "bare";
   themePackageKey?: string;
   themeMode?: "auto" | "light" | "dark";
   widgetDockEnabled?: boolean;

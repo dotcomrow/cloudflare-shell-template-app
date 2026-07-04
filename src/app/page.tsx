@@ -1138,6 +1138,7 @@ export default async function HomePage() {
   const accessDeniedActionConfig = resolveAccessDeniedActionConfig();
   const siteTag = resolveSiteTag(process.env.DIRECTUS_CONTENT_SITE_KEY);
   const shellBuildStamp = resolveShellBuildStamp();
+  const layoutChrome = content.layoutChrome ?? "carded";
   const forceLoginForPageAccess = content.forceLoginForPageAccess === true;
   const requiredRoleForPageAccess = forceLoginForPageAccess
     ? (content.requiredRoleForPageAccess ?? "")
@@ -1195,6 +1196,7 @@ export default async function HomePage() {
         data-release-channel={content.releaseChannel}
         data-content-hash={content.contentHash}
         data-shell-build-stamp={shellBuildStamp}
+        data-layout-chrome={layoutChrome}
         data-graphql-http-url={runtimeGraphqlHttpUrl}
         data-graphql-ws-url={runtimeGraphqlWsUrl}
         data-theme-mode-default={defaultThemeMode}

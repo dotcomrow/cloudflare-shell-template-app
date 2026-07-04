@@ -9,6 +9,7 @@ export const DEFAULT_FIELDS = [
   "seo_title",
   "seo_description",
   "layout_template_key",
+  "layout_chrome",
   "theme_package_key",
   "theme_mode",
   "widget_dock_enabled",
@@ -42,6 +43,7 @@ export const DEFAULT_FIELDS = [
 export const DEFAULT_LAYOUT_COLLECTION = "cms_layout_templates";
 export const DEFAULT_LAYOUT_FIELDS = ["id", "template_key", "status", "site_key", "html", "css"];
 export const DEFAULT_PAGE_LAYOUT_FIELD = "layout_template_key";
+export const DEFAULT_PAGE_LAYOUT_CHROME_FIELD = "layout_chrome";
 export const DEFAULT_LAYOUT_TEMPLATE_KEY_FIELD = "template_key";
 export const DEFAULT_LAYOUT_HTML_FIELD = "html";
 export const DEFAULT_LAYOUT_CSS_FIELD = "css";

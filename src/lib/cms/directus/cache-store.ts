@@ -50,6 +50,7 @@ export async function writeCache(
     themeCssLight: content.themeCssLight,
     themeCssDark: content.themeCssDark,
     layoutTemplateKey: content.layoutTemplateKey,
+    layoutChrome: content.layoutChrome,
     themePackageKey: content.themePackageKey,
     themeMode: content.themeMode,
     widgetDockEnabled: content.widgetDockEnabled,

@@ -549,10 +549,11 @@ jobs:
 
           R2_ACCESS_KEY_ID_EFFECTIVE="$(printf '%s' "${R2_ACCESS_KEY_ID:-}" | xargs)"
           R2_SECRET_ACCESS_KEY_EFFECTIVE="$(printf '%s' "${R2_SECRET_ACCESS_KEY:-}" | xargs)"
-          if [ -z "${R2_ACCESS_KEY_ID_EFFECTIVE}" ] || [ -z "${R2_SECRET_ACCESS_KEY_EFFECTIVE}" ]; then
-            echo "Missing required GitHub secrets: R2_ACCESS_KEY_ID and/or R2_SECRET_ACCESS_KEY"
-            echo "Initial Terraform apply needs R2 S3 API credentials to create and force-destroy cache buckets."
-            exit 1
+          if [ -n "${R2_ACCESS_KEY_ID_EFFECTIVE}" ]; then
+            echo "::add-mask::${R2_ACCESS_KEY_ID_EFFECTIVE}"
+          fi
+          if [ -n "${R2_SECRET_ACCESS_KEY_EFFECTIVE}" ]; then
+            echo "::add-mask::${R2_SECRET_ACCESS_KEY_EFFECTIVE}"
           fi
 
           CACHE_REFRESH_ALLOWED_CLIENTS="cms-site-${KEYCLOAK_REALM}"
@@ -651,8 +652,12 @@ jobs:
             create_var "$workspace_id" "d1_prod_cache_name" "$D1_PROD_CACHE_NAME" "production D1 cache database name"
             create_var "$workspace_id" "r2_dev_media_cache_name" "$R2_DEV_MEDIA_CACHE_NAME" "preview R2 media cache bucket name"
             create_var "$workspace_id" "r2_prod_media_cache_name" "$R2_PROD_MEDIA_CACHE_NAME" "production R2 media cache bucket name"
-            create_var "$workspace_id" "r2_access_key_id" "$R2_ACCESS_KEY_ID_EFFECTIVE" "R2 S3 API access key ID for Terraform-managed cache buckets" "false" "true"
-            create_var "$workspace_id" "r2_secret_access_key" "$R2_SECRET_ACCESS_KEY_EFFECTIVE" "R2 S3 API secret access key for Terraform-managed cache buckets" "false" "true"
+            if [ -n "${R2_ACCESS_KEY_ID_EFFECTIVE}" ]; then
+              create_var "$workspace_id" "r2_access_key_id" "$R2_ACCESS_KEY_ID_EFFECTIVE" "R2 S3 API access key ID for Terraform-managed cache buckets" "false" "true"
+            fi
+            if [ -n "${R2_SECRET_ACCESS_KEY_EFFECTIVE}" ]; then
+              create_var "$workspace_id" "r2_secret_access_key" "$R2_SECRET_ACCESS_KEY_EFFECTIVE" "R2 S3 API secret access key override for Terraform-managed cache buckets" "false" "true"
+            fi
           }
 
           create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_production }}" "production"

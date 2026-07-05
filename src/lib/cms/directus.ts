@@ -870,7 +870,10 @@ function normalizeThemeColor(value: unknown): string | undefined {
   return candidate;
 }
 
-function normalizeHeadUrl(value: unknown): string | undefined {
+function normalizeHeadUrl(
+  value: unknown,
+  options: { allowDataImage?: boolean } = {},
+): string | undefined {
   const directusAssetPath = extractDirectusAssetPath(value);
   if (directusAssetPath) {
     return directusAssetPath;
@@ -886,7 +889,14 @@ function normalizeHeadUrl(value: unknown): string | undefined {
   if (/^https?:\/\//i.test(candidate)) {
     return candidate;
   }
+  if (options.allowDataImage === true && /^data:image\/[a-z0-9.+-]+[;,]/i.test(candidate)) {
+    return candidate;
+  }
   return undefined;
+}
+
+function normalizeHeadIconUrl(value: unknown): string | undefined {
+  return normalizeHeadUrl(value, { allowDataImage: true });
 }
 
 const SECTION_MEDIA_FIELD_KEYS = new Set([
@@ -2486,18 +2496,18 @@ async function fetchOriginContent(
     normalizeTrimmedString(record.seo_description);
   const headThemeColor = normalizeThemeColor(record[headConfig.pageHeadThemeColorField]);
   const headManifestUrl = normalizeHeadUrl(record[headConfig.pageHeadManifestUrlField]);
-  const headIconUrl = normalizeHeadUrl(record[headConfig.pageHeadIconUrlField]);
-  const headAppleTouchIconUrl = normalizeHeadUrl(
+  const headIconUrl = normalizeHeadIconUrl(record[headConfig.pageHeadIconUrlField]);
+  const headAppleTouchIconUrl = normalizeHeadIconUrl(
     record[headConfig.pageHeadAppleTouchIconUrlField],
   );
-  const headShortcutIconUrl = normalizeHeadUrl(record[headConfig.pageHeadShortcutIconUrlField]);
-  const headIconSvgUrl = normalizeHeadUrl(record[headConfig.pageHeadIconSvgUrlField]);
-  const headIcon16Url = normalizeHeadUrl(record[headConfig.pageHeadIcon16UrlField]);
-  const headIcon32Url = normalizeHeadUrl(record[headConfig.pageHeadIcon32UrlField]);
-  const headIcon180Url = normalizeHeadUrl(record[headConfig.pageHeadIcon180UrlField]);
-  const headIcon192Url = normalizeHeadUrl(record[headConfig.pageHeadIcon192UrlField]);
-  const headIcon512Url = normalizeHeadUrl(record[headConfig.pageHeadIcon512UrlField]);
-  const headMaskIconUrl = normalizeHeadUrl(record[headConfig.pageHeadMaskIconUrlField]);
+  const headShortcutIconUrl = normalizeHeadIconUrl(record[headConfig.pageHeadShortcutIconUrlField]);
+  const headIconSvgUrl = normalizeHeadIconUrl(record[headConfig.pageHeadIconSvgUrlField]);
+  const headIcon16Url = normalizeHeadIconUrl(record[headConfig.pageHeadIcon16UrlField]);
+  const headIcon32Url = normalizeHeadIconUrl(record[headConfig.pageHeadIcon32UrlField]);
+  const headIcon180Url = normalizeHeadIconUrl(record[headConfig.pageHeadIcon180UrlField]);
+  const headIcon192Url = normalizeHeadIconUrl(record[headConfig.pageHeadIcon192UrlField]);
+  const headIcon512Url = normalizeHeadIconUrl(record[headConfig.pageHeadIcon512UrlField]);
+  const headMaskIconUrl = normalizeHeadIconUrl(record[headConfig.pageHeadMaskIconUrlField]);
   const headMaskIconColor = normalizeThemeColor(record[headConfig.pageHeadMaskIconColorField]);
   const headCanonicalUrl = normalizeHeadUrl(record[headConfig.pageHeadCanonicalUrlField]);
   const headRobots = normalizeTrimmedString(record[headConfig.pageHeadRobotsField]);
@@ -2753,16 +2763,16 @@ function sanitizeCachedContent(
   const headDescription = normalizeTrimmedString(raw.headDescription) ?? legacyHeroBody;
   const headThemeColor = normalizeThemeColor(raw.headThemeColor);
   const headManifestUrl = normalizeHeadUrl(raw.headManifestUrl);
-  const headIconUrl = normalizeHeadUrl(raw.headIconUrl);
-  const headAppleTouchIconUrl = normalizeHeadUrl(raw.headAppleTouchIconUrl);
-  const headShortcutIconUrl = normalizeHeadUrl(raw.headShortcutIconUrl);
-  const headIconSvgUrl = normalizeHeadUrl(raw.headIconSvgUrl);
-  const headIcon16Url = normalizeHeadUrl(raw.headIcon16Url);
-  const headIcon32Url = normalizeHeadUrl(raw.headIcon32Url);
-  const headIcon180Url = normalizeHeadUrl(raw.headIcon180Url);
-  const headIcon192Url = normalizeHeadUrl(raw.headIcon192Url);
-  const headIcon512Url = normalizeHeadUrl(raw.headIcon512Url);
-  const headMaskIconUrl = normalizeHeadUrl(raw.headMaskIconUrl);
+  const headIconUrl = normalizeHeadIconUrl(raw.headIconUrl);
+  const headAppleTouchIconUrl = normalizeHeadIconUrl(raw.headAppleTouchIconUrl);
+  const headShortcutIconUrl = normalizeHeadIconUrl(raw.headShortcutIconUrl);
+  const headIconSvgUrl = normalizeHeadIconUrl(raw.headIconSvgUrl);
+  const headIcon16Url = normalizeHeadIconUrl(raw.headIcon16Url);
+  const headIcon32Url = normalizeHeadIconUrl(raw.headIcon32Url);
+  const headIcon180Url = normalizeHeadIconUrl(raw.headIcon180Url);
+  const headIcon192Url = normalizeHeadIconUrl(raw.headIcon192Url);
+  const headIcon512Url = normalizeHeadIconUrl(raw.headIcon512Url);
+  const headMaskIconUrl = normalizeHeadIconUrl(raw.headMaskIconUrl);
   const headMaskIconColor = normalizeThemeColor(raw.headMaskIconColor);
   const headCanonicalUrl = normalizeHeadUrl(raw.headCanonicalUrl);
   const headRobots = normalizeTrimmedString(raw.headRobots);

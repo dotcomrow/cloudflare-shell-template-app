@@ -838,6 +838,10 @@ function resolveShellBuildStamp(): string {
 
 function inferIconMimeType(url: string): string | undefined {
   const normalized = url.trim().toLowerCase();
+  const dataMime = normalized.match(/^data:([^;,]+)/);
+  if (dataMime?.[1]) {
+    return dataMime[1];
+  }
   if (normalized.endsWith(".svg") || normalized.includes(".svg?")) {
     return "image/svg+xml";
   }

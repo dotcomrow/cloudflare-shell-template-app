@@ -79,10 +79,10 @@ Set this at repository or organization scope:
 - `APP_AUTH_BASE_URL_PRODUCTION` (optional; explicit production app URL for auth-gateway allowlist; default `https://<repo-name>.<APP_BASE_DOMAIN>`)
 - `APP_AUTH_BASE_URL_PREVIEW` (optional; explicit preview app URL for auth-gateway allowlist; default `https://<repo-name>-preview.<APP_BASE_DOMAIN>`)
 
-Required GitHub secret:
+Required GitHub secrets or variables:
 
 - `AUTH_GATEWAY_ADMIN_TOKEN` (required; workflows pass this to Terraform as `TF_VAR_app_auth_gateway_admin_token` for authenticated `/v1/apps` writes)
-- `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` (required for `initial-deploy.yml`; written to Terraform Cloud as sensitive `r2_access_key_id` / `r2_secret_access_key` variables for R2 bucket management)
+- `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` (optional overrides for `initial-deploy.yml`; when provided, the workflow writes them to Terraform Cloud as sensitive `r2_access_key_id` / `r2_secret_access_key` variables)
 
 If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
 workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).
@@ -113,7 +113,8 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `cloudflare_token`
 - `cloudflare_account_id`
 - `cloudflare_zone_id`
-- `r2_access_key_id` / `r2_secret_access_key` (sensitive; required in the workspace where `manage_r2_resources=true`; use an R2 S3 API token with bucket create/delete and object delete permissions, such as an Admin Read & Write key scoped to these cache buckets)
+- `r2_access_key_id` (sensitive; required in the workspace where `manage_r2_resources=true`; for Cloudflare API tokens, this is the token id returned by `/user/tokens/verify` or `/accounts/<account_id>/tokens/verify`)
+- `r2_secret_access_key` (sensitive optional override; if unset, Terraform derives the R2 S3 secret access key from `cloudflare_token`)
 - `keycloak_realm` (required; canonical realm selector for auth/content/bearer defaults; must be `internal` or `external`)
 - `directus_client_lookup_from_vault` (default `true`; when enabled, Vault values are always used for worker Directus auth)
 - `directus_client_id` (only used when `directus_client_lookup_from_vault=false`)

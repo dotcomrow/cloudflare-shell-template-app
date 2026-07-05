@@ -7,8 +7,8 @@ resource "aws_s3_bucket" "media_cache_preview" {
 
   lifecycle {
     precondition {
-      condition     = trimspace(var.r2_access_key_id) != "" && trimspace(var.r2_secret_access_key) != ""
-      error_message = "r2_access_key_id and r2_secret_access_key must be set when manage_r2_resources=true."
+      condition     = local.r2_access_key_id_effective != "" && local.r2_secret_access_key_effective != ""
+      error_message = "r2_access_key_id must be set when manage_r2_resources=true. r2_secret_access_key is optional when cloudflare_token is set because Terraform derives the R2 secret from cloudflare_token."
     }
   }
 }
@@ -22,8 +22,8 @@ resource "aws_s3_bucket" "media_cache_production" {
 
   lifecycle {
     precondition {
-      condition     = trimspace(var.r2_access_key_id) != "" && trimspace(var.r2_secret_access_key) != ""
-      error_message = "r2_access_key_id and r2_secret_access_key must be set when manage_r2_resources=true."
+      condition     = local.r2_access_key_id_effective != "" && local.r2_secret_access_key_effective != ""
+      error_message = "r2_access_key_id must be set when manage_r2_resources=true. r2_secret_access_key is optional when cloudflare_token is set because Terraform derives the R2 secret from cloudflare_token."
     }
   }
 }

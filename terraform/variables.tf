@@ -13,6 +13,7 @@ variable "cloudflare_token" {
   description = "Cloudflare token"
   type        = string
   nullable    = false
+  sensitive   = true
 }
 
 variable "cloudflare_account_id" {
@@ -28,7 +29,7 @@ variable "cloudflare_zone_id" {
 }
 
 variable "r2_access_key_id" {
-  description = "Cloudflare R2 S3 API access key ID used by the Terraform workspace that manages R2 media cache buckets."
+  description = "Cloudflare R2 S3 API access key ID used by the Terraform workspace that manages R2 media cache buckets. For Cloudflare API tokens this is the token id returned by /user/tokens/verify or /accounts/<account_id>/tokens/verify."
   type        = string
   default     = ""
   nullable    = false
@@ -36,7 +37,7 @@ variable "r2_access_key_id" {
 }
 
 variable "r2_secret_access_key" {
-  description = "Cloudflare R2 S3 API secret access key used by the Terraform workspace that manages R2 media cache buckets."
+  description = "Optional Cloudflare R2 S3 API secret access key used by the Terraform workspace that manages R2 media cache buckets. Leave empty to derive it from cloudflare_token."
   type        = string
   default     = ""
   nullable    = false

@@ -19,12 +19,17 @@ provider "cloudflare" {
   api_token = "${var.cloudflare_token}"
 }
 
+locals {
+  r2_access_key_id_effective     = trimspace(var.r2_access_key_id)
+  r2_secret_access_key_effective = trimspace(var.r2_secret_access_key) != "" ? trimspace(var.r2_secret_access_key) : sha256(var.cloudflare_token)
+}
+
 provider "aws" {
   alias = "r2"
 
   region     = "us-east-1"
-  access_key = trimspace(var.r2_access_key_id) != "" ? trimspace(var.r2_access_key_id) : "unused"
-  secret_key = trimspace(var.r2_secret_access_key) != "" ? trimspace(var.r2_secret_access_key) : "unused"
+  access_key = local.r2_access_key_id_effective != "" ? local.r2_access_key_id_effective : "unused"
+  secret_key = local.r2_secret_access_key_effective != "" ? local.r2_secret_access_key_effective : "unused"
 
   skip_credentials_validation = true
   skip_metadata_api_check     = true

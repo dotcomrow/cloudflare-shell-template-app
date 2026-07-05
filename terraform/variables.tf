@@ -27,6 +27,22 @@ variable "cloudflare_zone_id" {
   nullable    = false
 }
 
+variable "r2_access_key_id" {
+  description = "Cloudflare R2 S3 API access key ID used by the Terraform workspace that manages R2 media cache buckets."
+  type        = string
+  default     = ""
+  nullable    = false
+  sensitive   = true
+}
+
+variable "r2_secret_access_key" {
+  description = "Cloudflare R2 S3 API secret access key used by the Terraform workspace that manages R2 media cache buckets."
+  type        = string
+  default     = ""
+  nullable    = false
+  sensitive   = true
+}
+
 variable "project_name" {
   description = "project name"
   type        = string

@@ -82,6 +82,7 @@ Set this at repository or organization scope:
 Required GitHub secret:
 
 - `AUTH_GATEWAY_ADMIN_TOKEN` (required; workflows pass this to Terraform as `TF_VAR_app_auth_gateway_admin_token` for authenticated `/v1/apps` writes)
+- `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` (required for `initial-deploy.yml`; written to Terraform Cloud as sensitive `r2_access_key_id` / `r2_secret_access_key` variables for R2 bucket management)
 
 If workspace execution mode still shows `remote`, check HCP Terraform project defaults/policies:
 workspace-level overrides for execution mode and agent pool must be allowed (or project defaults must already point to the same agent pool).
@@ -112,6 +113,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `cloudflare_token`
 - `cloudflare_account_id`
 - `cloudflare_zone_id`
+- `r2_access_key_id` / `r2_secret_access_key` (sensitive; required in the workspace where `manage_r2_resources=true`; use an R2 S3 API token with bucket create/delete and object delete permissions, such as an Admin Read & Write key scoped to these cache buckets)
 - `keycloak_realm` (required; canonical realm selector for auth/content/bearer defaults; must be `internal` or `external`)
 - `directus_client_lookup_from_vault` (default `true`; when enabled, Vault values are always used for worker Directus auth)
 - `directus_client_id` (only used when `directus_client_lookup_from_vault=false`)
@@ -235,6 +237,32 @@ You can override any of the four names with explicit Terraform workspace variabl
 Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
 Keep `manage_r2_resources=true` for the workspace that owns bucket creation.
+R2 cache buckets are managed through the AWS Terraform provider pointed at
+Cloudflare's R2 S3 endpoint so `force_destroy=true` can empty cache objects
+before bucket deletion during `terraform destroy`. These are still Cloudflare R2
+buckets, not AWS-hosted buckets.
+
+For an existing Terraform Cloud workspace that already has
+`cloudflare_r2_bucket.media_cache_preview[0]` and
+`cloudflare_r2_bucket.media_cache_production[0]` in state, migrate state before
+the first apply with the AWS-backed resources. Remove the old Cloudflare R2
+resource addresses from state, import the existing bucket names into
+`aws_s3_bucket.media_cache_preview[0]` and
+`aws_s3_bucket.media_cache_production[0]`, then run a normal apply so
+`force_destroy=true` is recorded in state before any later destroy.
+
+Run these against the Terraform Cloud workspace state, not an unrelated local
+state file. For the current bucket names in `wrangler.jsonc` (replace them if
+the Terraform workspace variables use different names), the state operations
+are:
+
+```bash
+terraform state rm 'cloudflare_r2_bucket.media_cache_preview[0]'
+terraform state rm 'cloudflare_r2_bucket.media_cache_production[0]'
+terraform import 'aws_s3_bucket.media_cache_preview[0]' pulse-ui-dev-media-cache
+terraform import 'aws_s3_bucket.media_cache_production[0]' pulse-ui-prod-media-cache
+terraform apply
+```
 
 If `keycloak_auth_dns_name` already exists in Cloudflare and is not in Terraform
 state yet, import that DNS record before enabling `manage_keycloak_auth_dns_record=true`.

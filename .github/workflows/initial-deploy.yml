@@ -451,6 +451,8 @@ jobs:
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         env:
           AUTH_GATEWAY_ADMIN_TOKEN: ${{ secrets.AUTH_GATEWAY_ADMIN_TOKEN }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
 
@@ -545,6 +547,14 @@ jobs:
             exit 1
           fi
 
+          R2_ACCESS_KEY_ID_EFFECTIVE="$(printf '%s' "${R2_ACCESS_KEY_ID:-}" | xargs)"
+          R2_SECRET_ACCESS_KEY_EFFECTIVE="$(printf '%s' "${R2_SECRET_ACCESS_KEY:-}" | xargs)"
+          if [ -z "${R2_ACCESS_KEY_ID_EFFECTIVE}" ] || [ -z "${R2_SECRET_ACCESS_KEY_EFFECTIVE}" ]; then
+            echo "Missing required GitHub secrets: R2_ACCESS_KEY_ID and/or R2_SECRET_ACCESS_KEY"
+            echo "Initial Terraform apply needs R2 S3 API credentials to create and force-destroy cache buckets."
+            exit 1
+          fi
+
           CACHE_REFRESH_ALLOWED_CLIENTS="cms-site-${KEYCLOAK_REALM}"
           KEYCLOAK_AUTH_HOST_EFFECTIVE="$(printf '%s' "${KEYCLOAK_AUTH_HOST:-}" | xargs)"
           if [ -z "${KEYCLOAK_AUTH_HOST_EFFECTIVE}" ]; then
@@ -578,6 +588,7 @@ jobs:
             local value="$3"
             local description="$4"
             local hcl="${5:-false}"
+            local sensitive="${6:-false}"
 
             jq -n \
               --arg key "$key" \
@@ -585,6 +596,7 @@ jobs:
               --arg description "$description" \
               --arg workspace_id "$workspace_id" \
               --argjson hcl "$hcl" \
+              --argjson sensitive "$sensitive" \
               '{
                 data: {
                   type: "vars",
@@ -594,7 +606,7 @@ jobs:
                     description: $description,
                     category: "terraform",
                     hcl: $hcl,
-                    sensitive: false
+                    sensitive: $sensitive
                   },
                   relationships: {
                     workspace: {
@@ -639,6 +651,8 @@ jobs:
             create_var "$workspace_id" "d1_prod_cache_name" "$D1_PROD_CACHE_NAME" "production D1 cache database name"
             create_var "$workspace_id" "r2_dev_media_cache_name" "$R2_DEV_MEDIA_CACHE_NAME" "preview R2 media cache bucket name"
             create_var "$workspace_id" "r2_prod_media_cache_name" "$R2_PROD_MEDIA_CACHE_NAME" "production R2 media cache bucket name"
+            create_var "$workspace_id" "r2_access_key_id" "$R2_ACCESS_KEY_ID_EFFECTIVE" "R2 S3 API access key ID for Terraform-managed cache buckets" "false" "true"
+            create_var "$workspace_id" "r2_secret_access_key" "$R2_SECRET_ACCESS_KEY_EFFECTIVE" "R2 S3 API secret access key for Terraform-managed cache buckets" "false" "true"
           }
 
           create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_production }}" "production"

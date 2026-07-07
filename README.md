@@ -238,10 +238,13 @@ You can override any of the four names with explicit Terraform workspace variabl
 Set `d1_dev_read_replication_mode` / `d1_prod_read_replication_mode` to match
 your current D1 configuration (`disabled` or `auto`).
 Keep `manage_r2_resources=true` for the workspace that owns bucket creation.
-R2 cache buckets are managed through the AWS Terraform provider pointed at
-Cloudflare's R2 S3 endpoint so `force_destroy=true` can empty cache objects
-before bucket deletion during `terraform destroy`. These are still Cloudflare R2
-buckets, not AWS-hosted buckets.
+R2 cache buckets are represented with the AWS Terraform provider pointed at
+Cloudflare's R2 S3 endpoint, but Terraform does not use AWS `force_destroy`.
+Cloudflare R2 does not implement the object-version listing API that the AWS
+provider calls for `force_destroy`, so Terraform runs a destroy-time cleanup
+script that lists and deletes cache objects through the Cloudflare R2 REST API
+before deleting each bucket. These are still Cloudflare R2 buckets, not
+AWS-hosted buckets.
 
 For an existing Terraform Cloud workspace that already has
 `cloudflare_r2_bucket.media_cache_preview[0]` and
@@ -250,7 +253,8 @@ the first apply with the AWS-backed resources. Remove the old Cloudflare R2
 resource addresses from state, import the existing bucket names into
 `aws_s3_bucket.media_cache_preview[0]` and
 `aws_s3_bucket.media_cache_production[0]`, then run a normal apply so
-`force_destroy=true` is recorded in state before any later destroy.
+the destroy-time R2 cleanup hooks are recorded in state before any later
+destroy.
 
 Run these against the Terraform Cloud workspace state, not an unrelated local
 state file. For the current bucket names in `wrangler.jsonc` (replace them if
@@ -264,6 +268,11 @@ terraform import 'aws_s3_bucket.media_cache_preview[0]' pulse-ui-dev-media-cache
 terraform import 'aws_s3_bucket.media_cache_production[0]' pulse-ui-prod-media-cache
 terraform apply
 ```
+
+If a workspace previously applied the AWS-backed bucket resources with
+`force_destroy=true`, run a normal apply after pulling this change before
+running `terraform destroy`. That apply records `force_destroy=false` and creates
+the cleanup resources that empty the buckets during destroy.
 
 If `keycloak_auth_dns_name` already exists in Cloudflare and is not in Terraform
 state yet, import that DNS record before enabling `manage_keycloak_auth_dns_record=true`.

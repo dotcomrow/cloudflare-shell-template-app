@@ -1,6 +1,9 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { keycloakTokenUrlForRealm, resolveKeycloakRealmFromEnv } from "@lib/auth/keycloakRealm";
 import {
+  CONTENT_ITEMS_COLLECTION,
+  CONTENT_REF_BLOCK_COLLECTION,
+  CONTENT_TEMPLATES_COLLECTION,
   DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
   DEFAULT_ALLOW_RUNTIME_REFRESH,
   DEFAULT_CACHE_KEY_PREFIX,
@@ -1836,6 +1839,59 @@ function dedupeStrings(values: string[]): string[] {
   return Array.from(new Set(values.filter((value) => value.length > 0)));
 }
 
+function lookupTemplateValue(
+  source: Record<string, unknown>,
+  path: string,
+): unknown {
+  const segments = path.split(".").map((segment) => segment.trim()).filter(Boolean);
+  if (segments.length === 0) {
+    return undefined;
+  }
+
+  let current: unknown = source;
+  for (const segment of segments) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    current = current[segment];
+  }
+  return current;
+}
+
+function stringifyTemplateValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "";
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+}
+
+function renderContentTemplateHtml(
+  templateHtml: string,
+  contentJson: Record<string, unknown>,
+  propsJson: Record<string, unknown>,
+): string {
+  return templateHtml.replace(
+    /\{\{\s*(?:(content|props)\.)?([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g,
+    (_match, scope: string | undefined, path: string) => {
+      if (scope === "props") {
+        return stringifyTemplateValue(lookupTemplateValue(propsJson, path));
+      }
+      if (scope === "content") {
+        return stringifyTemplateValue(lookupTemplateValue(contentJson, path));
+      }
+      return stringifyTemplateValue(
+        lookupTemplateValue(contentJson, path) ?? lookupTemplateValue(propsJson, path),
+      );
+    },
+  );
+}
+
 async function fetchSectionsFromBlockCollections(
   queryConfig: CmsQueryConfig,
   layoutConfig: CmsLayoutConfig,
@@ -1885,6 +1941,12 @@ async function fetchSectionsFromBlockCollections(
       .map((block) => block.item),
   );
   const richTextIdSet = new Set(richTextIds);
+  const contentRefIds = dedupeStrings(
+    blockLinks
+      .filter((block) => block.collection === CONTENT_REF_BLOCK_COLLECTION)
+      .map((block) => block.item),
+  );
+  const contentRefIdSet = new Set(contentRefIds);
   const heroIds = dedupeStrings(
     blockLinks
       .filter((block) => block.collection === HERO_BLOCK_COLLECTION)
@@ -1921,6 +1983,160 @@ async function fetchSectionsFromBlockCollections(
       const id = asOptionalString(record.id);
       if (id && richTextIdSet.has(id)) {
         richTextMap.set(id, record);
+      }
+    });
+  }
+
+  const contentRefMap = new Map<string, Record<string, unknown>>();
+  if (contentRefIds.length > 0) {
+    const contentRefRecords = await fetchCollectionRecordsPaged(
+      CONTENT_REF_BLOCK_COLLECTION,
+      [
+        "id",
+        "status",
+        "sort",
+        "template_id",
+        "template_key",
+        "content_item_id",
+        "props_json",
+        "site_key",
+        "release_channel",
+        "page_slug",
+        "refresh_target",
+      ],
+      buildCollectionFilter(queryConfig, [
+        { status: { _eq: "published" } },
+      ]),
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    contentRefRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id && contentRefIdSet.has(id)) {
+        contentRefMap.set(id, record);
+      }
+    });
+  }
+
+  const contentItemIds = dedupeStrings(
+    Array.from(contentRefMap.values())
+      .map((record) => asOptionalString(record.content_item_id)?.trim() ?? ""),
+  );
+  const contentTemplateIds = dedupeStrings(
+    Array.from(contentRefMap.values())
+      .map((record) => asOptionalString(record.template_id)?.trim() ?? ""),
+  );
+  const contentTemplateKeys = dedupeStrings(
+    Array.from(contentRefMap.values())
+      .map((record) => asOptionalString(record.template_key)?.trim() ?? ""),
+  );
+
+  const contentItemMap = new Map<string, Record<string, unknown>>();
+  if (contentItemIds.length > 0) {
+    const siteScopeClauses: Record<string, unknown>[] = queryConfig.siteKey
+      ? [
+          {
+            _or: [
+              { site_key: { _null: true } },
+              { site_key: { _eq: "" } },
+              { site_key: { _eq: queryConfig.siteKey } },
+            ],
+          },
+        ]
+      : [];
+    const contentItemRecords = await fetchCollectionRecordsPaged(
+      CONTENT_ITEMS_COLLECTION,
+      [
+        "id",
+        "status",
+        "content_key",
+        "name",
+        "default_language_code",
+        "content_json",
+        "site_key",
+        "release_channel",
+        "refresh_target",
+      ],
+      {
+        _and: [
+          { status: { _eq: "published" } },
+          { id: { _in: contentItemIds } },
+          { release_channel: { _eq: queryConfig.releaseChannel } },
+          ...siteScopeClauses,
+        ],
+      },
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    contentItemRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      if (id) {
+        contentItemMap.set(id, record);
+      }
+    });
+  }
+
+  const contentTemplateById = new Map<string, Record<string, unknown>>();
+  const contentTemplateByScopedKey = new Map<string, Record<string, unknown>>();
+  if (contentTemplateIds.length > 0 || contentTemplateKeys.length > 0) {
+    const siteScopeClauses: Record<string, unknown>[] = queryConfig.siteKey
+      ? [
+          {
+            _or: [
+              { site_key: { _null: true } },
+              { site_key: { _eq: "" } },
+              { site_key: { _eq: queryConfig.siteKey } },
+            ],
+          },
+        ]
+      : [];
+    const templateIdentityClauses: Record<string, unknown>[] = [];
+    if (contentTemplateIds.length > 0) {
+      templateIdentityClauses.push({ id: { _in: contentTemplateIds } });
+    }
+    if (contentTemplateKeys.length > 0) {
+      templateIdentityClauses.push({ template_key: { _in: contentTemplateKeys } });
+    }
+    const contentTemplateRecords = await fetchCollectionRecordsPaged(
+      CONTENT_TEMPLATES_COLLECTION,
+      [
+        "id",
+        "status",
+        "template_key",
+        "name",
+        "html_template",
+        "css",
+        "content_schema",
+        "site_key",
+        "release_channel",
+        "refresh_target",
+      ],
+      {
+        _and: [
+          { status: { _eq: "published" } },
+          { release_channel: { _eq: queryConfig.releaseChannel } },
+          { _or: templateIdentityClauses },
+          ...siteScopeClauses,
+        ],
+      },
+      {
+        pageSize: 200,
+        maxPages: 100,
+      },
+    );
+    contentTemplateRecords.forEach((record) => {
+      const id = asOptionalString(record.id);
+      const templateKey = asOptionalString(record.template_key)?.trim();
+      const siteKey = asOptionalString(record.site_key)?.trim() ?? "";
+      if (id) {
+        contentTemplateById.set(id, record);
+      }
+      if (templateKey) {
+        contentTemplateByScopedKey.set(`${siteKey}:${templateKey}`, record);
       }
     });
   }
@@ -2071,6 +2287,25 @@ async function fetchSectionsFromBlockCollections(
     return resolvedHtml;
   };
 
+  const resolveContentTemplateRecordForRef = (
+    record: Record<string, unknown>,
+  ): Record<string, unknown> | null => {
+    const templateId = asOptionalString(record.template_id)?.trim();
+    if (templateId && contentTemplateById.has(templateId)) {
+      return contentTemplateById.get(templateId) ?? null;
+    }
+
+    const templateKey = asOptionalString(record.template_key)?.trim();
+    if (!templateKey) {
+      return null;
+    }
+    return (
+      contentTemplateByScopedKey.get(`${queryConfig.siteKey}:${templateKey}`)
+      ?? contentTemplateByScopedKey.get(`:${templateKey}`)
+      ?? null
+    );
+  };
+
   const mergeRenderResult = (
     aggregate: RenderResult,
     next: RenderResult,
@@ -2153,6 +2388,52 @@ async function fetchSectionsFromBlockCollections(
             ...record,
             id: asOptionalString(record.id) ?? block.item,
             body: asOptionalString(record.body),
+            slot: configuredSlot,
+          },
+        ],
+      };
+    }
+
+    if (block.collection === CONTENT_REF_BLOCK_COLLECTION) {
+      const record = contentRefMap.get(block.item);
+      if (!record) {
+        return { hero: null, sections: [] };
+      }
+      if (!configuredSlot) {
+        throw new Error(`Block '${block.id}' is missing required slot configuration.`);
+      }
+
+      const contentItemId = asOptionalString(record.content_item_id)?.trim();
+      const contentItem = contentItemId ? contentItemMap.get(contentItemId) : undefined;
+      if (!contentItem) {
+        return { hero: null, sections: [] };
+      }
+
+      const templateRecord = resolveContentTemplateRecordForRef(record);
+      const templateHtml = asOptionalString(templateRecord?.html_template)?.trim() || "{{body_html}}";
+      const parsedContent = parseJsonIfString(contentItem.content_json);
+      const contentJson = isRecord(parsedContent) ? parsedContent : {};
+      const parsedProps = parseJsonIfString(record.props_json);
+      const propsJson = isRecord(parsedProps) ? parsedProps : {};
+      const templateKey =
+        asOptionalString(record.template_key)?.trim()
+        || asOptionalString(templateRecord?.template_key)?.trim()
+        || "rich-text-body-v1";
+      const renderedHtml = renderContentTemplateHtml(templateHtml, contentJson, propsJson);
+
+      return {
+        hero: null,
+        sections: [
+          {
+            ...record,
+            id: asOptionalString(record.id) ?? block.item,
+            title: asOptionalString(contentItem.name) ?? asOptionalString(templateRecord?.name),
+            body: asOptionalString(contentJson.body_html),
+            template_key: templateKey,
+            content_item_id: contentItemId,
+            content_json: contentJson,
+            props_json: propsJson,
+            rendered_html: renderedHtml,
             slot: configuredSlot,
           },
         ],

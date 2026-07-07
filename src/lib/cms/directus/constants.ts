@@ -105,6 +105,9 @@ export const RICH_TEXT_BLOCK_COLLECTION = "cms_block_rich_text";
 export const HERO_BLOCK_COLLECTION = "cms_block_hero";
 export const MODULE_BLOCK_COLLECTION = "cms_block_module";
 export const TEMPLATE_REF_BLOCK_COLLECTION = "cms_block_template_ref";
+export const CONTENT_REF_BLOCK_COLLECTION = "cms_block_content_ref";
+export const CONTENT_ITEMS_COLLECTION = "cms_content_items";
+export const CONTENT_TEMPLATES_COLLECTION = "cms_content_templates";
 
 export const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;

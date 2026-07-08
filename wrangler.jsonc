@@ -4,12 +4,22 @@
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-02-17",
   "compatibility_flags": ["nodejs_compat"],
+  "worker_loaders": [
+    {
+      "binding": "TEMPLATE_FUNCTION_LOADER"
+    }
+  ],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
   "env": {
     "production": {
+      "worker_loaders": [
+        {
+          "binding": "TEMPLATE_FUNCTION_LOADER"
+        }
+      ],
       "vars": {
         "ENVIRONMENT": "prod",
         "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "true",
@@ -18,7 +28,11 @@
         "DIRECTUS_MEDIA_FETCH_TIMEOUT_SECONDS": "20",
         "DIRECTUS_MEDIA_FETCH_MAX_BYTES": "10485760",
         "DIRECTUS_MEDIA_PROXY_ASSET_PATH_PREFIX": "/directus/assets",
-        "DIRECTUS_MEDIA_CACHE_CONTROL": "public, max-age=31536000, immutable"
+        "DIRECTUS_MEDIA_CACHE_CONTROL": "public, max-age=31536000, immutable",
+        "CMS_TEMPLATE_FUNCTION_WORKER_LOADER_BINDING": "TEMPLATE_FUNCTION_LOADER",
+        "CMS_TEMPLATE_FUNCTION_WORKER_COMPATIBILITY_DATE": "2026-02-17",
+        "CMS_TEMPLATE_FUNCTION_EXECUTION_TIMEOUT_MS": "1000",
+        "CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED": "false"
       },
       "d1_databases": [
         {
@@ -40,6 +54,11 @@
       ]
     },
     "preview": {
+      "worker_loaders": [
+        {
+          "binding": "TEMPLATE_FUNCTION_LOADER"
+        }
+      ],
       "vars": {
         "ENVIRONMENT": "dev",
         "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "true",
@@ -48,7 +67,11 @@
         "DIRECTUS_MEDIA_FETCH_TIMEOUT_SECONDS": "20",
         "DIRECTUS_MEDIA_FETCH_MAX_BYTES": "10485760",
         "DIRECTUS_MEDIA_PROXY_ASSET_PATH_PREFIX": "/directus/assets",
-        "DIRECTUS_MEDIA_CACHE_CONTROL": "public, max-age=31536000, immutable"
+        "DIRECTUS_MEDIA_CACHE_CONTROL": "public, max-age=31536000, immutable",
+        "CMS_TEMPLATE_FUNCTION_WORKER_LOADER_BINDING": "TEMPLATE_FUNCTION_LOADER",
+        "CMS_TEMPLATE_FUNCTION_WORKER_COMPATIBILITY_DATE": "2026-02-17",
+        "CMS_TEMPLATE_FUNCTION_EXECUTION_TIMEOUT_MS": "1000",
+        "CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED": "false"
       },
       "d1_databases": [
         {

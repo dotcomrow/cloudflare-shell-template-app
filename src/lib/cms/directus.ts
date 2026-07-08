@@ -71,6 +71,7 @@ import {
   RETRYABLE_TOKEN_STATUS_CODES,
   RICH_TEXT_BLOCK_COLLECTION,
   TEMPLATE_REF_BLOCK_COLLECTION,
+  TEMPLATE_FUNCTIONS_COLLECTION,
   TOKEN_EXPIRY_SAFETY_SECONDS,
   identifierPattern,
 } from "./directus/constants";
@@ -1874,6 +1875,538 @@ function lookupTemplateValue(
   return current;
 }
 
+type ContentTemplateContext = {
+  content: Record<string, unknown>;
+  props: Record<string, unknown>;
+  system: Record<string, unknown>;
+};
+
+const CONTENT_TEMPLATE_TOKEN_PATTERN =
+  /\{\{\s*(?:(content|props|system)\.)?([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
+
+function buildFallbackContentTemplateSystemContext(): Record<string, unknown> {
+  const currentYear = new Date().getFullYear();
+  return {
+    current_year: currentYear,
+    currentYear,
+    year: currentYear,
+  };
+}
+
+function assignNestedTemplateValue(
+  target: Record<string, unknown>,
+  path: string,
+  value: unknown,
+): void {
+  const segments = path.split(".").map((segment) => segment.trim()).filter(Boolean);
+  if (segments.length === 0) {
+    return;
+  }
+
+  let current = target;
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const segment = segments[index];
+    const next = current[segment];
+    if (!isRecord(next)) {
+      current[segment] = {};
+    }
+    current = current[segment] as Record<string, unknown>;
+  }
+
+  current[segments[segments.length - 1]] = value;
+}
+
+function evaluateBuiltinTemplateFunction(
+  handlerKey: string,
+  functionConfig: Record<string, unknown>,
+  queryConfig: CmsQueryConfig,
+): unknown {
+  const normalizedHandlerKey = handlerKey.trim().toLowerCase();
+  const now = new Date();
+
+  if (normalizedHandlerKey === "current_year") {
+    return now.getFullYear();
+  }
+  if (normalizedHandlerKey === "current_iso_date") {
+    return now.toISOString().slice(0, 10);
+  }
+  if (normalizedHandlerKey === "current_iso_datetime") {
+    return now.toISOString();
+  }
+  if (normalizedHandlerKey === "site_key") {
+    return queryConfig.siteKey;
+  }
+  if (normalizedHandlerKey === "release_channel") {
+    return queryConfig.releaseChannel;
+  }
+  if (normalizedHandlerKey === "static_text") {
+    return asOptionalString(functionConfig.value) ?? "";
+  }
+
+  return undefined;
+}
+
+type JavaScriptTemplateFunctionContext = {
+  tokenKey: string;
+  config: Record<string, unknown>;
+  siteKey: string;
+  releaseChannel: CmsQueryConfig["releaseChannel"];
+  now: string;
+  system: Record<string, unknown>;
+};
+
+type DynamicWorkerCode = {
+  compatibilityDate: string;
+  compatibilityFlags?: string[];
+  mainModule: string;
+  modules: Record<string, string | { js: string }>;
+  globalOutbound?: null;
+};
+
+type DynamicWorkerEntrypoint = {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+};
+
+type DynamicWorkerStub = {
+  getEntrypoint: () => DynamicWorkerEntrypoint;
+};
+
+type DynamicWorkerLoader = {
+  get: (id: string, getCode: () => DynamicWorkerCode | Promise<DynamicWorkerCode>) => DynamicWorkerStub;
+  load: (code: DynamicWorkerCode) => DynamicWorkerStub;
+};
+
+function isJavaScriptTemplateFunctionKind(functionKind: string): boolean {
+  return functionKind === "javascript" || functionKind === "js" || functionKind === "approved_js";
+}
+
+function isDynamicWorkerLoader(value: unknown): value is DynamicWorkerLoader {
+  return isRecord(value) && typeof value.get === "function" && typeof value.load === "function";
+}
+
+function getTemplateFunctionWorkerLoader(): DynamicWorkerLoader | undefined {
+  const runtimeEnv = getRuntimeEnv() as Record<string, unknown> | undefined;
+  if (!runtimeEnv) {
+    return undefined;
+  }
+
+  const configuredBinding = (
+    process.env.CMS_TEMPLATE_FUNCTION_WORKER_LOADER_BINDING
+    ?? "TEMPLATE_FUNCTION_LOADER"
+  ).trim();
+  const candidates = [
+    configuredBinding,
+    "TEMPLATE_FUNCTION_LOADER",
+    "LOADER",
+  ].filter(Boolean);
+
+  for (const bindingName of candidates) {
+    const candidate = runtimeEnv[bindingName];
+    if (isDynamicWorkerLoader(candidate)) {
+      return candidate;
+    }
+  }
+
+  return undefined;
+}
+
+function isTemplateFunctionLocalEvalEnabled(): boolean {
+  return asBoolean(process.env.CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED, false);
+}
+
+function getTemplateFunctionWorkerCompatibilityDate(): string {
+  return (
+    process.env.CMS_TEMPLATE_FUNCTION_WORKER_COMPATIBILITY_DATE
+    ?? process.env.WORKER_COMPATIBILITY_DATE
+    ?? "2026-02-17"
+  ).trim();
+}
+
+function getTemplateFunctionExecutionTimeoutMs(): number {
+  return asPositiveInteger(
+    process.env.CMS_TEMPLATE_FUNCTION_EXECUTION_TIMEOUT_MS,
+    1000,
+  );
+}
+
+function classifyJavaScriptTemplateFunctionSource(source: string): "function" | "expression" | "body" {
+  const trimmed = source.trim();
+  const sourceLooksLikeFunction =
+    trimmed.startsWith("function")
+    || trimmed.startsWith("async function")
+    || trimmed.includes("=>");
+  if (sourceLooksLikeFunction) {
+    return "function";
+  }
+
+  const sourceLooksLikeBody =
+    trimmed.startsWith("return")
+    || trimmed.includes(";")
+    || trimmed.includes("\n");
+  return sourceLooksLikeBody ? "body" : "expression";
+}
+
+function buildTemplateFunctionWorkerModuleSource(functionSource: string): string {
+  const source = functionSource.trim();
+  const mode = classifyJavaScriptTemplateFunctionSource(source);
+  const resolverBody = mode === "function"
+    ? `const fn = (${source});
+return typeof fn === "function" ? await fn(context) : fn;`
+    : mode === "expression"
+      ? `return (${source});`
+      : `const tokenKey = context.tokenKey;
+const config = context.config;
+const siteKey = context.siteKey;
+const releaseChannel = context.releaseChannel;
+const now = context.now;
+const system = context.system;
+${source}`;
+
+  return `"use strict";
+
+function normalizeResult(value) {
+  if (value === undefined) {
+    return { isUndefined: true };
+  }
+  if (typeof value === "bigint") {
+    return { value: value.toString() };
+  }
+  if (value instanceof Date) {
+    return { value: value.toISOString() };
+  }
+  return { value };
+}
+
+async function resolve(context) {
+${resolverBody}
+}
+
+export default {
+  async fetch(request) {
+    if (request.method !== "POST") {
+      return new Response(JSON.stringify({ ok: false, error: "method_not_allowed" }), {
+        status: 405,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    try {
+      const payload = await request.json();
+      const context = payload && typeof payload === "object" && payload.context
+        ? payload.context
+        : {};
+      const result = normalizeResult(await resolve(context));
+      return new Response(JSON.stringify({ ok: true, ...result }), {
+        headers: { "content-type": "application/json" },
+      });
+    } catch (error) {
+      return new Response(JSON.stringify({
+        ok: false,
+        error: error instanceof Error ? error.message : "template_function_failed",
+      }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      });
+    }
+  },
+};
+`;
+}
+
+function stableStringifyForTemplateFunction(value: unknown): string {
+  try {
+    return JSON.stringify(value, Object.keys(isRecord(value) ? value : {}).sort());
+  } catch {
+    return String(value);
+  }
+}
+
+function hashTemplateFunctionWorkerId(input: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function buildTemplateFunctionWorkerId(
+  functionSource: string,
+  context: JavaScriptTemplateFunctionContext,
+): string {
+  const tokenKey = context.tokenKey.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 80) || "anonymous";
+  const hash = hashTemplateFunctionWorkerId([
+    functionSource,
+    context.tokenKey,
+    context.siteKey,
+    context.releaseChannel,
+    stableStringifyForTemplateFunction(context.config),
+  ].join("\n"));
+  return `cms-template-function:${tokenKey}:${hash}`;
+}
+
+async function withTemplateFunctionTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error(`Template function execution exceeded ${timeoutMs}ms.`));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
+async function executeDynamicWorkerTemplateFunction(
+  loader: DynamicWorkerLoader,
+  functionSource: string,
+  context: JavaScriptTemplateFunctionContext,
+): Promise<unknown> {
+  const mainModule = "template-function.js";
+  const workerId = buildTemplateFunctionWorkerId(functionSource, context);
+  const worker = loader.get(workerId, () => ({
+    compatibilityDate: getTemplateFunctionWorkerCompatibilityDate(),
+    mainModule,
+    modules: {
+      [mainModule]: buildTemplateFunctionWorkerModuleSource(functionSource),
+    },
+    globalOutbound: null,
+  }));
+
+  const response = await withTemplateFunctionTimeout(
+    worker.getEntrypoint().fetch(
+      new Request("https://template-function.local/execute", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ context }),
+      }),
+    ),
+    getTemplateFunctionExecutionTimeoutMs(),
+  );
+  const payload = parseJsonIfString(await response.text());
+  const result = isRecord(payload) ? payload : {};
+
+  if (!response.ok || result.ok !== true) {
+    throw new Error(asOptionalString(result.error) ?? `Template function worker returned ${response.status}.`);
+  }
+  if (result.isUndefined === true) {
+    return undefined;
+  }
+  return result.value;
+}
+
+async function executeLocalJavaScriptTemplateFunction(
+  functionSource: string,
+  context: JavaScriptTemplateFunctionContext,
+): Promise<unknown> {
+  const source = functionSource.trim();
+  const mode = classifyJavaScriptTemplateFunctionSource(source);
+
+  if (mode === "function") {
+    const runner = new Function(
+      "context",
+      `"use strict"; const fn = (${source}); return typeof fn === "function" ? fn(context) : fn;`,
+    );
+    return Promise.resolve(runner(context));
+  }
+
+  if (mode === "expression") {
+    const runner = new Function("context", `"use strict"; return (${source});`);
+    return Promise.resolve(runner(context));
+  }
+
+  const runner = new Function(
+    "context",
+    `"use strict";
+const tokenKey = context.tokenKey;
+const config = context.config;
+const siteKey = context.siteKey;
+const releaseChannel = context.releaseChannel;
+const now = context.now;
+const system = context.system;
+${source}`,
+  );
+  return Promise.resolve(runner(context));
+}
+
+async function executeJavaScriptTemplateFunction(
+  functionSource: string,
+  context: JavaScriptTemplateFunctionContext,
+): Promise<unknown> {
+  const source = functionSource.trim();
+  if (!source) {
+    return undefined;
+  }
+
+  const loader = getTemplateFunctionWorkerLoader();
+  if (loader) {
+    return executeDynamicWorkerTemplateFunction(loader, source, context);
+  }
+
+  if (isTemplateFunctionLocalEvalEnabled()) {
+    return executeLocalJavaScriptTemplateFunction(source, context);
+  }
+
+  logDebug("template_function_js_loader_unavailable", {
+    tokenKey: context.tokenKey,
+    configuredBinding: (
+      process.env.CMS_TEMPLATE_FUNCTION_WORKER_LOADER_BINDING
+      ?? "TEMPLATE_FUNCTION_LOADER"
+    ).trim(),
+  });
+
+  return undefined;
+}
+
+async function resolveTemplateFunctionValue(
+  record: Record<string, unknown>,
+  queryConfig: CmsQueryConfig,
+  systemContext: Record<string, unknown>,
+): Promise<unknown> {
+  const functionKind = (asOptionalString(record.function_kind)?.trim().toLowerCase() || "builtin");
+  const handlerKey = asOptionalString(record.handler_key)?.trim() || "current_year";
+  const reviewStatus = asOptionalString(record.review_status)?.trim().toLowerCase() || "";
+  const tokenKey = asOptionalString(record.token_key)?.trim() || "";
+  const parsedConfig = parseJsonIfString(record.function_config);
+  const functionConfig = isRecord(parsedConfig) ? parsedConfig : {};
+
+  if (functionKind === "builtin") {
+    const value = evaluateBuiltinTemplateFunction(handlerKey, functionConfig, queryConfig);
+    if (value === undefined) {
+      logDebug("template_function_unsupported_handler", {
+        tokenKey: asOptionalString(record.token_key),
+        handlerKey,
+      });
+    }
+    return value;
+  }
+
+  if (!isJavaScriptTemplateFunctionKind(functionKind)) {
+    logDebug("template_function_unsupported_kind", {
+      tokenKey: asOptionalString(record.token_key),
+      functionKind,
+    });
+    return undefined;
+  }
+
+  if (reviewStatus !== "approved") {
+    logDebug("template_function_js_not_approved", {
+      tokenKey,
+      functionKind,
+      reviewStatus,
+    });
+    return undefined;
+  }
+
+  const functionSource = asOptionalString(record.function_source);
+  if (!functionSource?.trim()) {
+    logDebug("template_function_js_missing_source", {
+      tokenKey,
+      functionKind,
+    });
+    return undefined;
+  }
+
+  try {
+    return await executeJavaScriptTemplateFunction(functionSource, {
+      tokenKey,
+      config: functionConfig,
+      siteKey: queryConfig.siteKey,
+      releaseChannel: queryConfig.releaseChannel,
+      now: new Date().toISOString(),
+      system: systemContext,
+    });
+  } catch (error) {
+    logError("template_function_js_failed", error, {
+      tokenKey,
+      functionKind,
+    });
+    return undefined;
+  }
+}
+
+async function fetchContentTemplateSystemContext(
+  queryConfig: CmsQueryConfig,
+): Promise<Record<string, unknown>> {
+  const systemContext = buildFallbackContentTemplateSystemContext();
+
+  try {
+    const records = await fetchCollectionRecordsPaged(
+      TEMPLATE_FUNCTIONS_COLLECTION,
+      [
+        "id",
+        "token_key",
+        "status",
+        "function_kind",
+        "handler_key",
+        "function_config",
+        "function_source",
+        "output_type",
+        "review_status",
+        "site_key",
+        "release_channel",
+      ],
+      {
+        _and: [
+          { status: { _eq: "published" } },
+          { release_channel: { _eq: queryConfig.releaseChannel } },
+          ...buildGlobalOrSiteScopeFilter(queryConfig.siteKey),
+        ],
+      },
+      {
+        pageSize: 200,
+        maxPages: 10,
+        sort: "token_key",
+      },
+    );
+
+    const sortedRecords = [...records].sort((left, right) => {
+      const leftSiteKey = asOptionalString(left.site_key)?.trim() ?? "";
+      const rightSiteKey = asOptionalString(right.site_key)?.trim() ?? "";
+      if (leftSiteKey === rightSiteKey) {
+        return (asOptionalString(left.token_key) ?? "").localeCompare(
+          asOptionalString(right.token_key) ?? "",
+        );
+      }
+      if (!leftSiteKey) {
+        return -1;
+      }
+      if (!rightSiteKey) {
+        return 1;
+      }
+      return leftSiteKey.localeCompare(rightSiteKey);
+    });
+
+    for (const record of sortedRecords) {
+      const tokenKey = asOptionalString(record.token_key)?.trim();
+      if (!tokenKey?.startsWith("system.")) {
+        continue;
+      }
+      const value = await resolveTemplateFunctionValue(record, queryConfig, systemContext);
+      if (value === undefined) {
+        continue;
+      }
+      assignNestedTemplateValue(systemContext, tokenKey.slice("system.".length), value);
+    }
+  } catch (error) {
+    logError("template_functions_fetch_failed", error, {
+      collection: TEMPLATE_FUNCTIONS_COLLECTION,
+      siteKey: queryConfig.siteKey,
+      releaseChannel: queryConfig.releaseChannel,
+    });
+  }
+
+  return systemContext;
+}
+
 function stringifyTemplateValue(value: unknown): string {
   if (value === null || value === undefined) {
     return "";
@@ -1887,34 +2420,67 @@ function stringifyTemplateValue(value: unknown): string {
   return "";
 }
 
+function resolveContentTemplateValue(
+  context: ContentTemplateContext,
+  scope: string | undefined,
+  path: string,
+): unknown {
+  if (scope === "props") {
+    return lookupTemplateValue(context.props, path);
+  }
+  if (scope === "content") {
+    return lookupTemplateValue(context.content, path);
+  }
+  if (scope === "system") {
+    return lookupTemplateValue(context.system, path);
+  }
+  return lookupTemplateValue(context.content, path) ?? lookupTemplateValue(context.props, path);
+}
+
+function renderContentTemplateString(
+  templateValue: string,
+  context: ContentTemplateContext,
+): string {
+  let rendered = templateValue;
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = rendered.replace(
+      CONTENT_TEMPLATE_TOKEN_PATTERN,
+      (_match, scope: string | undefined, path: string) => {
+        return stringifyTemplateValue(resolveContentTemplateValue(context, scope, path));
+      },
+    );
+
+    if (next === rendered) {
+      return next;
+    }
+    rendered = next;
+  }
+
+  return rendered;
+}
+
 function renderContentTemplateHtml(
   templateHtml: string,
   contentJson: Record<string, unknown>,
   propsJson: Record<string, unknown>,
+  systemContext: Record<string, unknown>,
 ): string {
-  return templateHtml.replace(
-    /\{\{\s*(?:(content|props)\.)?([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g,
-    (_match, scope: string | undefined, path: string) => {
-      if (scope === "props") {
-        return stringifyTemplateValue(lookupTemplateValue(propsJson, path));
-      }
-      if (scope === "content") {
-        return stringifyTemplateValue(lookupTemplateValue(contentJson, path));
-      }
-      return stringifyTemplateValue(
-        lookupTemplateValue(contentJson, path) ?? lookupTemplateValue(propsJson, path),
-      );
-    },
-  );
+  return renderContentTemplateString(templateHtml, {
+    content: contentJson,
+    props: propsJson,
+    system: systemContext,
+  });
 }
 
 async function fetchSectionsFromBlockCollections(
   queryConfig: CmsQueryConfig,
   layoutConfig: CmsLayoutConfig,
-): Promise<{ hero: AppShellSection | null; sections: AppShellSection[] }> {
+): Promise<{ hero: AppShellSection | null; sections: AppShellSection[]; cssParts: string[] }> {
   type RenderResult = {
     hero: AppShellSection | null;
     sections: AppShellSection[];
+    cssParts?: string[];
   };
 
   const blockLinks = (
@@ -1948,8 +2514,10 @@ async function fetchSectionsFromBlockCollections(
     });
 
   if (blockLinks.length === 0) {
-    return { hero: null, sections: [] };
+    return { hero: null, sections: [], cssParts: [] };
   }
+
+  const contentTemplateSystemContext = await fetchContentTemplateSystemContext(queryConfig);
 
   const richTextIds = dedupeStrings(
     blockLinks
@@ -2306,9 +2874,14 @@ async function fetchSectionsFromBlockCollections(
     aggregate: RenderResult,
     next: RenderResult,
   ): RenderResult => {
+    const cssParts = dedupeStrings([
+      ...(aggregate.cssParts ?? []),
+      ...(next.cssParts ?? []),
+    ]);
     const merged: RenderResult = {
       hero: aggregate.hero,
       sections: [...aggregate.sections],
+      ...(cssParts.length > 0 ? { cssParts } : {}),
     };
 
     if (next.hero) {
@@ -2407,6 +2980,7 @@ async function fetchSectionsFromBlockCollections(
 
       const templateRecord = resolveContentTemplateRecordForRef(record);
       const templateHtml = asOptionalString(templateRecord?.html_template)?.trim() || "{{body_html}}";
+      const templateCss = asOptionalString(templateRecord?.css)?.trim();
       const parsedContent = parseJsonIfString(contentItem.content_json);
       const contentJson = isRecord(parsedContent) ? parsedContent : {};
       const parsedProps = parseJsonIfString(record.props_json);
@@ -2415,7 +2989,12 @@ async function fetchSectionsFromBlockCollections(
         asOptionalString(record.template_key)?.trim()
         || asOptionalString(templateRecord?.template_key)?.trim()
         || "rich-text-body-v1";
-      const renderedHtml = renderContentTemplateHtml(templateHtml, contentJson, propsJson);
+      const renderedHtml = renderContentTemplateHtml(
+        templateHtml,
+        contentJson,
+        propsJson,
+        contentTemplateSystemContext,
+      );
 
       return {
         hero: null,
@@ -2433,6 +3012,7 @@ async function fetchSectionsFromBlockCollections(
             slot: configuredSlot,
           },
         ],
+        ...(templateCss ? { cssParts: [templateCss] } : {}),
       };
     }
 
@@ -2524,7 +3104,11 @@ async function fetchSectionsFromBlockCollections(
     result = mergeRenderResult(result, blockResult);
   }
 
-  return result;
+  return {
+    hero: result.hero,
+    sections: result.sections,
+    cssParts: dedupeStrings(result.cssParts ?? []),
+  };
 }
 
 async function fetchLayoutTemplateRecord(
@@ -2677,6 +3261,7 @@ async function fetchOriginContent(
 
   let hero: AppShellSection | null = null;
   let sections = extractHomepageSections(record.blocks);
+  let contentTemplateCssParts: string[] = [];
   const relationBlocksWereEmpty = sections.length === 0;
   const hasMissingSlotContext = sections.some((section) => {
     const slot = asOptionalString(section.slot)?.trim();
@@ -2691,6 +3276,7 @@ async function fetchOriginContent(
         hero = graphBlocks.hero;
       }
       sections = graphBlocks.sections;
+      contentTemplateCssParts = graphBlocks.cssParts;
       logDebug("origin_blocks_graph_fetch_used", {
         cacheKey: cacheConfig.key,
         reason:
@@ -2830,7 +3416,7 @@ async function fetchOriginContent(
   const darkCss = darkCssRaw.trim();
   const themeCssLight = lightCss ? rewriteAbsoluteDirectusAssetUrls(lightCss) : undefined;
   const themeCssDark = darkCss ? rewriteAbsoluteDirectusAssetUrls(darkCss) : (themeCssLight ?? undefined);
-  const cssParts = [layoutCss]
+  const cssParts = [layoutCss, ...contentTemplateCssParts]
     .map((value) => (typeof value === "string" ? value.trim() : ""))
     .filter((value) => value.length > 0);
   const renderedCss =

@@ -119,6 +119,26 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "CMS_TEMPLATE_FUNCTION_WORKER_LOADER_BINDING"
+      text = var.cms_template_function_worker_loader_binding
+    },
+    {
+      type = "plain_text"
+      name = "CMS_TEMPLATE_FUNCTION_WORKER_COMPATIBILITY_DATE"
+      text = var.worker_compatibility_date
+    },
+    {
+      type = "plain_text"
+      name = "CMS_TEMPLATE_FUNCTION_EXECUTION_TIMEOUT_MS"
+      text = tostring(var.cms_template_function_execution_timeout_ms)
+    },
+    {
+      type = "plain_text"
+      name = "CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED"
+      text = tostring(var.cms_template_function_local_eval_enabled)
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_AUTH_TOKEN_URL"
       text = local.directus_auth_token_url_effective
     },
@@ -550,4 +570,41 @@ resource "cloudflare_workers_deployment" "app_production" {
       percentage = 100
     }
   ]
+}
+
+resource "terraform_data" "template_function_worker_loader_deployment" {
+  input = {
+    account_id       = var.cloudflare_account_id
+    entry_file       = local.worker_entry_file
+    loader_binding   = var.cms_template_function_worker_loader_binding
+    script_name      = cloudflare_worker.app_production.name
+    version_id       = cloudflare_worker_version.app_production.id
+  }
+
+  triggers_replace = {
+    deployment_id  = cloudflare_workers_deployment.app_production.id
+    entry_sha256   = filesha256(local.worker_entry_file)
+    loader_binding = var.cms_template_function_worker_loader_binding
+    script_name    = cloudflare_worker.app_production.name
+    version_id     = cloudflare_worker_version.app_production.id
+  }
+
+  depends_on = [
+    cloudflare_workers_deployment.app_production,
+  ]
+
+  provisioner "local-exec" {
+    interpreter = ["/bin/sh", "-c"]
+    command     = "python3 scripts/deploy-worker-loader-version.py"
+
+    environment = {
+      CLOUDFLARE_ACCOUNT_ID   = self.input.account_id
+      CLOUDFLARE_API_TOKEN    = var.cloudflare_token
+      WORKER_ENTRY_FILE       = self.input.entry_file
+      WORKER_LOADER_BINDING   = self.input.loader_binding
+      WORKER_MAIN_MODULE      = "worker.js"
+      WORKER_SCRIPT_NAME      = self.input.script_name
+      WORKER_VERSION_ID       = self.input.version_id
+    }
+  }
 }

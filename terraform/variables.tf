@@ -208,6 +208,37 @@ variable "worker_compatibility_flags" {
   nullable    = false
 }
 
+variable "cms_template_function_worker_loader_binding" {
+  description = "Cloudflare Dynamic Worker Loader binding name used by the shell for approved JavaScript CMS template functions."
+  type        = string
+  default     = "TEMPLATE_FUNCTION_LOADER"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[A-Za-z_][A-Za-z0-9_]*$", var.cms_template_function_worker_loader_binding))
+    error_message = "cms_template_function_worker_loader_binding must be a valid JavaScript binding identifier."
+  }
+}
+
+variable "cms_template_function_execution_timeout_ms" {
+  description = "Maximum time the shell waits for one CMS JavaScript template function execution."
+  type        = number
+  default     = 1000
+  nullable    = false
+
+  validation {
+    condition     = var.cms_template_function_execution_timeout_ms >= 50 && var.cms_template_function_execution_timeout_ms <= 10000
+    error_message = "cms_template_function_execution_timeout_ms must be between 50 and 10000."
+  }
+}
+
+variable "cms_template_function_local_eval_enabled" {
+  description = "Enable direct local eval/new Function fallback for CMS JavaScript template functions when no Dynamic Worker Loader binding exists. Keep false for Cloudflare deployments."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "worker_preview_hostname" {
   description = "Optional explicit preview custom domain hostname. Defaults to <project_name>-preview.<domain>."
   type        = string

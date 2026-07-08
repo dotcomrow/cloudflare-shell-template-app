@@ -2675,16 +2675,7 @@ async function fetchOriginContent(
     throw new Error(`Homepage content not found for slug '${queryConfig.slug}'.`);
   }
 
-  const pageHero: AppShellSection = {
-    id: asOptionalString(record.id),
-    slug: asOptionalString(record.slug),
-    title: asOptionalString(record.title),
-    subtitle: asOptionalString(record.seo_title),
-    body: asOptionalString(record.seo_description),
-    status: asOptionalString(record.status),
-    blocks: record.blocks,
-  };
-  let hero: AppShellSection = pageHero;
+  let hero: AppShellSection | null = null;
   let sections = extractHomepageSections(record.blocks);
   const relationBlocksWereEmpty = sections.length === 0;
   const hasMissingSlotContext = sections.some((section) => {

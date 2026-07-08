@@ -29,7 +29,7 @@ variable "cloudflare_zone_id" {
 }
 
 variable "r2_access_key_id" {
-  description = "Cloudflare R2 S3 API access key ID used by the Terraform workspace that manages R2 media cache buckets. For Cloudflare API tokens this is the token id returned by /user/tokens/verify or /accounts/<account_id>/tokens/verify."
+  description = "Deprecated legacy Cloudflare R2 S3 API access key ID. Current Terraform-managed cache buckets use cloudflare_token and the Cloudflare R2 REST API instead."
   type        = string
   default     = ""
   nullable    = false
@@ -37,7 +37,7 @@ variable "r2_access_key_id" {
 }
 
 variable "r2_secret_access_key" {
-  description = "Optional Cloudflare R2 S3 API secret access key used by the Terraform workspace that manages R2 media cache buckets. Leave empty to derive it from cloudflare_token."
+  description = "Deprecated legacy Cloudflare R2 S3 API secret access key. Current Terraform-managed cache buckets use cloudflare_token and the Cloudflare R2 REST API instead."
   type        = string
   default     = ""
   nullable    = false

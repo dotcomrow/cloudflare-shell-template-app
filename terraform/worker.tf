@@ -29,6 +29,11 @@ resource "cloudflare_worker_version" "app_production" {
   account_id = var.cloudflare_account_id
   worker_id  = cloudflare_worker.app_production.id
 
+  depends_on = [
+    terraform_data.empty_r2_media_cache_preview,
+    terraform_data.empty_r2_media_cache_production,
+  ]
+
   compatibility_date  = var.worker_compatibility_date
   compatibility_flags = var.worker_compatibility_flags
   main_module         = "worker.js"

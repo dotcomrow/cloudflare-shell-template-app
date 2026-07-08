@@ -122,6 +122,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function buildGlobalOrSiteScopeFilter(siteKey: string): Record<string, unknown>[] {
+  const normalizedSiteKey = siteKey.trim();
+  if (!normalizedSiteKey) {
+    return [];
+  }
+
+  return [
+    {
+      _or: [
+        { site_key: { _empty: true } },
+        { site_key: { _eq: normalizedSiteKey } },
+      ],
+    },
+  ];
+}
+
 function asBoolean(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined) {
     return fallback;
@@ -2035,17 +2051,7 @@ async function fetchSectionsFromBlockCollections(
 
   const contentItemMap = new Map<string, Record<string, unknown>>();
   if (contentItemIds.length > 0) {
-    const siteScopeClauses: Record<string, unknown>[] = queryConfig.siteKey
-      ? [
-          {
-            _or: [
-              { site_key: { _null: true } },
-              { site_key: { _eq: "" } },
-              { site_key: { _eq: queryConfig.siteKey } },
-            ],
-          },
-        ]
-      : [];
+    const siteScopeClauses = buildGlobalOrSiteScopeFilter(queryConfig.siteKey);
     const contentItemRecords = await fetchCollectionRecordsPaged(
       CONTENT_ITEMS_COLLECTION,
       [
@@ -2083,17 +2089,7 @@ async function fetchSectionsFromBlockCollections(
   const contentTemplateById = new Map<string, Record<string, unknown>>();
   const contentTemplateByScopedKey = new Map<string, Record<string, unknown>>();
   if (contentTemplateIds.length > 0 || contentTemplateKeys.length > 0) {
-    const siteScopeClauses: Record<string, unknown>[] = queryConfig.siteKey
-      ? [
-          {
-            _or: [
-              { site_key: { _null: true } },
-              { site_key: { _eq: "" } },
-              { site_key: { _eq: queryConfig.siteKey } },
-            ],
-          },
-        ]
-      : [];
+    const siteScopeClauses = buildGlobalOrSiteScopeFilter(queryConfig.siteKey);
     const templateIdentityClauses: Record<string, unknown>[] = [];
     if (contentTemplateIds.length > 0) {
       templateIdentityClauses.push({ id: { _in: contentTemplateIds } });

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { fetchAppShellCacheVersion } from "@lib/cms/directus";
+import { fetchAppShellCacheVersion, normalizeCmsContentSlug } from "@lib/cms/directus";
+import type { NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
 
@@ -9,11 +10,11 @@ const NO_STORE_HEADERS = {
   Expires: "0",
 };
 
-export async function GET() {
-  const version = await fetchAppShellCacheVersion();
+export async function GET(request: NextRequest) {
+  const slug = normalizeCmsContentSlug(request.nextUrl.searchParams.get("slug"));
+  const version = await fetchAppShellCacheVersion({ slug });
   return NextResponse.json(version, {
     status: 200,
     headers: NO_STORE_HEADERS,
   });
 }
-

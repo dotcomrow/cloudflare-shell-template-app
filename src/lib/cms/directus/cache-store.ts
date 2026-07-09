@@ -43,6 +43,7 @@ export async function writeCache(
   const expiresAtEpoch = now + ttlSeconds;
   const payload = JSON.stringify({
     collection: content.collection,
+    slug: content.slug,
     hero: content.hero,
     sections: content.sections,
     renderedHtml: content.renderedHtml,

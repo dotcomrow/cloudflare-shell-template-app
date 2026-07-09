@@ -39,8 +39,13 @@ function buildCacheVersionCheckScript(versionEndpoint: string, versionQueryParam
 
   const endpoint = ${endpointJson};
   const queryParam = ${queryParamJson};
+  const cmsSlug = (root.dataset.cmsSlug || "").trim();
+  const versionUrl = new URL(endpoint, window.location.origin);
+  if (cmsSlug) {
+    versionUrl.searchParams.set("slug", cmsSlug);
+  }
 
-  fetch(endpoint, {
+  fetch(versionUrl.toString(), {
     method: "GET",
     cache: "no-store",
     credentials: "same-origin",

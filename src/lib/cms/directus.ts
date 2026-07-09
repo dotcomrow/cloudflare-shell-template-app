@@ -87,9 +87,11 @@ import {
 } from "./directus/render";
 import type {
   AppShellCacheVersion,
+  AppShellCachePurgeOptions,
   AppShellCachePurgeResult,
   AppShellCacheRefreshOptions,
   AppShellCacheRefreshResult,
+  AppShellContentOptions,
   AppShellContent,
   AppShellSection,
   CmsAnalyticsConfig,
@@ -160,6 +162,29 @@ function requireNonEmptyEnv(name: string): string {
     throw new Error(`Missing required environment variable '${name}'.`);
   }
   return value.trim();
+}
+
+export function normalizeCmsContentSlug(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const normalized = value
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+  if (!normalized) {
+    return undefined;
+  }
+
+  const segments = normalized.split("/").filter(Boolean);
+  if (segments.length === 0) {
+    return undefined;
+  }
+
+  const valid = segments.every((segment) => /^[a-z0-9][a-z0-9._-]{0,127}$/.test(segment));
+  return valid ? segments.join("/") : undefined;
 }
 
 function requireBooleanEnv(name: string): boolean {
@@ -981,7 +1006,7 @@ function parseJsonIfString(value: unknown): unknown {
   }
 }
 
-function readQueryConfig(): CmsQueryConfig {
+function readQueryConfig(options: AppShellContentOptions = {}): CmsQueryConfig {
   const collection = sanitizeIdentifier(
     process.env.DIRECTUS_CONTENT_COLLECTION,
     DEFAULT_COLLECTION,
@@ -990,11 +1015,12 @@ function readQueryConfig(): CmsQueryConfig {
     process.env.DIRECTUS_CONTENT_SLUG_FIELD,
     DEFAULT_SLUG_FIELD,
   );
+  const slug = normalizeCmsContentSlug(options.slug) ?? requireNonEmptyEnv("DIRECTUS_CONTENT_SLUG");
 
   return {
     collection,
     fields: parseFields(process.env.DIRECTUS_CONTENT_FIELDS),
-    slug: requireNonEmptyEnv("DIRECTUS_CONTENT_SLUG"),
+    slug,
     slugField,
     siteKey: requireNonEmptyEnv("DIRECTUS_CONTENT_SITE_KEY"),
     releaseChannel: requireReleaseChannelEnv("DIRECTUS_CONTENT_RELEASE_CHANNEL"),
@@ -3463,6 +3489,7 @@ async function fetchOriginContent(
 
   return {
     collection: queryConfig.collection,
+    slug: queryConfig.slug,
     releaseChannel: queryConfig.releaseChannel,
     hero,
     sections,
@@ -3508,8 +3535,10 @@ async function fetchOriginContent(
   };
 }
 
-export async function fetchAppShellOriginContent(): Promise<AppShellContent> {
-  const queryConfig = readQueryConfig();
+export async function fetchAppShellOriginContent(
+  options: AppShellContentOptions = {},
+): Promise<AppShellContent> {
+  const queryConfig = readQueryConfig(options);
   const cacheConfig = readCacheConfig(queryConfig);
 
   try {
@@ -3522,6 +3551,7 @@ export async function fetchAppShellOriginContent(): Promise<AppShellContent> {
     });
     return {
       collection: queryConfig.collection,
+      slug: queryConfig.slug,
       releaseChannel: queryConfig.releaseChannel,
       hero: null,
       sections: [],
@@ -3675,6 +3705,7 @@ function sanitizeCachedContent(
 
   return {
     collection: queryConfig.collection,
+    slug: queryConfig.slug,
     releaseChannel: queryConfig.releaseChannel,
     hero,
     sections,
@@ -3720,8 +3751,10 @@ function sanitizeCachedContent(
   };
 }
 
-export async function purgeAppShellCache(): Promise<AppShellCachePurgeResult> {
-  const queryConfig = readQueryConfig();
+export async function purgeAppShellCache(
+  options: AppShellCachePurgeOptions = {},
+): Promise<AppShellCachePurgeResult> {
+  const queryConfig = readQueryConfig(options);
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
 
@@ -3730,6 +3763,7 @@ export async function purgeAppShellCache(): Promise<AppShellCachePurgeResult> {
     return {
       ok: false,
       cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
       fetchedAt: new Date().toISOString(),
       mode: "purge",
       error: "D1 CACHE binding is missing.",
@@ -3743,6 +3777,7 @@ export async function purgeAppShellCache(): Promise<AppShellCachePurgeResult> {
     return {
       ok: true,
       cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
       fetchedAt: new Date().toISOString(),
       purgedEntries,
       mode: "purge",
@@ -3753,6 +3788,7 @@ export async function purgeAppShellCache(): Promise<AppShellCachePurgeResult> {
     return {
       ok: false,
       cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
       fetchedAt: new Date().toISOString(),
       mode: "purge",
       error: error instanceof Error ? error.message : "Unknown purge error.",
@@ -3764,7 +3800,7 @@ export async function purgeAppShellCache(): Promise<AppShellCachePurgeResult> {
 export async function refreshAppShellCache(
   options: AppShellCacheRefreshOptions = {},
 ): Promise<AppShellCacheRefreshResult> {
-  const queryConfig = readQueryConfig();
+  const queryConfig = readQueryConfig(options);
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
   const purgeAll = options.purgeAll === true;
@@ -3782,6 +3818,7 @@ export async function refreshAppShellCache(
     return {
       ok: false,
       cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
       fetchedAt: new Date().toISOString(),
       mode,
       error: "D1 CACHE binding is missing.",
@@ -3822,6 +3859,7 @@ export async function refreshAppShellCache(
     return {
       ok: true,
       cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
       contentHash: originContent.contentHash,
       assetsDiscovered,
       assetsPrewarmed,
@@ -3837,6 +3875,7 @@ export async function refreshAppShellCache(
     return {
       ok: false,
       cacheKey: cacheConfig.key,
+      slug: queryConfig.slug,
       fetchedAt: new Date().toISOString(),
       purgedEntries,
       mode,
@@ -3853,6 +3892,7 @@ function cacheMissResponse(
 ): AppShellContent {
   return {
     collection: queryConfig.collection,
+    slug: queryConfig.slug,
     releaseChannel: queryConfig.releaseChannel,
     hero: null,
     sections: [],
@@ -3866,8 +3906,10 @@ function cacheMissResponse(
   };
 }
 
-export async function fetchAppShellContent(): Promise<AppShellContent> {
-  const queryConfig = readQueryConfig();
+export async function fetchAppShellContent(
+  options: AppShellContentOptions = {},
+): Promise<AppShellContent> {
+  const queryConfig = readQueryConfig(options);
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
   logDebug("content_fetch_start", {
@@ -3940,7 +3982,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
 
       try {
         logDebug("cache_hit_stale_refresh_attempt", { cacheKey: cacheConfig.key });
-        const refreshed = await refreshAppShellCache();
+        const refreshed = await refreshAppShellCache({ slug: queryConfig.slug });
         if (refreshed.ok) {
           const latest = await readCache(db, cacheConfig.key);
           if (latest) {
@@ -3971,7 +4013,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
       logError("cache_hit_parse_failed", error, { cacheKey: cacheConfig.key });
       try {
         logDebug("cache_hit_parse_failed_refresh_attempt", { cacheKey: cacheConfig.key });
-        const refreshed = await refreshAppShellCache();
+        const refreshed = await refreshAppShellCache({ slug: queryConfig.slug });
         if (refreshed.ok) {
           const latest = await readCache(db, cacheConfig.key);
           if (latest) {
@@ -4009,7 +4051,7 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
     );
   }
 
-  const refreshed = await refreshAppShellCache();
+  const refreshed = await refreshAppShellCache({ slug: queryConfig.slug });
   if (!refreshed.ok) {
     logDebug("cache_miss_refresh_failed", {
       cacheKey: cacheConfig.key,
@@ -4055,10 +4097,13 @@ export async function fetchAppShellContent(): Promise<AppShellContent> {
   }
 }
 
-export async function fetchAppShellCacheVersion(): Promise<AppShellCacheVersion> {
-  const content = await fetchAppShellContent();
+export async function fetchAppShellCacheVersion(
+  options: AppShellContentOptions = {},
+): Promise<AppShellCacheVersion> {
+  const content = await fetchAppShellContent(options);
   return {
     cacheKey: content.cacheKey,
+    slug: content.slug,
     contentHash: content.contentHash ?? null,
     fetchedAt: content.fetchedAt,
     cacheState: content.cacheState,

@@ -9,7 +9,7 @@ type PersistedPayload = {
   content: AppShellContent;
 };
 
-const CLIENT_CACHE_KEY = "suncoast:cms:app-shell:v1";
+const CLIENT_CACHE_KEY_PREFIX = "suncoast:cms:app-shell:v1";
 const log = createClientLogger("app-shell-client");
 
 function asText(value: unknown, fallback = ""): string {
@@ -67,9 +67,13 @@ function hasRenderableContent(content: AppShellContent): boolean {
   return Boolean(content.hero) || content.sections.length > 0;
 }
 
-function loadPersistedContent(): AppShellContent | null {
+function clientCacheKeyFor(content: AppShellContent): string {
+  return `${CLIENT_CACHE_KEY_PREFIX}:${content.cacheKey}`;
+}
+
+function loadPersistedContent(cacheKey: string): AppShellContent | null {
   try {
-    const raw = localStorage.getItem(CLIENT_CACHE_KEY);
+    const raw = localStorage.getItem(`${CLIENT_CACHE_KEY_PREFIX}:${cacheKey}`);
     if (!raw) {
       return null;
     }
@@ -97,7 +101,7 @@ function persistContent(content: AppShellContent): void {
       cachedAt: new Date().toISOString(),
       content,
     };
-    localStorage.setItem(CLIENT_CACHE_KEY, JSON.stringify(payload));
+    localStorage.setItem(clientCacheKeyFor(content), JSON.stringify(payload));
     log.debug("device_cache_persisted", {
       cacheKey: content.cacheKey,
       sectionCount: content.sections.length,
@@ -130,7 +134,7 @@ export default function AppShellClient({
       return;
     }
 
-    const fallback = loadPersistedContent();
+    const fallback = loadPersistedContent(initialContent.cacheKey);
     if (fallback) {
       log.warn("using_device_cache_fallback", {
         fallbackCacheKey: fallback.cacheKey,

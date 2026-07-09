@@ -46,6 +46,10 @@ export type CmsQueryConfig = {
   useSlugFilter: boolean;
 };
 
+export type AppShellContentOptions = {
+  slug?: string;
+};
+
 export type CmsLayoutConfig = {
   collection: string;
   fields: string[];
@@ -127,6 +131,7 @@ export type AppShellSection = {
 
 export type AppShellContent = {
   collection: string;
+  slug: string;
   releaseChannel: "preview" | "prod";
   hero: AppShellSection | null;
   sections: AppShellSection[];
@@ -175,6 +180,7 @@ export type AppShellContent = {
 
 export type AppShellCacheVersion = {
   cacheKey: string;
+  slug: string;
   contentHash: string | null;
   fetchedAt?: string;
   cacheState: AppShellContent["cacheState"];
@@ -183,6 +189,7 @@ export type AppShellCacheVersion = {
 export type AppShellCacheRefreshResult = {
   ok: boolean;
   cacheKey: string;
+  slug: string;
   contentHash?: string;
   assetsDiscovered?: number;
   assetsPrewarmed?: number;
@@ -198,6 +205,7 @@ export type AppShellCacheRefreshResult = {
 export type AppShellCachePurgeResult = {
   ok: boolean;
   cacheKey: string;
+  slug: string;
   fetchedAt: string;
   purgedEntries?: number;
   mode: "purge";
@@ -208,6 +216,11 @@ export type AppShellCachePurgeResult = {
 export type AppShellCacheRefreshOptions = {
   purgeAll?: boolean;
   assetBaseUrl?: string;
+  slug?: string;
+};
+
+export type AppShellCachePurgeOptions = {
+  slug?: string;
 };
 
 export type PageBlockLink = {

@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { purgeAppShellCache, refreshAppShellCache } from "@lib/cms/directus";
+import {
+  normalizeCmsContentSlug,
+  purgeAppShellCache,
+  refreshAppShellCache,
+} from "@lib/cms/directus";
 import { verifyRefreshBearerToken } from "@lib/auth/verifyRefreshToken";
 import { createServerLogger, summarizeUrlForLog } from "@lib/cms/logging";
 
@@ -8,6 +12,7 @@ type AuthResult =
   | { ok: false; reason: string };
 
 type RefreshMode = "refresh" | "purge" | "purge-and-refresh";
+type RefreshPayload = Record<string, unknown>;
 
 const DEFAULT_REFRESH_MAX_ATTEMPTS = 4;
 const DEFAULT_REFRESH_RETRY_BASE_MS = 500;
@@ -76,6 +81,32 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function readRefreshPayload(request: NextRequest): Promise<RefreshPayload> {
+  if (request.method !== "POST") {
+    return {};
+  }
+
+  try {
+    const payload = await request.clone().json();
+    return payload && typeof payload === "object" && !Array.isArray(payload)
+      ? (payload as RefreshPayload)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function readPayloadString(payload: RefreshPayload, key: string): string | undefined {
+  const value = payload[key];
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  return undefined;
+}
+
 function isRetryableRefreshError(error: string | undefined): boolean {
   if (!error) {
     return false;
@@ -97,35 +128,37 @@ function isRetryableRefreshError(error: string | undefined): boolean {
   );
 }
 
-async function resolveRefreshMode(request: NextRequest): Promise<RefreshMode> {
+function resolveRefreshMode(request: NextRequest, payload: RefreshPayload): RefreshMode {
   const queryMode = normalizeRefreshMode(request.nextUrl.searchParams.get("mode") ?? undefined);
   if (queryMode) {
     return queryMode;
   }
 
   if (request.method === "POST") {
-    try {
-      const payload = (await request.clone().json()) as Record<string, unknown>;
-      const bodyMode = normalizeRefreshMode(
-        typeof payload.mode === "string" ? payload.mode : undefined,
-      );
-      if (bodyMode) {
-        return bodyMode;
-      }
+    const bodyMode = normalizeRefreshMode(readPayloadString(payload, "mode"));
+    if (bodyMode) {
+      return bodyMode;
+    }
 
-      const purgeAll = readBoolean(payload.purge_all);
-      if (purgeAll === true) {
-        return "purge-and-refresh";
-      }
-      if (purgeAll === false) {
-        return "refresh";
-      }
-    } catch {
-      // ignore non-JSON body
+    const purgeAll = readBoolean(payload.purge_all);
+    if (purgeAll === true) {
+      return "purge-and-refresh";
+    }
+    if (purgeAll === false) {
+      return "refresh";
     }
   }
 
   return readDefaultRefreshMode();
+}
+
+function resolveRefreshSlug(request: NextRequest, payload: RefreshPayload): string | undefined {
+  return (
+    normalizeCmsContentSlug(request.nextUrl.searchParams.get("slug")) ??
+    normalizeCmsContentSlug(request.nextUrl.searchParams.get("page_slug")) ??
+    normalizeCmsContentSlug(readPayloadString(payload, "slug")) ??
+    normalizeCmsContentSlug(readPayloadString(payload, "page_slug"))
+  );
 }
 
 async function authorized(request: NextRequest): Promise<AuthResult> {
@@ -184,10 +217,12 @@ export async function handleRefreshRequest(request: NextRequest) {
     );
   }
 
-  const mode = await resolveRefreshMode(request);
-  log.info("refresh_mode_resolved", { mode });
+  const payload = await readRefreshPayload(request);
+  const mode = resolveRefreshMode(request, payload);
+  const slug = resolveRefreshSlug(request, payload);
+  log.info("refresh_mode_resolved", { mode, slug: slug ?? null });
   if (mode === "purge") {
-    const result = await purgeAppShellCache();
+    const result = await purgeAppShellCache({ slug });
     log.info("purge_completed", { ok: result.ok, purgedEntries: result.purgedEntries ?? null });
     return NextResponse.json(result, { status: result.ok ? 200 : 500 });
   }
@@ -213,18 +248,20 @@ export async function handleRefreshRequest(request: NextRequest) {
       attempt,
       maxAttempts,
       mode,
+      slug: slug ?? null,
       assetBaseUrl: summarizeUrlForLog(assetBaseUrl),
     });
     const result =
       mode === "purge-and-refresh"
-        ? await refreshAppShellCache({ purgeAll: true, assetBaseUrl })
-        : await refreshAppShellCache({ assetBaseUrl });
+        ? await refreshAppShellCache({ purgeAll: true, assetBaseUrl, slug })
+        : await refreshAppShellCache({ assetBaseUrl, slug });
 
     if (result.ok) {
       log.info("refresh_attempt_success", {
         attempt,
         maxAttempts,
         mode,
+        slug: result.slug,
       });
       return NextResponse.json(result, { status: 200 });
     }
@@ -235,6 +272,7 @@ export async function handleRefreshRequest(request: NextRequest) {
       attempt,
       maxAttempts,
       mode,
+      slug: slug ?? null,
       retryable,
       error: result.error,
     });
@@ -242,6 +280,7 @@ export async function handleRefreshRequest(request: NextRequest) {
       attempt,
       maxAttempts,
       mode,
+      slug: slug ?? null,
       retryable,
       error: result.error,
     });
@@ -259,6 +298,7 @@ export async function handleRefreshRequest(request: NextRequest) {
 
   log.error("refresh_exhausted", {
     mode,
+    slug: slug ?? null,
     maxAttempts,
     error: lastResult?.error ?? "Refresh failed.",
   });

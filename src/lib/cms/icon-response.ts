@@ -108,11 +108,19 @@ export function selectCmsIconUrl(
   }
 }
 
-export function cmsIconRouteUrl(kind: CmsIconKind, contentHash?: string): string {
+export function cmsIconRouteUrl(
+  kind: CmsIconKind,
+  contentHash?: string,
+  slug?: string,
+): string {
   const params = new URLSearchParams({ kind });
   const cmsv = asNonEmptyString(contentHash);
   if (cmsv) {
     params.set("cmsv", cmsv);
+  }
+  const pageSlug = asNonEmptyString(slug);
+  if (pageSlug) {
+    params.set("slug", pageSlug);
   }
   return `/api/cms/icon?${params.toString()}`;
 }

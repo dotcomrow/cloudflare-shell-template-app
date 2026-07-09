@@ -1,6 +1,7 @@
 import {
   fetchAppShellContent,
   fetchAppShellOriginContent,
+  normalizeCmsContentSlug,
   type AppShellContent,
 } from "@lib/cms/directus";
 import packageJson from "../../package.json";
@@ -23,6 +24,14 @@ import ShellAuthProfileButton from "./ShellAuthProfileButton";
 import ThemeModeSelector from "./ThemeModeSelector";
 
 export const dynamic = "force-dynamic";
+
+type PageRouteParams = {
+  slug?: string[] | string;
+};
+
+type PageProps = {
+  params?: Promise<PageRouteParams>;
+};
 
 const GRAPHQL_AUTH_TOKEN_STORAGE_KEYS = [
   "suncoast.auth.access_token",
@@ -891,7 +900,7 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
     const normalizedUrl = asNonEmptyString(url);
     if (!normalizedUrl) return undefined;
     if (isDataImageUrl(normalizedUrl)) {
-      return cmsIconRouteUrl(kind, content.contentHash);
+      return cmsIconRouteUrl(kind, content.contentHash, content.slug);
     }
     return normalizedUrl;
   };
@@ -984,18 +993,32 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
   return undefined;
 }
 
-const resolvePageContent = cache(async (): Promise<AppShellContent> => {
-  const cachedContent = await fetchAppShellContent();
+function resolveRouteSlugFromParams(params: PageRouteParams | undefined): string | undefined {
+  const rawSlug = params?.slug;
+  if (Array.isArray(rawSlug)) {
+    return normalizeCmsContentSlug(rawSlug.join("/"));
+  }
+  return normalizeCmsContentSlug(rawSlug);
+}
+
+async function resolveRouteSlug(props: PageProps): Promise<string | undefined> {
+  const params = await props?.params;
+  return resolveRouteSlugFromParams(params);
+}
+
+const resolvePageContent = cache(async (slug?: string): Promise<AppShellContent> => {
+  const cachedContent = await fetchAppShellContent({ slug });
   const shouldUseOriginFallback =
     allowRuntimeOriginFallback() && !hasRenderableContent(cachedContent);
   if (shouldUseOriginFallback) {
-    return fetchAppShellOriginContent();
+    return fetchAppShellOriginContent({ slug });
   }
   return cachedContent;
 });
 
-export async function generateMetadata(): Promise<Metadata> {
-  const content = await resolvePageContent();
+export async function generateMetadata(props: PageProps): Promise<Metadata> {
+  const slug = await resolveRouteSlug(props);
+  const content = await resolvePageContent(slug);
 
   const metadata: Metadata = {};
   if (content.headTitle) {
@@ -1027,8 +1050,9 @@ export async function generateMetadata(): Promise<Metadata> {
   return metadata;
 }
 
-export async function generateViewport(): Promise<Viewport> {
-  const content = await resolvePageContent();
+export async function generateViewport(props: PageProps): Promise<Viewport> {
+  const slug = await resolveRouteSlug(props);
+  const content = await resolvePageContent(slug);
   const viewport: Viewport = {
     width: "device-width",
     initialScale: 1,
@@ -1040,10 +1064,11 @@ export async function generateViewport(): Promise<Viewport> {
   return viewport;
 }
 
-export default async function HomePage() {
+export default async function HomePage(props: PageProps) {
   const requestHeaders = await headers();
   const nonce = requestHeaders.get("x-nonce") ?? undefined;
-  const content = await resolvePageContent();
+  const slug = await resolveRouteSlug(props);
+  const content = await resolvePageContent(slug);
 
   if (content.renderedHtml.trim().length === 0) {
     throw new Error(content.error ?? "No CMS HTML content is configured for this page.");
@@ -1234,6 +1259,7 @@ export default async function HomePage() {
         data-source={content.source}
         data-cache-state={content.cacheState}
         data-cache-key={content.cacheKey}
+        data-cms-slug={content.slug}
         data-release-channel={content.releaseChannel}
         data-content-hash={content.contentHash}
         data-shell-build-stamp={shellBuildStamp}

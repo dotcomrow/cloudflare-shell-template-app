@@ -1,0 +1,174 @@
+import type { AppShellContent } from "@lib/cms/directus/types";
+
+export type CmsIconKind =
+  | "icon"
+  | "shortcut"
+  | "apple"
+  | "mask"
+  | "icon-svg"
+  | "icon-16"
+  | "icon-32"
+  | "icon-180"
+  | "icon-192"
+  | "icon-512";
+
+const DEFAULT_ICON_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=86400";
+
+function asNonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+export function isDataImageUrl(value: string | undefined): boolean {
+  return /^data:image\/[a-z0-9.+-]+[;,]/i.test(value ?? "");
+}
+
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value.replace(/\s+/g, ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function decodeDataImageUrl(value: string): { body: Uint8Array; contentType: string } | null {
+  const commaIndex = value.indexOf(",");
+  if (!value.toLowerCase().startsWith("data:") || commaIndex < 0) {
+    return null;
+  }
+
+  const metadata = value.slice(5, commaIndex);
+  const rawPayload = value.slice(commaIndex + 1);
+  const parts = metadata.split(";").map((part) => part.trim()).filter(Boolean);
+  const mediaType = (parts[0] || "text/plain").toLowerCase();
+  if (!mediaType.startsWith("image/")) {
+    return null;
+  }
+
+  const isBase64 = parts.some((part) => part.toLowerCase() === "base64");
+  if (isBase64) {
+    return {
+      body: decodeBase64(rawPayload),
+      contentType: mediaType,
+    };
+  }
+
+  let textPayload = rawPayload;
+  try {
+    textPayload = decodeURIComponent(rawPayload);
+  } catch {
+    textPayload = rawPayload;
+  }
+
+  const contentType =
+    mediaType === "image/svg+xml" ? "image/svg+xml; charset=utf-8" : mediaType;
+  return {
+    body: new TextEncoder().encode(textPayload),
+    contentType,
+  };
+}
+
+export function selectCmsIconUrl(
+  content: AppShellContent,
+  kind: CmsIconKind | string,
+): string | undefined {
+  const baseIcon = asNonEmptyString(content.headIconUrl);
+  const svgIcon = asNonEmptyString(content.headIconSvgUrl);
+  const icon16 = asNonEmptyString(content.headIcon16Url);
+  const icon32 = asNonEmptyString(content.headIcon32Url);
+  const icon180 = asNonEmptyString(content.headIcon180Url);
+  const icon192 = asNonEmptyString(content.headIcon192Url);
+  const icon512 = asNonEmptyString(content.headIcon512Url);
+  const appleIcon = asNonEmptyString(content.headAppleTouchIconUrl);
+  const shortcutIcon = asNonEmptyString(content.headShortcutIconUrl);
+  const maskIcon = asNonEmptyString(content.headMaskIconUrl);
+
+  switch (kind) {
+    case "shortcut":
+      return shortcutIcon ?? baseIcon ?? svgIcon ?? icon32 ?? icon16 ?? icon192 ?? icon512;
+    case "apple":
+      return appleIcon ?? icon180 ?? baseIcon ?? icon192 ?? icon512 ?? svgIcon;
+    case "mask":
+      return maskIcon ?? svgIcon ?? baseIcon ?? icon32 ?? icon16;
+    case "icon-svg":
+      return svgIcon ?? baseIcon ?? icon32 ?? icon16 ?? icon192 ?? icon512;
+    case "icon-16":
+      return icon16 ?? baseIcon ?? svgIcon ?? icon32 ?? icon192 ?? icon512;
+    case "icon-32":
+      return icon32 ?? baseIcon ?? svgIcon ?? icon16 ?? icon192 ?? icon512;
+    case "icon-180":
+      return icon180 ?? appleIcon ?? baseIcon ?? icon192 ?? icon512 ?? svgIcon;
+    case "icon-192":
+      return icon192 ?? baseIcon ?? svgIcon ?? icon512 ?? icon32 ?? icon16;
+    case "icon-512":
+      return icon512 ?? baseIcon ?? svgIcon ?? icon192 ?? icon32 ?? icon16;
+    case "icon":
+    default:
+      return baseIcon ?? svgIcon ?? icon32 ?? icon16 ?? icon192 ?? icon512 ?? appleIcon;
+  }
+}
+
+export function cmsIconRouteUrl(kind: CmsIconKind, contentHash?: string): string {
+  const params = new URLSearchParams({ kind });
+  const cmsv = asNonEmptyString(contentHash);
+  if (cmsv) {
+    params.set("cmsv", cmsv);
+  }
+  return `/api/cms/icon?${params.toString()}`;
+}
+
+export function respondWithCmsIcon(
+  request: Request,
+  content: AppShellContent,
+  kind: CmsIconKind | string,
+): Response {
+  const iconUrl = selectCmsIconUrl(content, kind);
+  if (!iconUrl) {
+    return new Response("CMS icon is not configured.", {
+      status: 404,
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/plain; charset=utf-8",
+      },
+    });
+  }
+
+  if (isDataImageUrl(iconUrl)) {
+    const decoded = decodeDataImageUrl(iconUrl);
+    if (!decoded) {
+      return new Response("CMS icon data URL is invalid.", {
+        status: 422,
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Type": "text/plain; charset=utf-8",
+        },
+      });
+    }
+
+    const responseBody = decoded.body.buffer.slice(
+      decoded.body.byteOffset,
+      decoded.body.byteOffset + decoded.body.byteLength,
+    ) as ArrayBuffer;
+
+    return new Response(responseBody, {
+      status: 200,
+      headers: {
+        "Cache-Control": DEFAULT_ICON_CACHE_CONTROL,
+        "Content-Type": decoded.contentType,
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
+  if (iconUrl.startsWith("/") || /^https?:\/\//i.test(iconUrl)) {
+    return Response.redirect(new URL(iconUrl, request.url), 302);
+  }
+
+  return new Response("CMS icon URL is unsupported.", {
+    status: 422,
+    headers: {
+      "Cache-Control": "no-store",
+      "Content-Type": "text/plain; charset=utf-8",
+    },
+  });
+}

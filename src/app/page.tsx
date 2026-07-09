@@ -9,6 +9,11 @@ import Script from "next/script";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { resolveAuthRuntimeConfig } from "@lib/auth/runtimeConfig";
+import {
+  cmsIconRouteUrl,
+  isDataImageUrl,
+  type CmsIconKind,
+} from "@lib/cms/icon-response";
 import AuthRuntimeInitializer from "./AuthRuntimeInitializer";
 import AuthSessionExpiryPopup from "./AuthSessionExpiryPopup";
 import CmsModuleHydrator from "./CmsModuleHydrator";
@@ -879,8 +884,24 @@ function deriveSizedIconUrl(url: string | undefined, size: number): string | und
 function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undefined {
   type IconEntry = { url: string; sizes?: string; type?: string };
   const iconEntries: IconEntry[] = [];
-  const pushIcon = (url: string | undefined, sizes?: string, type?: string) => {
+  const normalizeMetadataIconUrl = (
+    url: string | undefined,
+    kind: CmsIconKind,
+  ): string | undefined => {
     const normalizedUrl = asNonEmptyString(url);
+    if (!normalizedUrl) return undefined;
+    if (isDataImageUrl(normalizedUrl)) {
+      return cmsIconRouteUrl(kind, content.contentHash);
+    }
+    return normalizedUrl;
+  };
+  const pushIcon = (
+    url: string | undefined,
+    kind: CmsIconKind,
+    sizes?: string,
+    type?: string,
+  ) => {
+    const normalizedUrl = normalizeMetadataIconUrl(url, kind);
     if (!normalizedUrl) return;
     const resolvedType = type ?? inferIconMimeType(normalizedUrl);
     const duplicate = iconEntries.some(
@@ -911,12 +932,12 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
   const maskIconUrl = asNonEmptyString(content.headMaskIconUrl);
   const maskIconColor = asNonEmptyString(content.headMaskIconColor);
 
-  pushIcon(icon16, "16x16");
-  pushIcon(icon32, "32x32");
-  pushIcon(icon192, "192x192");
-  pushIcon(icon512, "512x512");
-  pushIcon(iconSvg, undefined, "image/svg+xml");
-  pushIcon(baseIconUrl);
+  pushIcon(icon16, "icon-16", "16x16");
+  pushIcon(icon32, "icon-32", "32x32");
+  pushIcon(icon192, "icon-192", "192x192");
+  pushIcon(icon512, "icon-512", "512x512");
+  pushIcon(iconSvg, "icon-svg", undefined, "image/svg+xml");
+  pushIcon(baseIconUrl, "icon");
 
   const metadataIcons: NonNullable<Metadata["icons"]> = {};
   if (iconEntries.length > 0) {
@@ -924,21 +945,37 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
   }
 
   if (shortcut) {
-    metadataIcons.shortcut = [{ url: shortcut, ...(inferIconMimeType(shortcut) ? { type: inferIconMimeType(shortcut) } : {}) }];
+    const shortcutUrl = normalizeMetadataIconUrl(shortcut, "shortcut");
+    if (shortcutUrl) {
+      metadataIcons.shortcut = [
+        {
+          url: shortcutUrl,
+          ...(inferIconMimeType(shortcutUrl) ? { type: inferIconMimeType(shortcutUrl) } : {}),
+        },
+      ];
+    }
   }
 
   if (icon180) {
-    metadataIcons.apple = [{ url: icon180, sizes: "180x180", type: inferIconMimeType(icon180) }];
+    const appleUrl = normalizeMetadataIconUrl(icon180, "apple");
+    if (appleUrl) {
+      metadataIcons.apple = [
+        { url: appleUrl, sizes: "180x180", type: inferIconMimeType(appleUrl) },
+      ];
+    }
   }
 
   if (maskIconUrl) {
-    metadataIcons.other = [
-      {
-        rel: "mask-icon",
-        url: maskIconUrl,
-        ...(maskIconColor ? { color: maskIconColor } : {}),
-      },
-    ];
+    const maskUrl = normalizeMetadataIconUrl(maskIconUrl, "mask");
+    if (maskUrl) {
+      metadataIcons.other = [
+        {
+          rel: "mask-icon",
+          url: maskUrl,
+          ...(maskIconColor ? { color: maskIconColor } : {}),
+        },
+      ];
+    }
   }
 
   if (Object.keys(metadataIcons).length > 0) {

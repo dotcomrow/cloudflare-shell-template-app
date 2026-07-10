@@ -6,6 +6,7 @@ import {
 } from "@lib/cms/directus";
 import packageJson from "../../package.json";
 import type { Metadata, Viewport } from "next";
+import { notFound } from "next/navigation";
 import Script from "next/script";
 import { cache } from "react";
 import { headers } from "next/headers";
@@ -44,6 +45,14 @@ const AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY = "suncoast.auth.access_token";
 
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
+}
+
+function isMissingCmsPageContent(content: AppShellContent): boolean {
+  if (hasRenderableContent(content) || content.contentHash) {
+    return false;
+  }
+  const error = content.error?.toLowerCase() ?? "";
+  return error.includes("content not found for slug");
 }
 
 function allowRuntimeOriginFallback(): boolean {
@@ -1071,6 +1080,9 @@ export default async function HomePage(props: PageProps) {
   const content = await resolvePageContent(slug);
 
   if (content.renderedHtml.trim().length === 0) {
+    if (isMissingCmsPageContent(content)) {
+      notFound();
+    }
     throw new Error(content.error ?? "No CMS HTML content is configured for this page.");
   }
   const renderedHtml = ensureRenderedScriptNonces(content.renderedHtml, nonce);

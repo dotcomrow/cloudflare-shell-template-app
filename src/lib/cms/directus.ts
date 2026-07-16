@@ -3708,31 +3708,52 @@ async function fetchOriginContent(
     const region = asOptionalString(section.region)?.trim();
     return !slot && !region;
   });
+  const shouldResolveContentLanguage =
+    queryConfig.languageCode.toLowerCase() !== DEFAULT_LANGUAGE_CODE.toLowerCase();
+  const shouldFetchGraphBlocks =
+    shouldResolveContentLanguage || sections.length === 0 || hasMissingSlotContext;
 
-  if (sections.length === 0 || hasMissingSlotContext) {
+  if (shouldFetchGraphBlocks) {
     try {
       const graphBlocks = await fetchSectionsFromBlockCollections(queryConfig, layoutConfig);
-      if (graphBlocks.hero) {
-        hero = graphBlocks.hero;
+      const graphBlocksWereEmpty = !graphBlocks.hero && graphBlocks.sections.length === 0;
+      const canRetainRelationBlocks =
+        shouldResolveContentLanguage && !relationBlocksWereEmpty && !hasMissingSlotContext;
+
+      if (graphBlocksWereEmpty && canRetainRelationBlocks) {
+        resolvedLanguageCode = DEFAULT_LANGUAGE_CODE;
+        languageFallbackUsed = true;
+        logDebug("origin_blocks_graph_fetch_empty_retained_relation_blocks", {
+          cacheKey: cacheConfig.key,
+          languageCode: queryConfig.languageCode,
+          reason: "language-resolution",
+          relationSections: sections.length,
+        });
+      } else {
+        if (graphBlocks.hero) {
+          hero = graphBlocks.hero;
+        }
+        sections = graphBlocks.sections;
+        contentTemplateCssParts = graphBlocks.cssParts;
+        resolvedLanguageCode = graphBlocks.resolvedLanguageCode;
+        languageFallbackUsed = graphBlocks.languageFallbackUsed;
+        logDebug("origin_blocks_graph_fetch_used", {
+          cacheKey: cacheConfig.key,
+          languageCode: queryConfig.languageCode,
+          resolvedLanguageCode,
+          languageFallbackUsed,
+          reason:
+            shouldResolveContentLanguage
+              ? "language-resolution"
+              : relationBlocksWereEmpty
+                ? "empty-relation-blocks"
+                : hasMissingSlotContext
+                  ? "missing-slot-context"
+                  : "unknown",
+          sections: sections.length,
+          usedGraphHero: Boolean(graphBlocks.hero),
+        });
       }
-      sections = graphBlocks.sections;
-      contentTemplateCssParts = graphBlocks.cssParts;
-      resolvedLanguageCode = graphBlocks.resolvedLanguageCode;
-      languageFallbackUsed = graphBlocks.languageFallbackUsed;
-      logDebug("origin_blocks_graph_fetch_used", {
-        cacheKey: cacheConfig.key,
-        languageCode: queryConfig.languageCode,
-        resolvedLanguageCode,
-        languageFallbackUsed,
-        reason:
-          relationBlocksWereEmpty
-            ? "empty-relation-blocks"
-            : hasMissingSlotContext
-              ? "missing-slot-context"
-              : "unknown",
-        sections: sections.length,
-        usedGraphHero: Boolean(graphBlocks.hero),
-      });
     } catch (error) {
       logError("origin_blocks_graph_fetch_failed", error, {
         cacheKey: cacheConfig.key,

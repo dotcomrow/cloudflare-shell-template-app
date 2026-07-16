@@ -329,7 +329,7 @@ Modes:
 - JSON body also supports `purge_all: true|false` when `mode` is omitted.
 - Cache rows are site-scoped by default (`app-shell:<collection>:<site_key>:<slug-or-all>`), so internal/external `home` pages do not collide.
 - Optional `DIRECTUS_CACHE_KEY` supports tokens: `{collection}`, `{site_key}` (or `{site}`), `{release_channel}` (or `{channel}`), `{slug}`, `{language}` (or `{language_code}`/`{locale}`), `{scope}`.
-- `DIRECTUS_CONTENT_RESOLVER_URL` enables the language-aware CMS content resolver used for `cms_content_items` JSON. `DIRECTUS_CONTENT_RESOLVER_TOKEN` is sent as a bearer token when configured, and `DIRECTUS_CONTENT_RESOLVER_TIMEOUT_MS` controls the request timeout.
+- Language-aware CMS content resolution is routed through the configured GraphQL endpoint. The shell app does not call resolver services directly.
 
 ## Scheduled Refresh Worker (Optional)
 

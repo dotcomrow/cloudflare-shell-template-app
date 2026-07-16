@@ -7,6 +7,7 @@ import {
   DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
   DEFAULT_ALLOW_RUNTIME_REFRESH,
   DEFAULT_CACHE_KEY_PREFIX,
+  DEFAULT_CACHE_LANGUAGE_SCOPE,
   DEFAULT_CACHE_SITE_SCOPE,
   DEFAULT_CACHE_SLUG_SCOPE,
   DEFAULT_CACHE_TTL_SECONDS,
@@ -15,6 +16,7 @@ import {
   DEFAULT_FIELDS,
   DEFAULT_GRAPHQL_REQUEST_MAX_ATTEMPTS,
   DEFAULT_GRAPHQL_REQUEST_RETRY_BASE_MS,
+  DEFAULT_LANGUAGE_CODE,
   DEFAULT_LAYOUT_COLLECTION,
   DEFAULT_LAYOUT_CSS_FIELD,
   DEFAULT_LAYOUT_FIELDS,
@@ -187,6 +189,58 @@ export function normalizeCmsContentSlug(value: unknown): string | undefined {
   return valid ? segments.join("/") : undefined;
 }
 
+export function normalizeCmsLanguageCode(value: unknown): string {
+  if (typeof value !== "string") {
+    return DEFAULT_LANGUAGE_CODE;
+  }
+
+  const candidate = value.trim().replace(/_/g, "-");
+  if (!candidate || candidate === "*") {
+    return DEFAULT_LANGUAGE_CODE;
+  }
+
+  if (!/^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8}){0,8}$/.test(candidate)) {
+    return DEFAULT_LANGUAGE_CODE;
+  }
+
+  try {
+    const canonical = Intl.getCanonicalLocales(candidate)[0];
+    return canonical || DEFAULT_LANGUAGE_CODE;
+  } catch {
+    return candidate.toLowerCase();
+  }
+}
+
+export function resolveCmsLanguageFromAcceptLanguage(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    return DEFAULT_LANGUAGE_CODE;
+  }
+
+  const candidates = value
+    .split(",")
+    .map((entry, index) => {
+      const [rawTag, ...params] = entry.trim().split(";");
+      const qParam = params.find((param) => param.trim().toLowerCase().startsWith("q="));
+      const q = qParam ? Number.parseFloat(qParam.split("=")[1] ?? "") : 1;
+      return {
+        tag: rawTag.trim(),
+        q: Number.isFinite(q) ? q : 0,
+        index,
+      };
+    })
+    .filter((entry) => entry.tag && entry.tag !== "*" && entry.q > 0)
+    .sort((a, b) => (b.q === a.q ? a.index - b.index : b.q - a.q));
+
+  for (const candidate of candidates) {
+    const normalized = normalizeCmsLanguageCode(candidate.tag);
+    if (normalized !== DEFAULT_LANGUAGE_CODE || /^en(?:-|$)/i.test(candidate.tag)) {
+      return normalized;
+    }
+  }
+
+  return DEFAULT_LANGUAGE_CODE;
+}
+
 function requireBooleanEnv(name: string): boolean {
   const value = requireNonEmptyEnv(name).toLowerCase();
   if (["1", "true", "yes", "on"].includes(value)) {
@@ -349,6 +403,9 @@ function buildContentHash(
     | "renderedCss"
     | "themeCssLight"
     | "themeCssDark"
+    | "languageCode"
+    | "resolvedLanguageCode"
+    | "languageFallbackUsed"
     | "layoutTemplateKey"
     | "layoutChrome"
     | "themePackageKey"
@@ -388,6 +445,9 @@ function buildContentHash(
     renderedCss: content.renderedCss ?? "",
     themeCssLight: content.themeCssLight ?? "",
     themeCssDark: content.themeCssDark ?? "",
+    languageCode: content.languageCode,
+    resolvedLanguageCode: content.resolvedLanguageCode ?? "",
+    languageFallbackUsed: content.languageFallbackUsed === true,
     layoutTemplateKey: content.layoutTemplateKey ?? "",
     layoutChrome: content.layoutChrome ?? "carded",
     themePackageKey: content.themePackageKey ?? "",
@@ -480,22 +540,32 @@ function resolveCacheKey(queryConfig: CmsQueryConfig, explicitKey: string): stri
     queryConfig.releaseChannel,
     DEFAULT_RELEASE_CHANNEL,
   );
+  const languageScope = sanitizeCacheKeySegment(
+    queryConfig.languageCode,
+    DEFAULT_CACHE_LANGUAGE_SCOPE,
+  );
   const slugScope = queryConfig.useSlugFilter
     ? sanitizeCacheKeySegment(queryConfig.slug, DEFAULT_CACHE_SLUG_SCOPE)
     : DEFAULT_CACHE_SLUG_SCOPE;
 
   if (!explicitKey) {
-    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${releaseChannelScope}:${slugScope}`;
+    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${releaseChannelScope}:${slugScope}:${languageScope}`;
   }
 
-  return explicitKey
+  const renderedExplicitKey = explicitKey
     .replaceAll("{collection}", collectionScope)
+    .replaceAll("{language}", languageScope)
+    .replaceAll("{language_code}", languageScope)
+    .replaceAll("{locale}", languageScope)
     .replaceAll("{site_key}", siteScope)
     .replaceAll("{site}", siteScope)
     .replaceAll("{release_channel}", releaseChannelScope)
     .replaceAll("{channel}", releaseChannelScope)
     .replaceAll("{slug}", slugScope)
-    .replaceAll("{scope}", `${siteScope}:${releaseChannelScope}:${slugScope}`);
+    .replaceAll("{scope}", `${siteScope}:${releaseChannelScope}:${slugScope}:${languageScope}`);
+  return /\{(?:language|language_code|locale|scope)\}/.test(explicitKey)
+    ? renderedExplicitKey
+    : `${renderedExplicitKey}:${languageScope}`;
 }
 
 function parseFields(csv: string | undefined, fallback: string[] = DEFAULT_FIELDS): string[] {
@@ -1016,11 +1086,13 @@ function readQueryConfig(options: AppShellContentOptions = {}): CmsQueryConfig {
     DEFAULT_SLUG_FIELD,
   );
   const slug = normalizeCmsContentSlug(options.slug) ?? requireNonEmptyEnv("DIRECTUS_CONTENT_SLUG");
+  const languageCode = normalizeCmsLanguageCode(options.languageCode);
 
   return {
     collection,
     fields: parseFields(process.env.DIRECTUS_CONTENT_FIELDS),
     slug,
+    languageCode,
     slugField,
     siteKey: requireNonEmptyEnv("DIRECTUS_CONTENT_SITE_KEY"),
     releaseChannel: requireReleaseChannelEnv("DIRECTUS_CONTENT_RELEASE_CHANNEL"),
@@ -2499,10 +2571,177 @@ function renderContentTemplateHtml(
   });
 }
 
+type LanguageResolvedContentItem = {
+  contentJson: Record<string, unknown>;
+  resolvedLanguageCode: string;
+  fallbackUsed: boolean;
+  sourceContentVersion?: number;
+};
+
+function readContentResolverUrl(): string | null {
+  const value = (process.env.DIRECTUS_CONTENT_RESOLVER_URL ?? "").trim();
+  return value.length > 0 ? value : null;
+}
+
+function readContentResolverTimeoutMs(): number {
+  return Math.min(
+    60000,
+    asPositiveInteger(process.env.DIRECTUS_CONTENT_RESOLVER_TIMEOUT_MS, 8000),
+  );
+}
+
+function readContentResolverToken(): string {
+  return (process.env.DIRECTUS_CONTENT_RESOLVER_TOKEN ?? "").trim();
+}
+
+function asOptionalNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function parseContentResolverItem(value: unknown): {
+  id: string;
+  result: LanguageResolvedContentItem;
+} | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  const id =
+    asOptionalString(value.content_item_id)?.trim()
+    ?? asOptionalString(value.contentItemId)?.trim()
+    ?? asOptionalString(value.id)?.trim();
+  if (!id) {
+    return null;
+  }
+
+  const parsedContent = parseJsonIfString(value.content_json ?? value.contentJson);
+  const contentJson = isRecord(parsedContent) ? parsedContent : {};
+  const resolvedLanguageCode = normalizeCmsLanguageCode(
+    value.resolved_language_code ?? value.resolvedLanguageCode,
+  );
+  const fallbackUsed =
+    value.fallback_used === true
+    || value.fallbackUsed === true;
+
+  return {
+    id,
+    result: {
+      contentJson,
+      resolvedLanguageCode,
+      fallbackUsed,
+      sourceContentVersion: asOptionalNumber(
+        value.source_content_version ?? value.sourceContentVersion,
+      ),
+    },
+  };
+}
+
+async function resolveContentItemsForLanguage(
+  queryConfig: CmsQueryConfig,
+  contentItems: Map<string, Record<string, unknown>>,
+  contentRefs: Map<string, Record<string, unknown>>,
+): Promise<Map<string, LanguageResolvedContentItem>> {
+  const fallbackMap = new Map<string, LanguageResolvedContentItem>();
+  contentItems.forEach((record, id) => {
+    const parsedContent = parseJsonIfString(record.content_json);
+    const defaultLanguageCode = normalizeCmsLanguageCode(record.default_language_code);
+    fallbackMap.set(id, {
+      contentJson: isRecord(parsedContent) ? parsedContent : {},
+      resolvedLanguageCode: defaultLanguageCode,
+      fallbackUsed: queryConfig.languageCode.toLowerCase() !== defaultLanguageCode.toLowerCase(),
+      sourceContentVersion: asOptionalNumber(record.content_version),
+    });
+  });
+
+  const resolverUrl = readContentResolverUrl();
+  if (!resolverUrl || contentItems.size === 0) {
+    if (!resolverUrl && queryConfig.languageCode.toLowerCase() !== DEFAULT_LANGUAGE_CODE) {
+      logDebug("content_language_resolver_skipped_missing_url", {
+        languageCode: queryConfig.languageCode,
+        itemCount: contentItems.size,
+      });
+    }
+    return fallbackMap;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), readContentResolverTimeoutMs());
+  const token = readContentResolverToken();
+
+  try {
+    const response = await fetch(resolverUrl, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        language: queryConfig.languageCode,
+        site_key: queryConfig.siteKey,
+        release_channel: queryConfig.releaseChannel,
+        page_slug: queryConfig.slug,
+        content_items: Array.from(contentItems.values()).map((record) => ({
+          id: asOptionalString(record.id),
+          content_key: asOptionalString(record.content_key),
+          name: asOptionalString(record.name),
+          default_language_code: normalizeCmsLanguageCode(record.default_language_code),
+          content_version: asOptionalNumber(record.content_version),
+          source_hash: asOptionalString(record.source_hash),
+          content_json: parseJsonIfString(record.content_json),
+        })),
+        content_refs: Array.from(contentRefs.values()).map((record) => ({
+          id: asOptionalString(record.id),
+          content_item_id: asOptionalString(record.content_item_id),
+          page_slug: asOptionalString(record.page_slug) ?? queryConfig.slug,
+          refresh_target: asOptionalString(record.refresh_target),
+        })),
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Content resolver returned HTTP ${response.status}.`);
+    }
+
+    const payload = await response.json();
+    const rawItems = isRecord(payload) && Array.isArray(payload.items) ? payload.items : [];
+    const resolved = new Map(fallbackMap);
+    rawItems.forEach((item) => {
+      const parsed = parseContentResolverItem(item);
+      if (parsed) {
+        resolved.set(parsed.id, parsed.result);
+      }
+    });
+    return resolved;
+  } catch (error) {
+    logError("content_language_resolver_failed", error, {
+      languageCode: queryConfig.languageCode,
+      itemCount: contentItems.size,
+    });
+    return fallbackMap;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function fetchSectionsFromBlockCollections(
   queryConfig: CmsQueryConfig,
   layoutConfig: CmsLayoutConfig,
-): Promise<{ hero: AppShellSection | null; sections: AppShellSection[]; cssParts: string[] }> {
+): Promise<{
+  hero: AppShellSection | null;
+  sections: AppShellSection[];
+  cssParts: string[];
+  resolvedLanguageCode: string;
+  languageFallbackUsed: boolean;
+}> {
   type RenderResult = {
     hero: AppShellSection | null;
     sections: AppShellSection[];
@@ -2540,7 +2779,13 @@ async function fetchSectionsFromBlockCollections(
     });
 
   if (blockLinks.length === 0) {
-    return { hero: null, sections: [], cssParts: [] };
+    return {
+      hero: null,
+      sections: [],
+      cssParts: [],
+      resolvedLanguageCode: queryConfig.languageCode,
+      languageFallbackUsed: false,
+    };
   }
 
   const contentTemplateSystemContext = await fetchContentTemplateSystemContext(queryConfig);
@@ -2654,6 +2899,7 @@ async function fetchSectionsFromBlockCollections(
         "content_key",
         "name",
         "default_language_code",
+        "content_version",
         "content_json",
         "site_key",
         "release_channel",
@@ -2679,6 +2925,12 @@ async function fetchSectionsFromBlockCollections(
       }
     });
   }
+
+  const resolvedContentItemMap = await resolveContentItemsForLanguage(
+    queryConfig,
+    contentItemMap,
+    contentRefMap,
+  );
 
   const contentTemplateById = new Map<string, Record<string, unknown>>();
   const contentTemplateByScopedKey = new Map<string, Record<string, unknown>>();
@@ -3007,8 +3259,11 @@ async function fetchSectionsFromBlockCollections(
       const templateRecord = resolveContentTemplateRecordForRef(record);
       const templateHtml = asOptionalString(templateRecord?.html_template)?.trim() || "{{body_html}}";
       const templateCss = asOptionalString(templateRecord?.css)?.trim();
+      const resolvedContent = contentItemId
+        ? resolvedContentItemMap.get(contentItemId)
+        : undefined;
       const parsedContent = parseJsonIfString(contentItem.content_json);
-      const contentJson = isRecord(parsedContent) ? parsedContent : {};
+      const contentJson = resolvedContent?.contentJson ?? (isRecord(parsedContent) ? parsedContent : {});
       const parsedProps = parseJsonIfString(record.props_json);
       const propsJson = isRecord(parsedProps) ? parsedProps : {};
       const templateKey =
@@ -3032,6 +3287,12 @@ async function fetchSectionsFromBlockCollections(
             body: asOptionalString(contentJson.body_html),
             template_key: templateKey,
             content_item_id: contentItemId,
+            content_requested_language_code: queryConfig.languageCode,
+            content_resolved_language_code: resolvedContent?.resolvedLanguageCode
+              ?? normalizeCmsLanguageCode(contentItem.default_language_code),
+            content_language_fallback_used: resolvedContent?.fallbackUsed === true,
+            content_source_version: resolvedContent?.sourceContentVersion
+              ?? asOptionalNumber(contentItem.content_version),
             content_json: contentJson,
             props_json: propsJson,
             rendered_html: renderedHtml,
@@ -3129,11 +3390,16 @@ async function fetchSectionsFromBlockCollections(
     const blockResult = await renderBlockTree(rootBlock, new Set<string>());
     result = mergeRenderResult(result, blockResult);
   }
+  const languageFallbackUsed = result.sections.some(
+    (section) => section.content_language_fallback_used === true,
+  );
 
   return {
     hero: result.hero,
     sections: result.sections,
     cssParts: dedupeStrings(result.cssParts ?? []),
+    resolvedLanguageCode: languageFallbackUsed ? DEFAULT_LANGUAGE_CODE : queryConfig.languageCode,
+    languageFallbackUsed,
   };
 }
 
@@ -3197,6 +3463,7 @@ async function fetchOriginContent(
   logDebug("origin_fetch_start", {
     collection: queryConfig.collection,
     slug: queryConfig.slug,
+    languageCode: queryConfig.languageCode,
     siteKey: queryConfig.siteKey,
     releaseChannel: queryConfig.releaseChannel,
   });
@@ -3288,6 +3555,8 @@ async function fetchOriginContent(
   let hero: AppShellSection | null = null;
   let sections = extractHomepageSections(record.blocks);
   let contentTemplateCssParts: string[] = [];
+  let resolvedLanguageCode = queryConfig.languageCode;
+  let languageFallbackUsed = false;
   const relationBlocksWereEmpty = sections.length === 0;
   const hasMissingSlotContext = sections.some((section) => {
     const slot = asOptionalString(section.slot)?.trim();
@@ -3303,8 +3572,13 @@ async function fetchOriginContent(
       }
       sections = graphBlocks.sections;
       contentTemplateCssParts = graphBlocks.cssParts;
+      resolvedLanguageCode = graphBlocks.resolvedLanguageCode;
+      languageFallbackUsed = graphBlocks.languageFallbackUsed;
       logDebug("origin_blocks_graph_fetch_used", {
         cacheKey: cacheConfig.key,
+        languageCode: queryConfig.languageCode,
+        resolvedLanguageCode,
+        languageFallbackUsed,
         reason:
           relationBlocksWereEmpty
             ? "empty-relation-blocks"
@@ -3455,6 +3729,9 @@ async function fetchOriginContent(
     renderedCss,
     themeCssLight,
     themeCssDark,
+    languageCode: queryConfig.languageCode,
+    resolvedLanguageCode,
+    languageFallbackUsed,
     layoutTemplateKey: layoutTemplateKey ?? undefined,
     layoutChrome,
     themePackageKey: themePackageKey ?? undefined,
@@ -3490,6 +3767,9 @@ async function fetchOriginContent(
   return {
     collection: queryConfig.collection,
     slug: queryConfig.slug,
+    languageCode: queryConfig.languageCode,
+    resolvedLanguageCode,
+    languageFallbackUsed,
     releaseChannel: queryConfig.releaseChannel,
     hero,
     sections,
@@ -3552,6 +3832,9 @@ export async function fetchAppShellOriginContent(
     return {
       collection: queryConfig.collection,
       slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
+      resolvedLanguageCode: DEFAULT_LANGUAGE_CODE,
+      languageFallbackUsed: queryConfig.languageCode.toLowerCase() !== DEFAULT_LANGUAGE_CODE,
       releaseChannel: queryConfig.releaseChannel,
       hero: null,
       sections: [],
@@ -3604,6 +3887,12 @@ function sanitizeCachedContent(
       : undefined;
   const layoutTemplateKey =
     typeof raw.layoutTemplateKey === "string" ? raw.layoutTemplateKey : undefined;
+  const languageCode = normalizeCmsLanguageCode(raw.languageCode ?? queryConfig.languageCode);
+  const resolvedLanguageCode = normalizeCmsLanguageCode(
+    raw.resolvedLanguageCode ?? raw.resolved_language_code ?? languageCode,
+  );
+  const languageFallbackUsed =
+    raw.languageFallbackUsed === true || raw.language_fallback_used === true;
   const layoutChrome = normalizeLayoutChrome(raw.layoutChrome);
   const themePackageKey =
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
@@ -3671,6 +3960,9 @@ function sanitizeCachedContent(
           renderedCss,
           themeCssLight,
           themeCssDark,
+          languageCode,
+          resolvedLanguageCode,
+          languageFallbackUsed,
           layoutTemplateKey,
           layoutChrome,
           themePackageKey,
@@ -3706,6 +3998,9 @@ function sanitizeCachedContent(
   return {
     collection: queryConfig.collection,
     slug: queryConfig.slug,
+    languageCode,
+    resolvedLanguageCode,
+    languageFallbackUsed,
     releaseChannel: queryConfig.releaseChannel,
     hero,
     sections,
@@ -3764,6 +4059,7 @@ export async function purgeAppShellCache(
       ok: false,
       cacheKey: cacheConfig.key,
       slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
       fetchedAt: new Date().toISOString(),
       mode: "purge",
       error: "D1 CACHE binding is missing.",
@@ -3778,6 +4074,7 @@ export async function purgeAppShellCache(
       ok: true,
       cacheKey: cacheConfig.key,
       slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
       fetchedAt: new Date().toISOString(),
       purgedEntries,
       mode: "purge",
@@ -3789,6 +4086,7 @@ export async function purgeAppShellCache(
       ok: false,
       cacheKey: cacheConfig.key,
       slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
       fetchedAt: new Date().toISOString(),
       mode: "purge",
       error: error instanceof Error ? error.message : "Unknown purge error.",
@@ -3819,6 +4117,7 @@ export async function refreshAppShellCache(
       ok: false,
       cacheKey: cacheConfig.key,
       slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
       fetchedAt: new Date().toISOString(),
       mode,
       error: "D1 CACHE binding is missing.",
@@ -3860,6 +4159,7 @@ export async function refreshAppShellCache(
       ok: true,
       cacheKey: cacheConfig.key,
       slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
       contentHash: originContent.contentHash,
       assetsDiscovered,
       assetsPrewarmed,
@@ -3876,6 +4176,7 @@ export async function refreshAppShellCache(
       ok: false,
       cacheKey: cacheConfig.key,
       slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
       fetchedAt: new Date().toISOString(),
       purgedEntries,
       mode,
@@ -3893,6 +4194,9 @@ function cacheMissResponse(
   return {
     collection: queryConfig.collection,
     slug: queryConfig.slug,
+    languageCode: queryConfig.languageCode,
+    resolvedLanguageCode: DEFAULT_LANGUAGE_CODE,
+    languageFallbackUsed: queryConfig.languageCode.toLowerCase() !== DEFAULT_LANGUAGE_CODE,
     releaseChannel: queryConfig.releaseChannel,
     hero: null,
     sections: [],
@@ -3982,7 +4286,10 @@ export async function fetchAppShellContent(
 
       try {
         logDebug("cache_hit_stale_refresh_attempt", { cacheKey: cacheConfig.key });
-        const refreshed = await refreshAppShellCache({ slug: queryConfig.slug });
+        const refreshed = await refreshAppShellCache({
+          slug: queryConfig.slug,
+          languageCode: queryConfig.languageCode,
+        });
         if (refreshed.ok) {
           const latest = await readCache(db, cacheConfig.key);
           if (latest) {
@@ -4013,7 +4320,10 @@ export async function fetchAppShellContent(
       logError("cache_hit_parse_failed", error, { cacheKey: cacheConfig.key });
       try {
         logDebug("cache_hit_parse_failed_refresh_attempt", { cacheKey: cacheConfig.key });
-        const refreshed = await refreshAppShellCache({ slug: queryConfig.slug });
+        const refreshed = await refreshAppShellCache({
+          slug: queryConfig.slug,
+          languageCode: queryConfig.languageCode,
+        });
         if (refreshed.ok) {
           const latest = await readCache(db, cacheConfig.key);
           if (latest) {
@@ -4051,7 +4361,10 @@ export async function fetchAppShellContent(
     );
   }
 
-  const refreshed = await refreshAppShellCache({ slug: queryConfig.slug });
+  const refreshed = await refreshAppShellCache({
+    slug: queryConfig.slug,
+    languageCode: queryConfig.languageCode,
+  });
   if (!refreshed.ok) {
     logDebug("cache_miss_refresh_failed", {
       cacheKey: cacheConfig.key,
@@ -4104,6 +4417,7 @@ export async function fetchAppShellCacheVersion(
   return {
     cacheKey: content.cacheKey,
     slug: content.slug,
+    languageCode: content.languageCode,
     contentHash: content.contentHash ?? null,
     fetchedAt: content.fetchedAt,
     cacheState: content.cacheState,

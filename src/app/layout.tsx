@@ -1,5 +1,6 @@
 import Script from "next/script";
 import { headers } from "next/headers";
+import { resolveCmsLanguageFromAcceptLanguage } from "@lib/cms/directus";
 import "./globals.css";
 
 function asEnabled(value: string | undefined, fallback: boolean): boolean {
@@ -40,9 +41,13 @@ function buildCacheVersionCheckScript(versionEndpoint: string, versionQueryParam
   const endpoint = ${endpointJson};
   const queryParam = ${queryParamJson};
   const cmsSlug = (root.dataset.cmsSlug || "").trim();
+  const cmsLanguage = (root.dataset.cmsLanguage || "").trim();
   const versionUrl = new URL(endpoint, window.location.origin);
   if (cmsSlug) {
     versionUrl.searchParams.set("slug", cmsSlug);
+  }
+  if (cmsLanguage) {
+    versionUrl.searchParams.set("language", cmsLanguage);
   }
 
   fetch(versionUrl.toString(), {
@@ -78,6 +83,9 @@ export default async function RootLayout({
 }) {
   const requestHeaders = await headers();
   const nonce = requestHeaders.get("x-nonce") ?? undefined;
+  const languageCode = resolveCmsLanguageFromAcceptLanguage(
+    requestHeaders.get("accept-language"),
+  );
   const monitoringScriptSrc = (process.env.APP_MONITORING_SCRIPT_SRC ?? "").trim();
   const monitoringScriptInline = (process.env.APP_MONITORING_SCRIPT_INLINE ?? "").trim();
   const googleAdsClientId = (process.env.APP_GOOGLE_ADS_CLIENT_ID ?? "").trim();
@@ -97,7 +105,7 @@ export default async function RootLayout({
       : "";
 
   return (
-    <html lang="en">
+    <html lang={languageCode}>
       <body>
         {children}
         {contentVersionCheckScript ? (

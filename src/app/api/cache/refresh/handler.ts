@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   normalizeCmsContentSlug,
+  normalizeCmsLanguageCode,
   purgeAppShellCache,
   refreshAppShellCache,
 } from "@lib/cms/directus";
@@ -161,6 +162,17 @@ function resolveRefreshSlug(request: NextRequest, payload: RefreshPayload): stri
   );
 }
 
+function resolveRefreshLanguageCode(request: NextRequest, payload: RefreshPayload): string {
+  return normalizeCmsLanguageCode(
+    request.nextUrl.searchParams.get("language")
+      ?? request.nextUrl.searchParams.get("language_code")
+      ?? request.nextUrl.searchParams.get("locale")
+      ?? readPayloadString(payload, "language")
+      ?? readPayloadString(payload, "language_code")
+      ?? readPayloadString(payload, "locale"),
+  );
+}
+
 async function authorized(request: NextRequest): Promise<AuthResult> {
   const bearer = request.headers.get("authorization") ?? "";
   if (!bearer.startsWith("Bearer ")) {
@@ -220,9 +232,10 @@ export async function handleRefreshRequest(request: NextRequest) {
   const payload = await readRefreshPayload(request);
   const mode = resolveRefreshMode(request, payload);
   const slug = resolveRefreshSlug(request, payload);
-  log.info("refresh_mode_resolved", { mode, slug: slug ?? null });
+  const languageCode = resolveRefreshLanguageCode(request, payload);
+  log.info("refresh_mode_resolved", { mode, slug: slug ?? null, languageCode });
   if (mode === "purge") {
-    const result = await purgeAppShellCache({ slug });
+    const result = await purgeAppShellCache({ slug, languageCode });
     log.info("purge_completed", { ok: result.ok, purgedEntries: result.purgedEntries ?? null });
     return NextResponse.json(result, { status: result.ok ? 200 : 500 });
   }
@@ -249,12 +262,13 @@ export async function handleRefreshRequest(request: NextRequest) {
       maxAttempts,
       mode,
       slug: slug ?? null,
+      languageCode,
       assetBaseUrl: summarizeUrlForLog(assetBaseUrl),
     });
     const result =
       mode === "purge-and-refresh"
-        ? await refreshAppShellCache({ purgeAll: true, assetBaseUrl, slug })
-        : await refreshAppShellCache({ assetBaseUrl, slug });
+        ? await refreshAppShellCache({ purgeAll: true, assetBaseUrl, slug, languageCode })
+        : await refreshAppShellCache({ assetBaseUrl, slug, languageCode });
 
     if (result.ok) {
       log.info("refresh_attempt_success", {

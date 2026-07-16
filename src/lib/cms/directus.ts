@@ -2619,7 +2619,7 @@ type LanguageResolvedContentItem = {
 };
 
 const DEFAULT_CONTENT_RESOLVER_GRAPHQL_ACTION =
-  "gravitee_cms_content_resolver_api_resolve_cms_content";
+  "gravitee_cms_content_resolver_api_resolve_content_action_hasura_actions_resolve_content_post";
 
 function readContentResolverGraphqlAction(): string {
   return sanitizeIdentifier(

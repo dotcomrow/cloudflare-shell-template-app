@@ -415,7 +415,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "secret_text"
       name = "DIRECTUS_CONTENT_RESOLVER_TOKEN"
-      text = var.directus_content_resolver_token
+      text = local.directus_content_resolver_token_effective
     },
     {
       type = "plain_text"

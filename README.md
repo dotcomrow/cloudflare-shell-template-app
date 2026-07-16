@@ -122,6 +122,8 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `keycloak_auth_token_path` (optional override; defaults to `/realms/<keycloak_realm>/protocol/openid-connect/token`)
 - `keycloak_auth_jwks_path` (optional override; defaults to `/realms/<keycloak_realm>/protocol/openid-connect/certs`)
 - `directus_content_site_key` (optional override; defaults to `<keycloak_realm>`)
+- `directus_content_resolver_url` (defaults to `https://cms-content-resolver.suncoast.systems/content/resolve`; set empty to disable language-aware content resolver calls)
+- `directus_content_resolver_token_lookup_from_vault` (default `true`; reads `secret/cms-content-resolver` when the resolver URL is enabled)
 - `cache_refresh_auth_allowed_clients` (optional override; defaults to `cms-site-<keycloak_realm>`)
 - `manage_keycloak_auth_dns_record` (set `true` in the shared-owner workspace to manage auth DNS through tunnel)
 - `manage_keycloak_tunnel_config` (set `true` in the shared-owner workspace to manage tunnel ingress)
@@ -329,7 +331,7 @@ Modes:
 - JSON body also supports `purge_all: true|false` when `mode` is omitted.
 - Cache rows are site-scoped by default (`app-shell:<collection>:<site_key>:<slug-or-all>`), so internal/external `home` pages do not collide.
 - Optional `DIRECTUS_CACHE_KEY` supports tokens: `{collection}`, `{site_key}` (or `{site}`), `{release_channel}` (or `{channel}`), `{slug}`, `{language}` (or `{language_code}`/`{locale}`), `{scope}`.
-- `DIRECTUS_CONTENT_RESOLVER_URL` enables the language-aware CMS content resolver used for `cms_content_items` JSON. `DIRECTUS_CONTENT_RESOLVER_TOKEN` is sent as a bearer token when configured, and `DIRECTUS_CONTENT_RESOLVER_TIMEOUT_MS` controls the request timeout.
+- `DIRECTUS_CONTENT_RESOLVER_URL` enables the language-aware CMS content resolver used for `cms_content_items` JSON. `DIRECTUS_CONTENT_RESOLVER_TOKEN` is sent as a bearer token, defaults to Vault-backed Terraform lookup when the resolver URL is enabled, and `DIRECTUS_CONTENT_RESOLVER_TIMEOUT_MS` controls the request timeout.
 
 ## Scheduled Refresh Worker (Optional)
 

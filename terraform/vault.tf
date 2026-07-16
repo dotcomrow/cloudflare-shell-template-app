@@ -39,6 +39,13 @@ data "vault_kv_secret_v2" "directus_client_secret" {
   name  = local.directus_client_secret_vault_name_effective
 }
 
+data "vault_kv_secret_v2" "directus_content_resolver_token" {
+  count = var.directus_content_resolver_token_lookup_from_vault && trimspace(var.directus_content_resolver_url) != "" ? 1 : 0
+
+  mount = var.directus_content_resolver_token_vault_mount
+  name  = var.directus_content_resolver_token_vault_name
+}
+
 locals {
   cache_refresh_auth_audience_effective = var.cache_refresh_auth_audience_lookup_from_vault ? trimspace(
     try(
@@ -61,4 +68,10 @@ locals {
       "",
     )
   ) : trimspace(var.directus_client_secret)
+  directus_content_resolver_token_effective = var.directus_content_resolver_token_lookup_from_vault && trimspace(var.directus_content_resolver_url) != "" ? trimspace(
+    try(
+      data.vault_kv_secret_v2.directus_content_resolver_token[0].data[var.directus_content_resolver_token_vault_field],
+      "",
+    )
+  ) : trimspace(var.directus_content_resolver_token)
 }

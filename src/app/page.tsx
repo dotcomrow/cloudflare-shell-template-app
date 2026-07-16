@@ -2,10 +2,12 @@ import {
   fetchAppShellContent,
   fetchAppShellOriginContent,
   normalizeCmsContentSlug,
+  resolveCmsLanguageFromAcceptLanguage,
   type AppShellContent,
 } from "@lib/cms/directus";
 import packageJson from "../../package.json";
 import type { Metadata, Viewport } from "next";
+import { notFound } from "next/navigation";
 import Script from "next/script";
 import { cache } from "react";
 import { headers } from "next/headers";
@@ -44,6 +46,14 @@ const AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY = "suncoast.auth.access_token";
 
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
+}
+
+function isMissingCmsPageContent(content: AppShellContent): boolean {
+  if (hasRenderableContent(content) || content.contentHash) {
+    return false;
+  }
+  const error = content.error?.toLowerCase() ?? "";
+  return error.includes("content not found for slug");
 }
 
 function allowRuntimeOriginFallback(): boolean {
@@ -1006,19 +1016,26 @@ async function resolveRouteSlug(props: PageProps): Promise<string | undefined> {
   return resolveRouteSlugFromParams(params);
 }
 
-const resolvePageContent = cache(async (slug?: string): Promise<AppShellContent> => {
-  const cachedContent = await fetchAppShellContent({ slug });
+const resolvePageContent = cache(async (
+  slug?: string,
+  languageCode?: string,
+): Promise<AppShellContent> => {
+  const cachedContent = await fetchAppShellContent({ slug, languageCode });
   const shouldUseOriginFallback =
     allowRuntimeOriginFallback() && !hasRenderableContent(cachedContent);
   if (shouldUseOriginFallback) {
-    return fetchAppShellOriginContent({ slug });
+    return fetchAppShellOriginContent({ slug, languageCode });
   }
   return cachedContent;
 });
 
 export async function generateMetadata(props: PageProps): Promise<Metadata> {
+  const requestHeaders = await headers();
   const slug = await resolveRouteSlug(props);
-  const content = await resolvePageContent(slug);
+  const languageCode = resolveCmsLanguageFromAcceptLanguage(
+    requestHeaders.get("accept-language"),
+  );
+  const content = await resolvePageContent(slug, languageCode);
 
   const metadata: Metadata = {};
   if (content.headTitle) {
@@ -1051,8 +1068,12 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
 }
 
 export async function generateViewport(props: PageProps): Promise<Viewport> {
+  const requestHeaders = await headers();
   const slug = await resolveRouteSlug(props);
-  const content = await resolvePageContent(slug);
+  const languageCode = resolveCmsLanguageFromAcceptLanguage(
+    requestHeaders.get("accept-language"),
+  );
+  const content = await resolvePageContent(slug, languageCode);
   const viewport: Viewport = {
     width: "device-width",
     initialScale: 1,
@@ -1067,10 +1088,16 @@ export async function generateViewport(props: PageProps): Promise<Viewport> {
 export default async function HomePage(props: PageProps) {
   const requestHeaders = await headers();
   const nonce = requestHeaders.get("x-nonce") ?? undefined;
+  const languageCode = resolveCmsLanguageFromAcceptLanguage(
+    requestHeaders.get("accept-language"),
+  );
   const slug = await resolveRouteSlug(props);
-  const content = await resolvePageContent(slug);
+  const content = await resolvePageContent(slug, languageCode);
 
   if (content.renderedHtml.trim().length === 0) {
+    if (isMissingCmsPageContent(content)) {
+      notFound();
+    }
     throw new Error(content.error ?? "No CMS HTML content is configured for this page.");
   }
   const renderedHtml = ensureRenderedScriptNonces(content.renderedHtml, nonce);
@@ -1260,6 +1287,9 @@ export default async function HomePage(props: PageProps) {
         data-cache-state={content.cacheState}
         data-cache-key={content.cacheKey}
         data-cms-slug={content.slug}
+        data-cms-language={content.languageCode}
+        data-cms-resolved-language={content.resolvedLanguageCode}
+        data-cms-language-fallback-used={content.languageFallbackUsed ? "true" : "false"}
         data-release-channel={content.releaseChannel}
         data-content-hash={content.contentHash}
         data-shell-build-stamp={shellBuildStamp}

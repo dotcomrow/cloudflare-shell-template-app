@@ -834,9 +834,31 @@ variable "directus_content_use_slug_filter" {
 }
 
 variable "directus_cache_key" {
-  description = "Optional explicit key used for the Directus app-shell cache row. Supports tokens: {collection}, {site_key}, {site}, {slug}, {scope}."
+  description = "Optional explicit key used for the Directus app-shell cache row. Supports tokens: {collection}, {site_key}, {site}, {release_channel}, {channel}, {slug}, {language}, {language_code}, {locale}, {scope}."
   type        = string
   default     = ""
+  nullable    = false
+}
+
+variable "directus_content_resolver_url" {
+  description = "Optional language-aware CMS content resolver endpoint. When unset, content item JSON falls back to the default Directus content JSON."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "directus_content_resolver_timeout_ms" {
+  description = "Timeout in milliseconds for the language-aware CMS content resolver endpoint."
+  type        = number
+  default     = 8000
+  nullable    = false
+}
+
+variable "directus_content_resolver_token" {
+  description = "Optional bearer token sent to the language-aware CMS content resolver endpoint."
+  type        = string
+  default     = ""
+  sensitive   = true
   nullable    = false
 }
 

@@ -29,6 +29,19 @@ function applyCacheHeaders(response: NextResponse, cacheControl: string): void {
   response.headers.set("Cloudflare-CDN-Cache-Control", cacheControl);
 }
 
+function appendVaryHeader(response: NextResponse, value: string): void {
+  const existing = response.headers.get("Vary");
+  if (!existing) {
+    response.headers.set("Vary", value);
+    return;
+  }
+
+  const parts = existing.split(",").map((part) => part.trim().toLowerCase());
+  if (!parts.includes(value.toLowerCase())) {
+    response.headers.set("Vary", `${existing}, ${value}`);
+  }
+}
+
 function shouldApplyCsp(pathname: string): boolean {
   if (pathname.startsWith("/api/")) {
     return false;
@@ -149,6 +162,7 @@ export function middleware(request: NextRequest) {
   }
 
   applyCacheHeaders(response, readHeaderValue("APP_HTML_CACHE_CONTROL", DEFAULT_PAGE_CACHE_CONTROL));
+  appendVaryHeader(response, "Accept-Language");
   return response;
 }
 

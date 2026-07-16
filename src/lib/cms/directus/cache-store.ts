@@ -44,6 +44,9 @@ export async function writeCache(
   const payload = JSON.stringify({
     collection: content.collection,
     slug: content.slug,
+    languageCode: content.languageCode,
+    resolvedLanguageCode: content.resolvedLanguageCode,
+    languageFallbackUsed: content.languageFallbackUsed,
     hero: content.hero,
     sections: content.sections,
     renderedHtml: content.renderedHtml,

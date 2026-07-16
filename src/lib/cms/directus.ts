@@ -394,6 +394,46 @@ function hashFnv1a(value: string): string {
   return hash.toString(16).padStart(8, "0");
 }
 
+function stableJsonStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => stableJsonStringify(entry)).join(",")}]`;
+  }
+
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJsonStringify(value[key])}`)
+      .join(",")}}`;
+  }
+
+  return JSON.stringify(value) ?? "null";
+}
+
+function buildSyntheticSourceHash(contentJson: Record<string, unknown>): string {
+  return `v1-${hashFnv1a(stableJsonStringify(contentJson))}`;
+}
+
+function buildSyntheticContentVersion(sourceHash: string): number {
+  const hex = sourceHash.replace(/^v\d+-/, "").slice(0, 7);
+  const parsed = Number.parseInt(hex, 16);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
+function buildSyntheticBlockTranslationId(collection: string, sourceId: string): string {
+  const seed = `${collection}:${sourceId}`;
+  const hex = [
+    hashFnv1a(`${seed}:0`),
+    hashFnv1a(`${seed}:1`),
+    hashFnv1a(`${seed}:2`),
+    hashFnv1a(`${seed}:3`),
+  ].join("");
+  const chars = hex.slice(0, 32).split("");
+  chars[12] = "5";
+  chars[16] = ((Number.parseInt(chars[16] ?? "0", 16) & 0x3) | 0x8).toString(16);
+  const uuid = chars.join("");
+  return `${uuid.slice(0, 8)}-${uuid.slice(8, 12)}-${uuid.slice(12, 16)}-${uuid.slice(16, 20)}-${uuid.slice(20, 32)}`;
+}
+
 function buildContentHash(
   content: Pick<
     AppShellContent,
@@ -2643,6 +2683,89 @@ function parseContentResolverItem(value: unknown): {
   };
 }
 
+function hasTranslatableString(contentJson: Record<string, unknown>): boolean {
+  return Object.values(contentJson).some(
+    (value) => typeof value === "string" && value.trim().length > 0,
+  );
+}
+
+function buildSyntheticBlockContentItem(options: {
+  collection: string;
+  sourceId: string;
+  name: string;
+  queryConfig: CmsQueryConfig;
+  contentJson: Record<string, unknown>;
+}): Record<string, unknown> | null {
+  if (!hasTranslatableString(options.contentJson)) {
+    return null;
+  }
+
+  const sourceHash = buildSyntheticSourceHash(options.contentJson);
+  const id = buildSyntheticBlockTranslationId(options.collection, options.sourceId);
+
+  return {
+    id,
+    status: "published",
+    content_key: `${options.collection}:${options.sourceId}`,
+    name: options.name,
+    default_language_code: DEFAULT_LANGUAGE_CODE,
+    content_version: buildSyntheticContentVersion(sourceHash),
+    source_hash: sourceHash,
+    source_kind: "cms_block",
+    content_json: options.contentJson,
+    site_key: options.queryConfig.siteKey,
+    release_channel: options.queryConfig.releaseChannel,
+    refresh_target: "both",
+  };
+}
+
+function buildLanguageResolutionItemMap(
+  queryConfig: CmsQueryConfig,
+  contentItemMap: Map<string, Record<string, unknown>>,
+  richTextMap: Map<string, Record<string, unknown>>,
+  heroMap: Map<string, Record<string, unknown>>,
+): Map<string, Record<string, unknown>> {
+  const languageItemMap = new Map(contentItemMap);
+
+  richTextMap.forEach((record, sourceId) => {
+    const body = asOptionalString(record.body);
+    const syntheticItem = buildSyntheticBlockContentItem({
+      collection: RICH_TEXT_BLOCK_COLLECTION,
+      sourceId,
+      name: `Rich text block ${sourceId}`,
+      queryConfig,
+      contentJson: {
+        ...(body ? { body } : {}),
+      },
+    });
+    if (syntheticItem) {
+      languageItemMap.set(asOptionalString(syntheticItem.id) ?? sourceId, syntheticItem);
+    }
+  });
+
+  heroMap.forEach((record, sourceId) => {
+    const headline = asOptionalString(record.headline);
+    const subheadline = asOptionalString(record.subheadline);
+    const ctaLabel = asOptionalString(record.cta_label);
+    const syntheticItem = buildSyntheticBlockContentItem({
+      collection: HERO_BLOCK_COLLECTION,
+      sourceId,
+      name: `Hero block ${sourceId}`,
+      queryConfig,
+      contentJson: {
+        ...(headline ? { headline } : {}),
+        ...(subheadline ? { subheadline } : {}),
+        ...(ctaLabel ? { cta_label: ctaLabel } : {}),
+      },
+    });
+    if (syntheticItem) {
+      languageItemMap.set(asOptionalString(syntheticItem.id) ?? sourceId, syntheticItem);
+    }
+  });
+
+  return languageItemMap;
+}
+
 async function resolveContentItemsForLanguage(
   queryConfig: CmsQueryConfig,
   contentItems: Map<string, Record<string, unknown>>,
@@ -2696,6 +2819,7 @@ async function resolveContentItemsForLanguage(
           default_language_code: normalizeCmsLanguageCode(record.default_language_code),
           content_version: asOptionalNumber(record.content_version),
           source_hash: asOptionalString(record.source_hash),
+          source_kind: asOptionalString(record.source_kind),
           content_json: parseJsonIfString(record.content_json),
         })),
         content_refs: Array.from(contentRefs.values()).map((record) => ({
@@ -2926,12 +3050,6 @@ async function fetchSectionsFromBlockCollections(
     });
   }
 
-  const resolvedContentItemMap = await resolveContentItemsForLanguage(
-    queryConfig,
-    contentItemMap,
-    contentRefMap,
-  );
-
   const contentTemplateById = new Map<string, Record<string, unknown>>();
   const contentTemplateByScopedKey = new Map<string, Record<string, unknown>>();
   if (contentTemplateIds.length > 0 || contentTemplateKeys.length > 0) {
@@ -3016,6 +3134,18 @@ async function fetchSectionsFromBlockCollections(
       }
     });
   }
+
+  const languageResolutionItemMap = buildLanguageResolutionItemMap(
+    queryConfig,
+    contentItemMap,
+    richTextMap,
+    heroMap,
+  );
+  const resolvedContentItemMap = await resolveContentItemsForLanguage(
+    queryConfig,
+    languageResolutionItemMap,
+    contentRefMap,
+  );
 
   const moduleMap = new Map<string, Record<string, unknown>>();
   if (moduleIds.length > 0) {
@@ -3202,14 +3332,35 @@ async function fetchSectionsFromBlockCollections(
         throw new Error(`Block '${block.id}' is missing required slot configuration.`);
       }
       const sectionSlot = configuredSlot;
+      const translationItemId = buildSyntheticBlockTranslationId(HERO_BLOCK_COLLECTION, block.item);
+      const resolvedContent = resolvedContentItemMap.get(translationItemId);
+      const headline = asOptionalString(resolvedContent?.contentJson.headline)
+        ?? asOptionalString(record.headline);
+      const subheadline = asOptionalString(resolvedContent?.contentJson.subheadline)
+        ?? asOptionalString(record.subheadline);
+      const ctaLabel = asOptionalString(resolvedContent?.contentJson.cta_label)
+        ?? asOptionalString(record.cta_label);
       const heroSection: AppShellSection = {
         ...record,
         id: asOptionalString(record.id) ?? block.item,
-        title: asOptionalString(record.headline),
-        subtitle: asOptionalString(record.subheadline),
+        headline,
+        subheadline,
+        title: headline,
+        subtitle: subheadline,
         background_image: normalizeImageSource(record.background_image),
-        cta_label: asOptionalString(record.cta_label),
+        cta_label: ctaLabel,
         cta_url: asOptionalString(record.cta_url),
+        content_item_id: translationItemId,
+        content_requested_language_code: queryConfig.languageCode,
+        content_resolved_language_code: resolvedContent?.resolvedLanguageCode
+          ?? DEFAULT_LANGUAGE_CODE,
+        content_language_fallback_used: resolvedContent?.fallbackUsed === true,
+        content_source_version: resolvedContent?.sourceContentVersion,
+        content_json: resolvedContent?.contentJson ?? {
+          ...(asOptionalString(record.headline) ? { headline: asOptionalString(record.headline) } : {}),
+          ...(asOptionalString(record.subheadline) ? { subheadline: asOptionalString(record.subheadline) } : {}),
+          ...(asOptionalString(record.cta_label) ? { cta_label: asOptionalString(record.cta_label) } : {}),
+        },
         slot: sectionSlot,
       };
 
@@ -3228,13 +3379,27 @@ async function fetchSectionsFromBlockCollections(
         throw new Error(`Block '${block.id}' is missing required slot configuration.`);
       }
 
+      const translationItemId = buildSyntheticBlockTranslationId(RICH_TEXT_BLOCK_COLLECTION, block.item);
+      const resolvedContent = resolvedContentItemMap.get(translationItemId);
+      const body = asOptionalString(resolvedContent?.contentJson.body)
+        ?? asOptionalString(record.body);
+
       return {
         hero: null,
         sections: [
           {
             ...record,
             id: asOptionalString(record.id) ?? block.item,
-            body: asOptionalString(record.body),
+            body,
+            content_item_id: translationItemId,
+            content_requested_language_code: queryConfig.languageCode,
+            content_resolved_language_code: resolvedContent?.resolvedLanguageCode
+              ?? DEFAULT_LANGUAGE_CODE,
+            content_language_fallback_used: resolvedContent?.fallbackUsed === true,
+            content_source_version: resolvedContent?.sourceContentVersion,
+            content_json: resolvedContent?.contentJson ?? {
+              ...(asOptionalString(record.body) ? { body: asOptionalString(record.body) } : {}),
+            },
             slot: configuredSlot,
           },
         ],
@@ -3390,9 +3555,9 @@ async function fetchSectionsFromBlockCollections(
     const blockResult = await renderBlockTree(rootBlock, new Set<string>());
     result = mergeRenderResult(result, blockResult);
   }
-  const languageFallbackUsed = result.sections.some(
-    (section) => section.content_language_fallback_used === true,
-  );
+  const languageFallbackUsed =
+    result.hero?.content_language_fallback_used === true
+    || result.sections.some((section) => section.content_language_fallback_used === true);
 
   return {
     hero: result.hero,

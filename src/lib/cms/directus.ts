@@ -2618,20 +2618,14 @@ type LanguageResolvedContentItem = {
   sourceContentVersion?: number;
 };
 
-function readContentResolverUrl(): string | null {
-  const value = (process.env.DIRECTUS_CONTENT_RESOLVER_URL ?? "").trim();
-  return value.length > 0 ? value : null;
-}
+const DEFAULT_CONTENT_RESOLVER_GRAPHQL_ACTION =
+  "gravitee_cms_content_resolver_api_resolve_cms_content";
 
-function readContentResolverTimeoutMs(): number {
-  return Math.min(
-    60000,
-    asPositiveInteger(process.env.DIRECTUS_CONTENT_RESOLVER_TIMEOUT_MS, 8000),
+function readContentResolverGraphqlAction(): string {
+  return sanitizeIdentifier(
+    process.env.DIRECTUS_CONTENT_RESOLVER_ACTION,
+    DEFAULT_CONTENT_RESOLVER_GRAPHQL_ACTION,
   );
-}
-
-function readContentResolverToken(): string {
-  return (process.env.DIRECTUS_CONTENT_RESOLVER_TOKEN ?? "").trim();
 }
 
 function asOptionalNumber(value: unknown): number | undefined {
@@ -2783,59 +2777,47 @@ async function resolveContentItemsForLanguage(
     });
   });
 
-  const resolverUrl = readContentResolverUrl();
-  if (!resolverUrl || contentItems.size === 0) {
-    if (!resolverUrl && queryConfig.languageCode.toLowerCase() !== DEFAULT_LANGUAGE_CODE) {
-      logDebug("content_language_resolver_skipped_missing_url", {
-        languageCode: queryConfig.languageCode,
-        itemCount: contentItems.size,
-      });
-    }
+  if (
+    contentItems.size === 0
+    || queryConfig.languageCode.toLowerCase() === DEFAULT_LANGUAGE_CODE.toLowerCase()
+  ) {
     return fallbackMap;
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), readContentResolverTimeoutMs());
-  const token = readContentResolverToken();
+  const actionName = readContentResolverGraphqlAction();
+  const mutation = `
+    mutation ResolveCmsContent($input: json!) {
+      ${actionName}(input: $input)
+    }
+  `;
+  const input = {
+    language: queryConfig.languageCode,
+    site_key: queryConfig.siteKey,
+    release_channel: queryConfig.releaseChannel,
+    page_slug: queryConfig.slug,
+    content_items: Array.from(contentItems.values()).map((record) => ({
+      id: asOptionalString(record.id),
+      content_key: asOptionalString(record.content_key),
+      name: asOptionalString(record.name),
+      default_language_code: normalizeCmsLanguageCode(record.default_language_code),
+      content_version: asOptionalNumber(record.content_version),
+      source_hash: asOptionalString(record.source_hash),
+      source_kind: asOptionalString(record.source_kind),
+      content_json: parseJsonIfString(record.content_json),
+    })),
+    content_refs: Array.from(contentRefs.values()).map((record) => ({
+      id: asOptionalString(record.id),
+      content_item_id: asOptionalString(record.content_item_id),
+      page_slug: asOptionalString(record.page_slug) ?? queryConfig.slug,
+      refresh_target: asOptionalString(record.refresh_target),
+    })),
+  };
 
   try {
-    const response = await fetch(resolverUrl, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        language: queryConfig.languageCode,
-        site_key: queryConfig.siteKey,
-        release_channel: queryConfig.releaseChannel,
-        page_slug: queryConfig.slug,
-        content_items: Array.from(contentItems.values()).map((record) => ({
-          id: asOptionalString(record.id),
-          content_key: asOptionalString(record.content_key),
-          name: asOptionalString(record.name),
-          default_language_code: normalizeCmsLanguageCode(record.default_language_code),
-          content_version: asOptionalNumber(record.content_version),
-          source_hash: asOptionalString(record.source_hash),
-          source_kind: asOptionalString(record.source_kind),
-          content_json: parseJsonIfString(record.content_json),
-        })),
-        content_refs: Array.from(contentRefs.values()).map((record) => ({
-          id: asOptionalString(record.id),
-          content_item_id: asOptionalString(record.content_item_id),
-          page_slug: asOptionalString(record.page_slug) ?? queryConfig.slug,
-          refresh_target: asOptionalString(record.refresh_target),
-        })),
-      }),
+    const data = await executeGraphQL<Record<string, unknown>>(mutation, {
+      input,
     });
-
-    if (!response.ok) {
-      throw new Error(`Content resolver returned HTTP ${response.status}.`);
-    }
-
-    const payload = await response.json();
+    const payload = parseJsonIfString(data[actionName]);
     const rawItems = isRecord(payload) && Array.isArray(payload.items) ? payload.items : [];
     const resolved = new Map(fallbackMap);
     rawItems.forEach((item) => {
@@ -2851,8 +2833,6 @@ async function resolveContentItemsForLanguage(
       itemCount: contentItems.size,
     });
     return fallbackMap;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 

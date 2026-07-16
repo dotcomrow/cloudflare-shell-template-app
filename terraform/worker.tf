@@ -334,16 +334,6 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
-      name = "DIRECTUS_CONTENT_RESOLVER_URL"
-      text = var.directus_content_resolver_url
-    },
-    {
-      type = "plain_text"
-      name = "DIRECTUS_CONTENT_RESOLVER_TIMEOUT_MS"
-      text = tostring(var.directus_content_resolver_timeout_ms)
-    },
-    {
-      type = "plain_text"
       name = "CACHE_REFRESH_MAX_ATTEMPTS"
       text = tostring(var.cache_refresh_max_attempts)
     },
@@ -411,11 +401,6 @@ resource "cloudflare_worker_version" "app_production" {
       type = "secret_text"
       name = "APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET"
       text = var.app_log_openobserve_proxy_hmac_secret
-    },
-    {
-      type = "secret_text"
-      name = "DIRECTUS_CONTENT_RESOLVER_TOKEN"
-      text = local.directus_content_resolver_token_effective
     },
     {
       type = "plain_text"

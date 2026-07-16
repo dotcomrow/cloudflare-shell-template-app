@@ -840,56 +840,6 @@ variable "directus_cache_key" {
   nullable    = false
 }
 
-variable "directus_content_resolver_url" {
-  description = "Optional language-aware CMS content resolver endpoint. When unset, content item JSON falls back to the default Directus content JSON."
-  type        = string
-  default     = ""
-  nullable    = false
-}
-
-variable "directus_content_resolver_timeout_ms" {
-  description = "Timeout in milliseconds for the language-aware CMS content resolver endpoint."
-  type        = number
-  default     = 8000
-  nullable    = false
-}
-
-variable "directus_content_resolver_token" {
-  description = "Optional bearer token sent to the language-aware CMS content resolver endpoint."
-  type        = string
-  default     = ""
-  sensitive   = true
-  nullable    = false
-}
-
-variable "directus_content_resolver_token_lookup_from_vault" {
-  description = "When true and directus_content_resolver_url is set, read the resolver bearer token from Vault KVv2."
-  type        = bool
-  default     = true
-  nullable    = false
-}
-
-variable "directus_content_resolver_token_vault_mount" {
-  description = "Vault KVv2 mount for the resolver bearer token."
-  type        = string
-  default     = "secret"
-  nullable    = false
-}
-
-variable "directus_content_resolver_token_vault_name" {
-  description = "Vault KVv2 secret name for the resolver bearer token."
-  type        = string
-  default     = "cms-content-resolver"
-  nullable    = false
-}
-
-variable "directus_content_resolver_token_vault_field" {
-  description = "Vault KVv2 field containing the resolver bearer token."
-  type        = string
-  default     = "token"
-  nullable    = false
-}
-
 variable "directus_cache_ttl_seconds" {
   description = "How long cached content remains fresh in D1"
   type        = string

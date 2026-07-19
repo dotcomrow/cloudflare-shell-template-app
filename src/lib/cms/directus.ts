@@ -6,11 +6,6 @@ import {
   CONTENT_TEMPLATES_COLLECTION,
   DEFAULT_ALLOW_CLIENT_HEADER_AUTH_FALLBACK,
   DEFAULT_ALLOW_RUNTIME_REFRESH,
-  DEFAULT_CACHE_KEY_PREFIX,
-  DEFAULT_CACHE_LANGUAGE_SCOPE,
-  DEFAULT_CACHE_SITE_SCOPE,
-  DEFAULT_CACHE_SLUG_SCOPE,
-  DEFAULT_CACHE_TTL_SECONDS,
   DEFAULT_COLLECTION,
   DEFAULT_DEBUG_LOGS,
   DEFAULT_FIELDS,
@@ -47,13 +42,16 @@ import {
   DEFAULT_PAGE_LAYOUT_FIELD,
   DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD,
   DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD,
+  DEFAULT_PAGE_CACHE_BROWSER_MAX_AGE_SECONDS_FIELD,
+  DEFAULT_PAGE_CACHE_CDN_MAX_AGE_SECONDS_FIELD,
+  DEFAULT_PAGE_CACHE_ENABLED_FIELD,
+  DEFAULT_PAGE_CACHE_STALE_WHILE_REVALIDATE_SECONDS_FIELD,
   DEFAULT_PAGE_REQUIRED_ROLE_FOR_PAGE_ACCESS_FIELD,
   DEFAULT_PAGE_THEME_FIELD,
   DEFAULT_PAGE_THEME_MODE_FIELD,
   DEFAULT_PAGE_THEME_SWITCHER_DOCK_DIRECTION_FIELD,
   DEFAULT_PAGE_THEME_SWITCHER_POSITION_FIELD,
   DEFAULT_PAGE_WIDGET_DOCK_ENABLED_FIELD,
-  DEFAULT_RELEASE_CHANNEL,
   DEFAULT_SERVICE_BINDING_ENDPOINT,
   DEFAULT_SLUG_FIELD,
   DEFAULT_THEME_COLLECTION,
@@ -77,6 +75,11 @@ import {
   TOKEN_EXPIRY_SAFETY_SECONDS,
   identifierPattern,
 } from "./directus/constants";
+import {
+  normalizeCmsContentSlug,
+  normalizeCmsLanguageCode,
+  resolveCmsContentCacheKey,
+} from "./directus/cache-key";
 import { purgeCacheTable, readCache, writeCache } from "./directus/cache-store";
 import {
   extractDirectusAssetPath,
@@ -101,6 +104,7 @@ import type {
   CmsCacheConfig,
   CmsHeadConfig,
   CmsLayoutConfig,
+  CmsPageCacheConfig,
   CmsQueryConfig,
   CmsThemeConfig,
   D1Database,
@@ -118,6 +122,11 @@ export type {
   AppShellContent,
   AppShellSection,
 } from "./directus/types";
+export {
+  normalizeCmsContentSlug,
+  normalizeCmsLanguageCode,
+  resolveCmsLanguageFromAcceptLanguage,
+} from "./directus/cache-key";
 
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 let inFlightAccessTokenRequest: Promise<string> | null = null;
@@ -164,81 +173,6 @@ function requireNonEmptyEnv(name: string): string {
     throw new Error(`Missing required environment variable '${name}'.`);
   }
   return value.trim();
-}
-
-export function normalizeCmsContentSlug(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-
-  const normalized = value
-    .trim()
-    .replace(/^\/+/, "")
-    .replace(/\/+$/, "")
-    .toLowerCase();
-  if (!normalized) {
-    return undefined;
-  }
-
-  const segments = normalized.split("/").filter(Boolean);
-  if (segments.length === 0) {
-    return undefined;
-  }
-
-  const valid = segments.every((segment) => /^[a-z0-9][a-z0-9._-]{0,127}$/.test(segment));
-  return valid ? segments.join("/") : undefined;
-}
-
-export function normalizeCmsLanguageCode(value: unknown): string {
-  if (typeof value !== "string") {
-    return DEFAULT_LANGUAGE_CODE;
-  }
-
-  const candidate = value.trim().replace(/_/g, "-");
-  if (!candidate || candidate === "*") {
-    return DEFAULT_LANGUAGE_CODE;
-  }
-
-  if (!/^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8}){0,8}$/.test(candidate)) {
-    return DEFAULT_LANGUAGE_CODE;
-  }
-
-  try {
-    const canonical = Intl.getCanonicalLocales(candidate)[0];
-    return canonical || DEFAULT_LANGUAGE_CODE;
-  } catch {
-    return candidate.toLowerCase();
-  }
-}
-
-export function resolveCmsLanguageFromAcceptLanguage(value: unknown): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    return DEFAULT_LANGUAGE_CODE;
-  }
-
-  const candidates = value
-    .split(",")
-    .map((entry, index) => {
-      const [rawTag, ...params] = entry.trim().split(";");
-      const qParam = params.find((param) => param.trim().toLowerCase().startsWith("q="));
-      const q = qParam ? Number.parseFloat(qParam.split("=")[1] ?? "") : 1;
-      return {
-        tag: rawTag.trim(),
-        q: Number.isFinite(q) ? q : 0,
-        index,
-      };
-    })
-    .filter((entry) => entry.tag && entry.tag !== "*" && entry.q > 0)
-    .sort((a, b) => (b.q === a.q ? a.index - b.index : b.q - a.q));
-
-  for (const candidate of candidates) {
-    const normalized = normalizeCmsLanguageCode(candidate.tag);
-    if (normalized !== DEFAULT_LANGUAGE_CODE || /^en(?:-|$)/i.test(candidate.tag)) {
-      return normalized;
-    }
-  }
-
-  return DEFAULT_LANGUAGE_CODE;
 }
 
 function requireBooleanEnv(name: string): boolean {
@@ -456,6 +390,10 @@ function buildContentHash(
     | "analyticsGoogleMeasurementId"
     | "analyticsOpenObserveRumScriptUrl"
     | "analyticsOpenObserveRumConfig"
+    | "pageCacheEnabled"
+    | "pageCacheBrowserMaxAgeSeconds"
+    | "pageCacheCdnMaxAgeSeconds"
+    | "pageCacheStaleWhileRevalidateSeconds"
     | "forceLoginForPageAccess"
     | "requiredRoleForPageAccess"
     | "headTitle"
@@ -499,6 +437,20 @@ function buildContentHash(
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId ?? "",
     analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl ?? "",
     analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig ?? {},
+    pageCacheEnabled:
+      typeof content.pageCacheEnabled === "boolean" ? content.pageCacheEnabled : false,
+    pageCacheBrowserMaxAgeSeconds:
+      typeof content.pageCacheBrowserMaxAgeSeconds === "number"
+        ? content.pageCacheBrowserMaxAgeSeconds
+        : 0,
+    pageCacheCdnMaxAgeSeconds:
+      typeof content.pageCacheCdnMaxAgeSeconds === "number"
+        ? content.pageCacheCdnMaxAgeSeconds
+        : 0,
+    pageCacheStaleWhileRevalidateSeconds:
+      typeof content.pageCacheStaleWhileRevalidateSeconds === "number"
+        ? content.pageCacheStaleWhileRevalidateSeconds
+        : 0,
     forceLoginForPageAccess:
       typeof content.forceLoginForPageAccess === "boolean"
         ? content.forceLoginForPageAccess
@@ -553,59 +505,6 @@ function sanitizeIdentifier(value: string | undefined, fallback: string): string
   }
 
   return identifierPattern.test(value) ? value : fallback;
-}
-
-function sanitizeCacheKeySegment(value: string | undefined, fallback: string): string {
-  if (!value) {
-    return fallback;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) {
-    return fallback;
-  }
-
-  const sanitized = normalized
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "");
-
-  return sanitized.length > 0 ? sanitized : fallback;
-}
-
-function resolveCacheKey(queryConfig: CmsQueryConfig, explicitKey: string): string {
-  const collectionScope = sanitizeCacheKeySegment(queryConfig.collection, DEFAULT_COLLECTION);
-  const siteScope = sanitizeCacheKeySegment(queryConfig.siteKey, DEFAULT_CACHE_SITE_SCOPE);
-  const releaseChannelScope = sanitizeCacheKeySegment(
-    queryConfig.releaseChannel,
-    DEFAULT_RELEASE_CHANNEL,
-  );
-  const languageScope = sanitizeCacheKeySegment(
-    queryConfig.languageCode,
-    DEFAULT_CACHE_LANGUAGE_SCOPE,
-  );
-  const slugScope = queryConfig.useSlugFilter
-    ? sanitizeCacheKeySegment(queryConfig.slug, DEFAULT_CACHE_SLUG_SCOPE)
-    : DEFAULT_CACHE_SLUG_SCOPE;
-
-  if (!explicitKey) {
-    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${releaseChannelScope}:${slugScope}:${languageScope}`;
-  }
-
-  const renderedExplicitKey = explicitKey
-    .replaceAll("{collection}", collectionScope)
-    .replaceAll("{language}", languageScope)
-    .replaceAll("{language_code}", languageScope)
-    .replaceAll("{locale}", languageScope)
-    .replaceAll("{site_key}", siteScope)
-    .replaceAll("{site}", siteScope)
-    .replaceAll("{release_channel}", releaseChannelScope)
-    .replaceAll("{channel}", releaseChannelScope)
-    .replaceAll("{slug}", slugScope)
-    .replaceAll("{scope}", `${siteScope}:${releaseChannelScope}:${slugScope}:${languageScope}`);
-  return /\{(?:language|language_code|locale|scope)\}/.test(explicitKey)
-    ? renderedExplicitKey
-    : `${renderedExplicitKey}:${languageScope}`;
 }
 
 function parseFields(csv: string | undefined, fallback: string[] = DEFAULT_FIELDS): string[] {
@@ -984,6 +883,32 @@ function normalizeOpenObserveRumConfig(value: unknown): Record<string, unknown> 
   return parsed;
 }
 
+function normalizePageCacheEnabled(value: unknown): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  const normalized = asOptionalString(value)?.trim().toLowerCase();
+  if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
+    return true;
+  }
+  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
+    return false;
+  }
+  return false;
+}
+
+function normalizePageCacheDurationSeconds(
+  value: unknown,
+  fallback: number,
+  maxSeconds: number,
+): number {
+  const rawValue = typeof value === "number" ? value : Number.parseInt(asOptionalString(value) ?? "", 10);
+  if (!Number.isFinite(rawValue)) {
+    return fallback;
+  }
+  return Math.min(maxSeconds, Math.max(0, Math.floor(rawValue)));
+}
+
 function normalizeForceLoginForPageAccess(value: unknown): boolean {
   if (typeof value === "boolean") {
     return value;
@@ -1230,6 +1155,27 @@ function readAnalyticsConfig(): CmsAnalyticsConfig {
   };
 }
 
+function readPageCacheConfig(): CmsPageCacheConfig {
+  return {
+    pageCacheEnabledField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_CACHE_ENABLED_FIELD,
+      DEFAULT_PAGE_CACHE_ENABLED_FIELD,
+    ),
+    pageCacheBrowserMaxAgeSecondsField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_CACHE_BROWSER_MAX_AGE_SECONDS_FIELD,
+      DEFAULT_PAGE_CACHE_BROWSER_MAX_AGE_SECONDS_FIELD,
+    ),
+    pageCacheCdnMaxAgeSecondsField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_CACHE_CDN_MAX_AGE_SECONDS_FIELD,
+      DEFAULT_PAGE_CACHE_CDN_MAX_AGE_SECONDS_FIELD,
+    ),
+    pageCacheStaleWhileRevalidateSecondsField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_CACHE_STALE_WHILE_REVALIDATE_SECONDS_FIELD,
+      DEFAULT_PAGE_CACHE_STALE_WHILE_REVALIDATE_SECONDS_FIELD,
+    ),
+  };
+}
+
 function readAccessConfig(): CmsAccessConfig {
   return {
     pageForceLoginForPageAccessField: sanitizeIdentifier(
@@ -1322,14 +1268,10 @@ function readHeadConfig(): CmsHeadConfig {
 
 function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
   const explicitKey = (process.env.DIRECTUS_CACHE_KEY ?? "").trim();
-  const key = resolveCacheKey(queryConfig, explicitKey);
+  const key = resolveCmsContentCacheKey(queryConfig, explicitKey);
 
   return {
     key,
-    ttlSeconds: asPositiveInteger(
-      process.env.DIRECTUS_CACHE_TTL_SECONDS,
-      DEFAULT_CACHE_TTL_SECONDS,
-    ),
     allowRuntimeRefresh: asBoolean(
       process.env.DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH,
       DEFAULT_ALLOW_RUNTIME_REFRESH,
@@ -3603,6 +3545,7 @@ async function fetchOriginContent(
   const layoutConfig = readLayoutConfig();
   const themeConfig = readThemeConfig();
   const analyticsConfig = readAnalyticsConfig();
+  const pageCacheConfig = readPageCacheConfig();
   const accessConfig = readAccessConfig();
   const headConfig = readHeadConfig();
   logDebug("origin_fetch_start", {
@@ -3630,6 +3573,10 @@ async function fetchOriginContent(
     analyticsConfig.pageGaMeasurementIdField,
     analyticsConfig.pageOpenObserveRumScriptUrlField,
     analyticsConfig.pageOpenObserveRumConfigField,
+    pageCacheConfig.pageCacheEnabledField,
+    pageCacheConfig.pageCacheBrowserMaxAgeSecondsField,
+    pageCacheConfig.pageCacheCdnMaxAgeSecondsField,
+    pageCacheConfig.pageCacheStaleWhileRevalidateSecondsField,
     accessConfig.pageForceLoginForPageAccessField,
     accessConfig.pageRequiredRoleForPageAccessField,
     headConfig.pageHeadTitleField,
@@ -3651,11 +3598,34 @@ async function fetchOriginContent(
     headConfig.pageHeadRobotsField,
     headConfig.pageHeadGeneratorField,
   ]);
-  const fallbackPageFields = dedupeStrings(
+  const optionalPageCacheFields = new Set([
+    pageCacheConfig.pageCacheEnabledField,
+    pageCacheConfig.pageCacheBrowserMaxAgeSecondsField,
+    pageCacheConfig.pageCacheCdnMaxAgeSecondsField,
+    pageCacheConfig.pageCacheStaleWhileRevalidateSecondsField,
+  ]);
+  const fallbackPageFieldsWithoutBlocks = dedupeStrings(
     requestedPageFields.filter((field) => field !== "blocks"),
   );
+  const fallbackPageFieldsWithoutPageCache = dedupeStrings(
+    requestedPageFields.filter((field) => !optionalPageCacheFields.has(field)),
+  );
+  const fallbackPageFieldsWithoutBlocksAndPageCache = dedupeStrings(
+    requestedPageFields.filter((field) => field !== "blocks" && !optionalPageCacheFields.has(field)),
+  );
+  const retryPageFieldSets = [
+    fallbackPageFieldsWithoutPageCache,
+    fallbackPageFieldsWithoutBlocks,
+    fallbackPageFieldsWithoutBlocksAndPageCache,
+  ].filter((fields, index, candidates) => {
+    if (fields.length === 0 || fields.length >= requestedPageFields.length) {
+      return false;
+    }
+    const key = fields.join("\0");
+    return candidates.findIndex((candidate) => candidate.join("\0") === key) === index;
+  });
 
-  let data: Record<string, unknown>;
+  let data: Record<string, unknown> | undefined;
   try {
     data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
       input: buildReadItemsInput(requestedPageFields, buildHomepageFilter(queryConfig), {
@@ -3663,27 +3633,44 @@ async function fetchOriginContent(
       }),
     });
   } catch (error) {
-    const retriableWithoutBlocks =
-      requestedPageFields.includes("blocks") &&
-      fallbackPageFields.length > 0 &&
-      fallbackPageFields.length < requestedPageFields.length;
+    let retryError: unknown = error;
+    for (const retryFields of retryPageFieldSets) {
+      const retryingWithoutBlocks =
+        requestedPageFields.includes("blocks") && !retryFields.includes("blocks");
+      const retryingWithoutPageCacheFields = [...optionalPageCacheFields].some(
+        (field) => requestedPageFields.includes(field) && !retryFields.includes(field),
+      );
 
-    if (!retriableWithoutBlocks) {
-      throw error;
+      logError("origin_page_query_failed_retrying", retryError, {
+        cacheKey: cacheConfig.key,
+        slug: queryConfig.slug,
+        siteKey: queryConfig.siteKey,
+        retryingWithoutBlocks,
+        retryingWithoutPageCacheFields,
+      });
+
+      try {
+        data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
+          input: buildReadItemsInput(retryFields, buildHomepageFilter(queryConfig), {
+            limit: 1,
+          }),
+        });
+        logDebug("origin_page_query_retry_success", {
+          cacheKey: cacheConfig.key,
+          slug: queryConfig.slug,
+          siteKey: queryConfig.siteKey,
+          retryingWithoutBlocks,
+          retryingWithoutPageCacheFields,
+        });
+        break;
+      } catch (candidateError) {
+        retryError = candidateError;
+      }
     }
 
-    logError("origin_page_query_with_blocks_failed", error, {
-      cacheKey: cacheConfig.key,
-      slug: queryConfig.slug,
-      siteKey: queryConfig.siteKey,
-      retryingWithoutBlocks: true,
-    });
-
-    data = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
-      input: buildReadItemsInput(fallbackPageFields, buildHomepageFilter(queryConfig), {
-        limit: 1,
-      }),
-    });
+    if (!data) {
+      throw retryError;
+    }
   }
   const pageRecords = extractRecordsFromPayload(data, pageMutation.fieldName);
   const record = pageRecords[0] ?? null;
@@ -3798,6 +3785,24 @@ async function fetchOriginContent(
   const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
     record[analyticsConfig.pageOpenObserveRumConfigField],
   );
+  const pageCacheEnabled = normalizePageCacheEnabled(
+    record[pageCacheConfig.pageCacheEnabledField],
+  );
+  const pageCacheBrowserMaxAgeSeconds = normalizePageCacheDurationSeconds(
+    record[pageCacheConfig.pageCacheBrowserMaxAgeSecondsField],
+    0,
+    86400,
+  );
+  const pageCacheCdnMaxAgeSeconds = normalizePageCacheDurationSeconds(
+    record[pageCacheConfig.pageCacheCdnMaxAgeSecondsField],
+    60,
+    604800,
+  );
+  const pageCacheStaleWhileRevalidateSeconds = normalizePageCacheDurationSeconds(
+    record[pageCacheConfig.pageCacheStaleWhileRevalidateSecondsField],
+    300,
+    604800,
+  );
   const forceLoginForPageAccess = normalizeForceLoginForPageAccess(
     record[accessConfig.pageForceLoginForPageAccessField],
   );
@@ -3908,6 +3913,10 @@ async function fetchOriginContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    pageCacheEnabled,
+    pageCacheBrowserMaxAgeSeconds,
+    pageCacheCdnMaxAgeSeconds,
+    pageCacheStaleWhileRevalidateSeconds,
     forceLoginForPageAccess,
     requiredRoleForPageAccess,
     headTitle,
@@ -3953,6 +3962,10 @@ async function fetchOriginContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    pageCacheEnabled,
+    pageCacheBrowserMaxAgeSeconds,
+    pageCacheCdnMaxAgeSeconds,
+    pageCacheStaleWhileRevalidateSeconds,
     forceLoginForPageAccess,
     requiredRoleForPageAccess,
     headTitle,
@@ -4087,6 +4100,22 @@ function sanitizeCachedContent(
   const analyticsOpenObserveRumConfig = normalizeOpenObserveRumConfig(
     raw.analyticsOpenObserveRumConfig,
   );
+  const pageCacheEnabled = normalizePageCacheEnabled(raw.pageCacheEnabled);
+  const pageCacheBrowserMaxAgeSeconds = normalizePageCacheDurationSeconds(
+    raw.pageCacheBrowserMaxAgeSeconds,
+    0,
+    86400,
+  );
+  const pageCacheCdnMaxAgeSeconds = normalizePageCacheDurationSeconds(
+    raw.pageCacheCdnMaxAgeSeconds,
+    60,
+    604800,
+  );
+  const pageCacheStaleWhileRevalidateSeconds = normalizePageCacheDurationSeconds(
+    raw.pageCacheStaleWhileRevalidateSeconds,
+    300,
+    604800,
+  );
   const forceLoginForPageAccess = normalizeForceLoginForPageAccess(raw.forceLoginForPageAccess);
   const requiredRoleForPageAccessRaw = normalizeRequiredRoleForPageAccess(
     raw.requiredRoleForPageAccess,
@@ -4139,6 +4168,10 @@ function sanitizeCachedContent(
           analyticsGoogleMeasurementId,
           analyticsOpenObserveRumScriptUrl,
           analyticsOpenObserveRumConfig,
+          pageCacheEnabled,
+          pageCacheBrowserMaxAgeSeconds,
+          pageCacheCdnMaxAgeSeconds,
+          pageCacheStaleWhileRevalidateSeconds,
           forceLoginForPageAccess,
           requiredRoleForPageAccess,
           headTitle,
@@ -4184,6 +4217,10 @@ function sanitizeCachedContent(
     analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig,
+    pageCacheEnabled,
+    pageCacheBrowserMaxAgeSeconds,
+    pageCacheCdnMaxAgeSeconds,
+    pageCacheStaleWhileRevalidateSeconds,
     forceLoginForPageAccess,
     requiredRoleForPageAccess,
     headTitle,
@@ -4306,7 +4343,6 @@ export async function refreshAppShellCache(
       db,
       cacheConfig.key,
       originContent,
-      cacheConfig.ttlSeconds,
     );
     const prewarmResult = await prewarmAssetUrls(originContent, { assetBaseUrl });
     assetsDiscovered = prewarmResult.discovered;
@@ -4413,7 +4449,6 @@ export async function fetchAppShellContent(
   }
 
   const cached = await readCache(db, cacheConfig.key);
-  const now = Math.floor(Date.now() / 1000);
   logDebug("cache_lookup_result", {
     cacheKey: cacheConfig.key,
     hit: Boolean(cached),
@@ -4426,64 +4461,22 @@ export async function fetchAppShellContent(
         queryConfig,
         cacheConfig,
       );
-      const stale = cached.expires_at <= now;
-
-      if (!stale) {
-        logDebug("cache_hit_fresh", { cacheKey: cacheConfig.key });
-        return {
-          ...cachedContent,
-          cacheState: "hit-fresh",
-          expiresAt: new Date(cached.expires_at * 1000).toISOString(),
-        };
-      }
-
-      if (!cacheConfig.allowRuntimeRefresh) {
-        logDebug("cache_hit_stale_runtime_refresh_disabled", {
-          cacheKey: cacheConfig.key,
-        });
-        return {
-          ...cachedContent,
-          cacheState: "hit-stale",
-          expiresAt: new Date(cached.expires_at * 1000).toISOString(),
-          error:
-            "Serving stale cached content. Runtime refresh is disabled; use scheduled refresh.",
-        };
-      }
-
-      try {
-        logDebug("cache_hit_stale_refresh_attempt", { cacheKey: cacheConfig.key });
-        const refreshed = await refreshAppShellCache({
-          slug: queryConfig.slug,
-          languageCode: queryConfig.languageCode,
-        });
-        if (refreshed.ok) {
-          const latest = await readCache(db, cacheConfig.key);
-          if (latest) {
-            const latestContent = sanitizeCachedContent(
-              JSON.parse(latest.payload),
-              queryConfig,
-              cacheConfig,
-            );
-            return {
-              ...latestContent,
-              cacheState: "hit-fresh",
-              expiresAt: new Date(latest.expires_at * 1000).toISOString(),
-            };
-          }
-        }
-      } catch {
-        // keep stale cached payload as fallback
-        logDebug("cache_hit_stale_refresh_threw", { cacheKey: cacheConfig.key });
-      }
-
-      logDebug("cache_hit_stale_fallback", { cacheKey: cacheConfig.key });
+      logDebug("cache_hit_persistent", { cacheKey: cacheConfig.key });
       return {
         ...cachedContent,
-        cacheState: "hit-stale",
+        cacheState: "hit-fresh",
         expiresAt: new Date(cached.expires_at * 1000).toISOString(),
       };
     } catch (error) {
       logError("cache_hit_parse_failed", error, { cacheKey: cacheConfig.key });
+      if (!cacheConfig.allowRuntimeRefresh && !cacheConfig.seedOnMiss) {
+        return cacheMissResponse(
+          queryConfig,
+          cacheConfig,
+          "Cached content could not be parsed. Trigger /api/cache/refresh to replace the cache row.",
+        );
+      }
+
       try {
         logDebug("cache_hit_parse_failed_refresh_attempt", { cacheKey: cacheConfig.key });
         const refreshed = await refreshAppShellCache({
@@ -4523,7 +4516,7 @@ export async function fetchAppShellContent(
     return cacheMissResponse(
       queryConfig,
       cacheConfig,
-      "Content cache is empty. Trigger /api/cache/refresh before serving users or set DIRECTUS_CACHE_SEED_ON_MISS=true.",
+      "Content cache is empty. Trigger /api/cache/refresh before serving users or set DIRECTUS_CACHE_SEED_ON_MISS=true for bootstrap recovery.",
     );
   }
 

@@ -841,21 +841,21 @@ variable "directus_cache_key" {
 }
 
 variable "directus_cache_ttl_seconds" {
-  description = "How long cached content remains fresh in D1"
+  description = "Deprecated compatibility setting. App-shell content cache rows are treated as persistent by user traffic and replaced by /api/cache/refresh after CMS edits."
   type        = string
-  default     = "120"
+  default     = "315360000"
   nullable    = false
 }
 
 variable "directus_cache_allow_runtime_refresh" {
-  description = "Set false so user requests do not fetch Directus origin directly"
+  description = "Break-glass setting. Set true only when user requests may fetch Directus origin directly on cache recovery paths."
   type        = string
-  default     = "true"
+  default     = "false"
   nullable    = false
 }
 
 variable "directus_cache_seed_on_miss" {
-  description = "When true, an empty D1 cache can self-seed from origin on the first request even if runtime refresh is disabled."
+  description = "When true, an empty or invalid D1 cache can self-seed from origin on the first user request after deploy."
   type        = string
   default     = "true"
   nullable    = false

@@ -1,5 +1,7 @@
 import type { AppShellContent, CacheRow, D1Database } from "./types";
 
+const PERSISTENT_CACHE_EXPIRES_AT_EPOCH = 253402300799; // 9999-12-31T23:59:59Z
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -35,12 +37,11 @@ export async function writeCache(
   db: D1Database,
   cacheKey: string,
   content: AppShellContent,
-  ttlSeconds: number,
 ): Promise<{ fetchedAt: string; expiresAt: string }> {
   await ensureCacheTable(db);
 
   const now = Math.floor(Date.now() / 1000);
-  const expiresAtEpoch = now + ttlSeconds;
+  const expiresAtEpoch = PERSISTENT_CACHE_EXPIRES_AT_EPOCH;
   const payload = JSON.stringify({
     collection: content.collection,
     slug: content.slug,
@@ -63,6 +64,10 @@ export async function writeCache(
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId,
     analyticsOpenObserveRumScriptUrl: content.analyticsOpenObserveRumScriptUrl,
     analyticsOpenObserveRumConfig: content.analyticsOpenObserveRumConfig,
+    pageCacheEnabled: content.pageCacheEnabled,
+    pageCacheBrowserMaxAgeSeconds: content.pageCacheBrowserMaxAgeSeconds,
+    pageCacheCdnMaxAgeSeconds: content.pageCacheCdnMaxAgeSeconds,
+    pageCacheStaleWhileRevalidateSeconds: content.pageCacheStaleWhileRevalidateSeconds,
     forceLoginForPageAccess: content.forceLoginForPageAccess,
     requiredRoleForPageAccess: content.requiredRoleForPageAccess,
     headTitle: content.headTitle,

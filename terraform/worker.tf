@@ -314,11 +314,6 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
-      name = "DIRECTUS_CACHE_TTL_SECONDS"
-      text = var.directus_cache_ttl_seconds
-    },
-    {
-      type = "plain_text"
       name = "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH"
       text = var.directus_cache_allow_runtime_refresh
     },

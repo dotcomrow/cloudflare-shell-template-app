@@ -7,9 +7,9 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 1. User requests read app-shell content from Cloudflare D1 (`CACHE` binding).
 2. Runtime GraphQL calls are made through the `GRAPHQL` service binding.
 3. Runtime GraphQL calls use OAuth client-credentials to obtain a bearer token.
-4. `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` controls whether user traffic can refresh stale cache entries from origin.
-5. `DIRECTUS_CACHE_SEED_ON_MISS` controls one-time bootstrap seeding when cache is empty (useful on first deploy).
-6. Cache refresh can also run out-of-band through `POST /api/cache/refresh`.
+4. Cached app-shell content is treated as persistent by user traffic and is replaced by `POST /api/cache/refresh` after Directus edits.
+5. `DIRECTUS_CACHE_SEED_ON_MISS` lets an empty cache self-seed from Directus on the first page hit after deploy; `DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH` is a break-glass origin fallback for existing cache recovery paths.
+6. Cache refresh normally runs out-of-band through `POST /api/cache/refresh`.
 7. HTML and static asset cache headers are set in `src/middleware.ts`.
 8. Browser clients call `GET /api/cache/version` and reload only when `contentHash` changes.
 9. Directus media is served from `/assets/<file-id>` by the shell Worker, backed by R2 (`MEDIA`) and fetched through a Hasura GraphQL action over the GraphQL proxy service binding.
@@ -31,6 +31,8 @@ renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directl
 ## Browser Cache Versioning
 
 - HTML responses default to `Cache-Control: public, max-age=0, must-revalidate` (override with `app_html_cache_control`).
+- Published Directus page rows can opt into HTML delivery caching with `page_cache_enabled`, `page_cache_browser_max_age_seconds`, `page_cache_cdn_max_age_seconds`, and `page_cache_stale_while_revalidate_seconds`. Middleware reads these from the D1 content cache, so a page must be refreshed into D1 before the headers change.
+- CDN caching for language-varying pages requires a Cloudflare Cache Rule Vary setting for `Accept-Language`; otherwise set `page_cache_cdn_max_age_seconds=0` and use browser caching only.
 - Next build assets under `/_next/static/*` use `Cache-Control: public, max-age=31536000, immutable` via [`public/_headers`](public/_headers).
 - Worker-handled static routes default to `Cache-Control: public, max-age=31536000, immutable` (override with `app_static_cache_control`).
 - API routes default to `Cache-Control: no-store, no-cache, must-revalidate`.
@@ -208,9 +210,9 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_content_version_check_enabled` (optional, default `true`)
 - `app_content_version_endpoint` (optional, default `/api/cache/version`)
 - `app_content_version_query_param` (optional, default `cmsv`)
-- `directus_cache_ttl_seconds` (optional, default `120`)
-- `directus_cache_allow_runtime_refresh` (optional, default `true`)
-- `directus_cache_seed_on_miss` (optional, default `true`; allows first-request cache bootstrap)
+- `directus_cache_ttl_seconds` (deprecated compatibility variable; cached app-shell content is persistent for user traffic)
+- `directus_cache_allow_runtime_refresh` (optional, default `false`; break-glass origin fallback)
+- `directus_cache_seed_on_miss` (optional, default `true`; first-request cache bootstrap when D1 is empty)
 - `directus_media_proxy_endpoint` (optional, default `https://graphql.internal`)
 - `directus_media_fetch_image_action` (optional, default empty; supports one or more comma-separated mutation names, and the Worker auto-discovers/falls back when not set)
 - `directus_media_fetch_timeout_seconds` (optional, default `20`)
@@ -327,7 +329,8 @@ Modes:
   - `POST /api/cache/refresh?mode=purge`
   - `POST /api/cache/refresh?mode=purge-and-refresh`
 - JSON body also supports `purge_all: true|false` when `mode` is omitted.
-- Cache rows are site-scoped by default (`app-shell:<collection>:<site_key>:<slug-or-all>`), so internal/external `home` pages do not collide.
+- Cache rows are scoped by collection, site, release channel, slug, and language by default (`app-shell:<collection>:<site_key>:<release_channel>:<slug-or-all>:<language>`), so internal/external and preview/prod pages do not collide.
+- Cache rows are persistent for user traffic. Directus edits should call this refresh endpoint to replace the cached render; empty caches can self-seed on first page hit when `DIRECTUS_CACHE_SEED_ON_MISS=true`.
 - Optional `DIRECTUS_CACHE_KEY` supports tokens: `{collection}`, `{site_key}` (or `{site}`), `{release_channel}` (or `{channel}`), `{slug}`, `{language}` (or `{language_code}`/`{locale}`), `{scope}`.
 - Language-aware CMS content resolution is routed through the configured GraphQL endpoint. The shell app does not call resolver services directly.
 

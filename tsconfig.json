@@ -39,6 +39,7 @@
   "include": [
     "env.d.ts",
     "next-env.d.ts",
+    "src/middleware.ts",
     "src/app/**/*.ts",
     "src/app/**/*.tsx",
     "src/lib/cms/**/*.ts",

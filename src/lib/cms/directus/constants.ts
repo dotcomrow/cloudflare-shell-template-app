@@ -18,6 +18,10 @@ export const DEFAULT_FIELDS = [
   "analytics_google_measurement_id",
   "analytics_openobserve_rum_script_url",
   "analytics_openobserve_rum_config",
+  "page_cache_enabled",
+  "page_cache_browser_max_age_seconds",
+  "page_cache_cdn_max_age_seconds",
+  "page_cache_stale_while_revalidate_seconds",
   "head_title",
   "head_description",
   "head_theme_color",
@@ -58,6 +62,12 @@ export const DEFAULT_PAGE_GA_MEASUREMENT_ID_FIELD = "analytics_google_measuremen
 export const DEFAULT_PAGE_OPENOBSERVE_RUM_SCRIPT_URL_FIELD =
   "analytics_openobserve_rum_script_url";
 export const DEFAULT_PAGE_OPENOBSERVE_RUM_CONFIG_FIELD = "analytics_openobserve_rum_config";
+export const DEFAULT_PAGE_CACHE_ENABLED_FIELD = "page_cache_enabled";
+export const DEFAULT_PAGE_CACHE_BROWSER_MAX_AGE_SECONDS_FIELD =
+  "page_cache_browser_max_age_seconds";
+export const DEFAULT_PAGE_CACHE_CDN_MAX_AGE_SECONDS_FIELD = "page_cache_cdn_max_age_seconds";
+export const DEFAULT_PAGE_CACHE_STALE_WHILE_REVALIDATE_SECONDS_FIELD =
+  "page_cache_stale_while_revalidate_seconds";
 export const DEFAULT_PAGE_FORCE_LOGIN_FOR_PAGE_ACCESS_FIELD = "force_login_for_page_access";
 export const DEFAULT_PAGE_REQUIRED_ROLE_FOR_PAGE_ACCESS_FIELD =
   "required_role_for_page_access";
@@ -85,15 +95,14 @@ export const DEFAULT_THEME_CSS_DARK_FIELD = "css_dark";
 export const DEFAULT_THEME_CSS_FIELD = "css";
 export const DEFAULT_SLUG_FIELD = "slug";
 export const DEFAULT_RELEASE_CHANNEL = "preview";
-export const DEFAULT_CACHE_TTL_SECONDS = 120;
 export const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 export const DEFAULT_CACHE_SITE_SCOPE = "global";
 export const DEFAULT_CACHE_SLUG_SCOPE = "all";
 export const DEFAULT_LANGUAGE_CODE = "en";
 export const DEFAULT_CACHE_LANGUAGE_SCOPE = "en";
-export const DEFAULT_ALLOW_RUNTIME_REFRESH = true;
+export const DEFAULT_ALLOW_RUNTIME_REFRESH = false;
 export const DEFAULT_SEED_ON_MISS = true;
-export const DEFAULT_DEBUG_LOGS = true;
+export const DEFAULT_DEBUG_LOGS = false;
 export const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 3;
 export const DEFAULT_TOKEN_REQUEST_RETRY_BASE_MS = 250;
 export const DEFAULT_TOKEN_REQUEST_TIMEOUT_MS = 6000;

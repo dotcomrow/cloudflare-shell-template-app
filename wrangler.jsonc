@@ -22,7 +22,8 @@
       ],
       "vars": {
         "ENVIRONMENT": "prod",
-        "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "true",
+        "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "false",
+        "DIRECTUS_CACHE_SEED_ON_MISS": "true",
         "DIRECTUS_MEDIA_PROXY_ENDPOINT": "https://graphql.internal",
         "DIRECTUS_MEDIA_FETCH_IMAGE_ACTION": "",
         "DIRECTUS_MEDIA_FETCH_TIMEOUT_SECONDS": "20",
@@ -61,7 +62,8 @@
       ],
       "vars": {
         "ENVIRONMENT": "dev",
-        "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "true",
+        "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "false",
+        "DIRECTUS_CACHE_SEED_ON_MISS": "true",
         "DIRECTUS_MEDIA_PROXY_ENDPOINT": "https://graphql.internal",
         "DIRECTUS_MEDIA_FETCH_IMAGE_ACTION": "",
         "DIRECTUS_MEDIA_FETCH_TIMEOUT_SECONDS": "20",

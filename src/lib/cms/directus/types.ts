@@ -82,6 +82,13 @@ export type CmsAnalyticsConfig = {
   pageOpenObserveRumConfigField: string;
 };
 
+export type CmsPageCacheConfig = {
+  pageCacheEnabledField: string;
+  pageCacheBrowserMaxAgeSecondsField: string;
+  pageCacheCdnMaxAgeSecondsField: string;
+  pageCacheStaleWhileRevalidateSecondsField: string;
+};
+
 export type CmsAccessConfig = {
   pageForceLoginForPageAccessField: string;
   pageRequiredRoleForPageAccessField: string;
@@ -110,7 +117,6 @@ export type CmsHeadConfig = {
 
 export type CmsCacheConfig = {
   key: string;
-  ttlSeconds: number;
   allowRuntimeRefresh: boolean;
   seedOnMiss: boolean;
 };
@@ -154,6 +160,10 @@ export type AppShellContent = {
   analyticsGoogleMeasurementId?: string;
   analyticsOpenObserveRumScriptUrl?: string;
   analyticsOpenObserveRumConfig?: Record<string, unknown>;
+  pageCacheEnabled?: boolean;
+  pageCacheBrowserMaxAgeSeconds?: number;
+  pageCacheCdnMaxAgeSeconds?: number;
+  pageCacheStaleWhileRevalidateSeconds?: number;
   forceLoginForPageAccess?: boolean;
   requiredRoleForPageAccess?: string;
   headTitle?: string;

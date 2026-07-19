@@ -79,8 +79,14 @@ import {
   normalizeCmsContentSlug,
   normalizeCmsLanguageCode,
   resolveCmsContentCacheKey,
+  resolveCmsContentCacheKeyPrefix,
 } from "./directus/cache-key";
-import { purgeCacheTable, readCache, writeCache } from "./directus/cache-store";
+import {
+  purgeCacheEntriesByPrefix,
+  purgeCacheTable,
+  readCache,
+  writeCache,
+} from "./directus/cache-store";
 import {
   extractDirectusAssetPath,
   normalizeImageSource,
@@ -94,6 +100,7 @@ import type {
   AppShellCacheVersion,
   AppShellCachePurgeOptions,
   AppShellCachePurgeResult,
+  AppShellCachePurgeScope,
   AppShellCacheRefreshOptions,
   AppShellCacheRefreshResult,
   AppShellContentOptions,
@@ -1269,9 +1276,11 @@ function readHeadConfig(): CmsHeadConfig {
 function readCacheConfig(queryConfig: CmsQueryConfig): CmsCacheConfig {
   const explicitKey = (process.env.DIRECTUS_CACHE_KEY ?? "").trim();
   const key = resolveCmsContentCacheKey(queryConfig, explicitKey);
+  const keyPrefix = resolveCmsContentCacheKeyPrefix(queryConfig, explicitKey);
 
   return {
     key,
+    keyPrefix,
     allowRuntimeRefresh: asBoolean(
       process.env.DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH,
       DEFAULT_ALLOW_RUNTIME_REFRESH,
@@ -4249,6 +4258,18 @@ function sanitizeCachedContent(
   };
 }
 
+async function purgeCacheForScope(
+  db: D1Database,
+  cacheConfig: CmsCacheConfig,
+  purgeScope: AppShellCachePurgeScope,
+): Promise<number | undefined> {
+  if (purgeScope === "cache-key-prefix" && cacheConfig.keyPrefix) {
+    return purgeCacheEntriesByPrefix(db, cacheConfig.keyPrefix);
+  }
+
+  return purgeCacheTable(db);
+}
+
 export async function purgeAppShellCache(
   options: AppShellCachePurgeOptions = {},
 ): Promise<AppShellCachePurgeResult> {
@@ -4271,8 +4292,17 @@ export async function purgeAppShellCache(
   }
 
   try {
-    const purgedEntries = await purgeCacheTable(db);
-    logDebug("purge_success", { cacheKey: cacheConfig.key, purgedEntries });
+    const purgedEntries = await purgeCacheForScope(
+      db,
+      cacheConfig,
+      options.purgeScope ?? "all",
+    );
+    logDebug("purge_success", {
+      cacheKey: cacheConfig.key,
+      cacheKeyPrefix: cacheConfig.keyPrefix,
+      purgeScope: options.purgeScope ?? "all",
+      purgedEntries,
+    });
     return {
       ok: true,
       cacheKey: cacheConfig.key,
@@ -4305,6 +4335,7 @@ export async function refreshAppShellCache(
   const cacheConfig = readCacheConfig(queryConfig);
   const db = getCacheDatabase();
   const purgeAll = options.purgeAll === true;
+  const purgeBeforeRefresh = purgeAll ? "all" : options.purgeBeforeRefresh;
   const assetBaseUrl = (options.assetBaseUrl ?? "").trim();
   let purgedEntries: number | undefined;
   let assetsDiscovered: number | undefined;
@@ -4329,10 +4360,12 @@ export async function refreshAppShellCache(
   }
 
   try {
-    if (purgeAll) {
-      purgedEntries = await purgeCacheTable(db);
+    if (purgeBeforeRefresh) {
+      purgedEntries = await purgeCacheForScope(db, cacheConfig, purgeBeforeRefresh);
       logDebug("refresh_purge_before_seed", {
         cacheKey: cacheConfig.key,
+        cacheKeyPrefix: cacheConfig.keyPrefix,
+        purgeScope: purgeBeforeRefresh,
         purgedEntries,
       });
     }

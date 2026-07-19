@@ -1334,7 +1334,10 @@ export default async function HomePage(props: PageProps) {
         data-log-server-max-queue={String(clientLogServerMaxQueue)}
         dangerouslySetInnerHTML={{ __html: renderedHtml }}
       />
-      <AuthRuntimeInitializer config={authConfig} />
+      <AuthRuntimeInitializer
+        allowSsoBootstrap={forceLoginForPageAccess}
+        config={authConfig}
+      />
       <PageAccessGate
         config={authConfig}
         forceLoginForPageAccess={forceLoginForPageAccess}

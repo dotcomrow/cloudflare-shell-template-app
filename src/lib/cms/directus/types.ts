@@ -117,6 +117,7 @@ export type CmsHeadConfig = {
 
 export type CmsCacheConfig = {
   key: string;
+  keyPrefix: string | null;
   allowRuntimeRefresh: boolean;
   seedOnMiss: boolean;
 };
@@ -219,6 +220,8 @@ export type AppShellCacheRefreshResult = {
   source: "origin";
 };
 
+export type AppShellCachePurgeScope = "all" | "cache-key-prefix";
+
 export type AppShellCachePurgeResult = {
   ok: boolean;
   cacheKey: string;
@@ -233,6 +236,7 @@ export type AppShellCachePurgeResult = {
 
 export type AppShellCacheRefreshOptions = {
   purgeAll?: boolean;
+  purgeBeforeRefresh?: AppShellCachePurgeScope | false;
   assetBaseUrl?: string;
   slug?: string;
   languageCode?: string;
@@ -241,6 +245,7 @@ export type AppShellCacheRefreshOptions = {
 export type AppShellCachePurgeOptions = {
   slug?: string;
   languageCode?: string;
+  purgeScope?: AppShellCachePurgeScope;
 };
 
 export type PageBlockLink = {

@@ -35,6 +35,18 @@ function sanitizeCacheKeySegment(value: string | undefined, fallback: string): s
   return sanitized.length > 0 ? sanitized : fallback;
 }
 
+function normalizeDefaultLanguageAlias(value: string): string {
+  const normalized = value.trim().replace(/_/g, "-");
+  const defaultLanguage = DEFAULT_LANGUAGE_CODE.toLowerCase();
+  const lower = normalized.toLowerCase();
+
+  if (lower === defaultLanguage || lower.startsWith(`${defaultLanguage}-`)) {
+    return DEFAULT_LANGUAGE_CODE;
+  }
+
+  return normalized;
+}
+
 export function normalizeCmsContentSlug(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
@@ -74,9 +86,9 @@ export function normalizeCmsLanguageCode(value: unknown): string {
 
   try {
     const canonical = Intl.getCanonicalLocales(candidate)[0];
-    return canonical || DEFAULT_LANGUAGE_CODE;
+    return normalizeDefaultLanguageAlias(canonical || DEFAULT_LANGUAGE_CODE);
   } catch {
-    return candidate.toLowerCase();
+    return normalizeDefaultLanguageAlias(candidate.toLowerCase());
   }
 }
 
@@ -147,4 +159,26 @@ export function resolveCmsContentCacheKey(
   return /\{(?:language|language_code|locale|scope)\}/.test(explicitKey)
     ? renderedExplicitKey
     : `${renderedExplicitKey}:${languageScope}`;
+}
+
+export function resolveCmsContentCacheKeyPrefix(
+  scope: CmsContentCacheKeyScope,
+  explicitKey = "",
+): string | null {
+  if (explicitKey) {
+    return null;
+  }
+
+  const collectionScope = sanitizeCacheKeySegment(scope.collection, DEFAULT_COLLECTION);
+  const siteScope = sanitizeCacheKeySegment(scope.siteKey, DEFAULT_CACHE_SITE_SCOPE);
+  const releaseChannelScope = sanitizeCacheKeySegment(
+    scope.releaseChannel,
+    DEFAULT_RELEASE_CHANNEL,
+  );
+  const slugScope =
+    scope.useSlugFilter === false
+      ? DEFAULT_CACHE_SLUG_SCOPE
+      : sanitizeCacheKeySegment(scope.slug, DEFAULT_CACHE_SLUG_SCOPE);
+
+  return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${releaseChannelScope}:${slugScope}:`;
 }

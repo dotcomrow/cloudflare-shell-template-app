@@ -133,3 +133,20 @@ export async function purgeCacheTable(db: D1Database): Promise<number | undefine
   const result = await db.prepare("DELETE FROM cms_cache").run();
   return extractAffectedRows(result);
 }
+
+function escapeSqlLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (match) => `\\${match}`);
+}
+
+export async function purgeCacheEntriesByPrefix(
+  db: D1Database,
+  cacheKeyPrefix: string,
+): Promise<number | undefined> {
+  await ensureCacheTable(db);
+  const pattern = `${escapeSqlLikePattern(cacheKeyPrefix)}%`;
+  const result = await db
+    .prepare("DELETE FROM cms_cache WHERE cache_key LIKE ?1 ESCAPE '\\'")
+    .bind(pattern)
+    .run();
+  return extractAffectedRows(result);
+}

@@ -14,6 +14,10 @@ type AuthResult =
 
 type RefreshMode = "refresh" | "purge" | "purge-and-refresh";
 type RefreshPayload = Record<string, unknown>;
+type ResolvedRefreshLanguage = {
+  languageCode: string;
+  explicit: boolean;
+};
 
 const DEFAULT_REFRESH_MAX_ATTEMPTS = 4;
 const DEFAULT_REFRESH_RETRY_BASE_MS = 500;
@@ -162,14 +166,34 @@ function resolveRefreshSlug(request: NextRequest, payload: RefreshPayload): stri
   );
 }
 
-function resolveRefreshLanguageCode(request: NextRequest, payload: RefreshPayload): string {
-  return normalizeCmsLanguageCode(
+function resolveRefreshLanguage(
+  request: NextRequest,
+  payload: RefreshPayload,
+): ResolvedRefreshLanguage {
+  const rawLanguage =
     request.nextUrl.searchParams.get("language")
-      ?? request.nextUrl.searchParams.get("language_code")
-      ?? request.nextUrl.searchParams.get("locale")
-      ?? readPayloadString(payload, "language")
-      ?? readPayloadString(payload, "language_code")
-      ?? readPayloadString(payload, "locale"),
+    ?? request.nextUrl.searchParams.get("language_code")
+    ?? request.nextUrl.searchParams.get("locale")
+    ?? readPayloadString(payload, "language")
+    ?? readPayloadString(payload, "language_code")
+    ?? readPayloadString(payload, "locale");
+
+  return {
+    languageCode: normalizeCmsLanguageCode(rawLanguage),
+    explicit: typeof rawLanguage === "string" && rawLanguage.trim().length > 0,
+  };
+}
+
+function shouldPurgeLanguageVariants(
+  mode: RefreshMode,
+  slug: string | undefined,
+  language: ResolvedRefreshLanguage,
+): boolean {
+  return (
+    mode === "refresh"
+    && typeof slug === "string"
+    && slug.length > 0
+    && !language.explicit
   );
 }
 
@@ -232,8 +256,16 @@ export async function handleRefreshRequest(request: NextRequest) {
   const payload = await readRefreshPayload(request);
   const mode = resolveRefreshMode(request, payload);
   const slug = resolveRefreshSlug(request, payload);
-  const languageCode = resolveRefreshLanguageCode(request, payload);
-  log.info("refresh_mode_resolved", { mode, slug: slug ?? null, languageCode });
+  const language = resolveRefreshLanguage(request, payload);
+  const languageCode = language.languageCode;
+  const purgeLanguageVariants = shouldPurgeLanguageVariants(mode, slug, language);
+  log.info("refresh_mode_resolved", {
+    mode,
+    slug: slug ?? null,
+    languageCode,
+    languageExplicit: language.explicit,
+    purgeLanguageVariants,
+  });
   if (mode === "purge") {
     const result = await purgeAppShellCache({ slug, languageCode });
     log.info("purge_completed", { ok: result.ok, purgedEntries: result.purgedEntries ?? null });
@@ -263,12 +295,18 @@ export async function handleRefreshRequest(request: NextRequest) {
       mode,
       slug: slug ?? null,
       languageCode,
+      purgeLanguageVariants,
       assetBaseUrl: summarizeUrlForLog(assetBaseUrl),
     });
     const result =
       mode === "purge-and-refresh"
         ? await refreshAppShellCache({ purgeAll: true, assetBaseUrl, slug, languageCode })
-        : await refreshAppShellCache({ assetBaseUrl, slug, languageCode });
+        : await refreshAppShellCache({
+            assetBaseUrl,
+            slug,
+            languageCode,
+            purgeBeforeRefresh: purgeLanguageVariants ? "cache-key-prefix" : false,
+          });
 
     if (result.ok) {
       log.info("refresh_attempt_success", {

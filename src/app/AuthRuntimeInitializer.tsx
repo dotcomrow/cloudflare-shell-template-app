@@ -94,7 +94,13 @@ function hasInlineAuthCallbackParams(config: AuthRuntimeConfig): boolean {
   }
 }
 
-export default function AuthRuntimeInitializer({ config }: { config: AuthRuntimeConfig }) {
+export default function AuthRuntimeInitializer({
+  allowSsoBootstrap = false,
+  config,
+}: {
+  allowSsoBootstrap?: boolean;
+  config: AuthRuntimeConfig;
+}) {
   useEffect(() => {
     const auth = ensureSuncoastAuth(config);
     log.info("initializer_started", {
@@ -199,7 +205,7 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
     };
 
     const maybeBootstrapSignInFromSharedSso = () => {
-      if (!active || !config.enabled) {
+      if (!active || !config.enabled || !allowSsoBootstrap) {
         return;
       }
       if (callbackInFlight || callbackHandled || hasInlineAuthCallbackParams(config)) {
@@ -314,6 +320,7 @@ export default function AuthRuntimeInitializer({ config }: { config: AuthRuntime
     config.profileReferrerUriInternal,
     config.redirectUri,
     config.postLogoutRedirectUri,
+    allowSsoBootstrap,
   ]);
 
   return null;

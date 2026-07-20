@@ -60,6 +60,9 @@ export function normalizeCmsContentSlug(value: unknown): string | undefined {
   if (!normalized) {
     return undefined;
   }
+  if (normalized === "undefined" || normalized === "null") {
+    return undefined;
+  }
 
   const segments = normalized.split("/").filter(Boolean);
   if (segments.length === 0) {

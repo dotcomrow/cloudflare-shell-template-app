@@ -521,10 +521,6 @@ resource "cloudflare_worker_version" "app_production" {
 
   lifecycle {
     precondition {
-      condition     = local.directus_content_site_key_effective == local.keycloak_realm_normalized
-      error_message = "directus_content_site_key resolves to '${local.directus_content_site_key_effective}' but keycloak_realm is '${local.keycloak_realm_normalized}'. Keep them aligned to avoid auth drift."
-    }
-    precondition {
       condition     = can(regex("/realms/${local.keycloak_realm_normalized}(/|$)", local.directus_auth_token_url_effective))
       error_message = "directus_auth_token_url must target '/realms/${local.keycloak_realm_normalized}/...'. Current value: ${local.directus_auth_token_url_effective}"
     }

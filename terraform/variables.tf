@@ -815,14 +815,14 @@ variable "directus_content_slug_field" {
 }
 
 variable "directus_content_site_key" {
-  description = "Optional override for Directus site key used to filter content (site_key = value). Defaults to keycloak_realm."
+  description = "Optional Directus site key used to filter content (site_key = value). Defaults to keycloak_realm for backwards compatibility; use a stable app/site slug for multiple apps in one realm."
   type        = string
   default     = ""
   nullable    = false
 
   validation {
-    condition     = trimspace(var.directus_content_site_key) == "" || contains(["internal", "external"], lower(trimspace(var.directus_content_site_key)))
-    error_message = "directus_content_site_key must be one of: internal, external when provided."
+    condition     = trimspace(var.directus_content_site_key) == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$", trimspace(var.directus_content_site_key)))
+    error_message = "directus_content_site_key must start with a letter or number and contain only letters, numbers, hyphens, or underscores."
   }
 }
 

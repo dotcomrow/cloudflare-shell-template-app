@@ -135,6 +135,11 @@ output "keycloak_realm_effective" {
   description = "Effective Keycloak realm used for managed auth URL derivation and runtime defaults."
 }
 
+output "directus_content_site_key_effective" {
+  value       = local.directus_content_site_key_effective
+  description = "Effective Directus site key used for content filters and cache scoping."
+}
+
 output "cache_refresh_auth_issuer_effective" {
   value       = local.cache_refresh_auth_issuer_effective
   description = "Effective issuer used for /api/cache/refresh token validation."

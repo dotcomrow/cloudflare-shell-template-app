@@ -13,6 +13,7 @@ jobs:
       TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
       TFE_PROJECT: ${{ vars.TFE_PROJECT }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
+      DIRECTUS_CONTENT_SITE_KEY: ${{ vars.DIRECTUS_CONTENT_SITE_KEY }}
       KEYCLOAK_AUTH_HOST: ${{ vars.KEYCLOAK_AUTH_HOST }}
       APP_AUTH_GATEWAY_URL: ${{ vars.APP_AUTH_GATEWAY_URL }}
       APP_AUTH_GATEWAY_ADMIN_URL: ${{ vars.APP_AUTH_GATEWAY_ADMIN_URL }}
@@ -483,6 +484,14 @@ jobs:
           }
 
           PROJECT_SLUG="$(slugify_repo_name "${{ github.event.repository.name }}")"
+          DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE="$(printf '%s' "${DIRECTUS_CONTENT_SITE_KEY:-}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          if [ -z "${DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE}" ]; then
+            DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE="${KEYCLOAK_REALM}"
+          fi
+          if [[ ! "${DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE}" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]]; then
+            echo "DIRECTUS_CONTENT_SITE_KEY must start with a letter or number and contain only letters, numbers, hyphens, or underscores." >&2
+            exit 1
+          fi
           D1_DEV_CACHE_NAME="${PROJECT_SLUG}-dev-cache"
           D1_PROD_CACHE_NAME="${PROJECT_SLUG}-prod-cache"
           R2_DEV_MEDIA_CACHE_NAME="${PROJECT_SLUG}-dev-media-cache"
@@ -560,6 +569,7 @@ jobs:
           CACHE_REFRESH_AUTH_ISSUER="https://${KEYCLOAK_AUTH_HOST_EFFECTIVE}/realms/${KEYCLOAK_REALM}"
           CACHE_REFRESH_AUTH_JWKS_URL="${CACHE_REFRESH_AUTH_ISSUER}/protocol/openid-connect/certs"
           DIRECTUS_AUTH_TOKEN_URL="${CACHE_REFRESH_AUTH_ISSUER}/protocol/openid-connect/token"
+          echo "directus_content_site_key=${DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE}" >> "$GITHUB_OUTPUT"
           echo "cache_refresh_auth_allowed_clients=${CACHE_REFRESH_ALLOWED_CLIENTS}" >> "$GITHUB_OUTPUT"
           echo "cache_refresh_auth_issuer=${CACHE_REFRESH_AUTH_ISSUER}" >> "$GITHUB_OUTPUT"
           echo "cache_refresh_auth_jwks_url=${CACHE_REFRESH_AUTH_JWKS_URL}" >> "$GITHUB_OUTPUT"
@@ -624,7 +634,7 @@ jobs:
             create_var "$workspace_id" "directus_client_lookup_from_vault" "true" "resolve directus client credentials from vault" "true"
             create_var "$workspace_id" "cache_refresh_auth_audience_lookup_from_vault" "true" "resolve refresh auth audience from vault" "true"
             create_var "$workspace_id" "keycloak_realm" "$KEYCLOAK_REALM" "keycloak realm selector"
-            create_var "$workspace_id" "directus_content_site_key" "$KEYCLOAK_REALM" "content site key"
+            create_var "$workspace_id" "directus_content_site_key" "$DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE" "Directus content site key"
             create_var "$workspace_id" "directus_auth_token_url" "$DIRECTUS_AUTH_TOKEN_URL" "directus token endpoint"
             create_var "$workspace_id" "cache_refresh_auth_issuer" "$CACHE_REFRESH_AUTH_ISSUER" "refresh token issuer"
             create_var "$workspace_id" "cache_refresh_auth_jwks_url" "$CACHE_REFRESH_AUTH_JWKS_URL" "refresh token JWKS URL"
@@ -687,7 +697,7 @@ jobs:
           TF_VAR_directus_client_lookup_from_vault: "true"
           TF_VAR_cache_refresh_auth_audience_lookup_from_vault: "true"
           TF_VAR_keycloak_realm: ${{ toJSON(steps.create_workspaces.outputs.keycloak_realm) }}
-          TF_VAR_directus_content_site_key: ${{ toJSON(steps.create_workspaces.outputs.keycloak_realm) }}
+          TF_VAR_directus_content_site_key: ${{ toJSON(steps.create_workspace_vars.outputs.directus_content_site_key) }}
           TF_VAR_directus_auth_token_url: ${{ toJSON(steps.create_workspace_vars.outputs.directus_auth_token_url) }}
           TF_VAR_cache_refresh_auth_issuer: ${{ toJSON(steps.create_workspace_vars.outputs.cache_refresh_auth_issuer) }}
           TF_VAR_cache_refresh_auth_jwks_url: ${{ toJSON(steps.create_workspace_vars.outputs.cache_refresh_auth_jwks_url) }}

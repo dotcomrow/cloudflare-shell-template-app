@@ -19,6 +19,7 @@ jobs:
       TFE_AGENT_POOL_ID: ${{ vars.TFE_AGENT_POOL_ID }}
       TFE_PROJECT: ${{ vars.TFE_PROJECT }}
       KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
+      DIRECTUS_CONTENT_SITE_KEY: ${{ vars.DIRECTUS_CONTENT_SITE_KEY }}
       KEYCLOAK_AUTH_HOST: ${{ vars.KEYCLOAK_AUTH_HOST }}
       APP_AUTH_GATEWAY_URL: ${{ vars.APP_AUTH_GATEWAY_URL }}
       APP_AUTH_GATEWAY_ADMIN_URL: ${{ vars.APP_AUTH_GATEWAY_ADMIN_URL }}
@@ -191,6 +192,14 @@ jobs:
           }
 
           PROJECT_SLUG="$(slugify_repo_name "${{ github.event.repository.name }}")"
+          DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE="$(printf '%s' "${DIRECTUS_CONTENT_SITE_KEY:-}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          if [ -z "${DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE}" ]; then
+            DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE="${REALM}"
+          fi
+          if [[ ! "${DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE}" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]]; then
+            echo "DIRECTUS_CONTENT_SITE_KEY must start with a letter or number and contain only letters, numbers, hyphens, or underscores." >&2
+            exit 1
+          fi
           APP_AUTH_APP_SLUG_PRODUCTION="${PROJECT_SLUG}"
           APP_AUTH_APP_SLUG_PREVIEW="${PROJECT_SLUG}-preview"
 
@@ -265,6 +274,7 @@ jobs:
           CACHE_REFRESH_AUTH_JWKS_URL="${CACHE_REFRESH_AUTH_ISSUER}/protocol/openid-connect/certs"
           DIRECTUS_AUTH_TOKEN_URL="${CACHE_REFRESH_AUTH_ISSUER}/protocol/openid-connect/token"
           echo "keycloak_realm=${REALM}" >> "$GITHUB_OUTPUT"
+          echo "directus_content_site_key=${DIRECTUS_CONTENT_SITE_KEY_EFFECTIVE}" >> "$GITHUB_OUTPUT"
           echo "cache_refresh_auth_allowed_clients=cms-site-${REALM}" >> "$GITHUB_OUTPUT"
           echo "cache_refresh_auth_issuer=${CACHE_REFRESH_AUTH_ISSUER}" >> "$GITHUB_OUTPUT"
           echo "cache_refresh_auth_jwks_url=${CACHE_REFRESH_AUTH_JWKS_URL}" >> "$GITHUB_OUTPUT"
@@ -466,7 +476,7 @@ jobs:
           TF_VAR_directus_client_lookup_from_vault: "true"
           TF_VAR_cache_refresh_auth_audience_lookup_from_vault: "true"
           TF_VAR_keycloak_realm: ${{ toJSON(steps.target.outputs.keycloak_realm) }}
-          TF_VAR_directus_content_site_key: ${{ toJSON(steps.target.outputs.keycloak_realm) }}
+          TF_VAR_directus_content_site_key: ${{ toJSON(steps.target.outputs.directus_content_site_key) }}
           TF_VAR_directus_auth_token_url: ${{ toJSON(steps.target.outputs.directus_auth_token_url) }}
           TF_VAR_cache_refresh_auth_issuer: ${{ toJSON(steps.target.outputs.cache_refresh_auth_issuer) }}
           TF_VAR_cache_refresh_auth_jwks_url: ${{ toJSON(steps.target.outputs.cache_refresh_auth_jwks_url) }}

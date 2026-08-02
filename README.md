@@ -40,6 +40,13 @@ renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directl
 - If the hash changes after a Directus refresh/deploy, the client reloads with `?cmsv=<hash>`.
 - If the hash is unchanged, the browser keeps using cached content.
 
+## Browser Push Notifications
+
+The shell includes a `next-pwa` custom worker at [`worker/index.js`](worker/index.js).
+During a normal shell build, `next-pwa` imports that worker into the generated
+`/sw.js` so platform notification events can display browser push notifications
+and focus an existing app window when the user clicks them.
+
 ## Deployment Model
 
 Deployments are Terraform-first:

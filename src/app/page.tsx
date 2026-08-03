@@ -22,6 +22,7 @@ import AuthSessionExpiryPopup from "./AuthSessionExpiryPopup";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
 import PageAccessGate from "./PageAccessGate";
+import ShellBrowserNotifications from "./ShellBrowserNotifications";
 import ShellAuthProfileButton from "./ShellAuthProfileButton";
 import ThemeModeSelector from "./ThemeModeSelector";
 
@@ -1359,9 +1360,16 @@ export default async function HomePage(props: PageProps) {
             />
           }
         >
+          <ShellBrowserNotifications config={authConfig} position={themeSwitcherPosition} />
           <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
         </FloatingWidgetDock>
-      ) : null}
+      ) : (
+        <ShellBrowserNotifications
+          config={authConfig}
+          position={themeSwitcherPosition}
+          standalone
+        />
+      )}
       <Script
         id="cms-module-runtime-bootstrap"
         strategy="afterInteractive"

@@ -4,6 +4,20 @@ export type ShellUiText = {
   dockToggleCollapse: string;
   dockNotificationsNone: string;
   dockNotificationsCount: string;
+  notificationsEnableLabel: string;
+  notificationsReadyLabel: string;
+  notificationsPanelLabel: string;
+  notificationsPanelHeading: string;
+  notificationsPermissionText: string;
+  notificationsPrivacyText: string;
+  notificationsReadyText: string;
+  notificationsBlockedText: string;
+  notificationsUnsupportedText: string;
+  notificationsAuthRequiredText: string;
+  notificationsErrorText: string;
+  notificationsEnableAction: string;
+  notificationsEnablingAction: string;
+  notificationsLaterAction: string;
   authMenuLabel: string;
   authGuestLabel: string;
   authProfileLabel: string;
@@ -35,6 +49,27 @@ const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
     dockToggleCollapse: "Collapse widget dock",
     dockNotificationsNone: "No notifications",
     dockNotificationsCount: "{count} notifications",
+    notificationsEnableLabel: "Manage browser notifications",
+    notificationsReadyLabel: "Browser notifications are enabled",
+    notificationsPanelLabel: "Browser notification settings",
+    notificationsPanelHeading: "Browser deployment alerts",
+    notificationsPermissionText:
+      "The platform can send browser alerts when deployments move through queued, running, completed, or failed steps.",
+    notificationsPrivacyText:
+      "This stores a browser subscription for this signed-in session. Notification content is limited to platform status updates.",
+    notificationsReadyText:
+      "Browser alerts are ready for platform deployment status updates.",
+    notificationsBlockedText:
+      "Browser alerts are blocked for this site. Update the browser site permission when status updates should appear here.",
+    notificationsUnsupportedText:
+      "This browser does not support Web Push notifications for this site.",
+    notificationsAuthRequiredText:
+      "Sign in to connect this browser to platform deployment alerts.",
+    notificationsErrorText:
+      "Browser alerts are not connected yet.",
+    notificationsEnableAction: "Enable alerts",
+    notificationsEnablingAction: "Enabling...",
+    notificationsLaterAction: "Later",
     authMenuLabel: "Account",
     authGuestLabel: "Open account menu",
     authProfileLabel: "Open profile menu",

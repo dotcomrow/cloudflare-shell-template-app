@@ -64,15 +64,15 @@ Deployments are Terraform-first:
 
 Wrangler commands are still available for local preview/testing.
 
-Branch mapping in `.github/workflows/terraform-deploy.yml`:
+Branch/source model:
 
-- `prod` -> workspace `<repo-name>` -> `deployment_environment=production`
-- `dev` -> workspace `<repo-name>-preview` -> `deployment_environment=preview`
-- workflow also sets `manage_d1_resources=true` on `prod` and `false` on `dev`
-- workflow sets `manage_r2_resources=true` on `prod` (R2 owner) and `false` on `dev` to keep first-run bucket creation and ongoing ownership consistent
-- optional GitHub Repository Variables can override workspace names:
-  - `TFC_WORKSPACE_PRODUCTION`
-  - `TFC_WORKSPACE_PREVIEW`
+- `prod` is the only shell app code branch used for both production and preview deployments.
+- production -> workspace `<repo-name>` -> `deployment_environment=production`
+- preview -> workspace `<repo-name>-preview` -> `deployment_environment=preview`
+- production sets `manage_d1_resources=true`; preview sets `manage_d1_resources=false`
+- production sets `manage_r2_resources=true` (R2 owner); preview sets `manage_r2_resources=false` to keep first-run bucket creation and ongoing ownership consistent
+- preview and production serve different content through environment/workspace variables, not through different shell app code branches
+- workflow workspace names are derived from the repository name
 - if the target workspace does not exist, deploy workflow fails (workspace creation belongs to `initial-deploy.yml`)
 
 ## Required GitHub Variables
@@ -291,7 +291,7 @@ overwriting rules managed elsewhere.
 Set `APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET` (mapped from `app_log_openobserve_proxy_hmac_secret`) to the shared secret expected by `/v1/rum` and `/v1/logs`.
 You can usually leave `app_log_openobserve_rum_endpoint`, `app_log_openobserve_proxy_rum_path`, `app_log_openobserve_proxy_log_path`, and `app_log_client_server_endpoint` unset and rely on defaults.
 
-For preview branch deploys, attach the same required secrets/variables (or variable
+For preview workspace deploys, attach the same required secrets/variables (or variable
 sets) to the preview workspace as production.
 
 ## Local Development
@@ -320,8 +320,8 @@ terraform apply
 
 In GitHub Actions (`.github/workflows/terraform-deploy.yml`):
 
-- pushes to `dev` deploy preview Worker via Terraform workspace `<repo-name>-preview`
-- pushes to `prod` deploy production Worker via Terraform workspace `<repo-name>`
+- pushes to `prod` deploy the production Worker via Terraform workspace `<repo-name>`
+- manual dispatch from `prod` can target the preview Worker via Terraform workspace `<repo-name>-preview`
 
 ## Cache Refresh Endpoint
 

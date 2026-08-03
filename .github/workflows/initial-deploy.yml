@@ -2,6 +2,8 @@ name: Initial create workflow
 
 on:
   push:
+    branches:
+      - prod
 
 permissions: write-all
 

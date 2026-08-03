@@ -5,7 +5,6 @@ on:
     workflows:
       - Terraform Deploy
     branches:
-      - dev
       - prod
     types:
       - completed
@@ -24,7 +23,6 @@ jobs:
       fail-fast: false
       matrix:
         branch:
-          - dev
           - prod
     concurrency:
       group: terraform-deploy-auto-retry-${{ matrix.branch }}
@@ -38,6 +36,7 @@ jobs:
           REPO: ${{ github.event.repository.name }}
           EVENT_NAME: ${{ github.event_name }}
           BRANCH: ${{ matrix.branch }}
+          WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
           WORKFLOW_RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
@@ -70,6 +69,11 @@ jobs:
               return 1
             fi
 
+            if [ "${WORKFLOW_RUN_EVENT}" != "push" ]; then
+              echo "workflow_run event was '${WORKFLOW_RUN_EVENT}', not push. Skipping automatic retry."
+              return 1
+            fi
+
             if [ "${WORKFLOW_RUN_CONCLUSION}" != "failure" ]; then
               echo "workflow_run conclusion for '${BRANCH}' was '${WORKFLOW_RUN_CONCLUSION}'. Nothing to retry."
               return 1
@@ -88,7 +92,7 @@ jobs:
 
           run_status_json() {
             local run_id="$1"
-            gh run view -R "${OWNER}/${REPO}" "${run_id}" --json status,conclusion,createdAt,url,headBranch || echo "{}"
+            gh run view -R "${OWNER}/${REPO}" "${run_id}" --json status,conclusion,createdAt,url,headBranch,event || echo "{}"
           }
 
           dispatch_branch() {
@@ -149,6 +153,7 @@ jobs:
             local run_json
             local latest_status
             local run_conclusion
+            local allow_workflow_dispatch_runs=false
 
             if [ -z "${active_run_id}" ]; then
               local bootstrap_json="$(latest_run_json)"
@@ -179,7 +184,18 @@ jobs:
               if [ -z "${run_json}" ] || [ "${run_json}" = "{}" ]; then
                 echo "Run ${active_run_id} no longer available. Falling back to latest for '${BRANCH}'."
                 active_run_id=""
+                allow_workflow_dispatch_runs=false
                 continue
+              fi
+
+              run_event="$(echo "${run_json}" | jq -r '.event // ""')"
+              if [ "${run_event}" = "workflow_dispatch" ] && [ "${allow_workflow_dispatch_runs}" != "true" ]; then
+                echo "Latest run ${active_run_id} is workflow_dispatch, not a failed push. Automatic retry is skipped."
+                return 0
+              fi
+              if [ "${run_event}" != "push" ] && [ "${run_event}" != "workflow_dispatch" ]; then
+                echo "Run ${active_run_id} event is '${run_event}', not push. Automatic retry is skipped."
+                return 0
               fi
 
               latest_status="$(echo "${run_json}" | jq -r '.status')"
@@ -206,6 +222,7 @@ jobs:
                 if [ -z "${active_run_id}" ]; then
                   return 1
                 fi
+                allow_workflow_dispatch_runs=true
                 continue
               fi
 

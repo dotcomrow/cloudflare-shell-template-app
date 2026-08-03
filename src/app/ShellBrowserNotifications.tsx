@@ -1,0 +1,753 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ensureSuncoastAuth } from "@lib/auth/runtime";
+import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
+import type { WidgetDockPosition } from "./FloatingWidgetDock";
+import { getBrowserLanguageTag, getShellUiText } from "./shellUiText";
+
+type NotificationPermissionValue = NotificationPermission | "unsupported";
+type RegistrationStatus = "not_attempted" | "registered" | "failed";
+type NotificationChannel = "browser_push" | "email" | "sms";
+type FallbackChannel = "email" | "sms";
+
+type BrowserPushState = {
+  supported: boolean;
+  available: boolean;
+  reason: string;
+  permission: NotificationPermissionValue;
+  secure_context: boolean;
+  service_worker_supported: boolean;
+  push_manager_supported: boolean;
+  notification_supported: boolean;
+  service_worker_ready: boolean;
+  browser_installation_id: string;
+  subscription_id: string | null;
+  registration_status: RegistrationStatus;
+  registration_error: string | null;
+};
+
+type NotificationUserHint = {
+  user_id: string;
+  email: string;
+  phone: string;
+  display_name: string;
+};
+
+type BrowserNotificationContext = {
+  context_id: string;
+  thread_id: string;
+  requested_at: string;
+  preferred_channels: NotificationChannel[];
+  fallback_channels: FallbackChannel[];
+  user: NotificationUserHint;
+  browser_push: BrowserPushState;
+};
+
+type BrowserNotificationState = {
+  status: "checking" | "ready" | "needs_permission" | "blocked" | "unsupported" | "auth_required" | "error";
+  user: NotificationUserHint;
+  browser_push: BrowserPushState;
+  updated_at: string;
+};
+
+type BrowserNotificationApi = {
+  getState: () => BrowserNotificationState;
+  getContext: (input?: { threadId?: string; fallbackChannels?: FallbackChannel[] }) => BrowserNotificationContext;
+  ensureRegistered: () => Promise<BrowserNotificationState>;
+  requestPermissionAndRegister: () => Promise<BrowserNotificationState>;
+  subscribe: (listener: (state: BrowserNotificationState) => void) => () => void;
+};
+
+type WindowWithBrowserNotifications = Window & {
+  __SUNCOAST_BROWSER_NOTIFICATIONS__?: BrowserNotificationApi;
+};
+
+type GraphQlEnvelope<TData> = {
+  data?: TData;
+  errors?: Array<{ message?: string }>;
+};
+
+const SERVICE_WORKER_PATH = "/sw.js";
+const GRAPHQL_ENDPOINT = "/graphql";
+const VAPID_PUBLIC_KEY_ACTION = "gravitee_platform_notification_api_getbrowserpushpublickey";
+const UPSERT_BROWSER_SUBSCRIPTION_ACTION = "gravitee_platform_notification_api_upsertbrowsersubscription";
+const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
+const SUBSCRIPTION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:subscription-id:v1";
+const STATE_STORAGE_KEY = "suncoast:shell:browser-notifications:state:v1";
+const EVENT_NAME = "suncoast-browser-notifications";
+const FALLBACK_CHANNELS: FallbackChannel[] = ["email", "sms"];
+
+const initialAuthState: AuthState = {
+  status: "idle",
+  isAuthenticated: false,
+  accessToken: "",
+  idToken: "",
+  refreshToken: "",
+  expiresAt: null,
+  profile: null,
+  error: null,
+};
+
+function normalizePosition(value: string | null | undefined): WidgetDockPosition {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (
+    normalized === "top-right" ||
+    normalized === "top-left" ||
+    normalized === "bottom-right" ||
+    normalized === "bottom-left"
+  ) {
+    return normalized;
+  }
+  return "top-right";
+}
+
+function asString(value: unknown, fallback = ""): string {
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return fallback;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function createUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function readStorageValue(key: string): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  try {
+    return window.localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStorageValue(key: string, value: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage policies.
+  }
+}
+
+function getOrCreateInstallationId(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const existing = readStorageValue(INSTALLATION_ID_STORAGE_KEY);
+  if (existing) {
+    return existing;
+  }
+  const next = createUuid();
+  writeStorageValue(INSTALLATION_ID_STORAGE_KEY, next);
+  return next;
+}
+
+function base64UrlToArrayBuffer(value: string): ArrayBuffer {
+  const padded = `${value}${"=".repeat((4 - value.length % 4) % 4)}`;
+  const normalized = padded.replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(normalized);
+  const output = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) {
+    output[index] = raw.charCodeAt(index);
+  }
+  return output.buffer;
+}
+
+function parseJwtPayload(token: string): Record<string, unknown> {
+  try {
+    const [, payload] = token.split(".");
+    if (!payload) {
+      return {};
+    }
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = window.atob(`${normalized}${"=".repeat((4 - normalized.length % 4) % 4)}`);
+    return asRecord(JSON.parse(decoded)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function readHasuraClaims(payload: Record<string, unknown>): Record<string, unknown> | null {
+  const direct = payload["https://hasura.io/jwt/claims"];
+  if (typeof direct === "string") {
+    try {
+      return asRecord(JSON.parse(direct));
+    } catch {
+      return null;
+    }
+  }
+  return asRecord(direct);
+}
+
+function stringFromRecords(records: Array<Record<string, unknown> | null | undefined>, keys: string[]): string {
+  for (const record of records) {
+    if (!record) {
+      continue;
+    }
+    for (const key of keys) {
+      const value = asString(record[key]);
+      if (value) {
+        return value;
+      }
+    }
+  }
+  return "";
+}
+
+function readUserHint(authState: AuthState): NotificationUserHint {
+  const tokenPayload = parseJwtPayload(authState.accessToken || authState.idToken || "");
+  const hasuraClaims = readHasuraClaims(tokenPayload);
+  const profile = authState.profile as Record<string, unknown> | null;
+  const records = [hasuraClaims, tokenPayload, profile];
+  const email = stringFromRecords(records, ["email", "user_email", "mail"]);
+  const preferredUsername = stringFromRecords(records, ["preferred_username", "username"]);
+  return {
+    user_id: stringFromRecords(records, ["x-hasura-user-id", "sub", "user_id", "userId", "id"]),
+    email: email || (preferredUsername.includes("@") ? preferredUsername : ""),
+    phone: stringFromRecords(records, ["phone_number", "phoneNumber", "phone", "mobile", "mobile_phone"]),
+    display_name: stringFromRecords(records, ["name", "display_name", "displayName"]) || preferredUsername,
+  };
+}
+
+function createBaseBrowserPushState(): BrowserPushState {
+  const notificationSupported = typeof window !== "undefined" && "Notification" in window;
+  const permission = notificationSupported ? Notification.permission : "unsupported";
+  const subscriptionId = readStorageValue(SUBSCRIPTION_ID_STORAGE_KEY) || null;
+  return {
+    supported: false,
+    available: false,
+    reason: "not_checked",
+    permission,
+    secure_context: typeof window !== "undefined" ? Boolean(window.isSecureContext) : false,
+    service_worker_supported: typeof navigator !== "undefined" && "serviceWorker" in navigator,
+    push_manager_supported: typeof window !== "undefined" && "PushManager" in window,
+    notification_supported: notificationSupported,
+    service_worker_ready: false,
+    browser_installation_id: getOrCreateInstallationId(),
+    subscription_id: subscriptionId,
+    registration_status: subscriptionId ? "registered" : "not_attempted",
+    registration_error: null,
+  };
+}
+
+function statusForBrowserPushState(state: BrowserPushState, accessToken: string): BrowserNotificationState["status"] {
+  if (!state.secure_context || !state.service_worker_supported || !state.push_manager_supported || !state.notification_supported) {
+    return "unsupported";
+  }
+  if (state.available) {
+    return "ready";
+  }
+  if (state.permission === "denied") {
+    return "blocked";
+  }
+  if (!accessToken) {
+    return "auth_required";
+  }
+  if (state.permission === "default") {
+    return "needs_permission";
+  }
+  if (state.registration_status === "failed") {
+    return "error";
+  }
+  return "checking";
+}
+
+function createState(browserPush: BrowserPushState, authState: AuthState): BrowserNotificationState {
+  return {
+    status: statusForBrowserPushState(browserPush, authState.accessToken),
+    user: readUserHint(authState),
+    browser_push: browserPush,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+function contextFromState(state: BrowserNotificationState, input?: { threadId?: string; fallbackChannels?: FallbackChannel[] }): BrowserNotificationContext {
+  const contextId = createUuid();
+  const fallbackChannels = input?.fallbackChannels?.length ? input.fallbackChannels : FALLBACK_CHANNELS;
+  return {
+    context_id: contextId,
+    thread_id: input?.threadId || `shell-browser-notifications:${contextId}`,
+    requested_at: new Date().toISOString(),
+    preferred_channels: state.browser_push.available ? ["browser_push", ...fallbackChannels] : [...fallbackChannels],
+    fallback_channels: fallbackChannels,
+    user: state.user,
+    browser_push: { ...state.browser_push },
+  };
+}
+
+async function requestPlatformAction<TResponse>(actionName: string, accessToken: string, input: Record<string, unknown>): Promise<TResponse> {
+  const response = await fetch(GRAPHQL_ENDPOINT, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      query: `
+        mutation ShellBrowserNotificationAction($input: json!) {
+          shellBrowserNotificationAction: ${actionName}(input: $input)
+        }
+      `,
+      variables: { input },
+    }),
+  });
+  const payload = await response.json() as GraphQlEnvelope<{ shellBrowserNotificationAction?: TResponse }>;
+  if (!response.ok) {
+    throw new Error(`GraphQL request failed with HTTP ${response.status}.`);
+  }
+  if (payload.errors?.length) {
+    throw new Error(payload.errors.map((entry) => entry.message).filter(Boolean).join("; "));
+  }
+  const result = payload.data?.shellBrowserNotificationAction;
+  if (result === undefined || result === null) {
+    throw new Error(`GraphQL action ${actionName} returned an empty response.`);
+  }
+  return result;
+}
+
+async function registerServiceWorker(): Promise<ServiceWorkerRegistration> {
+  return navigator.serviceWorker.register(SERVICE_WORKER_PATH);
+}
+
+function BrowserNotificationIcon({ state }: { state: BrowserNotificationState["status"] }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="shell-browser-notifications__icon"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+    >
+      <path
+        d="M8.1 19a4 4 0 0 0 7.8 0"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <path
+        d="M18.2 15.8V11a6.2 6.2 0 0 0-12.4 0v4.8l-1.2 1.6h14.8l-1.2-1.6Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      {state === "ready" ? (
+        <path
+          d="m9.5 11.8 1.7 1.7 3.5-4"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : null}
+    </svg>
+  );
+}
+
+export default function ShellBrowserNotifications({
+  config,
+  position,
+  standalone = false,
+}: {
+  config: AuthRuntimeConfig;
+  position: string | null | undefined;
+  standalone?: boolean;
+}) {
+  const resolvedPosition = normalizePosition(position);
+  const [languageTag, setLanguageTag] = useState("en");
+  const [authState, setAuthState] = useState<AuthState>(initialAuthState);
+  const [state, setState] = useState<BrowserNotificationState>(() => createState(createBaseBrowserPushState(), initialAuthState));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [lastError, setLastError] = useState("");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const stateRef = useRef(state);
+  const listenersRef = useRef(new Set<(state: BrowserNotificationState) => void>());
+  const publicKeyPromiseRef = useRef<Promise<string> | null>(null);
+  const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
+
+  const publishState = useCallback((nextState: BrowserNotificationState) => {
+    stateRef.current = nextState;
+    setState(nextState);
+    writeStorageValue(STATE_STORAGE_KEY, JSON.stringify(nextState));
+    for (const listener of listenersRef.current) {
+      listener(nextState);
+    }
+    window.dispatchEvent(new CustomEvent(EVENT_NAME, {
+      detail: {
+        state: nextState,
+        context: contextFromState(nextState),
+      },
+    }));
+  }, []);
+
+  const loadPublicKey = useCallback(async (accessToken: string): Promise<string> => {
+    if (!publicKeyPromiseRef.current) {
+      publicKeyPromiseRef.current = requestPlatformAction<unknown>(VAPID_PUBLIC_KEY_ACTION, accessToken, { body: {} })
+        .then((response) => {
+          const envelope = asRecord(response) ?? {};
+          const body = asRecord(envelope.body) ?? envelope;
+          return asString(body.public_key, asString(body.publicKey, asString(body.vapid_public_key, asString(body.vapidPublicKey))));
+        })
+        .catch((error) => {
+          publicKeyPromiseRef.current = null;
+          throw error;
+        });
+    }
+    return publicKeyPromiseRef.current;
+  }, []);
+
+  const upsertSubscription = useCallback(async (
+    accessToken: string,
+    browserPush: BrowserPushState,
+    user: NotificationUserHint,
+    subscription: PushSubscription,
+  ): Promise<string> => {
+    const subscriptionJson = subscription.toJSON() as {
+      endpoint?: string;
+      expirationTime?: number | null;
+      keys?: Record<string, string>;
+    };
+    const endpoint = subscriptionJson.endpoint || subscription.endpoint;
+    const keys = subscriptionJson.keys ?? {};
+    if (!endpoint || !keys.p256dh || !keys.auth) {
+      throw new Error("Browser push subscription is missing endpoint or encryption keys.");
+    }
+
+    const response = await requestPlatformAction<unknown>(UPSERT_BROWSER_SUBSCRIPTION_ACTION, accessToken, {
+      body: {
+        source: "suncoast-shell-app",
+        browser_installation_id: browserPush.browser_installation_id,
+        user_id: user.user_id || undefined,
+        user_email: user.email || undefined,
+        user_phone: user.phone || undefined,
+        user_agent: window.navigator.userAgent,
+        permission: browserPush.permission,
+        supported: browserPush.supported,
+        fallback_channels: FALLBACK_CHANNELS,
+        capabilities: {
+          source: "suncoast-shell-app",
+          browser_installation_id: browserPush.browser_installation_id,
+          secure_context: browserPush.secure_context,
+          service_worker_supported: browserPush.service_worker_supported,
+          push_manager_supported: browserPush.push_manager_supported,
+          notification_supported: browserPush.notification_supported,
+          service_worker_ready: browserPush.service_worker_ready,
+          user_agent: window.navigator.userAgent,
+        },
+        subscription: {
+          endpoint,
+          expirationTime: subscriptionJson.expirationTime ?? null,
+          keys: {
+            p256dh: keys.p256dh,
+            auth: keys.auth,
+          },
+        },
+      },
+    });
+    const envelope = asRecord(response) ?? {};
+    const body = asRecord(envelope.body) ?? envelope;
+    const subscriptionId = asString(body.browser_subscription_id);
+    if (!subscriptionId) {
+      throw new Error("Notification service did not return a browser subscription id.");
+    }
+    writeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY, subscriptionId);
+    return subscriptionId;
+  }, []);
+
+  const ensureRegistered = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
+    const baseBrowserPush = createBaseBrowserPushState();
+    let nextBrowserPush: BrowserPushState = {
+      ...baseBrowserPush,
+      supported: baseBrowserPush.secure_context &&
+        baseBrowserPush.service_worker_supported &&
+        baseBrowserPush.push_manager_supported &&
+        baseBrowserPush.notification_supported,
+    };
+
+    if (!nextBrowserPush.supported) {
+      nextBrowserPush = {
+        ...nextBrowserPush,
+        reason: "browser_push_unsupported",
+        registration_status: "failed",
+      };
+      const nextState = createState(nextBrowserPush, authState);
+      publishState(nextState);
+      return nextState;
+    }
+
+    let permission = Notification.permission;
+    if (permission === "default" && requestPermission) {
+      permission = await Notification.requestPermission();
+    }
+    nextBrowserPush = {
+      ...nextBrowserPush,
+      permission,
+      reason: permission === "default" ? "permission_default" : `permission_${permission}`,
+    };
+
+    let registration: ServiceWorkerRegistration | null = null;
+    try {
+      registration = await registerServiceWorker();
+      nextBrowserPush = {
+        ...nextBrowserPush,
+        service_worker_ready: true,
+      };
+    } catch (error) {
+      nextBrowserPush = {
+        ...nextBrowserPush,
+        reason: "service_worker_registration_failed",
+        registration_status: "failed",
+        registration_error: error instanceof Error ? error.message : "Service worker registration failed.",
+      };
+      const nextState = createState(nextBrowserPush, authState);
+      publishState(nextState);
+      return nextState;
+    }
+
+    if (permission !== "granted") {
+      const nextState = createState(nextBrowserPush, authState);
+      publishState(nextState);
+      return nextState;
+    }
+
+    if (!authState.accessToken) {
+      nextBrowserPush = {
+        ...nextBrowserPush,
+        reason: "auth_required",
+      };
+      const nextState = createState(nextBrowserPush, authState);
+      publishState(nextState);
+      return nextState;
+    }
+
+    try {
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        const publicKey = await loadPublicKey(authState.accessToken);
+        if (!publicKey) {
+          throw new Error("Browser push VAPID public key is not configured.");
+        }
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: base64UrlToArrayBuffer(publicKey),
+        });
+      }
+      const user = readUserHint(authState);
+      const subscriptionId = await upsertSubscription(authState.accessToken, nextBrowserPush, user, subscription);
+      nextBrowserPush = {
+        ...nextBrowserPush,
+        available: true,
+        reason: "browser_push_registered",
+        subscription_id: subscriptionId,
+        registration_status: "registered",
+        registration_error: null,
+      };
+    } catch (error) {
+      nextBrowserPush = {
+        ...nextBrowserPush,
+        available: false,
+        reason: "subscription_registration_failed",
+        registration_status: "failed",
+        registration_error: error instanceof Error ? error.message : "Unable to register browser push subscription.",
+      };
+    }
+
+    const nextState = createState(nextBrowserPush, authState);
+    publishState(nextState);
+    return nextState;
+  }, [authState, loadPublicKey, publishState, upsertSubscription]);
+
+  const onEnableNotifications = useCallback(() => {
+    setBusy(true);
+    setLastError("");
+    void ensureRegistered(true)
+      .then((nextState) => {
+        if (nextState.status === "ready") {
+          setMenuOpen(false);
+        } else if (nextState.browser_push.registration_error) {
+          setLastError(nextState.browser_push.registration_error);
+        }
+      })
+      .catch((error) => {
+        setLastError(error instanceof Error ? error.message : "Unable to enable browser notifications.");
+      })
+      .finally(() => setBusy(false));
+  }, [ensureRegistered]);
+
+  useEffect(() => {
+    setLanguageTag(getBrowserLanguageTag());
+  }, []);
+
+  useEffect(() => {
+    const auth = ensureSuncoastAuth(config);
+    setAuthState(auth.getState());
+    const unsubscribe = auth.subscribe((nextAuthState) => {
+      setAuthState(nextAuthState);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [
+    config,
+    config.enabled,
+    config.clientId,
+    config.scope,
+    config.audience,
+    config.gatewayUrl,
+    config.gatewayAppSlug,
+    config.gatewayCodeParam,
+    config.gatewayStartPath,
+    config.gatewayExchangePath,
+    config.authorizationUrl,
+    config.tokenUrl,
+    config.userInfoUrl,
+    config.logoutUrl,
+    config.redirectUri,
+    config.postLogoutRedirectUri,
+  ]);
+
+  useEffect(() => {
+    const api: BrowserNotificationApi = {
+      getState: () => stateRef.current,
+      getContext: (input) => contextFromState(stateRef.current, input),
+      ensureRegistered: () => ensureRegistered(false),
+      requestPermissionAndRegister: () => ensureRegistered(true),
+      subscribe: (listener) => {
+        listenersRef.current.add(listener);
+        listener(stateRef.current);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+    };
+    (window as WindowWithBrowserNotifications).__SUNCOAST_BROWSER_NOTIFICATIONS__ = api;
+    window.dispatchEvent(new CustomEvent(EVENT_NAME, {
+      detail: {
+        state: stateRef.current,
+        context: contextFromState(stateRef.current),
+      },
+    }));
+  }, [ensureRegistered]);
+
+  useEffect(() => {
+    void ensureRegistered(false);
+  }, [ensureRegistered]);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && containerRef.current && !containerRef.current.contains(target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [menuOpen]);
+
+  const controlLabel = state.status === "ready"
+    ? uiText.notificationsReadyLabel
+    : uiText.notificationsEnableLabel;
+  const statusText = useMemo(() => {
+    switch (state.status) {
+      case "ready":
+        return uiText.notificationsReadyText;
+      case "blocked":
+        return uiText.notificationsBlockedText;
+      case "unsupported":
+        return uiText.notificationsUnsupportedText;
+      case "auth_required":
+        return uiText.notificationsAuthRequiredText;
+      case "error":
+        return state.browser_push.registration_error || uiText.notificationsErrorText;
+      default:
+        return uiText.notificationsPermissionText;
+    }
+  }, [state, uiText]);
+
+  const canRequestPermission =
+    state.status !== "ready" &&
+    state.status !== "unsupported" &&
+    state.status !== "blocked" &&
+    Boolean(authState.accessToken);
+
+  return (
+    <div
+      ref={containerRef}
+      className={standalone ? "shell-browser-notifications shell-browser-notifications--standalone" : "shell-browser-notifications"}
+      data-position={resolvedPosition}
+      data-status={state.status}
+    >
+      <button
+        type="button"
+        className="shell-browser-notifications__trigger"
+        aria-label={controlLabel}
+        aria-expanded={menuOpen}
+        title={controlLabel}
+        onClick={() => setMenuOpen((open) => !open)}
+      >
+        <BrowserNotificationIcon state={state.status} />
+        <span className="shell-browser-notifications__status-dot" aria-hidden="true" />
+      </button>
+      {menuOpen ? (
+        <div className="shell-browser-notifications__panel" role="dialog" aria-label={uiText.notificationsPanelLabel}>
+          <p className="shell-browser-notifications__heading">{uiText.notificationsPanelHeading}</p>
+          <p className="shell-browser-notifications__text">{statusText}</p>
+          <p className="shell-browser-notifications__meta">{uiText.notificationsPrivacyText}</p>
+          {lastError ? <p className="shell-browser-notifications__error">{lastError}</p> : null}
+          <div className="shell-browser-notifications__actions">
+            <button
+              type="button"
+              className="shell-browser-notifications__button"
+              onClick={() => {
+                setMenuOpen(false);
+                setLastError("");
+              }}
+            >
+              {uiText.notificationsLaterAction}
+            </button>
+            <button
+              type="button"
+              className="shell-browser-notifications__button shell-browser-notifications__button--primary"
+              disabled={!canRequestPermission || busy}
+              onClick={onEnableNotifications}
+            >
+              {busy ? uiText.notificationsEnablingAction : uiText.notificationsEnableAction}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -3,9 +3,17 @@ name: Terraform Deploy
 on:
   push:
     branches:
-      - dev
       - prod
   workflow_dispatch:
+    inputs:
+      deployment_environment:
+        description: "Deployment target to apply from the selected ref."
+        required: false
+        default: production
+        type: choice
+        options:
+          - production
+          - preview
 
 permissions: write-all
 
@@ -159,6 +167,7 @@ jobs:
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         env:
           AUTH_GATEWAY_ADMIN_TOKEN: ${{ secrets.AUTH_GATEWAY_ADMIN_TOKEN }}
+          DEPLOYMENT_ENVIRONMENT_INPUT: ${{ github.event.inputs.deployment_environment || '' }}
         run: |
           PROD_WORKSPACE="${{ github.event.repository.name }}"
           PREVIEW_WORKSPACE="${{ github.event.repository.name }}-preview"
@@ -286,20 +295,30 @@ jobs:
           echo "app_auth_base_url_production=${APP_AUTH_BASE_URL_PRODUCTION_EFFECTIVE}" >> "$GITHUB_OUTPUT"
           echo "app_auth_base_url_preview=${APP_AUTH_BASE_URL_PREVIEW_EFFECTIVE}" >> "$GITHUB_OUTPUT"
 
-          if [ "${GITHUB_REF_NAME}" = "prod" ]; then
+          if [ "${GITHUB_REF_NAME}" != "prod" ]; then
+            echo "Unsupported ref for deployment: ${GITHUB_REF_NAME}. Use the prod branch." >&2
+            exit 1
+          fi
+
+          TARGET_DEPLOYMENT_ENVIRONMENT="$(printf '%s' "${DEPLOYMENT_ENVIRONMENT_INPUT:-}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          if [ -z "${TARGET_DEPLOYMENT_ENVIRONMENT}" ]; then
+            TARGET_DEPLOYMENT_ENVIRONMENT="production"
+          fi
+
+          if [ "${TARGET_DEPLOYMENT_ENVIRONMENT}" = "production" ]; then
             echo "workspace=${PROD_WORKSPACE}" >> "$GITHUB_OUTPUT"
             echo "deployment_environment=production" >> "$GITHUB_OUTPUT"
             echo "manage_d1_resources=true" >> "$GITHUB_OUTPUT"
             echo "manage_r2_resources=true" >> "$GITHUB_OUTPUT"
             echo "wrangler_env=production" >> "$GITHUB_OUTPUT"
-          elif [ "${GITHUB_REF_NAME}" = "dev" ]; then
+          elif [ "${TARGET_DEPLOYMENT_ENVIRONMENT}" = "preview" ]; then
             echo "workspace=${PREVIEW_WORKSPACE}" >> "$GITHUB_OUTPUT"
             echo "deployment_environment=preview" >> "$GITHUB_OUTPUT"
             echo "manage_d1_resources=false" >> "$GITHUB_OUTPUT"
             echo "manage_r2_resources=false" >> "$GITHUB_OUTPUT"
             echo "wrangler_env=preview" >> "$GITHUB_OUTPUT"
           else
-            echo "Unsupported branch for deployment: ${GITHUB_REF_NAME}" >&2
+            echo "Unsupported deployment_environment: ${TARGET_DEPLOYMENT_ENVIRONMENT}. Use production or preview." >&2
             exit 1
           fi
 

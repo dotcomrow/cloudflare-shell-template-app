@@ -15,6 +15,8 @@ type BrowserPushState = {
   supported: boolean;
   available: boolean;
   reason: string;
+  fallback_required: boolean;
+  fallback_reason: string | null;
   permission: NotificationPermissionValue;
   secure_context: boolean;
   service_worker_supported: boolean;
@@ -51,8 +53,24 @@ type BrowserNotificationState = {
   updated_at: string;
 };
 
+type BrowserNotificationSupport = {
+  supported: boolean;
+  available: boolean;
+  fallback_required: boolean;
+  fallback_reason: string | null;
+  permission: NotificationPermissionValue;
+  secure_context: boolean;
+  service_worker_supported: boolean;
+  push_manager_supported: boolean;
+  notification_supported: boolean;
+  service_worker_ready: boolean;
+  registration_status: RegistrationStatus;
+  registration_error: string | null;
+};
+
 type BrowserNotificationApi = {
   getState: () => BrowserNotificationState;
+  getSupport: () => BrowserNotificationSupport;
   getContext: (input?: { threadId?: string; fallbackChannels?: FallbackChannel[] }) => BrowserNotificationContext;
   ensureRegistered: () => Promise<BrowserNotificationState>;
   requestPermissionAndRegister: () => Promise<BrowserNotificationState>;
@@ -68,10 +86,15 @@ type GraphQlEnvelope<TData> = {
   errors?: Array<{ message?: string }>;
 };
 
+type BrowserPushSubscriptionJson = {
+  endpoint?: string;
+  expirationTime?: number | null;
+  keys?: Record<string, string>;
+};
+
 const SERVICE_WORKER_PATH = "/sw.js";
-const GRAPHQL_ENDPOINT = "/graphql";
-const VAPID_PUBLIC_KEY_ACTION = "gravitee_platform_notification_api_getbrowserpushpublickey";
-const UPSERT_BROWSER_SUBSCRIPTION_ACTION = "gravitee_platform_notification_api_upsertbrowsersubscription";
+const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
+const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
 const SUBSCRIPTION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:subscription-id:v1";
 const STATE_STORAGE_KEY = "suncoast:shell:browser-notifications:state:v1";
@@ -160,6 +183,46 @@ function getOrCreateInstallationId(): string {
   return next;
 }
 
+function fallbackReasonForBrowserPush(state: Omit<BrowserPushState, "fallback_required" | "fallback_reason">): string | null {
+  if (state.available) {
+    return null;
+  }
+  if (!state.secure_context) {
+    return "insecure_context";
+  }
+  if (!state.notification_supported) {
+    return "notifications_api_unsupported";
+  }
+  if (!state.service_worker_supported) {
+    return "service_worker_unsupported";
+  }
+  if (!state.push_manager_supported) {
+    return "push_manager_unsupported";
+  }
+  if (state.permission === "denied") {
+    return "permission_denied";
+  }
+  if (state.permission === "default") {
+    return "permission_not_requested";
+  }
+  if (state.registration_status === "failed") {
+    return state.reason || "browser_push_registration_failed";
+  }
+  return state.reason || "browser_push_unavailable";
+}
+
+function withFallbackState(
+  state: Omit<BrowserPushState, "fallback_required" | "fallback_reason"> | BrowserPushState,
+): BrowserPushState {
+  const base = state as Omit<BrowserPushState, "fallback_required" | "fallback_reason">;
+  const fallbackReason = fallbackReasonForBrowserPush(base);
+  return {
+    ...base,
+    fallback_required: Boolean(fallbackReason),
+    fallback_reason: fallbackReason,
+  };
+}
+
 function base64UrlToArrayBuffer(value: string): ArrayBuffer {
   const padded = `${value}${"=".repeat((4 - value.length % 4) % 4)}`;
   const normalized = padded.replace(/-/g, "+").replace(/_/g, "/");
@@ -231,7 +294,7 @@ function createBaseBrowserPushState(): BrowserPushState {
   const notificationSupported = typeof window !== "undefined" && "Notification" in window;
   const permission = notificationSupported ? Notification.permission : "unsupported";
   const subscriptionId = readStorageValue(SUBSCRIPTION_ID_STORAGE_KEY) || null;
-  return {
+  return withFallbackState({
     supported: false,
     available: false,
     reason: "not_checked",
@@ -245,10 +308,10 @@ function createBaseBrowserPushState(): BrowserPushState {
     subscription_id: subscriptionId,
     registration_status: subscriptionId ? "registered" : "not_attempted",
     registration_error: null,
-  };
+  });
 }
 
-function statusForBrowserPushState(state: BrowserPushState, accessToken: string): BrowserNotificationState["status"] {
+function statusForBrowserPushState(state: BrowserPushState): BrowserNotificationState["status"] {
   if (!state.secure_context || !state.service_worker_supported || !state.push_manager_supported || !state.notification_supported) {
     return "unsupported";
   }
@@ -257,9 +320,6 @@ function statusForBrowserPushState(state: BrowserPushState, accessToken: string)
   }
   if (state.permission === "denied") {
     return "blocked";
-  }
-  if (!accessToken) {
-    return "auth_required";
   }
   if (state.permission === "default") {
     return "needs_permission";
@@ -272,10 +332,27 @@ function statusForBrowserPushState(state: BrowserPushState, accessToken: string)
 
 function createState(browserPush: BrowserPushState, authState: AuthState): BrowserNotificationState {
   return {
-    status: statusForBrowserPushState(browserPush, authState.accessToken),
+    status: statusForBrowserPushState(browserPush),
     user: readUserHint(authState),
-    browser_push: browserPush,
+    browser_push: withFallbackState(browserPush),
     updated_at: new Date().toISOString(),
+  };
+}
+
+function supportFromState(state: BrowserNotificationState): BrowserNotificationSupport {
+  return {
+    supported: state.browser_push.supported,
+    available: state.browser_push.available,
+    fallback_required: state.browser_push.fallback_required,
+    fallback_reason: state.browser_push.fallback_reason,
+    permission: state.browser_push.permission,
+    secure_context: state.browser_push.secure_context,
+    service_worker_supported: state.browser_push.service_worker_supported,
+    push_manager_supported: state.browser_push.push_manager_supported,
+    notification_supported: state.browser_push.notification_supported,
+    service_worker_ready: state.browser_push.service_worker_ready,
+    registration_status: state.browser_push.registration_status,
+    registration_error: state.browser_push.registration_error,
   };
 }
 
@@ -293,34 +370,83 @@ function contextFromState(state: BrowserNotificationState, input?: { threadId?: 
   };
 }
 
-async function requestPlatformAction<TResponse>(actionName: string, accessToken: string, input: Record<string, unknown>): Promise<TResponse> {
-  const response = await fetch(GRAPHQL_ENDPOINT, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${accessToken}`,
-      "content-type": "application/json",
+function buildBrowserCapabilityPayload(
+  browserPush: BrowserPushState,
+  user: NotificationUserHint,
+  isAnonymous: boolean,
+  subscription?: BrowserPushSubscriptionJson & { endpoint?: string },
+): Record<string, unknown> {
+  const normalizedBrowserPush = withFallbackState(browserPush);
+  const payload: Record<string, unknown> = {
+    source: "suncoast-shell-app",
+    browser_installation_id: normalizedBrowserPush.browser_installation_id,
+    user_id: user.user_id || undefined,
+    user_email: user.email || undefined,
+    user_phone: user.phone || undefined,
+    user_agent: window.navigator.userAgent,
+    permission: normalizedBrowserPush.permission,
+    supported: normalizedBrowserPush.supported,
+    fallback_channels: FALLBACK_CHANNELS,
+    capabilities: {
+      source: "suncoast-shell-app",
+      browser_installation_id: normalizedBrowserPush.browser_installation_id,
+      supported: normalizedBrowserPush.supported,
+      available: normalizedBrowserPush.available,
+      reason: normalizedBrowserPush.reason,
+      fallback_required: normalizedBrowserPush.fallback_required,
+      fallback_reason: normalizedBrowserPush.fallback_reason,
+      permission: normalizedBrowserPush.permission,
+      secure_context: normalizedBrowserPush.secure_context,
+      service_worker_supported: normalizedBrowserPush.service_worker_supported,
+      push_manager_supported: normalizedBrowserPush.push_manager_supported,
+      notification_supported: normalizedBrowserPush.notification_supported,
+      service_worker_ready: normalizedBrowserPush.service_worker_ready,
+      registration_status: normalizedBrowserPush.registration_status,
+      registration_error: normalizedBrowserPush.registration_error,
+      anonymous: isAnonymous,
+      path: window.location.pathname,
+      origin: window.location.origin,
+      user_agent: window.navigator.userAgent,
     },
-    body: JSON.stringify({
-      query: `
-        mutation ShellBrowserNotificationAction($input: json!) {
-          shellBrowserNotificationAction: ${actionName}(input: $input)
-        }
-      `,
-      variables: { input },
-    }),
+  };
+
+  if (subscription?.endpoint) {
+    payload.subscription = {
+      endpoint: subscription.endpoint,
+      expirationTime: subscription.expirationTime ?? null,
+      keys: {
+        p256dh: subscription.keys?.p256dh,
+        auth: subscription.keys?.auth,
+      },
+    };
+  }
+
+  return payload;
+}
+
+async function requestJson<TResponse>(url: string, init?: RequestInit): Promise<TResponse> {
+  const response = await fetch(url, {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      ...init?.headers,
+    },
   });
-  const payload = await response.json() as GraphQlEnvelope<{ shellBrowserNotificationAction?: TResponse }>;
+  const payload = await response.json() as GraphQlEnvelope<TResponse> & { error?: string };
   if (!response.ok) {
-    throw new Error(`GraphQL request failed with HTTP ${response.status}.`);
+    throw new Error(payload.error || `Request failed with HTTP ${response.status}.`);
   }
   if (payload.errors?.length) {
     throw new Error(payload.errors.map((entry) => entry.message).filter(Boolean).join("; "));
   }
-  const result = payload.data?.shellBrowserNotificationAction;
-  if (result === undefined || result === null) {
-    throw new Error(`GraphQL action ${actionName} returned an empty response.`);
-  }
-  return result;
+  return payload as TResponse;
+}
+
+async function postJson<TResponse>(url: string, body: Record<string, unknown>): Promise<TResponse> {
+  return requestJson<TResponse>(url, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 async function registerServiceWorker(): Promise<ServiceWorkerRegistration> {
@@ -393,14 +519,15 @@ export default function ShellBrowserNotifications({
     window.dispatchEvent(new CustomEvent(EVENT_NAME, {
       detail: {
         state: nextState,
+        support: supportFromState(nextState),
         context: contextFromState(nextState),
       },
     }));
   }, []);
 
-  const loadPublicKey = useCallback(async (accessToken: string): Promise<string> => {
+  const loadPublicKey = useCallback(async (): Promise<string> => {
     if (!publicKeyPromiseRef.current) {
-      publicKeyPromiseRef.current = requestPlatformAction<unknown>(VAPID_PUBLIC_KEY_ACTION, accessToken, { body: {} })
+      publicKeyPromiseRef.current = requestJson<unknown>(BROWSER_PUSH_PUBLIC_KEY_ENDPOINT)
         .then((response) => {
           const envelope = asRecord(response) ?? {};
           const body = asRecord(envelope.body) ?? envelope;
@@ -414,54 +541,58 @@ export default function ShellBrowserNotifications({
     return publicKeyPromiseRef.current;
   }, []);
 
+  const reportBrowserCapability = useCallback(async (
+    browserPush: BrowserPushState,
+    user: NotificationUserHint,
+  ): Promise<void> => {
+    await postJson<unknown>(
+      BROWSER_SUBSCRIPTION_ENDPOINT,
+      buildBrowserCapabilityPayload(browserPush, user, !authState.accessToken),
+    );
+  }, [authState.accessToken]);
+
+  const reportBrowserCapabilityQuietly = useCallback((browserPush: BrowserPushState): void => {
+    const reportableBrowserPush = withFallbackState(browserPush);
+    void reportBrowserCapability(reportableBrowserPush, readUserHint(authState)).catch((error) => {
+      console.warn(
+        "[suncoast-shell] browser notification capability report failed",
+        error instanceof Error ? error.message : error,
+      );
+    });
+  }, [authState, reportBrowserCapability]);
+
   const upsertSubscription = useCallback(async (
-    accessToken: string,
     browserPush: BrowserPushState,
     user: NotificationUserHint,
     subscription: PushSubscription,
   ): Promise<string> => {
-    const subscriptionJson = subscription.toJSON() as {
-      endpoint?: string;
-      expirationTime?: number | null;
-      keys?: Record<string, string>;
-    };
+    const subscriptionJson = subscription.toJSON() as BrowserPushSubscriptionJson;
     const endpoint = subscriptionJson.endpoint || subscription.endpoint;
     const keys = subscriptionJson.keys ?? {};
     if (!endpoint || !keys.p256dh || !keys.auth) {
       throw new Error("Browser push subscription is missing endpoint or encryption keys.");
     }
 
-    const response = await requestPlatformAction<unknown>(UPSERT_BROWSER_SUBSCRIPTION_ACTION, accessToken, {
-      body: {
-        source: "suncoast-shell-app",
-        browser_installation_id: browserPush.browser_installation_id,
-        user_id: user.user_id || undefined,
-        user_email: user.email || undefined,
-        user_phone: user.phone || undefined,
-        user_agent: window.navigator.userAgent,
-        permission: browserPush.permission,
-        supported: browserPush.supported,
-        fallback_channels: FALLBACK_CHANNELS,
-        capabilities: {
-          source: "suncoast-shell-app",
-          browser_installation_id: browserPush.browser_installation_id,
-          secure_context: browserPush.secure_context,
-          service_worker_supported: browserPush.service_worker_supported,
-          push_manager_supported: browserPush.push_manager_supported,
-          notification_supported: browserPush.notification_supported,
-          service_worker_ready: browserPush.service_worker_ready,
-          user_agent: window.navigator.userAgent,
-        },
-        subscription: {
+    const registeredBrowserPush = withFallbackState({
+      ...browserPush,
+      available: true,
+      reason: "browser_push_registered",
+      registration_status: "registered",
+      registration_error: null,
+    });
+    const response = await postJson<unknown>(
+      BROWSER_SUBSCRIPTION_ENDPOINT,
+      buildBrowserCapabilityPayload(
+        registeredBrowserPush,
+        user,
+        !authState.accessToken,
+        {
           endpoint,
           expirationTime: subscriptionJson.expirationTime ?? null,
-          keys: {
-            p256dh: keys.p256dh,
-            auth: keys.auth,
-          },
+          keys,
         },
-      },
-    });
+      ),
+    );
     const envelope = asRecord(response) ?? {};
     const body = asRecord(envelope.body) ?? envelope;
     const subscriptionId = asString(body.browser_subscription_id);
@@ -470,7 +601,7 @@ export default function ShellBrowserNotifications({
     }
     writeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY, subscriptionId);
     return subscriptionId;
-  }, []);
+  }, [authState.accessToken]);
 
   const ensureRegistered = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
     const baseBrowserPush = createBaseBrowserPushState();
@@ -488,6 +619,7 @@ export default function ShellBrowserNotifications({
         reason: "browser_push_unsupported",
         registration_status: "failed",
       };
+      reportBrowserCapabilityQuietly(nextBrowserPush);
       const nextState = createState(nextBrowserPush, authState);
       publishState(nextState);
       return nextState;
@@ -517,22 +649,14 @@ export default function ShellBrowserNotifications({
         registration_status: "failed",
         registration_error: error instanceof Error ? error.message : "Service worker registration failed.",
       };
+      reportBrowserCapabilityQuietly(nextBrowserPush);
       const nextState = createState(nextBrowserPush, authState);
       publishState(nextState);
       return nextState;
     }
 
     if (permission !== "granted") {
-      const nextState = createState(nextBrowserPush, authState);
-      publishState(nextState);
-      return nextState;
-    }
-
-    if (!authState.accessToken) {
-      nextBrowserPush = {
-        ...nextBrowserPush,
-        reason: "auth_required",
-      };
+      reportBrowserCapabilityQuietly(nextBrowserPush);
       const nextState = createState(nextBrowserPush, authState);
       publishState(nextState);
       return nextState;
@@ -541,7 +665,7 @@ export default function ShellBrowserNotifications({
     try {
       let subscription = await registration.pushManager.getSubscription();
       if (!subscription) {
-        const publicKey = await loadPublicKey(authState.accessToken);
+        const publicKey = await loadPublicKey();
         if (!publicKey) {
           throw new Error("Browser push VAPID public key is not configured.");
         }
@@ -551,7 +675,7 @@ export default function ShellBrowserNotifications({
         });
       }
       const user = readUserHint(authState);
-      const subscriptionId = await upsertSubscription(authState.accessToken, nextBrowserPush, user, subscription);
+      const subscriptionId = await upsertSubscription(nextBrowserPush, user, subscription);
       nextBrowserPush = {
         ...nextBrowserPush,
         available: true,
@@ -568,12 +692,13 @@ export default function ShellBrowserNotifications({
         registration_status: "failed",
         registration_error: error instanceof Error ? error.message : "Unable to register browser push subscription.",
       };
+      reportBrowserCapabilityQuietly(nextBrowserPush);
     }
 
     const nextState = createState(nextBrowserPush, authState);
     publishState(nextState);
     return nextState;
-  }, [authState, loadPublicKey, publishState, upsertSubscription]);
+  }, [authState, loadPublicKey, publishState, reportBrowserCapabilityQuietly, upsertSubscription]);
 
   const onEnableNotifications = useCallback(() => {
     setBusy(true);
@@ -627,6 +752,7 @@ export default function ShellBrowserNotifications({
   useEffect(() => {
     const api: BrowserNotificationApi = {
       getState: () => stateRef.current,
+      getSupport: () => supportFromState(stateRef.current),
       getContext: (input) => contextFromState(stateRef.current, input),
       ensureRegistered: () => ensureRegistered(false),
       requestPermissionAndRegister: () => ensureRegistered(true),
@@ -642,6 +768,7 @@ export default function ShellBrowserNotifications({
     window.dispatchEvent(new CustomEvent(EVENT_NAME, {
       detail: {
         state: stateRef.current,
+        support: supportFromState(stateRef.current),
         context: contextFromState(stateRef.current),
       },
     }));
@@ -687,8 +814,6 @@ export default function ShellBrowserNotifications({
         return uiText.notificationsBlockedText;
       case "unsupported":
         return uiText.notificationsUnsupportedText;
-      case "auth_required":
-        return uiText.notificationsAuthRequiredText;
       case "error":
         return state.browser_push.registration_error || uiText.notificationsErrorText;
       default:
@@ -699,8 +824,7 @@ export default function ShellBrowserNotifications({
   const canRequestPermission =
     state.status !== "ready" &&
     state.status !== "unsupported" &&
-    state.status !== "blocked" &&
-    Boolean(authState.accessToken);
+    state.status !== "blocked";
 
   return (
     <div

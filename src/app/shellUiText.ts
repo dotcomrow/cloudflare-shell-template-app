@@ -52,19 +52,19 @@ const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
     notificationsEnableLabel: "Manage browser notifications",
     notificationsReadyLabel: "Browser notifications are enabled",
     notificationsPanelLabel: "Browser notification settings",
-    notificationsPanelHeading: "Browser deployment alerts",
+    notificationsPanelHeading: "Browser notifications",
     notificationsPermissionText:
-      "The platform can send browser alerts when deployments move through queued, running, completed, or failed steps.",
+      "This site can send browser notifications for important updates, reminders, and activity that may need your attention.",
     notificationsPrivacyText:
-      "This stores a browser subscription for this signed-in session. Notification content is limited to platform status updates.",
+      "This stores a browser subscription for this device. You can turn notifications off later in your browser site settings.",
     notificationsReadyText:
-      "Browser alerts are ready for platform deployment status updates.",
+      "Browser notifications are enabled for this device.",
     notificationsBlockedText:
-      "Browser alerts are blocked for this site. Update the browser site permission when status updates should appear here.",
+      "Browser notifications are blocked for this site. Update the browser site permission if you want to receive updates here.",
     notificationsUnsupportedText:
       "This browser does not support Web Push notifications for this site.",
     notificationsAuthRequiredText:
-      "Sign in to connect this browser to platform deployment alerts.",
+      "Enable browser notifications to receive updates on this device.",
     notificationsErrorText:
       "Browser alerts are not connected yet.",
     notificationsEnableAction: "Enable alerts",

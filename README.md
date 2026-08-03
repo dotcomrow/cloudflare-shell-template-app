@@ -47,6 +47,31 @@ During a normal shell build, `next-pwa` imports that worker into the generated
 `/sw.js` so platform notification events can display browser push notifications
 and focus an existing app window when the user clicks them.
 
+Browser subscription registration is intentionally anonymous-capable. The browser
+calls same-origin shell API routes, and the shell Worker uses its server-side
+Directus/GraphQL service identity to invoke these Hasura actions:
+
+- `gravitee_platform_notification_api_getbrowserpushpublickey`
+- `gravitee_platform_notification_api_upsertbrowsersubscription`
+
+The internal and external shell service clients must both be allowed to exchange
+tokens to the `graphql-api` audience, and the resulting token must have Hasura
+role `user`, because these actions are permissioned for that role.
+
+MFEs can test browser notification support without prompting the user:
+
+```js
+const support = window.__SUNCOAST_BROWSER_NOTIFICATIONS__?.getSupport();
+if (support?.fallback_required) {
+  // Route the message through the product fallback for support.fallback_reason.
+}
+```
+
+The same support payload is also emitted on the `suncoast-browser-notifications`
+event as `event.detail.support`. Browser push delivery is not fully internal:
+the platform stores subscriptions and signs sends with VAPID, but delivery goes
+through the browser vendor push endpoint in each subscription.
+
 ## Deployment Model
 
 Deployments are Terraform-first:

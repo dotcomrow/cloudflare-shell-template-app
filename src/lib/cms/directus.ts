@@ -1632,7 +1632,7 @@ function buildGraphQLRequestTarget(baseTarget: string, attempt: number): string 
   }
 }
 
-async function executeGraphQL<TData>(
+export async function executeGraphQL<TData>(
   query: string,
   variables: Record<string, unknown>,
 ): Promise<TData> {

@@ -1,12 +1,9 @@
 self.addEventListener("push", (event) => {
   const payload = readPushPayload(event);
   const options = objectValue(payload.options);
-  const data = {
-    ...objectValue(payload.data),
-    ...objectValue(options.data),
-    notification_request_id: textValue(payload.notification_request_id) || textValue(payload.id),
-    source: textValue(payload.type) || "platform_notification",
-  };
+  const data = mergeObjects(payload.data, options.data);
+  data.notification_request_id = textValue(payload.notification_request_id) || textValue(payload.id);
+  data.source = textValue(payload.type) || "platform_notification";
   const title = textValue(payload.title) || textValue(payload.subject) || "Platform update";
   const body = textValue(payload.body) || textValue(payload.text) || "A platform operation has an update.";
   const url = textValue(payload.url) || textValue(data.url) || "/";
@@ -27,10 +24,7 @@ self.addEventListener("push", (event) => {
       icon: textValue(options.icon) || textValue(payload.icon) || "/pulse-logo-192.png",
       badge: textValue(options.badge) || textValue(payload.badge) || "/favicon-32x32.png",
       image: textValue(options.image) || textValue(payload.image) || undefined,
-      data: {
-        ...data,
-        url,
-      },
+      data: mergeObjects(data, { url }),
     }),
   );
 });
@@ -79,6 +73,19 @@ function readPushPayload(event) {
 
 function objectValue(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function mergeObjects() {
+  const output = {};
+  for (let valueIndex = 0; valueIndex < arguments.length; valueIndex += 1) {
+    const record = objectValue(arguments[valueIndex]);
+    const keys = Object.keys(record);
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+      const key = keys[keyIndex];
+      output[key] = record[key];
+    }
+  }
+  return output;
 }
 
 function textValue(value) {

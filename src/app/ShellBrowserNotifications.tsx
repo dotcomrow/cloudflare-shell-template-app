@@ -93,6 +93,7 @@ type BrowserPushSubscriptionJson = {
 };
 
 const SERVICE_WORKER_PATH = "/sw.js";
+const SERVICE_WORKER_UPDATE_TIMEOUT_MS = 8000;
 const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
 const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
@@ -449,8 +450,57 @@ async function postJson<TResponse>(url: string, body: Record<string, unknown>): 
   });
 }
 
+function waitForWorkerActivation(worker: ServiceWorker): Promise<void> {
+  if (worker.state === "activated" || worker.state === "redundant") {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    let timeoutId: number | null = null;
+    const cleanup = () => {
+      worker.removeEventListener("statechange", handleStateChange);
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+    const handleStateChange = () => {
+      if (worker.state === "activated" || worker.state === "redundant") {
+        cleanup();
+        resolve();
+      }
+    };
+    timeoutId = window.setTimeout(() => {
+      cleanup();
+      resolve();
+    }, SERVICE_WORKER_UPDATE_TIMEOUT_MS);
+    worker.addEventListener("statechange", handleStateChange);
+    handleStateChange();
+  });
+}
+
+async function waitForServiceWorkerUpdate(registration: ServiceWorkerRegistration): Promise<void> {
+  const nextWorker = registration.installing ?? registration.waiting;
+  if (nextWorker) {
+    await waitForWorkerActivation(nextWorker);
+  }
+}
+
 async function registerServiceWorker(): Promise<ServiceWorkerRegistration> {
-  return navigator.serviceWorker.register(SERVICE_WORKER_PATH);
+  const registration = await navigator.serviceWorker.register(SERVICE_WORKER_PATH, {
+    updateViaCache: "none",
+  });
+
+  try {
+    await registration.update();
+    await waitForServiceWorkerUpdate(registration);
+  } catch (error) {
+    console.warn(
+      "[suncoast-shell] service worker update check failed",
+      error instanceof Error ? error.message : error,
+    );
+  }
+
+  return navigator.serviceWorker.ready;
 }
 
 function BrowserNotificationIcon({ state }: { state: BrowserNotificationState["status"] }) {

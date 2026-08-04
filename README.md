@@ -47,6 +47,12 @@ During a normal shell build, `next-pwa` imports that worker into the generated
 `/sw.js` so platform notification events can display browser push notifications
 and focus an existing app window when the user clicks them.
 
+The Cloudflare build runs `cf:patch-service-worker` after OpenNext finishes. That
+patch copies the final `public/sw.js`, `public/workbox-*.js`, and
+`public/worker-*.js` assets into `.open-next/assets`, removes stale custom-worker
+bundles from the OpenNext output, and fails the build if a served worker contains
+a CommonJS `require()` call.
+
 Browser subscription registration is intentionally anonymous-capable. The browser
 calls same-origin shell API routes, and the shell Worker uses its server-side
 Directus/GraphQL service identity to invoke these Hasura actions:

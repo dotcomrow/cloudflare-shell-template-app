@@ -11,10 +11,19 @@ export type ShellUiText = {
   notificationsPermissionText: string;
   notificationsPrivacyText: string;
   notificationsReadyText: string;
+  notificationsDisabledText: string;
   notificationsBlockedText: string;
   notificationsUnsupportedText: string;
   notificationsAuthRequiredText: string;
   notificationsErrorText: string;
+  notificationsPersistentLabel: string;
+  notificationsPersistentAccountText: string;
+  notificationsPersistentNameLabel: string;
+  notificationsPersistentNamePlaceholder: string;
+  notificationsSaveLinkAction: string;
+  notificationsSavingAction: string;
+  notificationsDisableAction: string;
+  notificationsDisablingAction: string;
   notificationsEnableAction: string;
   notificationsEnablingAction: string;
   notificationsLaterAction: string;
@@ -59,6 +68,8 @@ const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
       "This stores a browser subscription for this device. You can turn notifications off later in your browser site settings.",
     notificationsReadyText:
       "Browser notifications are enabled for this device.",
+    notificationsDisabledText:
+      "Browser notifications are disabled for this device.",
     notificationsBlockedText:
       "Browser notifications are blocked for this site. Update the browser site permission if you want to receive updates here.",
     notificationsUnsupportedText:
@@ -67,6 +78,14 @@ const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
       "Enable browser notifications to receive updates on this device.",
     notificationsErrorText:
       "Browser alerts are not connected yet.",
+    notificationsPersistentLabel: "Persistent browser link",
+    notificationsPersistentAccountText: "Linked as {user}",
+    notificationsPersistentNameLabel: "Link name",
+    notificationsPersistentNamePlaceholder: "Browser name",
+    notificationsSaveLinkAction: "Save",
+    notificationsSavingAction: "Saving...",
+    notificationsDisableAction: "Disable",
+    notificationsDisablingAction: "Disabling...",
     notificationsEnableAction: "Enable alerts",
     notificationsEnablingAction: "Enabling...",
     notificationsLaterAction: "Later",

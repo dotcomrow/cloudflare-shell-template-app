@@ -507,6 +507,8 @@ export default function ShellBrowserNotifications({
   const stateRef = useRef(state);
   const listenersRef = useRef(new Set<(state: BrowserNotificationState) => void>());
   const publicKeyPromiseRef = useRef<Promise<string> | null>(null);
+  const registrationPromiseRef = useRef<{ promise: Promise<BrowserNotificationState>; requestPermission: boolean } | null>(null);
+  const autoRegistrationKeyRef = useRef("");
   const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
 
   const publishState = useCallback((nextState: BrowserNotificationState) => {
@@ -603,7 +605,7 @@ export default function ShellBrowserNotifications({
     return subscriptionId;
   }, [authState.accessToken]);
 
-  const ensureRegistered = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
+  const runRegistration = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
     const baseBrowserPush = createBaseBrowserPushState();
     let nextBrowserPush: BrowserPushState = {
       ...baseBrowserPush,
@@ -700,6 +702,26 @@ export default function ShellBrowserNotifications({
     return nextState;
   }, [authState, loadPublicKey, publishState, reportBrowserCapabilityQuietly, upsertSubscription]);
 
+  const ensureRegistered = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
+    while (registrationPromiseRef.current) {
+      const inFlight = registrationPromiseRef.current;
+      if (!requestPermission || inFlight.requestPermission) {
+        return inFlight.promise;
+      }
+      await inFlight.promise.catch(() => undefined);
+    }
+
+    const promise = runRegistration(requestPermission);
+    registrationPromiseRef.current = { promise, requestPermission };
+    try {
+      return await promise;
+    } finally {
+      if (registrationPromiseRef.current?.promise === promise) {
+        registrationPromiseRef.current = null;
+      }
+    }
+  }, [runRegistration]);
+
   const onEnableNotifications = useCallback(() => {
     setBusy(true);
     setLastError("");
@@ -775,8 +797,20 @@ export default function ShellBrowserNotifications({
   }, [ensureRegistered]);
 
   useEffect(() => {
+    const user = readUserHint(authState);
+    const identityKey = authState.isAuthenticated
+      ? user.user_id || user.email || user.display_name || "authenticated"
+      : "anonymous";
+    const permission = typeof window !== "undefined" && "Notification" in window
+      ? Notification.permission
+      : "unsupported";
+    const autoRegistrationKey = `${identityKey}:${permission}`;
+    if (autoRegistrationKeyRef.current === autoRegistrationKey) {
+      return;
+    }
+    autoRegistrationKeyRef.current = autoRegistrationKey;
     void ensureRegistered(false);
-  }, [ensureRegistered]);
+  }, [authState.accessToken, authState.idToken, authState.isAuthenticated, ensureRegistered]);
 
   useEffect(() => {
     if (!menuOpen) {

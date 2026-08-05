@@ -10,8 +10,6 @@ import {
 } from "@lib/cms/logging";
 import { ensureModuleStyles, releaseModuleStyles } from "./runtime";
 
-type PublishChannel = "preview" | "prod";
-
 type GenericRemoteProps = {
   registryKey: string;
   manifestUrl: string;
@@ -32,20 +30,6 @@ type GenericRemoteProps = {
   legacyTopLevelRequiredRole: string;
   unauthorizedMessage: string;
   hideWhenUnauthorized: boolean;
-};
-
-type RemoteVersionRecord = {
-  module_key?: string;
-  module_version?: string;
-  channel?: string;
-  bundle_url?: string;
-  manifest_url?: string;
-};
-
-type RemoteModuleDetailsResponse = {
-  versions?: unknown;
-  latest_preview?: unknown;
-  latest_prod?: unknown;
 };
 
 type RemoteRegistryEntry = Record<string, unknown>;
@@ -190,85 +174,6 @@ function normalizeRequiredRoleCandidate(value: string): string {
     return "";
   }
   return normalized;
-}
-
-function normalizeChannel(value: string): PublishChannel | null {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "preview" || normalized === "prod") {
-    return normalized;
-  }
-  return null;
-}
-
-function inferChannelFromCmsRoot(): PublishChannel | null {
-  if (typeof document === "undefined") {
-    return null;
-  }
-
-  const root = document.getElementById("cms-root");
-  if (!root) {
-    return null;
-  }
-
-  const dataset = (root as HTMLElement).dataset ?? {};
-  const explicit = normalizeChannel(asString(dataset.releaseChannel));
-  if (explicit) {
-    return explicit;
-  }
-
-  const cacheKey = asString(dataset.cacheKey).toLowerCase();
-  if (!cacheKey) {
-    return null;
-  }
-
-  const parts = cacheKey.split(":").map((part) => part.trim()).filter(Boolean);
-  for (const part of parts) {
-    const channel = normalizeChannel(part);
-    if (channel) {
-      return channel;
-    }
-  }
-
-  return null;
-}
-
-function inferChannel(props: GenericRemoteProps): PublishChannel {
-  const explicit = normalizeChannel(props.channel);
-  if (explicit) {
-    return explicit;
-  }
-
-  const fromCmsRoot = inferChannelFromCmsRoot();
-  if (fromCmsRoot) {
-    return fromCmsRoot;
-  }
-
-  return "prod";
-}
-
-function toArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function toVersionRecord(value: unknown): RemoteVersionRecord | null {
-  const record = asRecord(value);
-  const moduleKey = asString(record.module_key ?? record.moduleKey);
-  const moduleVersion = asString(record.module_version ?? record.moduleVersion);
-  const bundleUrl = asString(record.bundle_url ?? record.bundleUrl);
-  const manifestUrl = asString(record.manifest_url ?? record.manifestUrl);
-  const channel = asString(record.channel);
-
-  if (!moduleKey && !moduleVersion && !bundleUrl && !manifestUrl) {
-    return null;
-  }
-
-  return {
-    module_key: moduleKey || undefined,
-    module_version: moduleVersion || undefined,
-    channel: channel || undefined,
-    bundle_url: bundleUrl || undefined,
-    manifest_url: manifestUrl || undefined,
-  };
 }
 
 function normalizeGenericRemoteProps(rawProps: unknown): GenericRemoteProps {
@@ -512,158 +417,26 @@ function extractBundleUrlFromManifest(manifest: Record<string, unknown>, manifes
   return "";
 }
 
-function readRuntimeRegistryUrl(): string {
-  if (typeof window === "undefined") {
-    return "";
-  }
-  const runtime = asRecord((window as Window & { __SUNCOAST_RUNTIME__?: unknown }).__SUNCOAST_RUNTIME__);
-  const runtimeModuleRegistry = asRecord(runtime.moduleRegistry);
-  const runtimeModuleRegistryAlt = asRecord(runtime.module_registry);
-  const runtimeCms = asRecord(runtime.cms);
-  const runtimeCmsRegistry = asRecord(runtimeCms.moduleRegistry);
-
-  const candidates = [
-    runtime.moduleRegistryUrl,
-    runtime.module_registry_url,
-    runtimeModuleRegistry.url,
-    runtimeModuleRegistry.registryUrl,
-    runtimeModuleRegistryAlt.url,
-    runtimeCms.moduleRegistryUrl,
-    runtimeCms.module_registry_url,
-    runtimeCmsRegistry.url,
-    runtimeCmsRegistry.registryUrl,
-  ];
-
-  for (const candidate of candidates) {
-    const value = asString(candidate).replace(/\/+$/g, "");
-    if (value) {
-      return value;
-    }
-  }
-  return "";
-}
-
-function resolveRegistryBaseUrl(props: GenericRemoteProps): string {
-  const explicitRegistryUrl = props.registryUrl.replace(/\/+$/g, "");
-  if (explicitRegistryUrl) {
-    return explicitRegistryUrl;
-  }
-
-  const runtimeRegistryUrl = readRuntimeRegistryUrl();
-  if (runtimeRegistryUrl) {
-    return runtimeRegistryUrl;
-  }
-
-  if (!props.manifestUrl) {
-    return "";
-  }
-
-  try {
-    return new URL(props.manifestUrl).origin;
-  } catch {
-    return "";
-  }
-}
-
-function pickLatestVersionRecord(
-  details: RemoteModuleDetailsResponse,
-  preferredChannel: PublishChannel,
-): RemoteVersionRecord | null {
-  const latestPreview = toVersionRecord(details.latest_preview);
-  const latestProd = toVersionRecord(details.latest_prod);
-
-  if (preferredChannel === "preview") {
-    if (latestPreview) {
-      return latestPreview;
-    }
-    if (latestProd) {
-      return latestProd;
-    }
-  } else {
-    if (latestProd) {
-      return latestProd;
-    }
-    if (latestPreview) {
-      return latestPreview;
-    }
-  }
-
-  for (const item of toArray(details.versions)) {
-    const record = toVersionRecord(item);
-    if (record) {
-      return record;
-    }
-  }
-  return null;
-}
-
-function isNotFoundRequestError(error: unknown): boolean {
-  return (
-    error instanceof Error
-    && error.message.includes("Request failed (404)")
-  );
-}
-
-async function resolveVersionRecordFromRegistry(
-  props: GenericRemoteProps,
-  signal: AbortSignal,
-): Promise<RemoteVersionRecord | null> {
-  if (!props.registryKey) {
-    return null;
-  }
-
-  const registryBaseUrl = resolveRegistryBaseUrl(props);
-  if (!registryBaseUrl) {
-    return null;
-  }
-
-  const channel = inferChannel(props);
-  const encodedModuleKey = encodeURIComponent(props.registryKey);
-  const normalizedVersion = props.version.trim().toLowerCase();
-
-  if (normalizedVersion && normalizedVersion !== "latest") {
-    const encodedVersion = encodeURIComponent(props.version);
-    const withChannelUrl =
-      `${registryBaseUrl}/api/modules/${encodedModuleKey}/${encodedVersion}`
-      + `?channel=${encodeURIComponent(channel)}`;
-
-    try {
-      const withChannel = await fetchJson<RemoteVersionRecord>(withChannelUrl, signal);
-      const withChannelRecord = toVersionRecord(withChannel);
-      if (withChannelRecord) {
-        return withChannelRecord;
-      }
-    } catch (error) {
-      if (!isNotFoundRequestError(error)) {
-        throw error;
-      }
-    }
-
-    const withoutChannelUrl = `${registryBaseUrl}/api/modules/${encodedModuleKey}/${encodedVersion}`;
-    const withoutChannel = await fetchJson<RemoteVersionRecord>(withoutChannelUrl, signal);
-    return toVersionRecord(withoutChannel);
-  }
-
-  const detailsUrl = `${registryBaseUrl}/api/modules/${encodedModuleKey}`;
-  const details = await fetchJson<RemoteModuleDetailsResponse>(detailsUrl, signal);
-  return pickLatestVersionRecord(details, channel);
-}
-
 async function resolveBundleUrl(
   props: GenericRemoteProps,
   context: CmsModuleMountContext,
 ): Promise<string> {
-  const versionRecord = await resolveVersionRecordFromRegistry(props, context.signal);
-  if (versionRecord?.bundle_url) {
-    return versionRecord.bundle_url;
-  }
-
   if (props.manifestUrl) {
     const manifest = await fetchJson<Record<string, unknown>>(props.manifestUrl, context.signal);
     const manifestBundleUrl = extractBundleUrlFromManifest(manifest, props.manifestUrl);
     if (manifestBundleUrl) {
       return manifestBundleUrl;
     }
+  }
+
+  if (props.registryUrl || props.registryKey) {
+    log.error("module_registry_api_disabled", {
+      registryKey: props.registryKey,
+      registryUrl: summarizeUrlForLog(props.registryUrl),
+    });
+    throw new Error(
+      "Remote module registry API calls are disabled. Configure manifestUrl or expose the registry through GraphQL.",
+    );
   }
 
   throw new Error("Unable to resolve remote bundle URL for this module.");

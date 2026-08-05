@@ -112,6 +112,7 @@ export async function POST(
       body: {
         source: asString(body.source) || "suncoast-shell-app",
         browser_installation_id: browserInstallationId,
+        browser_subscription_id: subscriptionId,
         browser_subscription_client_secret: clientSecret,
         user_id: asString(body.user_id) || undefined,
         user_email: asString(body.user_email) || undefined,

@@ -609,6 +609,7 @@ function isRecoverableBrowserSubscriptionRegistrationError(error: unknown, persi
   const message = error instanceof Error ? error.message.trim().toLowerCase() : "";
   return message.includes("ownership proof") ||
     message.includes("already registered") ||
+    message.includes("upstream http 409") ||
     message.includes("endpoint_hash") ||
     message.includes("unique") ||
     (persistentLink && message === "internal error");

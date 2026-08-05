@@ -8,7 +8,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DEFAULT_PROXY_ENDPOINT = "https://graphql.internal";
 const DEFAULT_PROXY_GRAPHQL_PATH = "/graphql";
-const DEFAULT_MEDIA_PROXY_ASSET_PATH_PREFIX = "/directus/assets";
 const DEFAULT_MEDIA_FETCH_ACTION = "";
 const DEFAULT_MEDIA_FETCH_ACTION_CANDIDATES = [
   "gravitee_directus_image_action_api_hasura_actions_fetch_image_post",
@@ -18,12 +17,6 @@ const DEFAULT_MEDIA_FETCH_ACTION_CANDIDATES = [
   "gravitee_directus_image_action_api_fetch_image_fetch_image_post",
   "gravitee_directus_image_action_api_fetchimage",
   "gravitee_directus_image_action_api_hasurafetchimage",
-];
-const MEDIA_FETCH_HTTP_FALLBACK_PATHS = [
-  "/directus-image-action/fetch-image",
-  "/directus-image-action/hasura/actions/fetch-image",
-  "/fetch-image/fetch-image",
-  "/fetch-image",
 ];
 const MUTATION_FIELD_NOT_FOUND_PATTERN = /field '([^']+)' not found in type:\s*'mutation_root'/i;
 const DEFAULT_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -263,50 +256,6 @@ function isRetryableActionFailure(actionName: string, message: string): boolean 
     }
   }
   return RETRYABLE_UPSTREAM_ACTION_HTTP_PATTERN.test(message);
-}
-
-function normalizeProxyApiBaseUrl(): string {
-  const base = normalizeProxyBaseUrl().trim();
-  if (base.length === 0) {
-    return DEFAULT_PROXY_ENDPOINT;
-  }
-
-  try {
-    const parsed = new URL(base);
-    if (parsed.pathname.endsWith(DEFAULT_PROXY_GRAPHQL_PATH)) {
-      parsed.pathname = parsed.pathname.slice(0, -DEFAULT_PROXY_GRAPHQL_PATH.length) || "/";
-    }
-    const normalized = parsed.toString();
-    return normalized.replace(/\/+$/, "");
-  } catch {
-    return base.replace(/\/graphql\/?$/i, "").replace(/\/+$/, "");
-  }
-}
-
-function normalizeMediaProxyAssetPathPrefix(): string {
-  const configured = (process.env.DIRECTUS_MEDIA_PROXY_ASSET_PATH_PREFIX ?? "").trim();
-  const candidate = configured || DEFAULT_MEDIA_PROXY_ASSET_PATH_PREFIX;
-  const normalized = candidate.replace(/\/+$/, "");
-  if (!normalized.startsWith("/")) {
-    throw new Error(
-      `Invalid DIRECTUS_MEDIA_PROXY_ASSET_PATH_PREFIX '${candidate}'. Expected a leading '/'.`,
-    );
-  }
-  return normalized;
-}
-
-function resolveFetchActionHttpFallbackUrls(): string[] {
-  const base = normalizeProxyApiBaseUrl();
-  return dedupePreserveOrder(
-    MEDIA_FETCH_HTTP_FALLBACK_PATHS.map((path) => {
-      try {
-        return new URL(path, `${base}/`).toString();
-      } catch {
-        const normalizedBase = base.replace(/\/+$/, "");
-        return `${normalizedBase}${path}`;
-      }
-    }),
-  );
 }
 
 function readFetchTimeoutSeconds(): number {
@@ -648,114 +597,6 @@ async function discoverFetchActionName(
   return discoveredFetchActionName;
 }
 
-async function fetchImageViaHttpFallback(
-  env: RuntimeEnv,
-  input: Record<string, unknown>,
-  headers: Headers,
-): Promise<FetchImageActionResult | null> {
-  const fallbackUrls = resolveFetchActionHttpFallbackUrls();
-  for (const fallbackUrl of fallbackUrls) {
-    const init: RequestInit = {
-      method: "POST",
-      headers,
-      body: JSON.stringify(input),
-      cache: "no-store",
-    };
-
-    const response = env.GRAPHQL
-      ? await env.GRAPHQL.fetch(fallbackUrl, init)
-      : await fetch(fallbackUrl, init);
-
-    if (!response.ok) {
-      continue;
-    }
-
-    let payload: unknown;
-    try {
-      payload = (await response.json()) as unknown;
-    } catch {
-      continue;
-    }
-
-    const normalized = normalizeActionPayload(payload);
-    if (!normalized) {
-      continue;
-    }
-
-    return normalized;
-  }
-
-  return null;
-}
-
-function buildAssetProxyFallbackUrl(assetSegments: string[], request: Request): string {
-  const base = normalizeProxyApiBaseUrl();
-  const prefix = normalizeMediaProxyAssetPathPrefix();
-  const encodedSegments = assetSegments.map((segment) => encodeURIComponent(segment));
-  const suffix = encodedSegments.join("/");
-  const requestUrl = new URL(request.url);
-
-  const baseUrl = base.endsWith("/") ? base : `${base}/`;
-  const target = new URL(baseUrl);
-  target.pathname = `${prefix}/${suffix}`.replace(/\/{2,}/g, "/");
-  target.search = requestUrl.search;
-  return target.toString();
-}
-
-async function fetchFromDirectusAssetProxyFallback(
-  env: RuntimeEnv,
-  request: Request,
-  assetSegments: string[],
-  cacheControl: string,
-): Promise<Response | null> {
-  const targetUrl = buildAssetProxyFallbackUrl(assetSegments, request);
-  const headers = new Headers();
-  const accept = request.headers.get("accept");
-  if (accept) {
-    headers.set("accept", accept);
-  }
-  const range = request.headers.get("range");
-  if (range) {
-    headers.set("range", range);
-  }
-
-  const authorization = request.headers.get("authorization");
-  if (authorization) {
-    headers.set("authorization", authorization);
-  } else {
-    const serviceToken = await fetchServiceAccessToken();
-    if (serviceToken) {
-      headers.set("authorization", `Bearer ${serviceToken}`);
-    }
-  }
-
-  const init: RequestInit = {
-    method: request.method,
-    headers,
-    cache: "no-store",
-  };
-
-  const upstreamResponse = env.GRAPHQL
-    ? await env.GRAPHQL.fetch(targetUrl, init)
-    : await fetch(targetUrl, init);
-
-  if (!upstreamResponse.ok) {
-    return null;
-  }
-
-  const responseHeaders = new Headers(upstreamResponse.headers);
-  if (!responseHeaders.has("Cache-Control")) {
-    responseHeaders.set("Cache-Control", cacheControl);
-  }
-  responseHeaders.set("X-Cms-Media-Cache", "DIRECTUS-PROXY");
-  responseHeaders.set("Accept-Ranges", "bytes");
-
-  return new Response(request.method === "HEAD" ? null : upstreamResponse.body, {
-    status: upstreamResponse.status,
-    headers: responseHeaders,
-  });
-}
-
 function parseSingleByteRange(rangeHeader: string | null, size: number): ByteRange | null {
   const value = (rangeHeader ?? "").trim();
   if (!value) {
@@ -996,10 +837,6 @@ async function fetchImageFromHasuraAction(
       }
     }
 
-    const fallbackPayload = await fetchImageViaHttpFallback(env, input, headers);
-    if (fallbackPayload) {
-      return fallbackPayload;
-    }
   }
 
   throw new Error(lastErrorMessage);
@@ -1092,16 +929,6 @@ async function handleAssetRequest(request: Request, params: RouteParams): Promis
   try {
     actionPayload = await fetchImageFromHasuraAction(env, request, assetId);
   } catch (error) {
-    const directusProxyFallback = await fetchFromDirectusAssetProxyFallback(
-      env,
-      request,
-      assetSegments,
-      cacheControl,
-    );
-    if (directusProxyFallback) {
-      return directusProxyFallback;
-    }
-
     const message =
       error instanceof Error && error.message.trim().length > 0
         ? error.message

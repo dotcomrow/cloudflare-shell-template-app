@@ -135,6 +135,15 @@ export async function POST(request: NextRequest): Promise<Response> {
         source: asString(body.source) || "suncoast-shell-app",
       },
     });
+    const envelope = asRecord(payload) ?? {};
+    const payloadBody = asRecord(envelope.body) ?? envelope;
+    if (payloadBody.ok === false) {
+      return errorResponse(
+        new Error(asString(payloadBody.error) || "Unable to register browser push subscription."),
+        "Unable to register browser push subscription.",
+        502,
+      );
+    }
     return jsonResponse(payload);
   } catch (error) {
     return errorResponse(error, "Unable to register browser push subscription.", requestStatus(error));

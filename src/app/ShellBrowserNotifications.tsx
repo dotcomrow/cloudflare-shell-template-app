@@ -605,6 +605,15 @@ async function postJson<TResponse>(url: string, body: Record<string, unknown>): 
   });
 }
 
+function isRecoverableBrowserSubscriptionRegistrationError(error: unknown, persistentLink: boolean): boolean {
+  const message = error instanceof Error ? error.message.trim().toLowerCase() : "";
+  return message.includes("ownership proof") ||
+    message.includes("already registered") ||
+    message.includes("endpoint_hash") ||
+    message.includes("unique") ||
+    (persistentLink && message === "internal error");
+}
+
 function browserSubscriptionLifecycleEndpoint(subscriptionId: string): string {
   return `${BROWSER_SUBSCRIPTION_ENDPOINT}/${encodeURIComponent(subscriptionId)}/lifecycle`;
 }
@@ -823,6 +832,9 @@ export default function ShellBrowserNotifications({
     );
     const envelope = asRecord(response) ?? {};
     const body = asRecord(envelope.body) ?? envelope;
+    if (body.ok === false) {
+      throw new Error(asString(body.error) || "Notification service rejected the browser subscription.");
+    }
     const subscriptionId = asString(body.browser_subscription_id);
     if (!subscriptionId) {
       throw new Error("Notification service did not return a browser subscription id.");
@@ -919,7 +931,26 @@ export default function ShellBrowserNotifications({
         });
       }
       const user = readUserHint(authState);
-      const subscriptionId = await upsertSubscription(nextBrowserPush, user, subscription);
+      let subscriptionId: string;
+      try {
+        subscriptionId = await upsertSubscription(nextBrowserPush, user, subscription);
+      } catch (error) {
+        if (!isRecoverableBrowserSubscriptionRegistrationError(error, notificationLinkSettingsRef.current.persistent)) {
+          throw error;
+        }
+
+        await subscription.unsubscribe().catch(() => undefined);
+        removeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
+        const publicKey = await loadPublicKey();
+        if (!publicKey) {
+          throw new Error("Browser push VAPID public key is not configured.");
+        }
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: base64UrlToArrayBuffer(publicKey),
+        });
+        subscriptionId = await upsertSubscription(nextBrowserPush, user, subscription);
+      }
       nextBrowserPush = {
         ...nextBrowserPush,
         available: true,

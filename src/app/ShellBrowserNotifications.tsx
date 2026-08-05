@@ -529,6 +529,7 @@ function buildBrowserCapabilityPayload(
   );
   const payload: Record<string, unknown> = {
     source: "suncoast-shell-app",
+    browser_subscription_id: normalizedBrowserPush.subscription_id || undefined,
     browser_installation_id: normalizedBrowserPush.browser_installation_id,
     browser_subscription_client_secret: getOrCreateInstallationSecret(),
     user_id: user.user_id || undefined,
@@ -543,6 +544,7 @@ function buildBrowserCapabilityPayload(
     },
     capabilities: {
       source: "suncoast-shell-app",
+      subscription_id: normalizedBrowserPush.subscription_id,
       browser_installation_id: normalizedBrowserPush.browser_installation_id,
       supported: normalizedBrowserPush.supported,
       available: normalizedBrowserPush.available,

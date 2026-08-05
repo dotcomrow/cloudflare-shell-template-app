@@ -108,6 +108,7 @@ const SERVICE_WORKER_UPDATE_TIMEOUT_MS = 8000;
 const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
 const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
+const INSTALLATION_SECRET_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-secret:v1";
 const SUBSCRIPTION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:subscription-id:v1";
 const STATE_STORAGE_KEY = "suncoast:shell:browser-notifications:state:v1";
 const DISABLED_BY_USER_STORAGE_KEY = "suncoast:shell:browser-notifications:disabled-by-user:v1";
@@ -221,6 +222,19 @@ function getOrCreateInstallationId(): string {
   }
   const next = createUuid();
   writeStorageValue(INSTALLATION_ID_STORAGE_KEY, next);
+  return next;
+}
+
+function getOrCreateInstallationSecret(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const existing = readStorageValue(INSTALLATION_SECRET_STORAGE_KEY);
+  if (existing) {
+    return existing;
+  }
+  const next = `${createUuid()}-${createUuid()}`;
+  writeStorageValue(INSTALLATION_SECRET_STORAGE_KEY, next);
   return next;
 }
 
@@ -516,6 +530,7 @@ function buildBrowserCapabilityPayload(
   const payload: Record<string, unknown> = {
     source: "suncoast-shell-app",
     browser_installation_id: normalizedBrowserPush.browser_installation_id,
+    browser_subscription_client_secret: getOrCreateInstallationSecret(),
     user_id: user.user_id || undefined,
     user_email: user.email || undefined,
     user_phone: user.phone || undefined,
@@ -989,6 +1004,7 @@ export default function ShellBrowserNotifications({
     void (async () => {
       const currentBrowserPush = stateRef.current.browser_push;
       const subscriptionId = currentBrowserPush.subscription_id || readStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
+      const browserInstallationId = currentBrowserPush.browser_installation_id || getOrCreateInstallationId();
       let unsubscribeError: unknown = null;
       let lifecycleError: unknown = null;
 
@@ -1008,13 +1024,22 @@ export default function ShellBrowserNotifications({
           await postJson<unknown>(
             browserSubscriptionLifecycleEndpoint(subscriptionId),
             {
+              source: "suncoast-shell-app",
+              browser_installation_id: browserInstallationId,
+              browser_subscription_client_secret: getOrCreateInstallationSecret(),
+              user_id: user.user_id || undefined,
+              user_email: user.email || undefined,
+              user_phone: user.phone || undefined,
+              user_agent: window.navigator.userAgent,
+              permission: currentBrowserPush.permission,
+              supported: currentBrowserPush.supported,
               reason: "disabled_by_user",
               message: "Browser notifications were disabled from the shell notification settings.",
               metadata: {
                 notification_link: notificationLinkMetadata(
                   notificationLinkSettingsRef.current,
                   user,
-                  currentBrowserPush.browser_installation_id,
+                  browserInstallationId,
                   authState.isAuthenticated,
                 ),
                 disabled_at: new Date().toISOString(),
@@ -1031,6 +1056,7 @@ export default function ShellBrowserNotifications({
       removeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
       const disabledBrowserPush = withFallbackState({
         ...currentBrowserPush,
+        browser_installation_id: browserInstallationId,
         available: false,
         reason: "disabled_by_user",
         subscription_id: null,

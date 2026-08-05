@@ -78,6 +78,8 @@ function validateSubscription(input: Record<string, unknown>): void {
   const keys = asRecord(subscription?.keys);
   const fallbackRequired = capabilities?.fallback_required === true;
   const registrationStatus = asString(capabilities?.registration_status);
+  const disabledByUser = capabilities?.disabled_by_user === true || registrationStatus === "disabled";
+  const clientSecret = asString(input.browser_subscription_client_secret);
 
   if (!isBrowserPermission(permission)) {
     throw Object.assign(new Error("Browser notification permission state is invalid."), { status: 400 });
@@ -88,9 +90,12 @@ function validateSubscription(input: Record<string, unknown>): void {
   if (!asString(input.browser_installation_id)) {
     throw Object.assign(new Error("Browser installation id is required."), { status: 400 });
   }
+  if (clientSecret && clientSecret.length < 32) {
+    throw Object.assign(new Error("Browser subscription ownership token is invalid."), { status: 400 });
+  }
 
   if (!subscription) {
-    if (permission === "granted" && supported && !fallbackRequired && registrationStatus !== "failed") {
+    if (permission === "granted" && supported && !fallbackRequired && registrationStatus !== "failed" && !disabledByUser) {
       throw Object.assign(new Error("Browser push subscription is required after permission is granted."), { status: 400 });
     }
     return;

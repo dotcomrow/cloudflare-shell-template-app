@@ -208,6 +208,20 @@ variable "worker_compatibility_flags" {
   nullable    = false
 }
 
+variable "platform_notification_organization_id" {
+  description = "Optional platform organization id stamped onto browser notification subscriptions registered by this app deployment."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "platform_notification_app_id" {
+  description = "Optional platform app id stamped onto browser notification subscriptions registered by this app deployment."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "cms_template_function_worker_loader_binding" {
   description = "Cloudflare Dynamic Worker Loader binding name used by the shell for approved JavaScript CMS template functions."
   type        = string

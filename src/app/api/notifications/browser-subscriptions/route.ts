@@ -15,6 +15,15 @@ function actionName(): string {
   return (process.env.PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_ACTION_NAME ?? DEFAULT_ACTION_NAME).trim();
 }
 
+function configuredNotificationScope(): { organization_id?: string; app_id?: string } {
+  const organizationId = (process.env.PLATFORM_NOTIFICATION_ORGANIZATION_ID ?? "").trim();
+  const appId = (process.env.PLATFORM_NOTIFICATION_APP_ID ?? "").trim();
+  return {
+    ...(organizationId ? { organization_id: organizationId } : {}),
+    ...(appId ? { app_id: appId } : {}),
+  };
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -111,9 +120,13 @@ export async function POST(request: NextRequest): Promise<Response> {
     }
     const body = await readJsonBody(request);
     validateSubscription(body);
+    const forwardedBody = { ...body };
+    delete forwardedBody.organization_id;
+    delete forwardedBody.app_id;
     const payload = await requestPlatformNotificationAction<unknown>(actionName(), {
       body: {
-        ...body,
+        ...forwardedBody,
+        ...configuredNotificationScope(),
         source: asString(body.source) || "suncoast-shell-app",
       },
     });

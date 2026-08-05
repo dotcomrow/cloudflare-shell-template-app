@@ -84,6 +84,16 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "PLATFORM_NOTIFICATION_ORGANIZATION_ID"
+      text = trimspace(var.platform_notification_organization_id)
+    },
+    {
+      type = "plain_text"
+      name = "PLATFORM_NOTIFICATION_APP_ID"
+      text = trimspace(var.platform_notification_app_id)
+    },
+    {
+      type = "plain_text"
       name = "DIRECTUS_GRAPHQL_ENDPOINT"
       text = var.directus_graphql_endpoint
     },

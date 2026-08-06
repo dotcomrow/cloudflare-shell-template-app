@@ -511,12 +511,102 @@ async function forwardToOpenObserveProxy(
   request: NextRequest,
   body: string,
 ): Promise<ForwardResult> {
-  void kind;
-  void request;
-  void body;
+  const proxyUrls = resolveOpenObserveProxyUrlCandidates(kind);
+  if (proxyUrls.length === 0) {
+    return {
+      sent: false,
+      reason: OPENOBSERVE_PROXY_URL ? "disabled_invalid_target" : "disabled_no_url",
+    };
+  }
+
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+
+  const proxyAuthHeaders = await buildOpenObserveProxyHeaders(request, body);
+  if (
+    !proxyAuthHeaders[RUM_PROXY_TIMESTAMP_HEADER] ||
+    !proxyAuthHeaders[RUM_PROXY_SIGNATURE_HEADER]
+  ) {
+    return {
+      sent: false,
+      reason: OPENOBSERVE_PROXY_HMAC_SECRET ? "signature_build_failed" : "missing_proxy_signature_secret",
+    };
+  }
+
+  for (const [headerKey, headerValue] of Object.entries(proxyAuthHeaders)) {
+    headers[headerKey] = headerValue;
+  }
+
+  try {
+    let lastFailure: ForwardResult | null = null;
+    const attemptedPaths: string[] = [];
+
+    for (const [index, proxyUrl] of proxyUrls.entries()) {
+      attemptedPaths.push(proxyUrl);
+      const response = await fetch(proxyUrl, {
+        method: "POST",
+        headers,
+        body,
+        keepalive: true,
+      });
+
+      if (response.ok) {
+        return {
+          sent: true,
+          status: response.status,
+        };
+      }
+
+      const candidateResult = {
+        sent: false as const,
+        status: response.status,
+        reason: `upstream_${response.status}`,
+      };
+
+      if (OPENOBSERVE_PROXY_DEBUG && response.status !== 404) {
+        try {
+          const detail = truncateString(await response.text(), 300);
+          return {
+            ...candidateResult,
+            reason: `${candidateResult.reason}: ${detail}`,
+          };
+        } catch {
+          // Ignore debug readback errors and keep normal reason flow.
+        }
+      }
+
+      if (response.status !== 404 || index + 1 >= proxyUrls.length) {
+        return candidateResult;
+      }
+      lastFailure = candidateResult;
+      log.warn("openobserve_forward_retry_candidate_failed", {
+        path: request.nextUrl.pathname,
+        status: response.status,
+        attemptedPath: proxyUrl,
+        nextPath: proxyUrls[index + 1] ?? null,
+        attemptsTried: attemptedPaths.length,
+      });
+    }
+
+    if (lastFailure) {
+      return OPENOBSERVE_PROXY_DEBUG
+        ? {
+            ...lastFailure,
+            reason: `${lastFailure.reason}: tried=${attemptedPaths.length}:${attemptedPaths.join(" -> ")}`,
+          }
+        : lastFailure;
+    }
+  } catch (error) {
+    return {
+      sent: false,
+      reason: summarizeForwardError(error),
+    };
+  }
+
   return {
     sent: false,
-    reason: "direct_upstream_forward_disabled",
+    reason: "upstream_forward_failed",
   };
 }
 

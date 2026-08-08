@@ -449,7 +449,7 @@ function statusForBrowserPushState(state: BrowserPushState): BrowserNotification
   if (state.disabled_by_user || state.reason === "disabled_by_user") {
     return "disabled";
   }
-  if (!state.secure_context || !state.service_worker_supported || !state.push_manager_supported || !state.notification_supported) {
+  if (!browserPushPlatformSupported(state)) {
     return "unsupported";
   }
   if (state.available) {
@@ -465,6 +465,38 @@ function statusForBrowserPushState(state: BrowserPushState): BrowserNotification
     return "error";
   }
   return "checking";
+}
+
+function isIosLikeBrowserPlatform(): boolean {
+  if (typeof navigator === "undefined") {
+    return false;
+  }
+  const userAgent = navigator.userAgent || "";
+  const platform = navigator.platform || "";
+  return /iP(?:hone|ad|od)/.test(userAgent) || (platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function isInstalledWebAppDisplayMode(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return false;
+  }
+  const standaloneNavigator = navigator as Navigator & { standalone?: boolean };
+  return Boolean(
+    standaloneNavigator.standalone ||
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    window.matchMedia?.("(display-mode: fullscreen)").matches,
+  );
+}
+
+function browserPushPlatformSupported(state: BrowserPushState): boolean {
+  const hasBrowserPushApis = state.secure_context &&
+    state.notification_supported &&
+    state.service_worker_supported &&
+    state.push_manager_supported;
+  if (!hasBrowserPushApis) {
+    return false;
+  }
+  return !isIosLikeBrowserPlatform() || isInstalledWebAppDisplayMode();
 }
 
 function createState(browserPush: BrowserPushState, authState: AuthState): BrowserNotificationState {
@@ -850,10 +882,7 @@ export default function ShellBrowserNotifications({
     const baseBrowserPush = createBaseBrowserPushState();
     let nextBrowserPush: BrowserPushState = {
       ...baseBrowserPush,
-      supported: baseBrowserPush.secure_context &&
-        baseBrowserPush.service_worker_supported &&
-        baseBrowserPush.push_manager_supported &&
-        baseBrowserPush.notification_supported,
+      supported: browserPushPlatformSupported(baseBrowserPush),
     };
 
     if (nextBrowserPush.disabled_by_user && !requestPermission) {
@@ -1256,6 +1285,7 @@ export default function ShellBrowserNotifications({
     Boolean(state.browser_push.subscription_id);
   const isAuthenticatedLink = notificationLinkSettings.identity_type === "authenticated_user";
   const notificationLinkDisplayName = notificationLinkSettings.display_name || authenticatedLinkDisplayName(state.user);
+  const hideUnsupportedWidget = !browserPushPlatformSupported(state.browser_push);
 
   const updateNotificationLinkSettings = (patch: Partial<NotificationLinkSettings>): void => {
     const nextSettings = normalizeNotificationLinkSettings(
@@ -1270,6 +1300,10 @@ export default function ShellBrowserNotifications({
     );
     publishNotificationLinkSettings(nextSettings);
   };
+
+  if (hideUnsupportedWidget) {
+    return null;
+  }
 
   return (
     <div

@@ -1,6 +1,7 @@
 import Script from "next/script";
 import { headers } from "next/headers";
 import { resolveCmsLanguageFromAcceptLanguage } from "@lib/cms/directus";
+import ScrollPositionGuard from "./ScrollPositionGuard";
 import "./globals.css";
 
 function asEnabled(value: string | undefined, fallback: boolean): boolean {
@@ -107,6 +108,7 @@ export default async function RootLayout({
   return (
     <html lang={languageCode}>
       <body>
+        <ScrollPositionGuard />
         {children}
         {contentVersionCheckScript ? (
           <Script

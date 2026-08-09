@@ -702,6 +702,19 @@ svg {
   .button:not([class*="--primary"]):not([class*="--danger"]):not(.danger) {
     border-color: var(--cms-ui-border, var(--cms-border, currentColor));
   }
+
+  .function-nav button,
+  .function-nav input[type="button"],
+  .function-nav input[type="reset"],
+  .function-nav input[type="submit"],
+  .function-nav [role="button"],
+  .function-nav [role="tab"],
+  .function-nav [role="switch"],
+  .function-nav .button {
+    border-width: 0;
+    border-style: none;
+    border-color: transparent;
+  }
 }
 
 .shell-auth-session-modal {

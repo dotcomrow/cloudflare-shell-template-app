@@ -69,6 +69,28 @@ function buildCacheVersionCheckScript(versionEndpoint: string, versionQueryParam
       const url = new URL(window.location.href);
       if (url.searchParams.get(queryParam) === latestHash) return;
       url.searchParams.set(queryParam, latestHash);
+      if (typeof window.__SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__ === "function") {
+        window.__SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__("content-version-refresh");
+      } else {
+        try {
+          window.sessionStorage.setItem("suncoast:shell:scroll-position:v1", JSON.stringify({
+            capturedAt: Date.now(),
+            href: window.location.href,
+            reason: "content-version-refresh",
+            snapshot: {
+              bodyScrollLeft: document.body ? document.body.scrollLeft : 0,
+              bodyScrollTop: document.body ? document.body.scrollTop : 0,
+              documentScrollLeft: document.scrollingElement ? document.scrollingElement.scrollLeft : 0,
+              documentScrollTop: document.scrollingElement ? document.scrollingElement.scrollTop : 0,
+              elementSnapshots: [],
+              windowScrollX: window.scrollX,
+              windowScrollY: window.scrollY
+            },
+            version: 1
+          }));
+        } catch (error) {
+        }
+      }
       window.location.replace(url.toString());
     })
     .catch(function () {

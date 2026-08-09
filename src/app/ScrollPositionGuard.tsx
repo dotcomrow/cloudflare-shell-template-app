@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 type ElementScrollSnapshot = {
-  element: HTMLElement;
+  element?: HTMLElement;
   selector: string;
   scrollLeft: number;
   scrollTop: number;
@@ -19,31 +19,69 @@ type ScrollSnapshot = {
   windowScrollY: number;
 };
 
-const INTERACTION_RESTORE_WINDOW_MS = 2600;
-const RESTORE_DELAYS_MS = [0, 16, 50, 100, 180, 300, 500, 800, 1200, 1800, 2400] as const;
+type StoredScrollSnapshot = {
+  capturedAt: number;
+  href: string;
+  reason: string;
+  snapshot: ScrollSnapshot;
+  version: 1;
+};
+
+type EventPoint = {
+  x: number;
+  y: number;
+};
+
+type TouchStartState = EventPoint & {
+  targetWasControl: boolean;
+};
+
+type ScrollCallArgs = [ScrollToOptions?] | [number, number];
+
+const INTERACTION_RESTORE_WINDOW_MS = 10000;
+const NAVIGATION_RESTORE_WINDOW_MS = 9000;
+const RESTORE_DELAYS_MS = [0, 16, 50, 100, 180, 300, 500, 800, 1200, 1800, 2400, 3600, 5200, 7500, 9500] as const;
 const PRE_INTERACTION_EVENTS = ["pointerdown", "mousedown", "touchstart", "keydown", "focusin"] as const;
-const POST_INTERACTION_EVENTS = ["click", "input", "change", "keyup", "touchend"] as const;
-const CANCEL_RESTORE_EVENTS = ["wheel", "touchmove"] as const;
+const POST_INTERACTION_EVENTS = ["click", "input", "change", "keyup", "touchend", "pointerup", "mouseup", "focusout"] as const;
+const CANCEL_RESTORE_EVENTS = ["wheel", "touchmove", "pointermove"] as const;
+const RESTORE_STORAGE_KEY = "suncoast:shell:scroll-position:v1";
+const RESTORE_STORAGE_MAX_AGE_MS = 30000;
+const PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX = 96;
+const PROGRAMMATIC_TOP_JUMP_TARGET_PX = 4;
+const USER_SCROLL_INTENT_WINDOW_MS = 900;
+const TOUCH_SCROLL_CANCEL_THRESHOLD_PX = 14;
 const INTERACTION_SELECTOR = [
+  "a[href]",
   "button",
   "input",
   "select",
   "textarea",
   "summary",
+  "[contenteditable='true']",
   "[role='button']",
+  "[role='combobox']",
+  "[role='dialog']",
+  "[role='listbox']",
+  "[role='menu']",
+  "[role='menuitem']",
+  "[role='option']",
   "[role='tab']",
   "[role='switch']",
   "[role='checkbox']",
   "[role='radio']",
+  "[tabindex]",
 ].join(",");
 const PRESERVED_SURFACE_SELECTOR = [
   "#cms-root",
   "[data-cms-module-key]",
+  "[data-radix-popper-content-wrapper]",
   ".cms-module-slot",
+  ".cms-module-radix-select__content",
   ".shell-widget-dock",
   ".shell-browser-notifications",
   ".shell-auth-control",
   ".shell-theme-selector",
+  ".shell-theme-selector__content",
 ].join(",");
 const COMMON_SCROLLABLE_SELECTOR = [
   "#cms-root",
@@ -55,6 +93,12 @@ const COMMON_SCROLLABLE_SELECTOR = [
   "[data-cms-module-key]",
   "[data-scroll-preserve]",
 ].join(",");
+
+declare global {
+  interface Window {
+    __SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__?: (reason?: string) => void;
+  }
+}
 
 function cssEscape(value: string): string {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
@@ -122,6 +166,42 @@ function isPreservedInteraction(event: Event): boolean {
   return Boolean(target.closest(PRESERVED_SURFACE_SELECTOR));
 }
 
+function isControlInteractionTarget(event: Event): boolean {
+  return Boolean(getEventElementTarget(event)?.closest(INTERACTION_SELECTOR));
+}
+
+function isPreservedElement(element: Element | null): boolean {
+  if (!element) {
+    return false;
+  }
+  return Boolean(
+    element.closest(INTERACTION_SELECTOR)
+    || element.closest(PRESERVED_SURFACE_SELECTOR),
+  );
+}
+
+function getEventPoint(event: Event): EventPoint | null {
+  if (typeof TouchEvent !== "undefined" && event instanceof TouchEvent) {
+    const touch = event.touches[0] ?? event.changedTouches[0] ?? null;
+    return touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }
+  if (
+    (typeof PointerEvent !== "undefined" && event instanceof PointerEvent)
+    || event instanceof MouseEvent
+  ) {
+    return { x: event.clientX, y: event.clientY };
+  }
+  return null;
+}
+
+function getTouchMovementDistance(start: TouchStartState | null, event: Event): number {
+  const point = getEventPoint(event);
+  if (!start || !point) {
+    return 0;
+  }
+  return Math.hypot(point.x - start.x, point.y - start.y);
+}
+
 function buildElementSelector(element: HTMLElement): string {
   if (element.id) {
     return `#${cssEscape(element.id)}`;
@@ -172,23 +252,61 @@ function captureElementScrollSnapshots(target: Element | null): ElementScrollSna
   return snapshots.slice(0, 80);
 }
 
-function captureScrollSnapshot(event?: Event): ScrollSnapshot {
+function captureScrollSnapshotForTarget(target: Element | null): ScrollSnapshot {
   const scrollingElement = document.scrollingElement as HTMLElement | null;
   return {
     bodyScrollLeft: document.body?.scrollLeft ?? 0,
     bodyScrollTop: document.body?.scrollTop ?? 0,
     documentScrollLeft: scrollingElement?.scrollLeft ?? 0,
     documentScrollTop: scrollingElement?.scrollTop ?? 0,
-    elementSnapshots: captureElementScrollSnapshots(event ? getEventElementTarget(event) : null),
+    elementSnapshots: captureElementScrollSnapshots(target),
     windowScrollX: window.scrollX,
     windowScrollY: window.scrollY,
   };
 }
 
+function captureScrollSnapshot(event?: Event): ScrollSnapshot {
+  return captureScrollSnapshotForTarget(event ? getEventElementTarget(event) : null);
+}
+
+function normalizeScrollSnapshot(snapshot: ScrollSnapshot): ScrollSnapshot {
+  return {
+    ...snapshot,
+    elementSnapshots: snapshot.elementSnapshots.map((elementSnapshot) => ({
+      selector: elementSnapshot.selector,
+      scrollLeft: elementSnapshot.scrollLeft,
+      scrollTop: elementSnapshot.scrollTop,
+    })),
+  };
+}
+
+function getWindowScrollTop(snapshot: ScrollSnapshot): number {
+  return Math.max(snapshot.windowScrollY, snapshot.documentScrollTop, snapshot.bodyScrollTop);
+}
+
+function getScrollOptionsTargetY(options: ScrollToOptions): number {
+  if (typeof options.top === "number" && Number.isFinite(options.top)) {
+    return options.top;
+  }
+  return window.scrollY;
+}
+
+function getScrollToTargetY(args: IArguments | unknown[]): number | null {
+  const first = args[0];
+  if (typeof first === "object" && first !== null) {
+    return getScrollOptionsTargetY(first as ScrollToOptions);
+  }
+  if (typeof first === "number" && Number.isFinite(first)) {
+    const second = args[1];
+    return typeof second === "number" && Number.isFinite(second) ? second : window.scrollY;
+  }
+  return null;
+}
+
 function restoreScrollSnapshot(snapshot: ScrollSnapshot): void {
   const scrollingElement = document.scrollingElement as HTMLElement | null;
   for (const elementSnapshot of snapshot.elementSnapshots) {
-    const element = elementSnapshot.element.isConnected
+    const element = elementSnapshot.element?.isConnected
       ? elementSnapshot.element
       : document.querySelector<HTMLElement>(elementSnapshot.selector);
     if (!element) {
@@ -210,14 +328,92 @@ function restoreScrollSnapshot(snapshot: ScrollSnapshot): void {
   window.scrollTo(targetX, targetY);
 }
 
+function samePathForScrollRestore(storedHref: string): boolean {
+  try {
+    const stored = new URL(storedHref);
+    return stored.origin === window.location.origin && stored.pathname === window.location.pathname;
+  } catch {
+    return false;
+  }
+}
+
+function sameFullLocationForScrollRestore(storedHref: string): boolean {
+  try {
+    const stored = new URL(storedHref);
+    return stored.origin === window.location.origin
+      && stored.pathname === window.location.pathname
+      && stored.search === window.location.search
+      && stored.hash === window.location.hash;
+  } catch {
+    return false;
+  }
+}
+
+function shouldRestoreStoredSnapshot(stored: StoredScrollSnapshot): boolean {
+  if (stored.version !== 1 || Date.now() - stored.capturedAt > RESTORE_STORAGE_MAX_AGE_MS) {
+    return false;
+  }
+  if (stored.reason === "content-version-refresh") {
+    return samePathForScrollRestore(stored.href);
+  }
+  return sameFullLocationForScrollRestore(stored.href);
+}
+
+function readStoredScrollSnapshot(): ScrollSnapshot | null {
+  try {
+    const raw = window.sessionStorage.getItem(RESTORE_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    window.sessionStorage.removeItem(RESTORE_STORAGE_KEY);
+    const parsed = JSON.parse(raw) as StoredScrollSnapshot;
+    if (!parsed?.snapshot || !shouldRestoreStoredSnapshot(parsed)) {
+      return null;
+    }
+    return parsed.snapshot;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredScrollSnapshot(reason: string, snapshot = captureScrollSnapshot()): void {
+  try {
+    const stored: StoredScrollSnapshot = {
+      capturedAt: Date.now(),
+      href: window.location.href,
+      reason,
+      snapshot: normalizeScrollSnapshot(snapshot),
+      version: 1,
+    };
+    window.sessionStorage.setItem(RESTORE_STORAGE_KEY, JSON.stringify(stored));
+  } catch {
+    // Storage can be unavailable in private browsing; the live guard still covers in-page refreshes.
+  }
+}
+
 export default function ScrollPositionGuard() {
   useEffect(() => {
     let pendingSnapshot: ScrollSnapshot | null = null;
     let restoreDeadline = 0;
     let restoring = false;
     let mutationObserver: MutationObserver | null = null;
+    let topJumpObserver: MutationObserver | null = null;
     let animationFrameId = 0;
+    let topJumpFrameId = 0;
+    let recentUserScrollIntentUntil = 0;
+    let controlInteractionUntil = 0;
+    let lastLocationHref = window.location.href;
+    let lastKnownSnapshot = captureScrollSnapshot();
+    let touchStartState: TouchStartState | null = null;
+    const nativeWindowScroll = window.scroll;
+    const nativeWindowScrollTo = window.scrollTo;
+    const nativeElementScrollTo = Element.prototype.scrollTo;
+    const nativeElementScrollIntoView = Element.prototype.scrollIntoView;
+    const nativeHTMLElementFocus = HTMLElement.prototype.focus;
+    const previousScrollRestoration = window.history.scrollRestoration;
     const timeoutIds = new Set<number>();
+
+    window.history.scrollRestoration = "manual";
 
     const stopMutationObserver = () => {
       mutationObserver?.disconnect();
@@ -238,6 +434,47 @@ export default function ScrollPositionGuard() {
       restoreDeadline = 0;
       clearRestoreTimers();
       stopMutationObserver();
+    };
+
+    const startRestore = (snapshot: ScrollSnapshot, windowMs: number) => {
+      pendingSnapshot = snapshot;
+      restoreDeadline = Date.now() + windowMs;
+      scheduleRestoreBurst();
+    };
+
+    const startPreservedInteraction = (snapshot: ScrollSnapshot, targetIsControl: boolean) => {
+      pendingSnapshot = snapshot;
+      lastKnownSnapshot = snapshot;
+      restoreDeadline = Date.now() + INTERACTION_RESTORE_WINDOW_MS;
+      if (targetIsControl) {
+        controlInteractionUntil = restoreDeadline;
+      }
+    };
+
+    const shouldProtectImperativeScroll = (element: Element | null = null): boolean => {
+      return Date.now() <= restoreDeadline
+        || Date.now() <= controlInteractionUntil
+        || isPreservedElement(element);
+    };
+
+    const protectImperativeScroll = (element: Element | null, action: () => void) => {
+      if (!shouldProtectImperativeScroll(element)) {
+        action();
+        return;
+      }
+      const snapshot = pendingSnapshot ?? captureScrollSnapshotForTarget(element);
+      startPreservedInteraction(snapshot, true);
+      action();
+      scheduleRestoreBurst();
+    };
+
+    const shouldBlockTopScroll = (targetY: number | null): boolean => {
+      const baseline = pendingSnapshot ?? lastKnownSnapshot;
+      return !restoring
+        && Date.now() <= Math.max(restoreDeadline, controlInteractionUntil)
+        && targetY !== null
+        && targetY <= PROGRAMMATIC_TOP_JUMP_TARGET_PX
+        && getWindowScrollTop(baseline) >= PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX;
     };
 
     const runRestore = () => {
@@ -298,8 +535,18 @@ export default function ScrollPositionGuard() {
       if (!isPreservedInteraction(event)) {
         return;
       }
-      pendingSnapshot = captureScrollSnapshot(event);
-      restoreDeadline = Date.now() + INTERACTION_RESTORE_WINDOW_MS;
+      const targetIsControl = isControlInteractionTarget(event);
+      startPreservedInteraction(captureScrollSnapshot(event), targetIsControl);
+      const point = getEventPoint(event);
+      if (event.type === "touchstart" && point) {
+        touchStartState = {
+          ...point,
+          targetWasControl: targetIsControl,
+        };
+      }
+      if (event.type === "focusin") {
+        scheduleRestoreBurst();
+      }
     };
 
     const restoreAfterInteraction = (event: Event) => {
@@ -309,12 +556,107 @@ export default function ScrollPositionGuard() {
       scheduleRestoreBurst();
     };
 
-    const cancelOnUserScrollIntent = () => {
+    const cancelOnUserScrollIntent = (event: Event) => {
+      const targetIsControl = isControlInteractionTarget(event);
+      const isProtectedControlGesture =
+        targetIsControl
+        || touchStartState?.targetWasControl === true;
+      const movementDistance = getTouchMovementDistance(touchStartState, event);
+      if (isProtectedControlGesture) {
+        scheduleRestoreBurst();
+        return;
+      }
+      if (event.type === "touchmove" && movementDistance < TOUCH_SCROLL_CANCEL_THRESHOLD_PX) {
+        return;
+      }
+      recentUserScrollIntentUntil = Date.now() + USER_SCROLL_INTENT_WINDOW_MS;
       if (restoring) {
         return;
       }
       cancelRestore();
     };
+
+    const handleObservedScroll = () => {
+      const currentLocationHref = window.location.href;
+      if (currentLocationHref !== lastLocationHref) {
+        lastLocationHref = currentLocationHref;
+        lastKnownSnapshot = captureScrollSnapshot();
+        return;
+      }
+
+      const snapshot = captureScrollSnapshot();
+      const baseline = pendingSnapshot ?? lastKnownSnapshot;
+      const previousTop = getWindowScrollTop(baseline);
+      const currentTop = getWindowScrollTop(snapshot);
+      const canRestoreProgrammaticJump =
+        !restoring
+        && (pendingSnapshot !== null || Date.now() > recentUserScrollIntentUntil)
+        && previousTop >= PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX
+        && currentTop <= PROGRAMMATIC_TOP_JUMP_TARGET_PX;
+
+      if (canRestoreProgrammaticJump) {
+        startRestore(baseline, INTERACTION_RESTORE_WINDOW_MS);
+        return;
+      }
+
+      lastKnownSnapshot = snapshot;
+    };
+
+    const scheduleTopJumpCheck = () => {
+      if (topJumpFrameId) {
+        return;
+      }
+      topJumpFrameId = window.requestAnimationFrame(() => {
+        topJumpFrameId = 0;
+        handleObservedScroll();
+      });
+    };
+
+    const preserveBeforeNavigation = (reason = "navigation") => {
+      writeStoredScrollSnapshot(reason, captureScrollSnapshot());
+    };
+
+    const handlePageHide = () => {
+      preserveBeforeNavigation("pagehide");
+    };
+
+    HTMLElement.prototype.focus = function focusWithScrollGuard(options?: FocusOptions): void {
+      protectImperativeScroll(this, () => {
+        const nextOptions = shouldProtectImperativeScroll(this)
+          ? { ...(options ?? {}), preventScroll: true }
+          : options;
+        nativeHTMLElementFocus.call(this, nextOptions);
+      });
+    };
+
+    Element.prototype.scrollIntoView = function scrollIntoViewWithScrollGuard(arg?: boolean | ScrollIntoViewOptions): void {
+      protectImperativeScroll(this, () => {
+        nativeElementScrollIntoView.call(this, arg);
+      });
+    };
+
+    Element.prototype.scrollTo = function elementScrollToWithScrollGuard(...args: ScrollCallArgs): void {
+      const isDocumentScroller = this === document.scrollingElement
+        || this === document.documentElement
+        || this === document.body;
+      const targetY = isDocumentScroller ? getScrollToTargetY(args) : null;
+      if (isDocumentScroller && shouldBlockTopScroll(targetY)) {
+        startRestore(pendingSnapshot ?? lastKnownSnapshot, INTERACTION_RESTORE_WINDOW_MS);
+        return;
+      }
+      Reflect.apply(nativeElementScrollTo, this, args);
+    };
+
+    const guardedWindowScrollTo = (...args: ScrollCallArgs) => {
+      const targetY = getScrollToTargetY(args);
+      if (shouldBlockTopScroll(targetY)) {
+        startRestore(pendingSnapshot ?? lastKnownSnapshot, INTERACTION_RESTORE_WINDOW_MS);
+        return;
+      }
+      Reflect.apply(nativeWindowScrollTo, window, args);
+    };
+    window.scrollTo = guardedWindowScrollTo as typeof window.scrollTo;
+    window.scroll = guardedWindowScrollTo as typeof window.scroll;
 
     PRE_INTERACTION_EVENTS.forEach((eventName) => {
       document.addEventListener(eventName, rememberScroll, {
@@ -334,6 +676,34 @@ export default function ScrollPositionGuard() {
         passive: true,
       });
     });
+    window.addEventListener("scroll", handleObservedScroll, {
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener("scroll", handleObservedScroll, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("pagehide", handlePageHide, { capture: true });
+    window.addEventListener("beforeunload", handlePageHide, { capture: true });
+    window.visualViewport?.addEventListener("resize", scheduleFrameRestore, { passive: true });
+    window.visualViewport?.addEventListener("scroll", scheduleFrameRestore, { passive: true });
+
+    window.__SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__ = preserveBeforeNavigation;
+
+    const storedSnapshot = readStoredScrollSnapshot();
+    if (storedSnapshot) {
+      lastKnownSnapshot = storedSnapshot;
+      startRestore(storedSnapshot, NAVIGATION_RESTORE_WINDOW_MS);
+    }
+
+    if (document.body) {
+      topJumpObserver = new MutationObserver(scheduleTopJumpCheck);
+      topJumpObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+      });
+    }
 
     return () => {
       PRE_INTERACTION_EVENTS.forEach((eventName) => {
@@ -345,6 +715,25 @@ export default function ScrollPositionGuard() {
       CANCEL_RESTORE_EVENTS.forEach((eventName) => {
         document.removeEventListener(eventName, cancelOnUserScrollIntent, { capture: true });
       });
+      window.removeEventListener("scroll", handleObservedScroll, { capture: true });
+      document.removeEventListener("scroll", handleObservedScroll, { capture: true });
+      window.removeEventListener("pagehide", handlePageHide, { capture: true });
+      window.removeEventListener("beforeunload", handlePageHide, { capture: true });
+      window.visualViewport?.removeEventListener("resize", scheduleFrameRestore);
+      window.visualViewport?.removeEventListener("scroll", scheduleFrameRestore);
+      if (window.__SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__ === preserveBeforeNavigation) {
+        delete window.__SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__;
+      }
+      if (topJumpFrameId) {
+        window.cancelAnimationFrame(topJumpFrameId);
+      }
+      topJumpObserver?.disconnect();
+      HTMLElement.prototype.focus = nativeHTMLElementFocus;
+      Element.prototype.scrollIntoView = nativeElementScrollIntoView;
+      Element.prototype.scrollTo = nativeElementScrollTo;
+      window.scrollTo = nativeWindowScrollTo;
+      window.scroll = nativeWindowScroll;
+      window.history.scrollRestoration = previousScrollRestoration;
       cancelRestore();
     };
   }, []);

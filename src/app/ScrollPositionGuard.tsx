@@ -163,6 +163,17 @@ function isPreservedInteraction(event: Event): boolean {
   if (target.closest(INTERACTION_SELECTOR)) {
     return true;
   }
+  if (
+    event.type === "pointerdown"
+    || event.type === "mousedown"
+    || event.type === "touchstart"
+    || event.type === "pointerup"
+    || event.type === "mouseup"
+    || event.type === "touchend"
+    || event.type === "click"
+  ) {
+    return false;
+  }
   return Boolean(target.closest(PRESERVED_SURFACE_SELECTOR));
 }
 
@@ -562,7 +573,11 @@ export default function ScrollPositionGuard() {
         targetIsControl
         || touchStartState?.targetWasControl === true;
       const movementDistance = getTouchMovementDistance(touchStartState, event);
-      if (isProtectedControlGesture) {
+      if (
+        isProtectedControlGesture
+        && event.type !== "wheel"
+        && movementDistance < TOUCH_SCROLL_CANCEL_THRESHOLD_PX
+      ) {
         scheduleRestoreBurst();
         return;
       }
@@ -687,7 +702,6 @@ export default function ScrollPositionGuard() {
     window.addEventListener("pagehide", handlePageHide, { capture: true });
     window.addEventListener("beforeunload", handlePageHide, { capture: true });
     window.visualViewport?.addEventListener("resize", scheduleFrameRestore, { passive: true });
-    window.visualViewport?.addEventListener("scroll", scheduleFrameRestore, { passive: true });
 
     window.__SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__ = preserveBeforeNavigation;
 
@@ -720,7 +734,6 @@ export default function ScrollPositionGuard() {
       window.removeEventListener("pagehide", handlePageHide, { capture: true });
       window.removeEventListener("beforeunload", handlePageHide, { capture: true });
       window.visualViewport?.removeEventListener("resize", scheduleFrameRestore);
-      window.visualViewport?.removeEventListener("scroll", scheduleFrameRestore);
       if (window.__SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__ === preserveBeforeNavigation) {
         delete window.__SUNCOAST_PRESERVE_SCROLL_BEFORE_NAVIGATION__;
       }

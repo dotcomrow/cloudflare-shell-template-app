@@ -372,13 +372,17 @@ function normalizeNotificationLinkSettings(
   const record = asRecord(value) ?? {};
   const identityType: NotificationLinkIdentityType = isAuthenticated ? "authenticated_user" : "browser_link";
   const identityKey = linkIdentityKey(user, browserInstallationId, isAuthenticated);
-  const displayName = isAuthenticated
-    ? authenticatedLinkDisplayName(user)
-    : record.identity_type === "browser_link"
-      ? asString(record.display_name)
-      : "";
+  const persistent = record.persistent === true;
+  const storedDisplayName = asString(record.display_name);
+  const displayName = persistent && storedDisplayName
+    ? storedDisplayName
+    : isAuthenticated
+      ? authenticatedLinkDisplayName(user)
+      : record.identity_type === "browser_link"
+        ? storedDisplayName
+        : "";
   return {
-    persistent: record.persistent === true,
+    persistent,
     display_name: displayName,
     identity_type: identityType,
     identity_key: identityKey,
@@ -1342,7 +1346,7 @@ export default function ShellBrowserNotifications({
                 {formatShellUiText(uiText.notificationsPersistentAccountText, { user: notificationLinkDisplayName })}
               </p>
             ) : null}
-            {notificationLinkSettings.persistent && !isAuthenticatedLink ? (
+            {notificationLinkSettings.persistent ? (
               <label className="shell-browser-notifications__field">
                 <span>{uiText.notificationsPersistentNameLabel}</span>
                 <input

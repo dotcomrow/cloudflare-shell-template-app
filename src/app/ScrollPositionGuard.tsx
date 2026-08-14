@@ -295,6 +295,37 @@ function getWindowScrollTop(snapshot: ScrollSnapshot): number {
   return Math.max(snapshot.windowScrollY, snapshot.documentScrollTop, snapshot.bodyScrollTop);
 }
 
+function getElementSnapshot(snapshot: ScrollSnapshot, element: HTMLElement): ElementScrollSnapshot | null {
+  for (const elementSnapshot of snapshot.elementSnapshots) {
+    if (elementSnapshot.element === element) {
+      return elementSnapshot;
+    }
+    const selected = document.querySelector<HTMLElement>(elementSnapshot.selector);
+    if (selected === element) {
+      return elementSnapshot;
+    }
+  }
+  return null;
+}
+
+function isProtectedScrollableElement(element: HTMLElement): boolean {
+  return element.matches(COMMON_SCROLLABLE_SELECTOR)
+    || Boolean(element.closest(PRESERVED_SURFACE_SELECTOR));
+}
+
+function didProtectedElementJumpToTop(event: Event | undefined, baseline: ScrollSnapshot): boolean {
+  const target = event?.target;
+  if (!(target instanceof HTMLElement) || !isProtectedScrollableElement(target)) {
+    return false;
+  }
+  const previous = getElementSnapshot(baseline, target);
+  return Boolean(
+    previous
+      && previous.scrollTop >= PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX
+      && target.scrollTop <= PROGRAMMATIC_TOP_JUMP_TARGET_PX,
+  );
+}
+
 function getScrollOptionsTargetY(options: ScrollToOptions): number {
   if (typeof options.top === "number" && Number.isFinite(options.top)) {
     return options.top;
@@ -591,7 +622,7 @@ export default function ScrollPositionGuard() {
       cancelRestore();
     };
 
-    const handleObservedScroll = () => {
+    const handleObservedScroll = (event?: Event) => {
       const currentLocationHref = window.location.href;
       if (currentLocationHref !== lastLocationHref) {
         lastLocationHref = currentLocationHref;
@@ -608,8 +639,12 @@ export default function ScrollPositionGuard() {
         && (pendingSnapshot !== null || Date.now() > recentUserScrollIntentUntil)
         && previousTop >= PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX
         && currentTop <= PROGRAMMATIC_TOP_JUMP_TARGET_PX;
+      const canRestoreElementTopJump =
+        !restoring
+        && (pendingSnapshot !== null || Date.now() > recentUserScrollIntentUntil)
+        && didProtectedElementJumpToTop(event, baseline);
 
-      if (canRestoreProgrammaticJump) {
+      if (canRestoreProgrammaticJump || canRestoreElementTopJump) {
         startRestore(baseline, INTERACTION_RESTORE_WINDOW_MS);
         return;
       }

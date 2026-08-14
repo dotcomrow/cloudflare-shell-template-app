@@ -711,9 +711,46 @@ svg {
   .function-nav [role="tab"],
   .function-nav [role="switch"],
   .function-nav .button {
-    border-width: 0;
-    border-style: none;
-    border-color: transparent;
+    border-width: 0 !important;
+    border-style: none !important;
+    border-color: transparent !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+  }
+
+  #internal-operations-touch-nav button,
+  #internal-operations-touch-nav .nav-button,
+  #internal-operations-touch-nav [role="button"],
+  #internal-operations-touch-nav [role="tab"],
+  #internal-operations-touch-nav [role="switch"],
+  #internal-operations-touch-nav .button {
+    border: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+
+  #internal-operations-touch-nav button:hover,
+  #internal-operations-touch-nav button:focus,
+  #internal-operations-touch-nav button:focus-visible,
+  #internal-operations-touch-nav button[data-active="true"],
+  #internal-operations-touch-nav .nav-button:hover,
+  #internal-operations-touch-nav .nav-button:focus,
+  #internal-operations-touch-nav .nav-button:focus-visible,
+  #internal-operations-touch-nav .nav-button.nav-button--active {
+    border: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+
+  #internal-operations-touch-nav button::before,
+  #internal-operations-touch-nav button::after,
+  #internal-operations-touch-nav .nav-button::before,
+  #internal-operations-touch-nav .nav-button::after {
+    border: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
   }
 }
 

@@ -236,7 +236,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_log_openobserve_insecure_http` (optional; default `false`)
 - `app_log_openobserve_proxy_rum_path` (optional; default `/api/default/rum/_json`)
 - `app_log_openobserve_proxy_log_path` (optional; default `/api/default/logs/_json`)
-- `app_log_openobserve_browser_rum_version` (optional; default `0.4.1`; used to vendor `openobserve-rum.js`, its replay/profiling chunks, and `openobserve-logs.js`)
+- `app_log_openobserve_browser_rum_version` (optional; default `0.4.1`; used by the build hook to vendor `openobserve-rum.js`, its replay/profiling chunks, and `openobserve-logs.js`)
 - `app_log_openobserve_npm_sdk_enabled` (optional; default `false`; set true only when using bundled npm SDK initialization instead of hosted scripts)
 - `app_log_client_min_level` (optional; `debug|info|warn|error`, default `debug`)
 - `app_log_client_rum_enabled` (optional; default `true` when OpenObserve RUM script URL is configured)
@@ -332,7 +332,7 @@ overwriting rules managed elsewhere.
 Set `APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET` (mapped from `app_log_openobserve_proxy_hmac_secret`) to the shared secret expected by `/v1/rum` and `/v1/logs`.
 Set `app_log_openobserve_site` to the OpenObserve browser SDK host unless every CMS page config provides `site`.
 You can usually leave `app_log_openobserve_rum_endpoint`, `app_log_openobserve_logs_endpoint`, `app_log_openobserve_rum_script_url`, `app_log_openobserve_proxy_rum_path`, `app_log_openobserve_proxy_log_path`, and `app_log_client_server_endpoint` unset and rely on defaults.
-For script-based CMS configuration, `analytics_openobserve_rum_script_url` may be either an absolute `http(s)` URL or a safe same-origin rooted path such as `/openobserve/openobserve-rum.js`; when it is unset, the shell uses `APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL`. When the resolved script URL points at `openobserve-rum.js`, the shell derives the sibling `openobserve-logs.js` URL automatically. Deploy workflows fetch the matching OpenObserve npm tarballs and publish the browser SDK assets under `/openobserve/`, including the RUM replay/profiling chunks under `/openobserve/chunks/`. Keep `app_log_openobserve_npm_sdk_enabled=false` for hosted-script deployments so the browser does not load both the npm SDK bundle and the hosted SDK scripts in the same runtime.
+For script-based CMS configuration, `analytics_openobserve_rum_script_url` may be either an absolute `http(s)` URL or a safe same-origin rooted path such as `/openobserve/openobserve-rum.js`; when it is unset, the shell uses `APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL`. When the resolved script URL points at `openobserve-rum.js`, the shell derives the sibling `openobserve-logs.js` URL automatically. The npm `prebuild` hook downloads the matching OpenObserve npm tarballs and writes generated browser SDK assets under `/public/openobserve/` before Next/OpenNext builds the deploy artifact, including the RUM replay/profiling chunks under `/public/openobserve/chunks/`. Keep `app_log_openobserve_npm_sdk_enabled=false` for hosted-script deployments so the browser does not load both the npm SDK bundle and the hosted SDK scripts in the same runtime.
 
 For preview workspace deploys, attach the same required secrets/variables (or variable
 sets) to the preview workspace as production.

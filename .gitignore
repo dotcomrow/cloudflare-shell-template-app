@@ -41,4 +41,5 @@ types
 *-manifest*
 
 /public/*.js
+/public/openobserve/
 openobserve-browser-rum-*.tgz

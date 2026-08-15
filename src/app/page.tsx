@@ -21,6 +21,7 @@ import AuthRuntimeInitializer from "./AuthRuntimeInitializer";
 import AuthSessionExpiryPopup from "./AuthSessionExpiryPopup";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
+import OpenObserveTelemetry from "./OpenObserveTelemetry";
 import PageAccessGate from "./PageAccessGate";
 import ShellBrowserNotifications from "./ShellBrowserNotifications";
 import ShellAuthProfileButton from "./ShellAuthProfileButton";
@@ -587,7 +588,16 @@ function normalizeOpenObserveRumConfig(value: Record<string, unknown>): Record<s
     normalized.sessionSampleRate = 100;
   }
   if (typeof normalized.sessionReplaySampleRate !== "number") {
-    normalized.sessionReplaySampleRate = 0;
+    normalized.sessionReplaySampleRate = 100;
+  }
+  if (typeof normalized.defaultPrivacyLevel !== "string") {
+    normalized.defaultPrivacyLevel = "allow";
+  }
+  if (typeof normalized.forwardErrorsToLogs !== "boolean") {
+    normalized.forwardErrorsToLogs = true;
+  }
+  if (typeof normalized.silentMultipleInit !== "boolean") {
+    normalized.silentMultipleInit = true;
   }
 
   if (typeof normalized.proxy !== "string" && typeof normalized.endpoint === "string") {
@@ -607,6 +617,45 @@ function normalizeOpenObserveRumConfig(value: Record<string, unknown>): Record<s
   }
 
   return normalized;
+}
+
+function normalizeBrowserScriptUrl(value: unknown): string {
+  const candidate = asNonEmptyString(typeof value === "string" ? value : undefined);
+  if (!candidate || /[<>\\]/.test(candidate)) {
+    return "";
+  }
+  if (/^https?:\/\//i.test(candidate)) {
+    return candidate;
+  }
+  if (candidate.startsWith("/") && !candidate.startsWith("//")) {
+    return candidate;
+  }
+  return "";
+}
+
+function resolveOpenObserveLogsScriptUrl(
+  openObserveRumConfig: Record<string, unknown>,
+  openObserveRumScriptUrl: string,
+): string {
+  const candidates = [
+    openObserveRumConfig.logsScriptUrl,
+    openObserveRumConfig.browserLogsScriptUrl,
+    openObserveRumConfig.openObserveLogsScriptUrl,
+    openObserveRumConfig.__logsScriptUrl,
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeBrowserScriptUrl(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  const rumScriptUrl = normalizeBrowserScriptUrl(openObserveRumScriptUrl);
+  if (!rumScriptUrl || !/openobserve-rum\.js(?:[?#].*)?$/i.test(rumScriptUrl)) {
+    return "";
+  }
+  return rumScriptUrl.replace(/openobserve-rum\.js(?=([?#].*)?$)/i, "openobserve-logs.js");
 }
 
 function normalizePath(value: unknown): string {
@@ -680,12 +729,70 @@ function resolveOpenObserveRumEndpoint(
   return "";
 }
 
+function resolveOpenObserveLogsEndpoint(
+  openObserveRumConfig: Record<string, unknown>,
+  fallbackEndpoint: string,
+  rumEndpoint: string,
+): string {
+  const normalizeLogsEndpoint = (rawEndpoint: unknown): string => {
+    const normalized = asNonEmptyString(
+      typeof rawEndpoint === "string" ? rawEndpoint : undefined,
+    );
+    if (!normalized) {
+      return "";
+    }
+
+    const withoutQuery = normalized.split(/[?#]/, 1)[0].trim();
+    if (!withoutQuery || !withoutQuery.startsWith("/")) {
+      return "";
+    }
+
+    const noQuery = normalizePath(withoutQuery);
+    const lowerNoQuery = noQuery.toLowerCase();
+    if (lowerNoQuery === "/") {
+      return "/api/log/events/v1/logs";
+    }
+    if (lowerNoQuery.includes("/v1/logs")) {
+      return noQuery;
+    }
+    if (lowerNoQuery.endsWith("/v1/rum")) {
+      return `${noQuery.slice(0, -4)}logs`;
+    }
+    return `${noQuery}/v1/logs`;
+  };
+
+  const fallback = normalizeLogsEndpoint(fallbackEndpoint);
+  if (fallback) {
+    return fallback;
+  }
+
+  const candidates = [
+    openObserveRumConfig.logsEndpoint,
+    openObserveRumConfig.logsIngestUrl,
+    openObserveRumConfig.logs_ingest_url,
+    openObserveRumConfig.logsEndpointUrl,
+    openObserveRumConfig.logsUrl,
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeLogsEndpoint(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  const normalizedRumEndpoint = normalizeLogsEndpoint(rumEndpoint);
+  return normalizedRumEndpoint || "/api/log/events/v1/logs";
+}
+
 function buildOpenObserveRumBootstrapScript(
   openObserveRumConfig: Record<string, unknown>,
   fallbackEndpoint: string,
+  fallbackLogsEndpoint: string,
 ): string {
   const sanitized = normalizeOpenObserveRumConfig(openObserveRumConfig);
   const endpoint = resolveOpenObserveRumEndpoint(sanitized, fallbackEndpoint);
+  const logsEndpoint = resolveOpenObserveLogsEndpoint(sanitized, fallbackLogsEndpoint, endpoint);
   if (!endpoint) {
     return "";
   }
@@ -694,11 +801,14 @@ function buildOpenObserveRumBootstrapScript(
     ...sanitized,
     endpoint,
   } as { endpoint: string; proxy?: string; [key: string]: unknown };
-  if (typeof config.proxy !== "string" || !config.proxy.trim()) {
-    config.proxy = endpoint;
-  }
+  delete config.logsScriptUrl;
+  delete config.browserLogsScriptUrl;
+  delete config.openObserveLogsScriptUrl;
+  delete config.__logsScriptUrl;
 
   const configJson = JSON.stringify(config);
+  const endpointJson = JSON.stringify(endpoint);
+  const logsEndpointJson = JSON.stringify(logsEndpoint);
 
   return `(function () {
     var root = document.getElementById("cms-root");
@@ -707,15 +817,103 @@ function buildOpenObserveRumBootstrapScript(
     }
 
     var config = ${configJson};
+    var rumEndpoint = ${endpointJson};
+    var logsEndpoint = ${logsEndpointJson};
     if (!config || typeof config !== "object") {
       return;
     }
+
+    function buildSdkProxy(options) {
+      var targetPath =
+        options && typeof options.path === "string" ? options.path.trim() : "";
+      var parameters =
+        options && typeof options.parameters === "string" ? options.parameters.trim() : "";
+      var target = parameters ? targetPath + "?" + parameters : targetPath;
+      var localEndpoint = /\\/logs(?:$|[/?#])/.test(targetPath) ? logsEndpoint : rumEndpoint;
+      var separator = localEndpoint.indexOf("?") >= 0 ? "&" : "?";
+      return localEndpoint + separator + "o2forward=" + encodeURIComponent(target);
+    }
+
+    config.proxy = buildSdkProxy;
 
     try {
       root.dataset.openobserveRumConfig = JSON.stringify(config);
     } catch (_error) {}
 
-    function tryInit() {
+    function userFromProfile(profile) {
+      if (!profile || typeof profile !== "object") {
+        return null;
+      }
+      var id = "";
+      if (typeof profile.sub === "string" && profile.sub.trim()) {
+        id = profile.sub.trim();
+      } else if (typeof profile.email === "string" && profile.email.trim()) {
+        id = profile.email.trim();
+      } else if (
+        typeof profile.preferredUsername === "string" &&
+        profile.preferredUsername.trim()
+      ) {
+        id = profile.preferredUsername.trim();
+      }
+      if (!id) {
+        return null;
+      }
+      var user = { id: id };
+      if (typeof profile.name === "string" && profile.name.trim()) {
+        user.name = profile.name.trim();
+      } else if (
+        typeof profile.preferredUsername === "string" &&
+        profile.preferredUsername.trim()
+      ) {
+        user.name = profile.preferredUsername.trim();
+      }
+      if (typeof profile.email === "string" && profile.email.trim()) {
+        user.email = profile.email.trim();
+      }
+      return user;
+    }
+
+    function applyUserContext(user) {
+      var apis = [window.openobserveRum, window.O2Rum, window.OO_RUM, window.openobserveLogs, window.OO_LOGS];
+      for (var index = 0; index < apis.length; index++) {
+        var api = apis[index];
+        if (!api || typeof api !== "object") {
+          continue;
+        }
+        try {
+          if (user && typeof api.setUser === "function") {
+            api.setUser(user);
+          } else if (!user && typeof api.clearUser === "function") {
+            api.clearUser();
+          }
+        } catch (_error) {}
+      }
+    }
+
+    function applyRuntimeUserContext() {
+      var runtime = window.__SUNCOAST_RUNTIME__;
+      var auth = runtime && typeof runtime === "object" ? runtime.auth : null;
+      var profile = auth && typeof auth === "object" ? auth.profile || auth.user : null;
+      var isLoggedIn = auth && typeof auth === "object" ? !!auth.isLoggedIn : false;
+      applyUserContext(isLoggedIn ? userFromProfile(profile) : null);
+    }
+
+    window.addEventListener("suncoast-auth-state", function (event) {
+      var detail = event && event.detail && typeof event.detail === "object" ? event.detail : null;
+      if (!detail) {
+        return;
+      }
+      applyUserContext(detail.isLoggedIn ? userFromProfile(detail.profile) : null);
+    });
+
+    var rumApi = null;
+    var logsApi = null;
+    var replayStarted = false;
+
+    function tryInitRum() {
+      if (rumApi) {
+        return true;
+      }
       var initCandidates = [
         window.openobserveRum,
         window.O2Rum,
@@ -732,6 +930,7 @@ function buildOpenObserveRumBootstrapScript(
         if (typeof candidate.init === "function") {
           try {
             candidate.init(config);
+            rumApi = candidate;
             return true;
           } catch (_error) {}
         }
@@ -739,15 +938,75 @@ function buildOpenObserveRumBootstrapScript(
       return false;
     }
 
+    function tryInitLogs() {
+      if (logsApi) {
+        return true;
+      }
+      var logsConfig = {};
+      for (var key in config) {
+        if (Object.prototype.hasOwnProperty.call(config, key)) {
+          logsConfig[key] = config[key];
+        }
+      }
+      logsConfig.forwardErrorsToLogs = config.forwardErrorsToLogs !== false;
+      var initCandidates = [
+        window.openobserveLogs,
+        window.O2Logs,
+        window.OpenObserveLogs,
+        window.OpenobserveLogs,
+        window.OO_LOGS,
+      ];
+      for (var index = 0; index < initCandidates.length; index++) {
+        var candidate = initCandidates[index];
+        if (!candidate || typeof candidate !== "object") {
+          continue;
+        }
+        if (typeof candidate.init === "function") {
+          try {
+            candidate.init(logsConfig);
+            logsApi = candidate;
+            return true;
+          } catch (_error) {}
+        }
+      }
+      return false;
+    }
+
+    function afterInit() {
+      applyRuntimeUserContext();
+      if (
+        !replayStarted &&
+        rumApi &&
+        typeof rumApi.startSessionReplayRecording === "function" &&
+        typeof config.sessionReplaySampleRate === "number" &&
+        config.sessionReplaySampleRate > 0
+      ) {
+        try {
+          rumApi.startSessionReplayRecording();
+          replayStarted = true;
+        } catch (_error) {}
+      }
+    }
+
     var attempts = 0;
     var maxAttempts = 60;
-    if (tryInit()) {
+    var initialRum = tryInitRum();
+    var initialLogs = tryInitLogs();
+    if (initialRum) {
+      afterInit();
+    }
+    if (initialRum && initialLogs) {
       return;
     }
 
     var intervalId = setInterval(function () {
       attempts += 1;
-      if (tryInit() || attempts >= maxAttempts) {
+      var hasRum = tryInitRum();
+      var hasLogs = tryInitLogs();
+      if (hasRum) {
+        afterInit();
+      }
+      if ((hasRum && hasLogs) || attempts >= maxAttempts) {
         clearInterval(intervalId);
       }
     }, 250);
@@ -1120,11 +1379,25 @@ export default async function HomePage(props: PageProps) {
   const openObserveRumProxyUrl =
     asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_RUM_ENDPOINT) ??
     asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_ENDPOINT) ??
-    "/api/log/events";
+    "/api/log/events/v1/rum";
+  const openObserveLogsProxyUrl =
+    asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_LOGS_ENDPOINT) ??
+    "/api/log/events/v1/logs";
   const openObserveRumClientToken = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_CLIENT_TOKEN);
   const openObserveRumApplicationId = asNonEmptyString(
     process.env.APP_LOG_OPENOBSERVE_APPLICATION_ID,
   );
+  const openObserveRumSite = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_SITE);
+  const openObserveRumService = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_SERVICE);
+  const openObserveRumEnv = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_ENV);
+  const openObserveRumVersion =
+    asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_VERSION) ??
+    asNonEmptyString(process.env.APP_BUILD_VERSION) ??
+    asNonEmptyString(packageJson && typeof packageJson.version === "string" ? packageJson.version : undefined);
+  const openObserveRumOrganizationIdentifier = asNonEmptyString(
+    process.env.APP_LOG_OPENOBSERVE_ORGANIZATION_IDENTIFIER,
+  );
+  const openObserveRumApiVersion = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_API_VERSION);
   if (
     openObserveRumClientToken &&
     !asNonEmptyString(
@@ -1141,8 +1414,71 @@ export default async function HomePage(props: PageProps) {
   ) {
     openObserveRumConfig.applicationId = openObserveRumApplicationId;
   }
-  const openObserveRumBootstrapScript = openObserveRumScriptUrl
-    ? buildOpenObserveRumBootstrapScript(openObserveRumConfig, openObserveRumProxyUrl ?? "")
+  if (
+    openObserveRumSite &&
+    !asNonEmptyString(typeof openObserveRumConfig.site === "string" ? openObserveRumConfig.site : undefined)
+  ) {
+    openObserveRumConfig.site = openObserveRumSite;
+  }
+  if (
+    openObserveRumService &&
+    !asNonEmptyString(
+      typeof openObserveRumConfig.service === "string" ? openObserveRumConfig.service : undefined,
+    )
+  ) {
+    openObserveRumConfig.service = openObserveRumService;
+  }
+  if (
+    openObserveRumEnv &&
+    !asNonEmptyString(typeof openObserveRumConfig.env === "string" ? openObserveRumConfig.env : undefined)
+  ) {
+    openObserveRumConfig.env = openObserveRumEnv;
+  }
+  if (
+    openObserveRumVersion &&
+    !asNonEmptyString(
+      typeof openObserveRumConfig.version === "string" ? openObserveRumConfig.version : undefined,
+    )
+  ) {
+    openObserveRumConfig.version = openObserveRumVersion;
+  }
+  if (
+    openObserveRumOrganizationIdentifier &&
+    !asNonEmptyString(
+      typeof openObserveRumConfig.organizationIdentifier === "string"
+        ? openObserveRumConfig.organizationIdentifier
+        : undefined,
+    )
+  ) {
+    openObserveRumConfig.organizationIdentifier = openObserveRumOrganizationIdentifier;
+  }
+  if (
+    openObserveRumApiVersion &&
+    !asNonEmptyString(
+      typeof openObserveRumConfig.apiVersion === "string" ? openObserveRumConfig.apiVersion : undefined,
+    )
+  ) {
+    openObserveRumConfig.apiVersion = openObserveRumApiVersion;
+  }
+  if (
+    typeof openObserveRumConfig.insecureHTTP !== "boolean" &&
+    asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_INSECURE_HTTP)
+  ) {
+    openObserveRumConfig.insecureHTTP = parseBooleanFlag(
+      process.env.APP_LOG_OPENOBSERVE_INSECURE_HTTP,
+      false,
+    );
+  }
+  const normalizedOpenObserveRumScriptUrl = normalizeBrowserScriptUrl(openObserveRumScriptUrl);
+  const openObserveLogsScriptUrl = normalizedOpenObserveRumScriptUrl
+    ? resolveOpenObserveLogsScriptUrl(openObserveRumConfig, normalizedOpenObserveRumScriptUrl)
+    : "";
+  const openObserveRumBootstrapScript = normalizedOpenObserveRumScriptUrl
+    ? buildOpenObserveRumBootstrapScript(
+        openObserveRumConfig,
+        openObserveRumProxyUrl ?? "",
+        openObserveLogsProxyUrl,
+      )
     : "";
   const clientLogMinLevel = parseLogLevel(
     asNonEmptyString(process.env.APP_LOG_CLIENT_MIN_LEVEL) ??
@@ -1170,7 +1506,7 @@ export default async function HomePage(props: PageProps) {
   const clientLogRumEnabled = parseBooleanFlag(
     rumForwardFromContent ??
       asNonEmptyString(process.env.APP_LOG_CLIENT_RUM_ENABLED),
-    Boolean(openObserveRumScriptUrl),
+    Boolean(normalizedOpenObserveRumScriptUrl || openObserveRumConfig.clientToken),
   );
   const clientLogRumMinLevel = parseLogLevel(
     asNonEmptyString(process.env.APP_LOG_CLIENT_RUM_MIN_LEVEL) ??
@@ -1395,14 +1731,22 @@ export default async function HomePage(props: PageProps) {
           ) : null}
         </>
       ) : null}
-      {openObserveRumScriptUrl ? (
+      {normalizedOpenObserveRumScriptUrl ? (
         <>
           <Script
             id="cms-openobserve-rum-script"
             strategy="afterInteractive"
             nonce={nonce}
-            src={openObserveRumScriptUrl}
+            src={normalizedOpenObserveRumScriptUrl}
           />
+          {openObserveLogsScriptUrl ? (
+            <Script
+              id="cms-openobserve-logs-script"
+              strategy="afterInteractive"
+              nonce={nonce}
+              src={openObserveLogsScriptUrl}
+            />
+          ) : null}
           {openObserveRumBootstrapScript ? (
             <Script
               id="cms-openobserve-rum-bootstrap"
@@ -1412,6 +1756,14 @@ export default async function HomePage(props: PageProps) {
             />
           ) : null}
         </>
+      ) : null}
+      {!normalizedOpenObserveRumScriptUrl ? (
+        <OpenObserveTelemetry
+          authConfig={authConfig}
+          config={openObserveRumConfig}
+          logsEndpoint={openObserveLogsProxyUrl}
+          rumEndpoint={openObserveRumProxyUrl ?? "/api/log/events/v1/rum"}
+        />
       ) : null}
     </>
   );

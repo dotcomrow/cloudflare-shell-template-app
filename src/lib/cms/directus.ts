@@ -876,7 +876,13 @@ function normalizeOpenObserveRumScriptUrl(value: unknown): string | undefined {
   if (!candidate) {
     return undefined;
   }
+  if (/[<>\\]/.test(candidate)) {
+    return undefined;
+  }
   if (!/^https?:\/\//i.test(candidate)) {
+    if (candidate.startsWith("/") && !candidate.startsWith("//")) {
+      return candidate;
+    }
     return undefined;
   }
   return candidate;

@@ -89,6 +89,7 @@ type WindowWithSuncoastLogger = Window & {
   openobserve?: unknown;
   OpenObserve?: unknown;
   O2Rum?: unknown;
+  OO_RUM?: unknown;
 };
 
 let clientConfigOverride: ClientLoggerConfigInput | null = null;
@@ -536,14 +537,20 @@ function resolveRumEmitter(config: ClientRumTransportConfig): unknown {
   }
 
   const candidates = [
+    "openobserveRum.addAction",
     "openobserveRum.addEvent",
     "openobserveRum.track",
     "openobserve.addEvent",
     "openobserve.track",
+    "OpenObserve.addAction",
     "OpenObserve.addEvent",
     "OpenObserve.track",
+    "O2Rum.addAction",
     "O2Rum.addEvent",
     "O2Rum.track",
+    "OO_RUM.addAction",
+    "OO_RUM.addEvent",
+    "OO_RUM.track",
   ];
   for (const candidate of candidates) {
     const match = resolvePath(root, candidate);

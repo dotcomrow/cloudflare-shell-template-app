@@ -414,6 +414,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_LOGS_ENDPOINT"
+      text = var.app_log_openobserve_logs_endpoint
+    },
+    {
+      type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_CLIENT_TOKEN"
       text = var.app_log_openobserve_client_token
     },
@@ -421,6 +426,41 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_APPLICATION_ID"
       text = trimspace(var.app_log_openobserve_application_id) != "" ? var.app_log_openobserve_application_id : var.project_name
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_SITE"
+      text = var.app_log_openobserve_site
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_SERVICE"
+      text = trimspace(var.app_log_openobserve_service) != "" ? var.app_log_openobserve_service : var.project_name
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_ENV"
+      text = trimspace(var.app_log_openobserve_env) != "" ? var.app_log_openobserve_env : var.deployment_environment
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_VERSION"
+      text = trimspace(var.app_log_openobserve_version) != "" ? var.app_log_openobserve_version : var.app_build_version
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_ORGANIZATION_IDENTIFIER"
+      text = var.app_log_openobserve_organization_identifier
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_API_VERSION"
+      text = var.app_log_openobserve_api_version
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_INSECURE_HTTP"
+      text = tostring(var.app_log_openobserve_insecure_http)
     },
     {
       type = "plain_text"

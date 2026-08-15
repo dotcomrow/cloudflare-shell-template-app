@@ -1036,6 +1036,18 @@ variable "app_log_openobserve_rum_endpoint" {
   }
 }
 
+variable "app_log_openobserve_logs_endpoint" {
+  description = "Same-origin endpoint inside this app where browser logs SDK telemetry is posted."
+  type        = string
+  default     = "/api/log/events/v1/logs"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^/", trimspace(var.app_log_openobserve_logs_endpoint)))
+    error_message = "app_log_openobserve_logs_endpoint must be a same-origin path beginning with /."
+  }
+}
+
 variable "app_log_openobserve_proxy_rum_path" {
   description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives RUM payloads."
   type        = string
@@ -1062,6 +1074,55 @@ variable "app_log_openobserve_application_id" {
   nullable    = false
 }
 
+variable "app_log_openobserve_site" {
+  description = "OpenObserve browser SDK intake host, for example openobserve.teleport.app.suncoast.systems."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_log_openobserve_service" {
+  description = "OpenObserve service tag used by browser RUM and logs; if unset, deployment uses project_name."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_log_openobserve_env" {
+  description = "OpenObserve environment tag used by browser RUM and logs; if unset, deployment uses deployment_environment."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_log_openobserve_version" {
+  description = "OpenObserve version tag used by browser RUM and logs; if unset, deployment uses app_build_version."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "app_log_openobserve_organization_identifier" {
+  description = "OpenObserve organization identifier used in browser SDK intake paths."
+  type        = string
+  default     = "default"
+  nullable    = false
+}
+
+variable "app_log_openobserve_api_version" {
+  description = "OpenObserve browser SDK intake API version."
+  type        = string
+  default     = "v1"
+  nullable    = false
+}
+
+variable "app_log_openobserve_insecure_http" {
+  description = "Set true only for local non-TLS OpenObserve browser SDK intake."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "app_log_openobserve_proxy_log_path" {
   description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives shell log payloads."
   type        = string
@@ -1075,9 +1136,9 @@ variable "app_log_openobserve_proxy_log_path" {
 }
 
 variable "app_log_openobserve_browser_rum_version" {
-  description = "Browser RUM SDK package version used by the frontend build proxying workflow."
+  description = "OpenObserve browser SDK package version used to vendor the RUM and Logs browser bundles."
   type        = string
-  default     = "0.3.1"
+  default     = "0.4.1"
   nullable    = false
 }
 

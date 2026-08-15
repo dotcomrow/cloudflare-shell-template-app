@@ -3,6 +3,10 @@ import { createServerLogger } from "@lib/cms/logging";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 type OpenObserveIngestKind = "rum" | "log";
+type OpenObserveForwardTarget = {
+  pathname: string;
+  search: string;
+};
 type BrowserClientLogEvent = {
   timestamp: string;
   channel?: string;
@@ -29,6 +33,7 @@ const DEFAULT_OPENOBSERVE_PROXY_RUM_PATH = "/api/default/rum/_json";
 const DEFAULT_OPENOBSERVE_PROXY_LOG_PATH = "/api/default/logs/_json";
 const OPENOBSERVE_CLIENT_EVENT_PATH_BASE = "/api/log/events";
 const DEFAULT_OPENOBSERVE_ORGANIZATION = "default";
+const OPENOBSERVE_FORWARD_TRACK_TYPES = new Set(["rum", "logs", "replay", "profile"]);
 const LEGACY_OPENOBSERVE_UPSTREAM_PATHS: Record<OpenObserveIngestKind, string[]> = {
   rum: [
     "/v1/rum",
@@ -114,6 +119,40 @@ function normalizePathWithoutJsonAlias(value: unknown): string {
     return normalized;
   }
   return normalized.slice(0, -5);
+}
+
+function parseOpenObserveForwardPath(value: string): OpenObserveForwardTarget | null {
+  const source = value.trim();
+  if (!source || !source.startsWith("/") || source.startsWith("//")) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(source, "https://openobserve.local");
+  } catch {
+    return null;
+  }
+
+  const pathname = normalizePath(parsed.pathname);
+  const match = pathname.match(/^\/rum\/v[0-9A-Za-z._-]+\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/);
+  const trackType = match?.[2] ?? "";
+  if (!match || !OPENOBSERVE_FORWARD_TRACK_TYPES.has(trackType)) {
+    return null;
+  }
+
+  return {
+    pathname,
+    search: parsed.search,
+  };
+}
+
+function resolveOpenObserveForwardTarget(request: NextRequest): OpenObserveForwardTarget | null {
+  const forwardedPath = asNonEmptyString(request.nextUrl.searchParams.get("o2forward"));
+  if (!forwardedPath) {
+    return null;
+  }
+  return parseOpenObserveForwardPath(forwardedPath);
 }
 
 function isLegacyPathMatch(
@@ -252,8 +291,11 @@ function buildOpenObserveRumTargetPaths(kind: OpenObserveIngestKind): string[] {
 function buildOpenObserveProxyUrlCandidates(
   baseUrl: URL,
   kind: OpenObserveIngestKind,
+  forwardTarget?: OpenObserveForwardTarget | null,
 ): string[] {
-  const targetPaths = buildOpenObserveRumTargetPaths(kind);
+  const targetPaths = forwardTarget
+    ? [forwardTarget.pathname]
+    : buildOpenObserveRumTargetPaths(kind);
   if (targetPaths.length === 0) {
     return [];
   }
@@ -294,7 +336,7 @@ function buildOpenObserveProxyUrlCandidates(
   return paths.map((pathname) => {
     const candidateUrl = new URL(baseUrl.toString());
     candidateUrl.pathname = pathname;
-    candidateUrl.search = "";
+    candidateUrl.search = forwardTarget?.search ?? "";
     candidateUrl.hash = "";
     return candidateUrl.toString();
   });
@@ -416,15 +458,10 @@ function levelCounts(events: BrowserClientLogEvent[]): Record<LogLevel, number> 
   return counts;
 }
 
-function resolveOpenObserveProxyUrl(kind: OpenObserveIngestKind): string {
-  const candidates = resolveOpenObserveProxyUrlCandidates(kind);
-  if (candidates.length === 0) {
-    return "";
-  }
-  return candidates[0];
-}
-
-function resolveOpenObserveProxyUrlCandidates(kind: OpenObserveIngestKind): string[] {
+function resolveOpenObserveProxyUrlCandidates(
+  kind: OpenObserveIngestKind,
+  forwardTarget?: OpenObserveForwardTarget | null,
+): string[] {
   if (!OPENOBSERVE_PROXY_URL) {
     return [];
   }
@@ -436,7 +473,7 @@ function resolveOpenObserveProxyUrlCandidates(kind: OpenObserveIngestKind): stri
     return [];
   }
 
-  return buildOpenObserveProxyUrlCandidates(parsedBase, kind);
+  return buildOpenObserveProxyUrlCandidates(parsedBase, kind, forwardTarget);
 }
 
 function summarizeForwardError(value: unknown): string {
@@ -510,8 +547,9 @@ async function forwardToOpenObserveProxy(
   kind: OpenObserveIngestKind,
   request: NextRequest,
   body: string,
+  forwardTarget?: OpenObserveForwardTarget | null,
 ): Promise<ForwardResult> {
-  const proxyUrls = resolveOpenObserveProxyUrlCandidates(kind);
+  const proxyUrls = resolveOpenObserveProxyUrlCandidates(kind, forwardTarget);
   if (proxyUrls.length === 0) {
     return {
       sent: false,
@@ -764,7 +802,10 @@ export async function handleLogEventsRequest(request: NextRequest) {
   );
 }
 
-export async function handleRumEventsRequest(request: NextRequest) {
+async function handleOpenObserveSdkEventsRequest(
+  kind: OpenObserveIngestKind,
+  request: NextRequest,
+) {
   const maxRequestBytes = readPositiveInt(
     process.env.APP_LOG_INGEST_MAX_REQUEST_BYTES,
     DEFAULT_MAX_REQUEST_BYTES,
@@ -804,16 +845,39 @@ export async function handleRumEventsRequest(request: NextRequest) {
     );
   }
 
-  const forwardResult = await forwardToOpenObserveProxy("rum", request, rawBody);
-  if (!forwardResult.sent) {
-    log.warn("openobserve_rum_forward_failed", {
+  const hasForwardQuery = Boolean(asNonEmptyString(request.nextUrl.searchParams.get("o2forward")));
+  const forwardTarget = resolveOpenObserveForwardTarget(request);
+  if (hasForwardQuery && !forwardTarget) {
+    log.warn("openobserve_forward_target_rejected", {
       path: request.nextUrl.pathname,
+      kind,
+    });
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Unsupported OpenObserve forward target.",
+      },
+      {
+        status: 400,
+        headers: NO_STORE_HEADERS,
+      },
+    );
+  }
+
+  const forwardResult = await forwardToOpenObserveProxy(kind, request, rawBody, forwardTarget);
+  if (!forwardResult.sent) {
+    log.warn("openobserve_sdk_forward_failed", {
+      path: request.nextUrl.pathname,
+      kind,
+      forwardPath: forwardTarget?.pathname ?? null,
       reason: forwardResult.reason,
       status: forwardResult.status,
     });
   } else {
-    log.debug("openobserve_rum_forward_succeeded", {
+    log.debug("openobserve_sdk_forward_succeeded", {
       path: request.nextUrl.pathname,
+      kind,
+      forwardPath: forwardTarget?.pathname ?? null,
       status: forwardResult.status,
     });
   }
@@ -834,12 +898,19 @@ export async function handleRumEventsRequest(request: NextRequest) {
   );
 }
 
+export async function handleRumEventsRequest(request: NextRequest) {
+  return handleOpenObserveSdkEventsRequest("rum", request);
+}
+
 export async function handleLogProxyRequest(request: NextRequest) {
   const path = request.nextUrl.pathname.replace(/\/+$/, "").toLowerCase();
   if (isRumApiPath(path)) {
-    return handleRumEventsRequest(request);
+    return handleOpenObserveSdkEventsRequest("rum", request);
   }
   if (isLogApiPath(path)) {
+    if (asNonEmptyString(request.nextUrl.searchParams.get("o2forward"))) {
+      return handleOpenObserveSdkEventsRequest("log", request);
+    }
     return handleLogEventsRequest(request);
   }
 

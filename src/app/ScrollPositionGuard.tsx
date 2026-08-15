@@ -43,13 +43,25 @@ const NAVIGATION_RESTORE_WINDOW_MS = 9000;
 const RESTORE_DELAYS_MS = [0, 16, 50, 100, 180, 300, 500, 800, 1200, 1800, 2400, 3600, 5200, 7500, 9500] as const;
 const PRE_INTERACTION_EVENTS = ["pointerdown", "mousedown", "touchstart", "keydown", "focusin"] as const;
 const POST_INTERACTION_EVENTS = ["click", "input", "change", "keyup", "touchend", "pointerup", "mouseup", "focusout"] as const;
-const CANCEL_RESTORE_EVENTS = ["wheel", "touchmove", "pointermove"] as const;
+const CANCEL_RESTORE_EVENTS = ["wheel", "touchmove", "pointermove", "keydown"] as const;
 const RESTORE_STORAGE_KEY = "suncoast:shell:scroll-position:v1";
 const RESTORE_STORAGE_MAX_AGE_MS = 30000;
 const PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX = 96;
 const PROGRAMMATIC_TOP_JUMP_TARGET_PX = 4;
-const USER_SCROLL_INTENT_WINDOW_MS = 900;
+const SCROLL_DELTA_TOLERANCE_PX = 2;
+const USER_SCROLL_INTENT_WINDOW_MS = 1800;
 const TOUCH_SCROLL_CANCEL_THRESHOLD_PX = 14;
+const USER_SCROLL_KEYS = new Set([
+  " ",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "End",
+  "Home",
+  "PageDown",
+  "PageUp",
+]);
 const INTERACTION_SELECTOR = [
   "a[href]",
   "button",
@@ -179,16 +191,6 @@ function isPreservedInteraction(event: Event): boolean {
 
 function isControlInteractionTarget(event: Event): boolean {
   return Boolean(getEventElementTarget(event)?.closest(INTERACTION_SELECTOR));
-}
-
-function isPreservedElement(element: Element | null): boolean {
-  if (!element) {
-    return false;
-  }
-  return Boolean(
-    element.closest(INTERACTION_SELECTOR)
-    || element.closest(PRESERVED_SURFACE_SELECTOR),
-  );
 }
 
 function getEventPoint(event: Event): EventPoint | null {
@@ -326,23 +328,51 @@ function didProtectedElementJumpToTop(event: Event | undefined, baseline: Scroll
   );
 }
 
-function getScrollOptionsTargetY(options: ScrollToOptions): number {
-  if (typeof options.top === "number" && Number.isFinite(options.top)) {
-    return options.top;
+function didProtectedElementScrollChange(event: Event | undefined, baseline: ScrollSnapshot): boolean {
+  const target = event?.target;
+  if (!(target instanceof HTMLElement) || !isProtectedScrollableElement(target)) {
+    return false;
   }
-  return window.scrollY;
+  const previous = getElementSnapshot(baseline, target);
+  return Boolean(
+    previous
+      && (
+        Math.abs(previous.scrollTop - target.scrollTop) > SCROLL_DELTA_TOLERANCE_PX
+        || Math.abs(previous.scrollLeft - target.scrollLeft) > SCROLL_DELTA_TOLERANCE_PX
+      ),
+  );
 }
 
-function getScrollToTargetY(args: IArguments | unknown[]): number | null {
-  const first = args[0];
-  if (typeof first === "object" && first !== null) {
-    return getScrollOptionsTargetY(first as ScrollToOptions);
+function didCapturedElementScrollChange(baseline: ScrollSnapshot): boolean {
+  for (const elementSnapshot of baseline.elementSnapshots) {
+    const element = elementSnapshot.element?.isConnected
+      ? elementSnapshot.element
+      : document.querySelector<HTMLElement>(elementSnapshot.selector);
+    if (!element) {
+      continue;
+    }
+    if (
+      Math.abs(elementSnapshot.scrollTop - element.scrollTop) > SCROLL_DELTA_TOLERANCE_PX
+      || Math.abs(elementSnapshot.scrollLeft - element.scrollLeft) > SCROLL_DELTA_TOLERANCE_PX
+    ) {
+      return true;
+    }
   }
-  if (typeof first === "number" && Number.isFinite(first)) {
-    const second = args[1];
-    return typeof second === "number" && Number.isFinite(second) ? second : window.scrollY;
+  return false;
+}
+
+function isEditableKeyboardTarget(target: Element | null): boolean {
+  if (!target) {
+    return false;
   }
-  return null;
+  return Boolean(target.closest("input, select, textarea, [contenteditable='true']"));
+}
+
+function isKeyboardScrollIntent(event: Event): boolean {
+  if (!(event instanceof KeyboardEvent) || !USER_SCROLL_KEYS.has(event.key)) {
+    return false;
+  }
+  return !isEditableKeyboardTarget(getEventElementTarget(event));
 }
 
 function restoreScrollSnapshot(snapshot: ScrollSnapshot): void {
@@ -493,14 +523,12 @@ export default function ScrollPositionGuard() {
       }
     };
 
-    const shouldProtectImperativeScroll = (element: Element | null = null): boolean => {
-      return Date.now() <= restoreDeadline
-        || Date.now() <= controlInteractionUntil
-        || isPreservedElement(element);
+    const shouldProtectImperativeScroll = (): boolean => {
+      return !restoring && Date.now() > recentUserScrollIntentUntil;
     };
 
     const protectImperativeScroll = (element: Element | null, action: () => void) => {
-      if (!shouldProtectImperativeScroll(element)) {
+      if (!shouldProtectImperativeScroll()) {
         action();
         return;
       }
@@ -508,15 +536,6 @@ export default function ScrollPositionGuard() {
       startPreservedInteraction(snapshot, true);
       action();
       scheduleRestoreBurst();
-    };
-
-    const shouldBlockTopScroll = (targetY: number | null): boolean => {
-      const baseline = pendingSnapshot ?? lastKnownSnapshot;
-      return !restoring
-        && Date.now() <= Math.max(restoreDeadline, controlInteractionUntil)
-        && targetY !== null
-        && targetY <= PROGRAMMATIC_TOP_JUMP_TARGET_PX
-        && getWindowScrollTop(baseline) >= PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX;
     };
 
     const runRestore = () => {
@@ -599,6 +618,17 @@ export default function ScrollPositionGuard() {
     };
 
     const cancelOnUserScrollIntent = (event: Event) => {
+      if (event.type === "keydown" && !isKeyboardScrollIntent(event)) {
+        return;
+      }
+      if (
+        event.type === "pointermove"
+        && typeof PointerEvent !== "undefined"
+        && event instanceof PointerEvent
+        && event.buttons === 0
+      ) {
+        return;
+      }
       const targetIsControl = isControlInteractionTarget(event);
       const isProtectedControlGesture =
         targetIsControl
@@ -634,17 +664,31 @@ export default function ScrollPositionGuard() {
       const baseline = pendingSnapshot ?? lastKnownSnapshot;
       const previousTop = getWindowScrollTop(baseline);
       const currentTop = getWindowScrollTop(snapshot);
+      const userScrollActive = Date.now() <= recentUserScrollIntentUntil;
+      if (restoring) {
+        return;
+      }
+      if (userScrollActive) {
+        lastKnownSnapshot = snapshot;
+        return;
+      }
+      const windowScrollChanged =
+        Math.abs(snapshot.windowScrollY - baseline.windowScrollY) > SCROLL_DELTA_TOLERANCE_PX
+        || Math.abs(snapshot.documentScrollTop - baseline.documentScrollTop) > SCROLL_DELTA_TOLERANCE_PX
+        || Math.abs(snapshot.bodyScrollTop - baseline.bodyScrollTop) > SCROLL_DELTA_TOLERANCE_PX
+        || Math.abs(snapshot.windowScrollX - baseline.windowScrollX) > SCROLL_DELTA_TOLERANCE_PX
+        || Math.abs(snapshot.documentScrollLeft - baseline.documentScrollLeft) > SCROLL_DELTA_TOLERANCE_PX
+        || Math.abs(snapshot.bodyScrollLeft - baseline.bodyScrollLeft) > SCROLL_DELTA_TOLERANCE_PX;
+      const protectedElementScrollChanged =
+        didProtectedElementScrollChange(event, baseline)
+        || didCapturedElementScrollChange(baseline);
       const canRestoreProgrammaticJump =
-        !restoring
-        && (pendingSnapshot !== null || Date.now() > recentUserScrollIntentUntil)
-        && previousTop >= PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX
+        previousTop >= PROGRAMMATIC_TOP_JUMP_THRESHOLD_PX
         && currentTop <= PROGRAMMATIC_TOP_JUMP_TARGET_PX;
       const canRestoreElementTopJump =
-        !restoring
-        && (pendingSnapshot !== null || Date.now() > recentUserScrollIntentUntil)
-        && didProtectedElementJumpToTop(event, baseline);
+        didProtectedElementJumpToTop(event, baseline);
 
-      if (canRestoreProgrammaticJump || canRestoreElementTopJump) {
+      if (windowScrollChanged || protectedElementScrollChanged || canRestoreProgrammaticJump || canRestoreElementTopJump) {
         startRestore(baseline, INTERACTION_RESTORE_WINDOW_MS);
         return;
       }
@@ -672,7 +716,7 @@ export default function ScrollPositionGuard() {
 
     HTMLElement.prototype.focus = function focusWithScrollGuard(options?: FocusOptions): void {
       protectImperativeScroll(this, () => {
-        const nextOptions = shouldProtectImperativeScroll(this)
+        const nextOptions = shouldProtectImperativeScroll()
           ? { ...(options ?? {}), preventScroll: true }
           : options;
         nativeHTMLElementFocus.call(this, nextOptions);
@@ -686,21 +730,16 @@ export default function ScrollPositionGuard() {
     };
 
     Element.prototype.scrollTo = function elementScrollToWithScrollGuard(...args: ScrollCallArgs): void {
-      const isDocumentScroller = this === document.scrollingElement
-        || this === document.documentElement
-        || this === document.body;
-      const targetY = isDocumentScroller ? getScrollToTargetY(args) : null;
-      if (isDocumentScroller && shouldBlockTopScroll(targetY)) {
-        startRestore(pendingSnapshot ?? lastKnownSnapshot, INTERACTION_RESTORE_WINDOW_MS);
+      if (shouldProtectImperativeScroll()) {
+        startRestore(pendingSnapshot ?? captureScrollSnapshotForTarget(this), INTERACTION_RESTORE_WINDOW_MS);
         return;
       }
       Reflect.apply(nativeElementScrollTo, this, args);
     };
 
     const guardedWindowScrollTo = (...args: ScrollCallArgs) => {
-      const targetY = getScrollToTargetY(args);
-      if (shouldBlockTopScroll(targetY)) {
-        startRestore(pendingSnapshot ?? lastKnownSnapshot, INTERACTION_RESTORE_WINDOW_MS);
+      if (shouldProtectImperativeScroll()) {
+        startRestore(pendingSnapshot ?? captureScrollSnapshot(), INTERACTION_RESTORE_WINDOW_MS);
         return;
       }
       Reflect.apply(nativeWindowScrollTo, window, args);

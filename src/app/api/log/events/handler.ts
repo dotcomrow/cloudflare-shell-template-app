@@ -3,10 +3,13 @@ import { createServerLogger } from "@lib/cms/logging";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 type OpenObserveIngestKind = "rum" | "log";
+type OpenObserveForwardTrackType = "rum" | "logs" | "replay" | "profile";
 type OpenObserveForwardTarget = {
   pathname: string;
   search: string;
+  trackType: OpenObserveForwardTrackType;
 };
+type ProxyBody = string | Uint8Array;
 type BrowserClientLogEvent = {
   timestamp: string;
   channel?: string;
@@ -23,7 +26,7 @@ type ForwardResult = {
   reason?: string;
 };
 
-const DEFAULT_MAX_REQUEST_BYTES = 128 * 1024;
+const DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024;
 const DEFAULT_MAX_EVENTS = 120;
 const DEFAULT_MAX_STRING_LENGTH = 320;
 const MAX_SANITIZE_DEPTH = 4;
@@ -33,7 +36,12 @@ const DEFAULT_OPENOBSERVE_PROXY_RUM_PATH = "/api/default/rum/_json";
 const DEFAULT_OPENOBSERVE_PROXY_LOG_PATH = "/api/default/logs/_json";
 const OPENOBSERVE_CLIENT_EVENT_PATH_BASE = "/api/log/events";
 const DEFAULT_OPENOBSERVE_ORGANIZATION = "default";
-const OPENOBSERVE_FORWARD_TRACK_TYPES = new Set(["rum", "logs", "replay", "profile"]);
+const OPENOBSERVE_FORWARD_TRACK_TYPES = new Set<OpenObserveForwardTrackType>([
+  "rum",
+  "logs",
+  "replay",
+  "profile",
+]);
 const LEGACY_OPENOBSERVE_UPSTREAM_PATHS: Record<OpenObserveIngestKind, string[]> = {
   rum: [
     "/v1/rum",
@@ -137,13 +145,17 @@ function parseOpenObserveForwardPath(value: string): OpenObserveForwardTarget | 
   const pathname = normalizePath(parsed.pathname);
   const match = pathname.match(/^\/rum\/v[0-9A-Za-z._-]+\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/);
   const trackType = match?.[2] ?? "";
-  if (!match || !OPENOBSERVE_FORWARD_TRACK_TYPES.has(trackType)) {
+  if (
+    !match ||
+    !OPENOBSERVE_FORWARD_TRACK_TYPES.has(trackType as OpenObserveForwardTrackType)
+  ) {
     return null;
   }
 
   return {
     pathname,
     search: parsed.search,
+    trackType: trackType as OpenObserveForwardTrackType,
   };
 }
 
@@ -499,9 +511,31 @@ function base64UrlEncode(arrayBuffer: ArrayBuffer): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+const hmacTextEncoder = new TextEncoder();
+
+function encodeProxyBody(body: ProxyBody): Uint8Array {
+  if (typeof body === "string") {
+    return hmacTextEncoder.encode(body);
+  }
+  return body;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const arrayBuffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(arrayBuffer).set(bytes);
+  return arrayBuffer;
+}
+
+function toFetchBody(body: ProxyBody): BodyInit {
+  if (typeof body === "string") {
+    return body;
+  }
+  return new Blob([toArrayBuffer(body)]);
+}
+
 async function buildOpenObserveProxyHeaders(
   request: NextRequest,
-  body: string,
+  body: ProxyBody,
 ): Promise<Record<string, string>> {
   if (!OPENOBSERVE_PROXY_HMAC_SECRET) {
     return {};
@@ -518,9 +552,12 @@ async function buildOpenObserveProxyHeaders(
 
   try {
     const timestamp = String(Math.floor(Date.now() / 1000));
-    const message = `${timestamp}|${body}`;
-    const key = new TextEncoder().encode(OPENOBSERVE_PROXY_HMAC_SECRET);
-    const value = new TextEncoder().encode(message);
+    const bodyBytes = encodeProxyBody(body);
+    const prefix = hmacTextEncoder.encode(`${timestamp}|`);
+    const signedBytes = new Uint8Array(prefix.byteLength + bodyBytes.byteLength);
+    signedBytes.set(prefix);
+    signedBytes.set(bodyBytes, prefix.byteLength);
+    const key = hmacTextEncoder.encode(OPENOBSERVE_PROXY_HMAC_SECRET);
     const signatureKey = await cryptoApi.subtle.importKey(
       "raw",
       key,
@@ -528,7 +565,7 @@ async function buildOpenObserveProxyHeaders(
       false,
       ["sign"],
     );
-    const signature = await cryptoApi.subtle.sign("HMAC", signatureKey, value);
+    const signature = await cryptoApi.subtle.sign("HMAC", signatureKey, signedBytes);
 
     return {
       [RUM_PROXY_TIMESTAMP_HEADER]: timestamp,
@@ -546,7 +583,7 @@ async function buildOpenObserveProxyHeaders(
 async function forwardToOpenObserveProxy(
   kind: OpenObserveIngestKind,
   request: NextRequest,
-  body: string,
+  body: ProxyBody,
   forwardTarget?: OpenObserveForwardTarget | null,
 ): Promise<ForwardResult> {
   const proxyUrls = resolveOpenObserveProxyUrlCandidates(kind, forwardTarget);
@@ -557,9 +594,9 @@ async function forwardToOpenObserveProxy(
     };
   }
 
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-  };
+  const headers: Record<string, string> = {};
+  const requestContentType = asNonEmptyString(request.headers.get("content-type"));
+  headers["content-type"] = requestContentType || "application/json";
 
   const proxyAuthHeaders = await buildOpenObserveProxyHeaders(request, body);
   if (
@@ -585,7 +622,7 @@ async function forwardToOpenObserveProxy(
       const response = await fetch(proxyUrl, {
         method: "POST",
         headers,
-        body,
+        body: toFetchBody(body),
         keepalive: true,
       });
 
@@ -813,11 +850,11 @@ async function handleOpenObserveSdkEventsRequest(
     1024 * 1024,
   );
 
-  const rawBody = await request.text();
-  if (rawBody.length > maxRequestBytes) {
+  const rawBody = new Uint8Array(await request.arrayBuffer());
+  if (rawBody.byteLength > maxRequestBytes) {
     log.warn("rum_request_rejected_body_too_large", {
       path: request.nextUrl.pathname,
-      length: rawBody.length,
+      length: rawBody.byteLength,
       maxRequestBytes,
     });
     return NextResponse.json(
@@ -832,7 +869,7 @@ async function handleOpenObserveSdkEventsRequest(
     );
   }
 
-  if (!rawBody.trim()) {
+  if (rawBody.byteLength === 0) {
     return NextResponse.json(
       {
         ok: false,
@@ -870,9 +907,17 @@ async function handleOpenObserveSdkEventsRequest(
       path: request.nextUrl.pathname,
       kind,
       forwardPath: forwardTarget?.pathname ?? null,
+      forwardTrackType: forwardTarget?.trackType ?? null,
+      contentType: request.headers.get("content-type") ?? null,
       reason: forwardResult.reason,
       status: forwardResult.status,
     });
+    const responseStatus =
+      forwardResult.status && forwardResult.status >= 400 && forwardResult.status <= 599
+        ? forwardResult.status
+        : OPENOBSERVE_PROXY_URL
+          ? 502
+          : 503;
     return NextResponse.json(
       {
         ok: false,
@@ -884,7 +929,7 @@ async function handleOpenObserveSdkEventsRequest(
         },
       },
       {
-        status: OPENOBSERVE_PROXY_URL ? 502 : 503,
+        status: responseStatus,
         headers: NO_STORE_HEADERS,
       },
     );
@@ -893,6 +938,7 @@ async function handleOpenObserveSdkEventsRequest(
       path: request.nextUrl.pathname,
       kind,
       forwardPath: forwardTarget?.pathname ?? null,
+      forwardTrackType: forwardTarget?.trackType ?? null,
       status: forwardResult.status,
     });
   }

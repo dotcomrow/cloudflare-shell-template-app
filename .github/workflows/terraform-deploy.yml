@@ -418,7 +418,7 @@ jobs:
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: npm ci
 
-      - name: Restore OpenObserve browser-rum tarball cache
+      - name: Restore OpenObserve browser SDK tarball cache
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         id: openobserve_rum_cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
@@ -426,15 +426,15 @@ jobs:
           path: |
             ~/.cache/openobserve-browser-rum
             ~/.cache/openobserve-browser-logs
-          key: openobserve-browser-rum-${{ runner.os }}-${{ env.OPENOBSERVE_BROWSER_RUM_VERSION }}
+          key: openobserve-browser-sdk-${{ runner.os }}-${{ env.OPENOBSERVE_BROWSER_RUM_VERSION }}
 
-      - name: Vendor OpenObserve browser-rum script
+      - name: Vendor OpenObserve browser SDK scripts
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: |
           set -euo pipefail
           VERSION="${OPENOBSERVE_BROWSER_RUM_VERSION:-0.4.1}"
           DEST_DIR="public/openobserve"
-          DEST_FILE="${DEST_DIR}/openobserve-rum.js"
+          CHUNKS_DEST_DIR="${DEST_DIR}/chunks"
           CACHE_DIR="${HOME}/.cache/openobserve-browser-rum"
           CACHE_TARBALL="${CACHE_DIR}/${VERSION}.tgz"
           LOGS_DEST_FILE="${DEST_DIR}/openobserve-logs.js"
@@ -463,7 +463,8 @@ jobs:
             exit 1
           fi
 
-          cp "/tmp/openobserve-browser-rum/package/bundle/openobserve-rum.js" "${DEST_FILE}"
+          rm -rf "${CHUNKS_DEST_DIR}"
+          cp -R "/tmp/openobserve-browser-rum/package/bundle/." "${DEST_DIR}/"
 
           if [ ! -f "${LOGS_CACHE_TARBALL}" ]; then
             LOGS_TARBALL_URL="$(npm view "@openobserve/browser-logs@${VERSION}" dist.tarball --silent)"

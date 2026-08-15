@@ -419,6 +419,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL"
+      text = var.app_log_openobserve_rum_script_url
+    },
+    {
+      type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_CLIENT_TOKEN"
       text = var.app_log_openobserve_client_token
     },
@@ -476,6 +481,11 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_BROWSER_RUM_VERSION"
       text = var.app_log_openobserve_browser_rum_version
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_NPM_SDK_ENABLED"
+      text = tostring(var.app_log_openobserve_npm_sdk_enabled)
     },
     {
       type = "plain_text"

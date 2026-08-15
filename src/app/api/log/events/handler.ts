@@ -873,6 +873,21 @@ async function handleOpenObserveSdkEventsRequest(
       reason: forwardResult.reason,
       status: forwardResult.status,
     });
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "OpenObserve telemetry forward failed.",
+        openobserve: {
+          sent: false,
+          reason: forwardResult.reason,
+          status: forwardResult.status,
+        },
+      },
+      {
+        status: OPENOBSERVE_PROXY_URL ? 502 : 503,
+        headers: NO_STORE_HEADERS,
+      },
+    );
   } else {
     log.debug("openobserve_sdk_forward_succeeded", {
       path: request.nextUrl.pathname,

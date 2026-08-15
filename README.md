@@ -224,6 +224,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_log_openobserve_proxy_hmac_secret` (required to authenticate telemetry requests at the proxy layer; never send this to clients)
 - `app_log_openobserve_rum_endpoint` (optional; same-origin RUM proxy endpoint, default `/api/log/events/v1/rum`)
 - `app_log_openobserve_logs_endpoint` (optional; same-origin browser Logs SDK proxy endpoint, default `/api/log/events/v1/logs`)
+- `app_log_openobserve_rum_script_url` (optional; default `/openobserve/openobserve-rum.js`; deployment-wide hosted RUM SDK script URL)
 - `app_log_openobserve_client_token` (required by browser RUM SDK for automatic event capture)
 - `app_log_openobserve_application_id` (optional; fallback for `applicationId` if CMS config omits it)
 - `app_log_openobserve_site` (required unless CMS config provides `site`; OpenObserve browser SDK intake host)
@@ -236,6 +237,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_log_openobserve_proxy_rum_path` (optional; default `/api/default/rum/_json`)
 - `app_log_openobserve_proxy_log_path` (optional; default `/api/default/logs/_json`)
 - `app_log_openobserve_browser_rum_version` (optional; default `0.4.1`; used to vendor `openobserve-rum.js`, its replay/profiling chunks, and `openobserve-logs.js`)
+- `app_log_openobserve_npm_sdk_enabled` (optional; default `false`; set true only when using bundled npm SDK initialization instead of hosted scripts)
 - `app_log_client_min_level` (optional; `debug|info|warn|error`, default `debug`)
 - `app_log_client_rum_enabled` (optional; default `true` when OpenObserve RUM script URL is configured)
 - `app_log_client_rum_min_level` (optional; default `warn`)
@@ -329,8 +331,8 @@ overwriting rules managed elsewhere.
 `APP_LOG_OPENOBSERVE_PROXY_URL` must be set explicitly to your OpenObserve proxy base endpoint.
 Set `APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET` (mapped from `app_log_openobserve_proxy_hmac_secret`) to the shared secret expected by `/v1/rum` and `/v1/logs`.
 Set `app_log_openobserve_site` to the OpenObserve browser SDK host unless every CMS page config provides `site`.
-You can usually leave `app_log_openobserve_rum_endpoint`, `app_log_openobserve_logs_endpoint`, `app_log_openobserve_proxy_rum_path`, `app_log_openobserve_proxy_log_path`, and `app_log_client_server_endpoint` unset and rely on defaults.
-For script-based CMS configuration, `analytics_openobserve_rum_script_url` may be either an absolute `http(s)` URL or a safe same-origin rooted path such as `/openobserve/openobserve-rum.js`; when it points at `openobserve-rum.js`, the shell derives the sibling `openobserve-logs.js` URL automatically. Deploy workflows fetch the matching OpenObserve npm tarballs and publish the browser SDK assets under `/openobserve/`, including the RUM replay/profiling chunks under `/openobserve/chunks/`.
+You can usually leave `app_log_openobserve_rum_endpoint`, `app_log_openobserve_logs_endpoint`, `app_log_openobserve_rum_script_url`, `app_log_openobserve_proxy_rum_path`, `app_log_openobserve_proxy_log_path`, and `app_log_client_server_endpoint` unset and rely on defaults.
+For script-based CMS configuration, `analytics_openobserve_rum_script_url` may be either an absolute `http(s)` URL or a safe same-origin rooted path such as `/openobserve/openobserve-rum.js`; when it is unset, the shell uses `APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL`. When the resolved script URL points at `openobserve-rum.js`, the shell derives the sibling `openobserve-logs.js` URL automatically. Deploy workflows fetch the matching OpenObserve npm tarballs and publish the browser SDK assets under `/openobserve/`, including the RUM replay/profiling chunks under `/openobserve/chunks/`. Keep `app_log_openobserve_npm_sdk_enabled=false` for hosted-script deployments so the browser does not load both the npm SDK bundle and the hosted SDK scripts in the same runtime.
 
 For preview workspace deploys, attach the same required secrets/variables (or variable
 sets) to the preview workspace as production.

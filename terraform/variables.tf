@@ -1048,6 +1048,21 @@ variable "app_log_openobserve_logs_endpoint" {
   }
 }
 
+variable "app_log_openobserve_rum_script_url" {
+  description = "Browser URL for the hosted OpenObserve RUM bundle. Use a same-origin path when the workflow vendors the SDK assets."
+  type        = string
+  default     = "/openobserve/openobserve-rum.js"
+  nullable    = false
+
+  validation {
+    condition = (
+      trimspace(var.app_log_openobserve_rum_script_url) == "" ||
+      can(regex("^(https?://|/[^/])", trimspace(var.app_log_openobserve_rum_script_url)))
+    )
+    error_message = "app_log_openobserve_rum_script_url must be empty, an http(s) URL, or a same-origin path beginning with /."
+  }
+}
+
 variable "app_log_openobserve_proxy_rum_path" {
   description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives RUM payloads."
   type        = string
@@ -1139,6 +1154,13 @@ variable "app_log_openobserve_browser_rum_version" {
   description = "OpenObserve browser SDK package version used to vendor the RUM and Logs browser bundles."
   type        = string
   default     = "0.4.1"
+  nullable    = false
+}
+
+variable "app_log_openobserve_npm_sdk_enabled" {
+  description = "Set true only when using bundled npm OpenObserve SDK initialization instead of the hosted browser scripts."
+  type        = bool
+  default     = false
   nullable    = false
 }
 

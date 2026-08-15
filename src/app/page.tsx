@@ -149,6 +149,15 @@ function resolveRuntimeGraphqlHttpUrl(requestHeaders: Headers): string {
   return `${protocol}://${host}/graphql`;
 }
 
+function resolveRequestOrigin(requestHeaders: Headers): string {
+  const host = asNonEmptyString(requestHeaders.get("x-forwarded-host"))
+    || asNonEmptyString(requestHeaders.get("host"));
+  if (!host) {
+    return "";
+  }
+  return `${resolveRequestProtocol(requestHeaders)}://${host}`;
+}
+
 function resolveRuntimeGraphqlWsUrl(httpUrl: string): string {
   const explicit = asNonEmptyString(process.env.APP_GRAPHQL_WS_URL);
   if (explicit) {
@@ -633,6 +642,47 @@ function normalizeBrowserScriptUrl(value: unknown): string {
   return "";
 }
 
+function normalizeScriptUrlForComparison(value: string, requestOrigin: string): string {
+  const normalized = normalizeBrowserScriptUrl(value);
+  if (!normalized) {
+    return "";
+  }
+
+  try {
+    return new URL(normalized, requestOrigin || "https://app.local").href;
+  } catch {
+    return normalized;
+  }
+}
+
+function collectRenderedScriptUrls(html: string, requestOrigin: string): Set<string> {
+  const scriptUrls = new Set<string>();
+  const scriptTagPattern =
+    /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+))[^>]*>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = scriptTagPattern.exec(html))) {
+    const normalized = normalizeScriptUrlForComparison(
+      match[1] ?? match[2] ?? match[3] ?? "",
+      requestOrigin,
+    );
+    if (normalized) {
+      scriptUrls.add(normalized);
+    }
+  }
+
+  return scriptUrls;
+}
+
+function renderedHtmlHasScriptUrl(
+  scriptUrls: Set<string>,
+  scriptUrl: string,
+  requestOrigin: string,
+): boolean {
+  const normalized = normalizeScriptUrlForComparison(scriptUrl, requestOrigin);
+  return Boolean(normalized && scriptUrls.has(normalized));
+}
+
 function resolveOpenObserveLogsScriptUrl(
   openObserveRumConfig: Record<string, unknown>,
   openObserveRumScriptUrl: string,
@@ -822,6 +872,10 @@ function buildOpenObserveRumBootstrapScript(
     if (!config || typeof config !== "object") {
       return;
     }
+    if (window.__SUNCOAST_OPENOBSERVE_BOOTSTRAPPED__) {
+      return;
+    }
+    window.__SUNCOAST_OPENOBSERVE_BOOTSTRAPPED__ = true;
 
     function buildSdkProxy(options) {
       var targetPath =
@@ -931,6 +985,8 @@ function buildOpenObserveRumBootstrapScript(
           try {
             candidate.init(config);
             rumApi = candidate;
+            window.openobserveRum = candidate;
+            window.OO_RUM = candidate;
             return true;
           } catch (_error) {}
         }
@@ -965,6 +1021,8 @@ function buildOpenObserveRumBootstrapScript(
           try {
             candidate.init(logsConfig);
             logsApi = candidate;
+            window.openobserveLogs = candidate;
+            window.OO_LOGS = candidate;
             return true;
           } catch (_error) {}
         }
@@ -1375,7 +1433,10 @@ export default async function HomePage(props: PageProps) {
     ? buildGoogleAnalyticsBootstrapScript(gaMeasurementId)
     : "";
   const openObserveRumConfig = asRecord(content.analyticsOpenObserveRumConfig);
-  const openObserveRumScriptUrl = asNonEmptyString(content.analyticsOpenObserveRumScriptUrl);
+  const openObserveRumScriptUrl =
+    asNonEmptyString(content.analyticsOpenObserveRumScriptUrl) ??
+    asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL) ??
+    "";
   const openObserveRumProxyUrl =
     asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_RUM_ENDPOINT) ??
     asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_ENDPOINT) ??
@@ -1469,10 +1530,22 @@ export default async function HomePage(props: PageProps) {
       false,
     );
   }
+  const requestOrigin = resolveRequestOrigin(requestHeaders);
+  const renderedScriptUrls = collectRenderedScriptUrls(renderedHtml, requestOrigin);
   const normalizedOpenObserveRumScriptUrl = normalizeBrowserScriptUrl(openObserveRumScriptUrl);
   const openObserveLogsScriptUrl = normalizedOpenObserveRumScriptUrl
     ? resolveOpenObserveLogsScriptUrl(openObserveRumConfig, normalizedOpenObserveRumScriptUrl)
     : "";
+  const shouldInjectOpenObserveRumScript =
+    Boolean(normalizedOpenObserveRumScriptUrl) &&
+    !renderedHtmlHasScriptUrl(
+      renderedScriptUrls,
+      normalizedOpenObserveRumScriptUrl,
+      requestOrigin,
+    );
+  const shouldInjectOpenObserveLogsScript =
+    Boolean(openObserveLogsScriptUrl) &&
+    !renderedHtmlHasScriptUrl(renderedScriptUrls, openObserveLogsScriptUrl, requestOrigin);
   const openObserveRumBootstrapScript = normalizedOpenObserveRumScriptUrl
     ? buildOpenObserveRumBootstrapScript(
         openObserveRumConfig,
@@ -1480,6 +1553,9 @@ export default async function HomePage(props: PageProps) {
         openObserveLogsProxyUrl,
       )
     : "";
+  const openObserveUseNpmSdk = !normalizedOpenObserveRumScriptUrl
+    ? parseBooleanFlag(process.env.APP_LOG_OPENOBSERVE_NPM_SDK_ENABLED, false)
+    : false;
   const clientLogMinLevel = parseLogLevel(
     asNonEmptyString(process.env.APP_LOG_CLIENT_MIN_LEVEL) ??
       asNonEmptyString(process.env.NEXT_PUBLIC_SUNCOAST_LOG_LEVEL),
@@ -1733,13 +1809,15 @@ export default async function HomePage(props: PageProps) {
       ) : null}
       {normalizedOpenObserveRumScriptUrl ? (
         <>
-          <Script
-            id="cms-openobserve-rum-script"
-            strategy="afterInteractive"
-            nonce={nonce}
-            src={normalizedOpenObserveRumScriptUrl}
-          />
-          {openObserveLogsScriptUrl ? (
+          {shouldInjectOpenObserveRumScript ? (
+            <Script
+              id="cms-openobserve-rum-script"
+              strategy="afterInteractive"
+              nonce={nonce}
+              src={normalizedOpenObserveRumScriptUrl}
+            />
+          ) : null}
+          {shouldInjectOpenObserveLogsScript ? (
             <Script
               id="cms-openobserve-logs-script"
               strategy="afterInteractive"
@@ -1757,7 +1835,7 @@ export default async function HomePage(props: PageProps) {
           ) : null}
         </>
       ) : null}
-      {!normalizedOpenObserveRumScriptUrl ? (
+      {openObserveUseNpmSdk ? (
         <OpenObserveTelemetry
           authConfig={authConfig}
           config={openObserveRumConfig}

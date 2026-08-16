@@ -114,7 +114,7 @@ const STATE_STORAGE_KEY = "suncoast:shell:browser-notifications:state:v1";
 const DISABLED_BY_USER_STORAGE_KEY = "suncoast:shell:browser-notifications:disabled-by-user:v1";
 const LINK_SETTINGS_STORAGE_KEY = "suncoast:shell:browser-notifications:link-settings:v1";
 const EVENT_NAME = "suncoast-browser-notifications";
-const FALLBACK_CHANNELS: FallbackChannel[] = ["email", "sms"];
+const FALLBACK_CHANNELS: FallbackChannel[] = [];
 
 const initialAuthState: AuthState = {
   status: "idle",
@@ -563,7 +563,7 @@ function supportFromState(state: BrowserNotificationState): BrowserNotificationS
 
 function contextFromState(state: BrowserNotificationState, input?: { threadId?: string; fallbackChannels?: FallbackChannel[] }): BrowserNotificationContext {
   const contextId = createUuid();
-  const fallbackChannels = input?.fallbackChannels?.length ? input.fallbackChannels : FALLBACK_CHANNELS;
+  const fallbackChannels = Array.isArray(input?.fallbackChannels) ? input.fallbackChannels : FALLBACK_CHANNELS;
   const notificationLink = readNotificationLinkSettings(
     state.user,
     state.browser_push.browser_installation_id,

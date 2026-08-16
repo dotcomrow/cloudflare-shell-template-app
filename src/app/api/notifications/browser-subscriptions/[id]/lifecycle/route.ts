@@ -120,7 +120,7 @@ export async function POST(
         user_agent: userAgent || undefined,
         permission,
         supported,
-        fallback_channels: ["email", "sms"],
+        fallback_channels: [],
         metadata: {
           ...metadata,
           lifecycle_subscription_id: subscriptionId,

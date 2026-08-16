@@ -370,6 +370,10 @@ const OPENOBSERVE_PROXY_LOG_PATH = readOpenObservePath(
 const OPENOBSERVE_PROXY_HMAC_SECRET = asNonEmptyString(
   process.env.APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET,
 );
+const OPENOBSERVE_DIRECT_INTAKE_SITE = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_SITE);
+const OPENOBSERVE_DIRECT_INTAKE_INSECURE_HTTP = /^(1|true|yes|on)$/i.test(
+  asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_INSECURE_HTTP),
+);
 
 function normalizeLevel(value: unknown): LogLevel | null {
   if (typeof value !== "string") {
@@ -488,6 +492,30 @@ function resolveOpenObserveProxyUrlCandidates(
   return buildOpenObserveProxyUrlCandidates(parsedBase, kind, forwardTarget);
 }
 
+function buildOpenObserveDirectIntakeUrl(
+  forwardTarget?: OpenObserveForwardTarget | null,
+): string {
+  if (!forwardTarget || !OPENOBSERVE_DIRECT_INTAKE_SITE) {
+    return "";
+  }
+
+  const rawSite = OPENOBSERVE_DIRECT_INTAKE_SITE.trim();
+  const siteUrl = /^https?:\/\//i.test(rawSite)
+    ? rawSite
+    : `${OPENOBSERVE_DIRECT_INTAKE_INSECURE_HTTP ? "http" : "https"}://${rawSite}`;
+
+  try {
+    const parsed = new URL(siteUrl);
+    const basePath = normalizePath(parsed.pathname) || "/";
+    parsed.pathname = resolveProxyPath(basePath, forwardTarget.pathname);
+    parsed.search = forwardTarget.search;
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
 function summarizeForwardError(value: unknown): string {
   if (value === null || value === undefined) {
     return "unknown";
@@ -531,6 +559,53 @@ function toFetchBody(body: ProxyBody): BodyInit {
     return body;
   }
   return new Blob([toArrayBuffer(body)]);
+}
+
+async function forwardToOpenObserveDirectIntake(
+  request: NextRequest,
+  body: ProxyBody,
+  forwardTarget?: OpenObserveForwardTarget | null,
+): Promise<ForwardResult> {
+  const directUrl = buildOpenObserveDirectIntakeUrl(forwardTarget);
+  if (!directUrl) {
+    return {
+      sent: false,
+      reason: OPENOBSERVE_DIRECT_INTAKE_SITE ? "direct_invalid_target" : "direct_no_site",
+    };
+  }
+
+  const headers: Record<string, string> = {};
+  const requestContentType = asNonEmptyString(request.headers.get("content-type"));
+  if (requestContentType) {
+    headers["content-type"] = requestContentType;
+  }
+
+  try {
+    const response = await fetch(directUrl, {
+      method: "POST",
+      headers,
+      body: toFetchBody(body),
+      keepalive: true,
+    });
+
+    if (response.ok) {
+      return {
+        sent: true,
+        status: response.status,
+      };
+    }
+
+    return {
+      sent: false,
+      status: response.status,
+      reason: `direct_upstream_${response.status}`,
+    };
+  } catch (error) {
+    return {
+      sent: false,
+      reason: `direct_${summarizeForwardError(error)}`,
+    };
+  }
 }
 
 async function buildOpenObserveProxyHeaders(
@@ -586,8 +661,43 @@ async function forwardToOpenObserveProxy(
   body: ProxyBody,
   forwardTarget?: OpenObserveForwardTarget | null,
 ): Promise<ForwardResult> {
+  const tryDirectIntake = async (proxyFailure?: ForwardResult): Promise<ForwardResult> => {
+    if (!forwardTarget) {
+      return proxyFailure ?? {
+        sent: false,
+        reason: "direct_requires_forward_target",
+      };
+    }
+
+    const directResult = await forwardToOpenObserveDirectIntake(request, body, forwardTarget);
+    if (directResult.sent) {
+      log.debug("openobserve_direct_intake_forward_succeeded", {
+        path: request.nextUrl.pathname,
+        kind,
+        forwardPath: forwardTarget.pathname,
+        forwardTrackType: forwardTarget.trackType,
+        proxyStatus: proxyFailure?.status ?? null,
+      });
+      return directResult;
+    }
+
+    if (proxyFailure) {
+      return {
+        sent: false,
+        status: directResult.status ?? proxyFailure.status,
+        reason: `${proxyFailure.reason ?? "proxy_failed"}; ${directResult.reason ?? "direct_failed"}`,
+      };
+    }
+
+    return directResult;
+  };
+
   const proxyUrls = resolveOpenObserveProxyUrlCandidates(kind, forwardTarget);
   if (proxyUrls.length === 0) {
+    const directResult = await tryDirectIntake();
+    if (directResult.sent || directResult.reason !== "direct_no_site") {
+      return directResult;
+    }
     return {
       sent: false,
       reason: OPENOBSERVE_PROXY_URL ? "disabled_invalid_target" : "disabled_no_url",
@@ -603,6 +713,10 @@ async function forwardToOpenObserveProxy(
     !proxyAuthHeaders[RUM_PROXY_TIMESTAMP_HEADER] ||
     !proxyAuthHeaders[RUM_PROXY_SIGNATURE_HEADER]
   ) {
+    const directResult = await tryDirectIntake();
+    if (directResult.sent || directResult.reason !== "direct_no_site") {
+      return directResult;
+    }
     return {
       sent: false,
       reason: OPENOBSERVE_PROXY_HMAC_SECRET ? "signature_build_failed" : "missing_proxy_signature_secret",
@@ -652,6 +766,9 @@ async function forwardToOpenObserveProxy(
       }
 
       if (response.status !== 404 || index + 1 >= proxyUrls.length) {
+        if (response.status === 404) {
+          return tryDirectIntake(candidateResult);
+        }
         return candidateResult;
       }
       lastFailure = candidateResult;
@@ -665,18 +782,20 @@ async function forwardToOpenObserveProxy(
     }
 
     if (lastFailure) {
-      return OPENOBSERVE_PROXY_DEBUG
+      const debugFailure = OPENOBSERVE_PROXY_DEBUG
         ? {
             ...lastFailure,
             reason: `${lastFailure.reason}: tried=${attemptedPaths.length}:${attemptedPaths.join(" -> ")}`,
           }
         : lastFailure;
+      return tryDirectIntake(debugFailure);
     }
   } catch (error) {
-    return {
+    const proxyFailure = {
       sent: false,
       reason: summarizeForwardError(error),
     };
+    return tryDirectIntake(proxyFailure);
   }
 
   return {

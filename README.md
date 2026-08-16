@@ -338,6 +338,11 @@ OpenObserve is page opt-in by default: a page must set `analytics_openobserve_ru
 For script-based CMS configuration, `analytics_openobserve_rum_script_url` may be either an absolute `http(s)` URL or a safe same-origin rooted path such as `/openobserve/openobserve-rum.js`; when an opted-in page leaves the script URL unset, the shell uses `APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL`. When the resolved script URL points at `openobserve-rum.js`, the shell derives the sibling `openobserve-logs.js` URL automatically. The npm `prebuild` hook downloads the matching OpenObserve npm tarballs and writes generated browser SDK assets under `/public/openobserve/` before Next/OpenNext builds the deploy artifact, including the RUM replay/profiling chunks under `/public/openobserve/chunks/`. Keep `app_log_openobserve_npm_sdk_enabled=false` for hosted-script deployments so the browser does not load both the npm SDK bundle and the hosted SDK scripts in the same runtime.
 The browser SDK proxy forwards native OpenObserve intake paths from the `o2forward` query, including `/rum/v1/{org}/rum`, `/logs`, `/replay`, and `/profile`. It first tries the configured HMAC proxy, then falls back to direct server-side native intake through `APP_LOG_OPENOBSERVE_SITE` or the allowlisted SDK `o2site` fallback when the proxy does not support a native path. Session replay and profiling uploads use multipart `FormData`, not JSON, so any upstream proxy must preserve paths, query strings, raw request bytes, and `Content-Type`.
 
+Use `npm run diagnose:hydration -- --url https://www.suncoast.systems/` after
+deployment to inspect the initial HTML for common hydration risks such as
+browser-repaired CMS markup, duplicate CMS ids, and third-party scripts injected
+before React hydrates.
+
 For preview workspace deploys, attach the same required secrets/variables (or variable
 sets) to the preview workspace as production.
 

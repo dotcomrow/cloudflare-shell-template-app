@@ -8,6 +8,7 @@
     "start": "npm run cf:preview",
     "prebuild": "node scripts/vendor-openobserve-browser-sdk.mjs",
     "build": "next build --webpack",
+    "diagnose:hydration": "node scripts/diagnose-hydration-page.mjs",
     "lint": "eslint . --ext .js,.jsx,.ts,.tsx",
     "openobserve:vendor": "node scripts/vendor-openobserve-browser-sdk.mjs",
     "deploy": "npm run cf:build",

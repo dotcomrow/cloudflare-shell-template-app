@@ -127,6 +127,38 @@ const initialAuthState: AuthState = {
   error: null,
 };
 
+const initialBrowserPushState: BrowserPushState = withFallbackState({
+  supported: false,
+  available: false,
+  reason: "not_checked",
+  permission: "unsupported",
+  secure_context: false,
+  service_worker_supported: false,
+  push_manager_supported: false,
+  notification_supported: false,
+  service_worker_ready: false,
+  browser_installation_id: "",
+  subscription_id: null,
+  registration_status: "not_attempted",
+  registration_error: null,
+  disabled_by_user: false,
+});
+
+const initialNotificationLinkSettings: NotificationLinkSettings = {
+  persistent: false,
+  display_name: "",
+  identity_type: "browser_link",
+  identity_key: "",
+  updated_at: "",
+};
+
+const initialBrowserNotificationState: BrowserNotificationState = {
+  status: "unsupported",
+  user: readUserHint(initialAuthState),
+  browser_push: initialBrowserPushState,
+  updated_at: "",
+};
+
 function normalizePosition(value: string | null | undefined): WidgetDockPosition {
   const normalized = (value ?? "").trim().toLowerCase();
   if (
@@ -756,11 +788,10 @@ export default function ShellBrowserNotifications({
   const resolvedPosition = normalizePosition(position);
   const [languageTag, setLanguageTag] = useState("en");
   const [authState, setAuthState] = useState<AuthState>(initialAuthState);
-  const [state, setState] = useState<BrowserNotificationState>(() => createState(createBaseBrowserPushState(), initialAuthState));
-  const [notificationLinkSettings, setNotificationLinkSettings] = useState<NotificationLinkSettings>(() => {
-    const browserPush = createBaseBrowserPushState();
-    return readNotificationLinkSettings(readUserHint(initialAuthState), browserPush.browser_installation_id, false);
-  });
+  const [state, setState] = useState<BrowserNotificationState>(initialBrowserNotificationState);
+  const [notificationLinkSettings, setNotificationLinkSettings] = useState<NotificationLinkSettings>(
+    initialNotificationLinkSettings,
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState<"enable" | "disable" | "save" | null>(null);
   const [lastError, setLastError] = useState("");
@@ -1186,10 +1217,7 @@ export default function ShellBrowserNotifications({
     );
     publishNotificationLinkSettings(nextSettings);
   }, [
-    authState.accessToken,
-    authState.idToken,
-    authState.isAuthenticated,
-    authState.profile,
+    authState,
     publishNotificationLinkSettings,
   ]);
 
@@ -1232,7 +1260,7 @@ export default function ShellBrowserNotifications({
     }
     autoRegistrationKeyRef.current = autoRegistrationKey;
     void ensureRegistered(false);
-  }, [authState.accessToken, authState.idToken, authState.isAuthenticated, ensureRegistered]);
+  }, [authState, ensureRegistered]);
 
   useEffect(() => {
     if (!menuOpen) {

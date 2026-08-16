@@ -628,6 +628,33 @@ function normalizeOpenObserveRumConfig(value: Record<string, unknown>): Record<s
   return normalized;
 }
 
+function hasOpenObserveRumConfigValue(value: unknown): boolean {
+  if (typeof value === "string") {
+    return value.trim().length > 0;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value);
+  }
+  if (typeof value === "boolean") {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => hasOpenObserveRumConfigValue(entry));
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value).some(
+      ([key, entry]) => !key.startsWith("__") && hasOpenObserveRumConfigValue(entry),
+    );
+  }
+  return false;
+}
+
+function hasOpenObserveRumConfig(config: Record<string, unknown>): boolean {
+  return Object.entries(config).some(
+    ([key, value]) => !key.startsWith("__") && hasOpenObserveRumConfigValue(value),
+  );
+}
+
 function normalizeBrowserScriptUrl(value: unknown): string {
   const candidate = asNonEmptyString(typeof value === "string" ? value : undefined);
   if (!candidate || /[<>\\]/.test(candidate)) {
@@ -885,7 +912,12 @@ function buildOpenObserveRumBootstrapScript(
       var target = parameters ? targetPath + "?" + parameters : targetPath;
       var localEndpoint = /\\/logs(?:$|[/?#])/.test(targetPath) ? logsEndpoint : rumEndpoint;
       var separator = localEndpoint.indexOf("?") >= 0 ? "&" : "?";
-      return localEndpoint + separator + "o2forward=" + encodeURIComponent(target);
+      var proxyUrl = localEndpoint + separator + "o2forward=" + encodeURIComponent(target);
+      var site = typeof config.site === "string" ? config.site.trim() : "";
+      if (site) {
+        proxyUrl += "&o2site=" + encodeURIComponent(site);
+      }
+      return proxyUrl;
     }
 
     config.proxy = buildSdkProxy;
@@ -1432,11 +1464,23 @@ export default async function HomePage(props: PageProps) {
   const gaBootstrapScript = gaMeasurementId
     ? buildGoogleAnalyticsBootstrapScript(gaMeasurementId)
     : "";
-  const openObserveRumConfig = asRecord(content.analyticsOpenObserveRumConfig);
-  const openObserveRumScriptUrl =
-    asNonEmptyString(content.analyticsOpenObserveRumScriptUrl) ??
-    asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL) ??
-    "";
+  const cmsOpenObserveRumConfig = asRecord(content.analyticsOpenObserveRumConfig);
+  const cmsOpenObserveRumScriptUrl = asNonEmptyString(content.analyticsOpenObserveRumScriptUrl) ?? "";
+  const openObserveGlobalEnabled = parseBooleanFlag(
+    process.env.APP_LOG_OPENOBSERVE_GLOBAL_ENABLED,
+    false,
+  );
+  const openObserveRumEnabled = Boolean(
+    cmsOpenObserveRumScriptUrl ||
+      hasOpenObserveRumConfig(cmsOpenObserveRumConfig) ||
+      openObserveGlobalEnabled,
+  );
+  const openObserveRumConfig = openObserveRumEnabled ? { ...cmsOpenObserveRumConfig } : {};
+  const openObserveRumScriptUrl = openObserveRumEnabled
+    ? cmsOpenObserveRumScriptUrl ||
+      asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL) ||
+      ""
+    : "";
   const openObserveRumProxyUrl =
     asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_RUM_ENDPOINT) ??
     asNonEmptyString(process.env.APP_LOG_CLIENT_SERVER_ENDPOINT) ??
@@ -1553,7 +1597,7 @@ export default async function HomePage(props: PageProps) {
         openObserveLogsProxyUrl,
       )
     : "";
-  const openObserveUseNpmSdk = !normalizedOpenObserveRumScriptUrl
+  const openObserveUseNpmSdk = openObserveRumEnabled && !normalizedOpenObserveRumScriptUrl
     ? parseBooleanFlag(process.env.APP_LOG_OPENOBSERVE_NPM_SDK_ENABLED, false)
     : false;
   const clientLogMinLevel = parseLogLevel(

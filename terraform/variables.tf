@@ -1063,6 +1063,13 @@ variable "app_log_openobserve_rum_script_url" {
   }
 }
 
+variable "app_log_openobserve_global_enabled" {
+  description = "When true, deployment-wide OpenObserve env defaults enable RUM on pages that do not have CMS OpenObserve fields set."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "app_log_openobserve_proxy_rum_path" {
   description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives RUM payloads."
   type        = string
@@ -1093,6 +1100,13 @@ variable "app_log_openobserve_site" {
   description = "OpenObserve browser SDK intake host, for example openobserve.teleport.app.suncoast.systems."
   type        = string
   default     = ""
+  nullable    = false
+}
+
+variable "app_log_openobserve_site_allowlist" {
+  description = "Comma-separated hostnames or suffixes accepted from browser SDK o2site fallback when app_log_openobserve_site is unset."
+  type        = string
+  default     = ".suncoast.systems"
   nullable    = false
 }
 

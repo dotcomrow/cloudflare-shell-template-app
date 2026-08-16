@@ -97,13 +97,15 @@ function sanitizeSdkConfig(config: Record<string, unknown>): Record<string, unkn
 function buildOpenObserveProxy(
   rumEndpoint: string,
   logsEndpoint: string,
+  site: string,
 ): (options: OpenObserveProxyOptions) => string {
   return ({ path = "", parameters = "" }: OpenObserveProxyOptions): string => {
     const targetPath = path.trim();
     const target = parameters ? `${targetPath}?${parameters}` : targetPath;
     const localEndpoint = /\/logs(?:$|[/?#])/.test(targetPath) ? logsEndpoint : rumEndpoint;
     const separator = localEndpoint.includes("?") ? "&" : "?";
-    return `${localEndpoint}${separator}o2forward=${encodeURIComponent(target)}`;
+    const siteQuery = site ? `&o2site=${encodeURIComponent(site)}` : "";
+    return `${localEndpoint}${separator}o2forward=${encodeURIComponent(target)}${siteQuery}`;
   };
 }
 
@@ -125,7 +127,7 @@ function buildRumConfig(
     applicationId,
     clientToken,
     site,
-    proxy: buildOpenObserveProxy(rumEndpoint, logsEndpoint),
+    proxy: buildOpenObserveProxy(rumEndpoint, logsEndpoint, site),
     trackResources: asBoolean(sanitized.trackResources, true),
     trackLongTasks: asBoolean(sanitized.trackLongTasks, true),
     trackUserInteractions: asBoolean(sanitized.trackUserInteractions, true),
@@ -152,7 +154,7 @@ function buildLogsConfig(
     ...sanitized,
     clientToken,
     site,
-    proxy: buildOpenObserveProxy(rumEndpoint, logsEndpoint),
+    proxy: buildOpenObserveProxy(rumEndpoint, logsEndpoint, site),
     forwardErrorsToLogs: asBoolean(sanitized.forwardErrorsToLogs, true),
     sessionSampleRate: asNumberInRange(sanitized.sessionSampleRate, 100, 0, 100),
     silentMultipleInit: true,

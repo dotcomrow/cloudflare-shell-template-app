@@ -25,6 +25,10 @@ type ForwardResult = {
   status?: number;
   reason?: string;
 };
+type OpenObserveDirectSiteResolution = {
+  url: URL | null;
+  reason: string;
+};
 
 const DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024;
 const DEFAULT_MAX_EVENTS = 120;
@@ -370,10 +374,119 @@ const OPENOBSERVE_PROXY_LOG_PATH = readOpenObservePath(
 const OPENOBSERVE_PROXY_HMAC_SECRET = asNonEmptyString(
   process.env.APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET,
 );
+const DEFAULT_OPENOBSERVE_DIRECT_SITE_ALLOWLIST = ".suncoast.systems";
+const OPENOBSERVE_DIRECT_SITE_QUERY_PARAM = "o2site";
 const OPENOBSERVE_DIRECT_INTAKE_SITE = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_SITE);
 const OPENOBSERVE_DIRECT_INTAKE_INSECURE_HTTP = /^(1|true|yes|on)$/i.test(
   asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_INSECURE_HTTP),
 );
+const OPENOBSERVE_DIRECT_INTAKE_SITE_ALLOWLIST = parseOpenObserveSiteAllowlist(
+  process.env.APP_LOG_OPENOBSERVE_SITE_ALLOWLIST,
+);
+
+function parseOpenObserveSiteAllowlist(value: string | undefined): string[] {
+  const source = asNonEmptyString(value) || DEFAULT_OPENOBSERVE_DIRECT_SITE_ALLOWLIST;
+  return source
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function normalizeOpenObserveHostPattern(value: string): string {
+  let normalized = value.trim().toLowerCase();
+  if (normalized.startsWith("*.")) {
+    normalized = normalized.slice(1);
+  }
+  return normalized.replace(/\.+$/, "");
+}
+
+function isOpenObserveDirectHostAllowed(hostname: string): boolean {
+  const normalizedHostname = hostname.trim().toLowerCase().replace(/\.+$/, "");
+  if (!normalizedHostname || normalizedHostname.includes(":")) {
+    return false;
+  }
+
+  return OPENOBSERVE_DIRECT_INTAKE_SITE_ALLOWLIST.some((entry) => {
+    const pattern = normalizeOpenObserveHostPattern(entry);
+    if (!pattern) {
+      return false;
+    }
+    if (pattern.startsWith(".")) {
+      const suffix = pattern.slice(1);
+      return normalizedHostname === suffix || normalizedHostname.endsWith(pattern);
+    }
+    return normalizedHostname === pattern;
+  });
+}
+
+function parseOpenObserveDirectIntakeSite(
+  value: string,
+  trusted: boolean,
+): URL | null {
+  const rawSite = asNonEmptyString(value);
+  if (!rawSite || rawSite.startsWith("//") || /[\s\\<>]/.test(rawSite)) {
+    return null;
+  }
+
+  const siteUrl = /^https?:\/\//i.test(rawSite)
+    ? rawSite
+    : `${OPENOBSERVE_DIRECT_INTAKE_INSECURE_HTTP ? "http" : "https"}://${rawSite}`;
+
+  try {
+    const parsed = new URL(siteUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    if (!trusted && parsed.protocol !== "https:" && !OPENOBSERVE_DIRECT_INTAKE_INSECURE_HTTP) {
+      return null;
+    }
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    if (!trusted && (parsed.pathname !== "/" || parsed.search || parsed.hash)) {
+      return null;
+    }
+    if (!trusted && !isOpenObserveDirectHostAllowed(parsed.hostname)) {
+      return null;
+    }
+    parsed.hash = "";
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function resolveOpenObserveDirectIntakeSite(request: NextRequest): OpenObserveDirectSiteResolution {
+  const configuredSite = parseOpenObserveDirectIntakeSite(OPENOBSERVE_DIRECT_INTAKE_SITE, true);
+  if (configuredSite) {
+    return {
+      url: configuredSite,
+      reason: "",
+    };
+  }
+  if (OPENOBSERVE_DIRECT_INTAKE_SITE) {
+    return {
+      url: null,
+      reason: "direct_invalid_target",
+    };
+  }
+
+  const forwardedSite = asNonEmptyString(
+    request.nextUrl.searchParams.get(OPENOBSERVE_DIRECT_SITE_QUERY_PARAM),
+  );
+  if (!forwardedSite) {
+    return {
+      url: null,
+      reason: "direct_no_site",
+    };
+  }
+
+  const querySite = parseOpenObserveDirectIntakeSite(forwardedSite, false);
+  return {
+    url: querySite,
+    reason: querySite ? "" : "direct_site_not_allowed",
+  };
+}
 
 function normalizeLevel(value: unknown): LogLevel | null {
   if (typeof value !== "string") {
@@ -493,26 +606,39 @@ function resolveOpenObserveProxyUrlCandidates(
 }
 
 function buildOpenObserveDirectIntakeUrl(
+  request: NextRequest,
   forwardTarget?: OpenObserveForwardTarget | null,
-): string {
-  if (!forwardTarget || !OPENOBSERVE_DIRECT_INTAKE_SITE) {
-    return "";
+): { url: string; reason: string } {
+  if (!forwardTarget) {
+    return {
+      url: "",
+      reason: "direct_requires_forward_target",
+    };
   }
 
-  const rawSite = OPENOBSERVE_DIRECT_INTAKE_SITE.trim();
-  const siteUrl = /^https?:\/\//i.test(rawSite)
-    ? rawSite
-    : `${OPENOBSERVE_DIRECT_INTAKE_INSECURE_HTTP ? "http" : "https"}://${rawSite}`;
+  const siteResolution = resolveOpenObserveDirectIntakeSite(request);
+  if (!siteResolution.url) {
+    return {
+      url: "",
+      reason: siteResolution.reason,
+    };
+  }
 
   try {
-    const parsed = new URL(siteUrl);
+    const parsed = new URL(siteResolution.url.toString());
     const basePath = normalizePath(parsed.pathname) || "/";
     parsed.pathname = resolveProxyPath(basePath, forwardTarget.pathname);
     parsed.search = forwardTarget.search;
     parsed.hash = "";
-    return parsed.toString();
+    return {
+      url: parsed.toString(),
+      reason: "",
+    };
   } catch {
-    return "";
+    return {
+      url: "",
+      reason: "direct_invalid_target",
+    };
   }
 }
 
@@ -566,11 +692,11 @@ async function forwardToOpenObserveDirectIntake(
   body: ProxyBody,
   forwardTarget?: OpenObserveForwardTarget | null,
 ): Promise<ForwardResult> {
-  const directUrl = buildOpenObserveDirectIntakeUrl(forwardTarget);
-  if (!directUrl) {
+  const directTarget = buildOpenObserveDirectIntakeUrl(request, forwardTarget);
+  if (!directTarget.url) {
     return {
       sent: false,
-      reason: OPENOBSERVE_DIRECT_INTAKE_SITE ? "direct_invalid_target" : "direct_no_site",
+      reason: directTarget.reason,
     };
   }
 
@@ -581,7 +707,7 @@ async function forwardToOpenObserveDirectIntake(
   }
 
   try {
-    const response = await fetch(directUrl, {
+    const response = await fetch(directTarget.url, {
       method: "POST",
       headers,
       body: toFetchBody(body),

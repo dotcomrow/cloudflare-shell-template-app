@@ -424,6 +424,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_GLOBAL_ENABLED"
+      text = tostring(var.app_log_openobserve_global_enabled)
+    },
+    {
+      type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_CLIENT_TOKEN"
       text = var.app_log_openobserve_client_token
     },
@@ -436,6 +441,11 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_SITE"
       text = var.app_log_openobserve_site
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_SITE_ALLOWLIST"
+      text = var.app_log_openobserve_site_allowlist
     },
     {
       type = "plain_text"

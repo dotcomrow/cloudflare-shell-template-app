@@ -36,6 +36,7 @@ export type ShellUiText = {
   authSignIn: string;
   authSigningIn: string;
   authProfile: string;
+  authPreferences: string;
   authSignOut: string;
   themeToggleOpen: string;
   themeToggleClose: string;
@@ -98,6 +99,7 @@ const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
     authSignIn: "Sign in",
     authSigningIn: "Signing in...",
     authProfile: "Profile",
+    authPreferences: "Preferences",
     authSignOut: "Sign out",
     themeToggleOpen: "Open theme settings",
     themeToggleClose: "Close theme settings",

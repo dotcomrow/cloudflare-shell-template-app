@@ -530,6 +530,18 @@ export default function ShellAuthProfileButton({
       .catch((error) => setLocalError(error instanceof Error ? error.message : "Sign-out failed."));
   };
 
+  const onOpenInternalPreferences = () => {
+    setMenuOpen(false);
+    window.dispatchEvent(
+      new CustomEvent("suncoast:user-preferences:open", {
+        detail: {
+          source: "shell-auth-profile",
+          siteTag: normalizedSiteTag,
+        },
+      }),
+    );
+  };
+
   const headingText = state.isAuthenticated
     ? formatShellUiText(uiText.authSignedInAs, {
         user: displayName(state) || uiText.authUnknownUser,
@@ -589,6 +601,16 @@ export default function ShellAuthProfileButton({
                 >
                   {uiText.authProfile}
                 </a>
+              ) : null}
+              {normalizedSiteTag === "internal" ? (
+                <button
+                  type="button"
+                  className="shell-auth-control__menu-action"
+                  role="menuitem"
+                  onClick={onOpenInternalPreferences}
+                >
+                  {uiText.authPreferences}
+                </button>
               ) : null}
               <button
                 type="button"

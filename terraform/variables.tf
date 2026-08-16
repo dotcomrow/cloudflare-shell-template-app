@@ -1009,6 +1009,30 @@ variable "app_log_client_server_max_queue" {
   }
 }
 
+variable "app_log_ingest_max_request_bytes" {
+  description = "Max request body size accepted by the shell client-log ingestion endpoint."
+  type        = number
+  default     = 1048576
+  nullable    = false
+
+  validation {
+    condition     = var.app_log_ingest_max_request_bytes >= 1024 && var.app_log_ingest_max_request_bytes <= 1048576
+    error_message = "app_log_ingest_max_request_bytes must be between 1024 and 1048576."
+  }
+}
+
+variable "app_log_ingest_max_events" {
+  description = "Max event count accepted by the shell client-log ingestion endpoint."
+  type        = number
+  default     = 120
+  nullable    = false
+
+  validation {
+    condition     = var.app_log_ingest_max_events >= 1 && var.app_log_ingest_max_events <= 500
+    error_message = "app_log_ingest_max_events must be between 1 and 500."
+  }
+}
+
 variable "app_log_openobserve_proxy_url" {
   description = "Required OpenObserve proxy base URL used by server-side telemetry forwarding."
   type        = string
@@ -1070,6 +1094,18 @@ variable "app_log_openobserve_global_enabled" {
   nullable    = false
 }
 
+variable "app_log_openobserve_max_request_bytes" {
+  description = "Max raw OpenObserve browser SDK upload size accepted by the shell proxy endpoint. Replay and profiling uploads are multipart and can be larger than JSON RUM events."
+  type        = number
+  default     = 4194304
+  nullable    = false
+
+  validation {
+    condition     = var.app_log_openobserve_max_request_bytes >= 1024 && var.app_log_openobserve_max_request_bytes <= 8388608
+    error_message = "app_log_openobserve_max_request_bytes must be between 1024 and 8388608."
+  }
+}
+
 variable "app_log_openobserve_proxy_rum_path" {
   description = "Path on APP_LOG_OPENOBSERVE_PROXY_URL that receives RUM payloads."
   type        = string
@@ -1097,7 +1133,7 @@ variable "app_log_openobserve_application_id" {
 }
 
 variable "app_log_openobserve_site" {
-  description = "OpenObserve browser SDK intake host, for example openobserve.teleport.app.suncoast.systems."
+  description = "Unauthenticated OpenObserve browser SDK intake/proxy host. Do not use the shell/page host or the authenticated Teleport GUI host."
   type        = string
   default     = ""
   nullable    = false

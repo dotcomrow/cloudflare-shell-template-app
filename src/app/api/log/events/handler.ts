@@ -31,6 +31,8 @@ type OpenObserveDirectSiteResolution = {
 };
 
 const DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024;
+const DEFAULT_MAX_OPENOBSERVE_SDK_REQUEST_BYTES = 4 * 1024 * 1024;
+const MAX_OPENOBSERVE_SDK_REQUEST_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_EVENTS = 120;
 const DEFAULT_MAX_STRING_LENGTH = 320;
 const MAX_SANITIZE_DEPTH = 4;
@@ -949,10 +951,11 @@ async function forwardToOpenObserveProxy(
 
 export async function handleLogEventsRequest(request: NextRequest) {
   const maxRequestBytes = readPositiveInt(
-    process.env.APP_LOG_INGEST_MAX_REQUEST_BYTES,
-    DEFAULT_MAX_REQUEST_BYTES,
+    process.env.APP_LOG_OPENOBSERVE_MAX_REQUEST_BYTES ||
+      process.env.APP_LOG_INGEST_MAX_REQUEST_BYTES,
+    DEFAULT_MAX_OPENOBSERVE_SDK_REQUEST_BYTES,
     1024,
-    1024 * 1024,
+    MAX_OPENOBSERVE_SDK_REQUEST_BYTES,
   );
   const maxEvents = readPositiveInt(
     process.env.APP_LOG_INGEST_MAX_EVENTS,

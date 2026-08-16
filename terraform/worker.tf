@@ -399,6 +399,16 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_LOG_INGEST_MAX_REQUEST_BYTES"
+      text = tostring(var.app_log_ingest_max_request_bytes)
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_INGEST_MAX_EVENTS"
+      text = tostring(var.app_log_ingest_max_events)
+    },
+    {
+      type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_PROXY_URL"
       text = var.app_log_openobserve_proxy_url
     },
@@ -426,6 +436,11 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_GLOBAL_ENABLED"
       text = tostring(var.app_log_openobserve_global_enabled)
+    },
+    {
+      type = "plain_text"
+      name = "APP_LOG_OPENOBSERVE_MAX_REQUEST_BYTES"
+      text = tostring(var.app_log_openobserve_max_request_bytes)
     },
     {
       type = "plain_text"

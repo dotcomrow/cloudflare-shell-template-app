@@ -226,9 +226,10 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_log_openobserve_logs_endpoint` (optional; same-origin browser Logs SDK proxy endpoint, default `/api/log/events/v1/logs`)
 - `app_log_openobserve_rum_script_url` (optional; default `/openobserve/openobserve-rum.js`; hosted RUM SDK script URL used by pages that opt in)
 - `app_log_openobserve_global_enabled` (optional; default `false`; set `true` only to enable deployment-wide RUM on pages without CMS OpenObserve fields)
+- `app_log_openobserve_max_request_bytes` (optional; default `4194304`; max raw OpenObserve SDK upload size for RUM/replay/profile payloads)
 - `app_log_openobserve_client_token` (required by browser RUM SDK for automatic event capture)
 - `app_log_openobserve_application_id` (optional; fallback for `applicationId` if CMS config omits it)
-- `app_log_openobserve_site` (required unless CMS config provides `site`; OpenObserve browser SDK intake host, not the shell/page host)
+- `app_log_openobserve_site` (required unless CMS config provides `site`; unauthenticated OpenObserve intake/proxy host, not the shell/page host or Teleport GUI host)
 - `app_log_openobserve_site_allowlist` (optional; comma-separated hostnames/suffixes accepted from CMS-provided `site` for server-side direct intake fallback, default `.suncoast.systems`)
 - `app_log_openobserve_service` (optional; defaults to `project_name`)
 - `app_log_openobserve_env` (optional; defaults to `deployment_environment`)
@@ -252,8 +253,8 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_log_client_server_batch_size` (optional; default `20`)
 - `app_log_client_server_flush_ms` (optional; default `1500`)
 - `app_log_client_server_max_queue` (optional; default `200`)
-- `app_log_ingest_max_request_bytes` (optional; default `131072`)
-- `app_log_ingest_max_events` (optional; default `120`)
+- `app_log_ingest_max_request_bytes` (optional; default `1048576`; max shell client-log request body size)
+- `app_log_ingest_max_events` (optional; default `120`; max shell client-log events per batch)
 - `app_log_forward_gcp_enabled` (optional; default `false`)
 - OpenObserve RUM page config can optionally override client log wiring with `__forwardShellLogs`, `__logEventName`, and `__logEventMethodPath`.
 - `app_google_ads_client_id` (optional ads client id)
@@ -332,11 +333,11 @@ overwriting rules managed elsewhere.
 
 `APP_LOG_OPENOBSERVE_PROXY_URL` must be set explicitly to your OpenObserve proxy base endpoint.
 Set `APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET` (mapped from `app_log_openobserve_proxy_hmac_secret`) to the shared secret expected by `/v1/rum` and `/v1/logs`.
-Set `app_log_openobserve_site` to the OpenObserve browser SDK host unless every CMS page config provides `site`. Do not set `site` to the shell/page host such as `www-preview.suncoast.systems`; it must be the OpenObserve intake host such as `openobserve.teleport.app.suncoast.systems`. When the fixed Worker variable is unset, the shell includes the CMS-provided `site` as `o2site` on browser SDK proxy requests only when it is not the current page host, and the server accepts that fallback only when the hostname matches `app_log_openobserve_site_allowlist`.
+Set `app_log_openobserve_site` to the OpenObserve browser SDK intake/proxy host unless every CMS page config provides `site`. Do not set `site` to the shell/page host such as `www-preview.suncoast.systems`, and do not set it to the authenticated Teleport GUI host such as `openobserve.teleport.app.suncoast.systems`; those are not native browser intake hosts. For this deployment, use the OpenObserve origin proxy host `openobserve-origin.suncoast.systems`. When the fixed Worker variable is unset, the shell includes the CMS-provided `site` as `o2site` on browser SDK proxy requests only when it is not the current page host, and the server accepts that fallback only when the hostname matches `app_log_openobserve_site_allowlist`.
 You can usually leave `app_log_openobserve_rum_endpoint`, `app_log_openobserve_logs_endpoint`, `app_log_openobserve_rum_script_url`, `app_log_openobserve_proxy_rum_path`, `app_log_openobserve_proxy_log_path`, and `app_log_client_server_endpoint` unset and rely on defaults.
 OpenObserve is page opt-in by default: a page must set `analytics_openobserve_rum_script_url` or a non-empty `analytics_openobserve_rum_config` object. If both CMS fields are empty, the shell leaves OpenObserve out of that page unless `app_log_openobserve_global_enabled=true`.
 For script-based CMS configuration, `analytics_openobserve_rum_script_url` may be either an absolute `http(s)` URL or a safe same-origin rooted path such as `/openobserve/openobserve-rum.js`; when an opted-in page leaves the script URL unset, the shell uses `APP_LOG_OPENOBSERVE_RUM_SCRIPT_URL`. When the resolved script URL points at `openobserve-rum.js`, the shell derives the sibling `openobserve-logs.js` URL automatically. The npm `prebuild` hook downloads the matching OpenObserve npm tarballs and writes generated browser SDK assets under `/public/openobserve/` before Next/OpenNext builds the deploy artifact, including the RUM replay/profiling chunks under `/public/openobserve/chunks/`. Keep `app_log_openobserve_npm_sdk_enabled=false` for hosted-script deployments so the browser does not load both the npm SDK bundle and the hosted SDK scripts in the same runtime.
-The browser SDK proxy forwards native OpenObserve intake paths from the `o2forward` query, including `/rum/v1/{org}/rum`, `/logs`, `/replay`, and `/profile`. It first tries the configured HMAC proxy, then falls back to direct server-side native intake through `APP_LOG_OPENOBSERVE_SITE` or the allowlisted SDK `o2site` fallback when the proxy does not support a native path. Session replay and profiling uploads use multipart `FormData`, not JSON, so any upstream proxy must preserve paths, query strings, raw request bytes, and `Content-Type`.
+The browser SDK proxy forwards native OpenObserve intake paths from the `o2forward` query, including `/rum/v1/{org}/rum`, `/logs`, `/replay`, and `/profile`. It first tries the configured HMAC proxy, then falls back to direct server-side native intake through `APP_LOG_OPENOBSERVE_SITE` or the allowlisted SDK `o2site` fallback when the proxy does not support a native path. Session replay and profiling uploads use multipart `FormData`, not JSON, so any upstream proxy must preserve paths, query strings, raw request bytes, and `Content-Type`; the Teleport GUI host redirects these requests to the web launch flow and cannot be used for replay intake.
 
 Use `npm run diagnose:hydration -- --url https://www.suncoast.systems/` after
 deployment to inspect the initial HTML for common hydration risks such as

@@ -866,6 +866,9 @@ function buildOpenObserveRumBootstrapScript(
   openObserveRumConfig: Record<string, unknown>,
   fallbackEndpoint: string,
   fallbackLogsEndpoint: string,
+  rumScriptUrl: string,
+  logsScriptUrl: string,
+  nonce?: string,
 ): string {
   const sanitized = normalizeOpenObserveRumConfig(openObserveRumConfig);
   const endpoint = resolveOpenObserveRumEndpoint(sanitized, fallbackEndpoint);
@@ -886,6 +889,9 @@ function buildOpenObserveRumBootstrapScript(
   const configJson = JSON.stringify(config);
   const endpointJson = JSON.stringify(endpoint);
   const logsEndpointJson = JSON.stringify(logsEndpoint);
+  const rumScriptUrlJson = JSON.stringify(rumScriptUrl);
+  const logsScriptUrlJson = JSON.stringify(logsScriptUrl);
+  const nonceJson = JSON.stringify(nonce ?? "");
 
   return `(function () {
     var root = document.getElementById("cms-root");
@@ -896,6 +902,9 @@ function buildOpenObserveRumBootstrapScript(
     var config = ${configJson};
     var rumEndpoint = ${endpointJson};
     var logsEndpoint = ${logsEndpointJson};
+    var rumScriptUrl = ${rumScriptUrlJson};
+    var logsScriptUrl = ${logsScriptUrlJson};
+    var scriptNonce = ${nonceJson};
     if (!config || typeof config !== "object") {
       return;
     }
@@ -996,6 +1005,58 @@ function buildOpenObserveRumBootstrapScript(
     var logsApi = null;
     var replayStarted = false;
 
+    function normalizeScriptSrc(src) {
+      if (!src || typeof src !== "string") {
+        return "";
+      }
+      try {
+        return new URL(src, window.location.href).href;
+      } catch (_error) {
+        return src;
+      }
+    }
+
+    function documentHasScript(src) {
+      var normalizedSrc = normalizeScriptSrc(src);
+      if (!normalizedSrc) {
+        return false;
+      }
+      var scripts = document.querySelectorAll("script[src]");
+      for (var index = 0; index < scripts.length; index++) {
+        if (normalizeScriptSrc(scripts[index].getAttribute("src") || "") === normalizedSrc) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function loadScriptOnce(src, id) {
+      if (!src || typeof src !== "string") {
+        return;
+      }
+      var normalizedSrc = normalizeScriptSrc(src);
+      if (!normalizedSrc || documentHasScript(normalizedSrc)) {
+        return;
+      }
+      var loads = window.__SUNCOAST_OPENOBSERVE_SCRIPT_LOADS__;
+      if (!loads || typeof loads !== "object") {
+        loads = {};
+        window.__SUNCOAST_OPENOBSERVE_SCRIPT_LOADS__ = loads;
+      }
+      if (loads[normalizedSrc]) {
+        return;
+      }
+      loads[normalizedSrc] = true;
+      var script = document.createElement("script");
+      script.async = true;
+      script.src = src;
+      script.id = id;
+      if (scriptNonce) {
+        script.nonce = scriptNonce;
+      }
+      document.head.appendChild(script);
+    }
+
     function tryInitRum() {
       if (rumApi) {
         return true;
@@ -1082,6 +1143,12 @@ function buildOpenObserveRumBootstrapScript(
     var maxAttempts = 60;
     var initialRum = tryInitRum();
     var initialLogs = tryInitLogs();
+    if (!initialRum) {
+      loadScriptOnce(rumScriptUrl, "cms-openobserve-rum-script");
+    }
+    if (!initialLogs) {
+      loadScriptOnce(logsScriptUrl, "cms-openobserve-logs-script");
+    }
     if (initialRum) {
       afterInit();
     }
@@ -1595,6 +1662,9 @@ export default async function HomePage(props: PageProps) {
         openObserveRumConfig,
         openObserveRumProxyUrl ?? "",
         openObserveLogsProxyUrl,
+        shouldInjectOpenObserveRumScript ? normalizedOpenObserveRumScriptUrl : "",
+        shouldInjectOpenObserveLogsScript ? openObserveLogsScriptUrl : "",
+        nonce,
       )
     : "";
   const openObserveUseNpmSdk = openObserveRumEnabled && !normalizedOpenObserveRumScriptUrl
@@ -1853,22 +1923,6 @@ export default async function HomePage(props: PageProps) {
       ) : null}
       {normalizedOpenObserveRumScriptUrl ? (
         <>
-          {shouldInjectOpenObserveRumScript ? (
-            <Script
-              id="cms-openobserve-rum-script"
-              strategy="afterInteractive"
-              nonce={nonce}
-              src={normalizedOpenObserveRumScriptUrl}
-            />
-          ) : null}
-          {shouldInjectOpenObserveLogsScript ? (
-            <Script
-              id="cms-openobserve-logs-script"
-              strategy="afterInteractive"
-              nonce={nonce}
-              src={openObserveLogsScriptUrl}
-            />
-          ) : null}
           {openObserveRumBootstrapScript ? (
             <Script
               id="cms-openobserve-rum-bootstrap"

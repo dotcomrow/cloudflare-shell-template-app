@@ -922,11 +922,48 @@ function buildOpenObserveRumBootstrapScript(
       var localEndpoint = /\\/logs(?:$|[/?#])/.test(targetPath) ? logsEndpoint : rumEndpoint;
       var separator = localEndpoint.indexOf("?") >= 0 ? "&" : "?";
       var proxyUrl = localEndpoint + separator + "o2forward=" + encodeURIComponent(target);
-      var site = typeof config.site === "string" ? config.site.trim() : "";
+      var site = resolveDirectIntakeSite();
       if (site) {
         proxyUrl += "&o2site=" + encodeURIComponent(site);
       }
       return proxyUrl;
+    }
+
+    function normalizeSiteHostname(site) {
+      if (!site || typeof site !== "string") {
+        return "";
+      }
+      var source = site.trim();
+      if (!source || source.indexOf("//") === 0) {
+        return "";
+      }
+      try {
+        var parsed = new URL(/^https?:\\/\\//i.test(source) ? source : "https://" + source);
+        return parsed.hostname.toLowerCase();
+      } catch (_error) {
+        return "";
+      }
+    }
+
+    function isCurrentPageHost(site) {
+      var siteHostname = normalizeSiteHostname(site);
+      return !!siteHostname && siteHostname === window.location.hostname.toLowerCase();
+    }
+
+    function resolveDirectIntakeSite() {
+      var candidates = [
+        config.directIntakeSite,
+        config.openobserveIntakeSite,
+        config.openObserveIntakeSite,
+        config.site,
+      ];
+      for (var index = 0; index < candidates.length; index++) {
+        var candidate = typeof candidates[index] === "string" ? candidates[index].trim() : "";
+        if (candidate && !isCurrentPageHost(candidate)) {
+          return candidate;
+        }
+      }
+      return "";
     }
 
     config.proxy = buildSdkProxy;

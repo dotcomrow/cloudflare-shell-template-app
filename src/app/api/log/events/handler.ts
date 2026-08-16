@@ -456,9 +456,20 @@ function parseOpenObserveDirectIntakeSite(
   }
 }
 
+function isRequestHost(url: URL, request: NextRequest): boolean {
+  return url.hostname.toLowerCase().replace(/\.+$/, "") ===
+    request.nextUrl.hostname.toLowerCase().replace(/\.+$/, "");
+}
+
 function resolveOpenObserveDirectIntakeSite(request: NextRequest): OpenObserveDirectSiteResolution {
   const configuredSite = parseOpenObserveDirectIntakeSite(OPENOBSERVE_DIRECT_INTAKE_SITE, true);
   if (configuredSite) {
+    if (isRequestHost(configuredSite, request)) {
+      return {
+        url: null,
+        reason: "direct_site_matches_request_host",
+      };
+    }
     return {
       url: configuredSite,
       reason: "",
@@ -482,6 +493,12 @@ function resolveOpenObserveDirectIntakeSite(request: NextRequest): OpenObserveDi
   }
 
   const querySite = parseOpenObserveDirectIntakeSite(forwardedSite, false);
+  if (querySite && isRequestHost(querySite, request)) {
+    return {
+      url: null,
+      reason: "direct_site_matches_request_host",
+    };
+  }
   return {
     url: querySite,
     reason: querySite ? "" : "direct_site_not_allowed",

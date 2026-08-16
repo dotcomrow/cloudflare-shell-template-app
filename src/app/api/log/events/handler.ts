@@ -48,6 +48,19 @@ const OPENOBSERVE_FORWARD_TRACK_TYPES = new Set<OpenObserveForwardTrackType>([
   "replay",
   "profile",
 ]);
+const OPENOBSERVE_FORWARD_QUERY_PARAMS = new Set([
+  "_o2.api",
+  "_o2.retry_after",
+  "_o2.retry_count",
+  "application.id",
+  "batch_time",
+  "o2-api-key",
+  "o2-evp-encoding",
+  "o2-evp-origin",
+  "o2-evp-origin-version",
+  "o2-request-id",
+  "o2source",
+]);
 const LEGACY_OPENOBSERVE_UPSTREAM_PATHS: Record<OpenObserveIngestKind, string[]> = {
   rum: [
     "/v1/rum",
@@ -170,7 +183,37 @@ function resolveOpenObserveForwardTarget(request: NextRequest): OpenObserveForwa
   if (!forwardedPath) {
     return null;
   }
-  return parseOpenObserveForwardPath(forwardedPath);
+  const forwardTarget = parseOpenObserveForwardPath(forwardedPath);
+  if (!forwardTarget) {
+    return null;
+  }
+  return mergeOpenObserveForwardQueryParams(request, forwardTarget);
+}
+
+function mergeOpenObserveForwardQueryParams(
+  request: NextRequest,
+  forwardTarget: OpenObserveForwardTarget,
+): OpenObserveForwardTarget {
+  const params = new URLSearchParams(forwardTarget.search);
+  let changed = false;
+
+  for (const [key, value] of request.nextUrl.searchParams.entries()) {
+    if (!OPENOBSERVE_FORWARD_QUERY_PARAMS.has(key) || params.has(key)) {
+      continue;
+    }
+    params.append(key, value);
+    changed = true;
+  }
+
+  if (!changed) {
+    return forwardTarget;
+  }
+
+  const serialized = params.toString();
+  return {
+    ...forwardTarget,
+    search: serialized ? `?${serialized}` : "",
+  };
 }
 
 function isLegacyPathMatch(

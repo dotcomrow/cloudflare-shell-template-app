@@ -82,6 +82,7 @@ import {
   resolveCmsContentCacheKeyPrefix,
 } from "./directus/cache-key";
 import {
+  purgeCacheEntry,
   purgeCacheEntriesByPrefix,
   purgeCacheTable,
   readCache,
@@ -106,6 +107,7 @@ import type {
   AppShellContentOptions,
   AppShellContent,
   AppShellSection,
+  CacheRow,
   CmsAnalyticsConfig,
   CmsAccessConfig,
   CmsCacheConfig,
@@ -208,6 +210,18 @@ function asPositiveInteger(value: string | undefined, fallback: number): number 
 
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed) || parsed < 1) {
+    return fallback;
+  }
+  return parsed;
+}
+
+function asNonNegativeInteger(value: string | undefined, fallback: number): number {
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
     return fallback;
   }
   return parsed;
@@ -564,6 +578,13 @@ function readAssetPrewarmTimeoutMs(): number {
   return Math.min(
     30000,
     asPositiveInteger(process.env.DIRECTUS_CACHE_PREWARM_TIMEOUT_MS, 8000),
+  );
+}
+
+function readLanguageFallbackRefreshSeconds(): number {
+  return Math.min(
+    86400,
+    asNonNegativeInteger(process.env.DIRECTUS_CACHE_LANGUAGE_FALLBACK_REFRESH_SECONDS, 60),
   );
 }
 
@@ -4451,6 +4472,100 @@ function cacheMissResponse(
   };
 }
 
+function shouldRefreshCachedLanguageFallback(
+  cachedContent: AppShellContent,
+  queryConfig: CmsQueryConfig,
+  cached: CacheRow,
+): boolean {
+  if (cachedContent.languageFallbackUsed !== true) {
+    return false;
+  }
+
+  const requestedLanguage = normalizeCmsLanguageCode(queryConfig.languageCode).toLowerCase();
+  const defaultLanguage = DEFAULT_LANGUAGE_CODE.toLowerCase();
+  if (requestedLanguage === defaultLanguage) {
+    return false;
+  }
+
+  const resolvedLanguage = normalizeCmsLanguageCode(
+    cachedContent.resolvedLanguageCode ?? defaultLanguage,
+  ).toLowerCase();
+  if (resolvedLanguage === requestedLanguage) {
+    return false;
+  }
+
+  const refreshSeconds = readLanguageFallbackRefreshSeconds();
+  if (refreshSeconds === 0) {
+    return true;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const ageSeconds = Math.max(0, now - cached.fetched_at);
+  return ageSeconds >= refreshSeconds;
+}
+
+async function refreshCachedLanguageFallback(options: {
+  db: D1Database;
+  queryConfig: CmsQueryConfig;
+  cacheConfig: CmsCacheConfig;
+  cachedContent: AppShellContent;
+  cached: CacheRow;
+}): Promise<AppShellContent> {
+  const { db, queryConfig, cacheConfig, cachedContent, cached } = options;
+  const staleExpiresAt = new Date(cached.expires_at * 1000).toISOString();
+
+  logDebug("cache_hit_language_fallback_stale", {
+    cacheKey: cacheConfig.key,
+    slug: queryConfig.slug,
+    languageCode: queryConfig.languageCode,
+    resolvedLanguageCode: cachedContent.resolvedLanguageCode ?? null,
+    fetchedAt: new Date(cached.fetched_at * 1000).toISOString(),
+  });
+
+  try {
+    const purgedEntries = await purgeCacheEntry(db, cacheConfig.key);
+    logDebug("cache_hit_language_fallback_purged", {
+      cacheKey: cacheConfig.key,
+      purgedEntries,
+    });
+
+    const refreshed = await refreshAppShellCache({
+      slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
+    });
+    if (refreshed.ok) {
+      const latest = await readCache(db, cacheConfig.key);
+      if (latest) {
+        const latestContent = sanitizeCachedContent(
+          JSON.parse(latest.payload),
+          queryConfig,
+          cacheConfig,
+        );
+        return {
+          ...latestContent,
+          cacheState: "hit-fresh",
+          expiresAt: new Date(latest.expires_at * 1000).toISOString(),
+        };
+      }
+    }
+
+    logDebug("cache_hit_language_fallback_refresh_failed", {
+      cacheKey: cacheConfig.key,
+      error: refreshed.error ?? "Refresh completed without writing a cache row.",
+    });
+  } catch (error) {
+    logError("cache_hit_language_fallback_refresh_failed", error, {
+      cacheKey: cacheConfig.key,
+    });
+  }
+
+  return {
+    ...cachedContent,
+    cacheState: "hit-stale",
+    expiresAt: staleExpiresAt,
+  };
+}
+
 export async function fetchAppShellContent(
   options: AppShellContentOptions = {},
 ): Promise<AppShellContent> {
@@ -4500,6 +4615,19 @@ export async function fetchAppShellContent(
         queryConfig,
         cacheConfig,
       );
+      if (
+        (cacheConfig.allowRuntimeRefresh || cacheConfig.seedOnMiss) &&
+        shouldRefreshCachedLanguageFallback(cachedContent, queryConfig, cached)
+      ) {
+        return refreshCachedLanguageFallback({
+          db,
+          queryConfig,
+          cacheConfig,
+          cachedContent,
+          cached,
+        });
+      }
+
       logDebug("cache_hit_persistent", { cacheKey: cacheConfig.key });
       return {
         ...cachedContent,

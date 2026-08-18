@@ -134,6 +134,18 @@ export async function purgeCacheTable(db: D1Database): Promise<number | undefine
   return extractAffectedRows(result);
 }
 
+export async function purgeCacheEntry(
+  db: D1Database,
+  cacheKey: string,
+): Promise<number | undefined> {
+  await ensureCacheTable(db);
+  const result = await db
+    .prepare("DELETE FROM cms_cache WHERE cache_key = ?1")
+    .bind(cacheKey)
+    .run();
+  return extractAffectedRows(result);
+}
+
 function escapeSqlLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }

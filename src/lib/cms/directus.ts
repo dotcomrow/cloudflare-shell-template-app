@@ -107,6 +107,7 @@ import type {
   AppShellContentOptions,
   AppShellContent,
   AppShellSection,
+  AppShellWidgetTextContent,
   CacheRow,
   CmsAnalyticsConfig,
   CmsAccessConfig,
@@ -141,8 +142,19 @@ let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 let inFlightAccessTokenRequest: Promise<string> | null = null;
 let loggedAuthConfigSnapshot = false;
 
+const DEFAULT_SHELL_WIDGET_TEXT_CONTENT_KEY = "shell:widget:browser-notifications:v1";
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && !Array.isArray(value);
+}
+
+function readShellWidgetTextContentKey(): string {
+  const explicit = (process.env.DIRECTUS_SHELL_WIDGET_TEXT_CONTENT_KEY ?? "").trim();
+  return explicit || DEFAULT_SHELL_WIDGET_TEXT_CONTENT_KEY;
 }
 
 function buildGlobalOrSiteScopeFilter(siteKey: string): Record<string, unknown>[] {
@@ -406,6 +418,7 @@ function buildContentHash(
     | "themePackageKey"
     | "themeMode"
     | "widgetDockEnabled"
+    | "shellWidgetText"
     | "themeSwitcherPosition"
     | "themeSwitcherDockDirection"
     | "analyticsGoogleMeasurementId"
@@ -453,6 +466,7 @@ function buildContentHash(
     themeMode: content.themeMode ?? "",
     widgetDockEnabled:
       typeof content.widgetDockEnabled === "boolean" ? content.widgetDockEnabled : "",
+    shellWidgetText: content.shellWidgetText ?? {},
     themeSwitcherPosition: content.themeSwitcherPosition ?? "",
     themeSwitcherDockDirection: content.themeSwitcherDockDirection ?? "",
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId ?? "",
@@ -2781,6 +2795,10 @@ async function resolveContentItemsForLanguage(
       content_version: asOptionalNumber(record.content_version),
       source_hash: asOptionalString(record.source_hash),
       source_kind: asOptionalString(record.source_kind),
+      translation_enabled: record.translation_enabled !== false,
+      translation_excluded_languages: parseJsonIfString(record.translation_excluded_languages),
+      translation_prewarm_languages: parseJsonIfString(record.translation_prewarm_languages),
+      translation_rules: parseJsonIfString(record.translation_rules),
       content_json: parseJsonIfString(record.content_json),
     })),
     content_refs: Array.from(contentRefs.values()).map((record) => ({
@@ -2811,6 +2829,144 @@ async function resolveContentItemsForLanguage(
       itemCount: contentItems.size,
     });
     return fallbackMap;
+  }
+}
+
+function normalizeContentJson(value: unknown): Record<string, unknown> {
+  const parsed = parseJsonIfString(value);
+  return isPlainRecord(parsed) ? parsed : {};
+}
+
+function normalizeShellWidgetTextContent(
+  value: unknown,
+  languageCode: string,
+): AppShellWidgetTextContent | undefined {
+  if (!isPlainRecord(value)) {
+    return undefined;
+  }
+
+  const contentJson = normalizeContentJson(value.contentJson ?? value.content_json);
+  if (Object.keys(contentJson).length === 0) {
+    return undefined;
+  }
+
+  return {
+    contentKey: asOptionalString(value.contentKey ?? value.content_key)?.trim() || undefined,
+    requestedLanguageCode: normalizeCmsLanguageCode(
+      value.requestedLanguageCode ?? value.requested_language_code ?? languageCode,
+    ),
+    resolvedLanguageCode: normalizeCmsLanguageCode(
+      value.resolvedLanguageCode ?? value.resolved_language_code ?? languageCode,
+    ),
+    languageFallbackUsed:
+      value.languageFallbackUsed === true || value.language_fallback_used === true,
+    sourceContentVersion: asOptionalNumber(
+      value.sourceContentVersion ?? value.source_content_version,
+    ),
+    contentJson,
+  };
+}
+
+function recordSiteKey(value: Record<string, unknown>): string {
+  return asOptionalString(value.site_key)?.trim() ?? "";
+}
+
+function pickScopedContentItemRecord(
+  records: Record<string, unknown>[],
+  siteKey: string,
+): Record<string, unknown> | null {
+  const normalizedSiteKey = siteKey.trim();
+  if (normalizedSiteKey) {
+    const siteRecord = records.find((record) => recordSiteKey(record) === normalizedSiteKey);
+    if (siteRecord) {
+      return siteRecord;
+    }
+  }
+
+  return records.find((record) => recordSiteKey(record) === "") ?? records[0] ?? null;
+}
+
+async function fetchShellWidgetTextContent(
+  queryConfig: CmsQueryConfig,
+): Promise<AppShellWidgetTextContent | undefined> {
+  const contentKey = readShellWidgetTextContentKey();
+  if (!contentKey) {
+    return undefined;
+  }
+
+  try {
+    const records = await fetchCollectionRecordsPaged(
+      CONTENT_ITEMS_COLLECTION,
+      [
+        "id",
+        "status",
+        "content_key",
+        "name",
+        "default_language_code",
+        "content_version",
+        "content_json",
+        "translation_enabled",
+        "translation_excluded_languages",
+        "translation_prewarm_languages",
+        "translation_rules",
+        "site_key",
+        "release_channel",
+        "refresh_target",
+      ],
+      {
+        _and: [
+          { status: { _eq: "published" } },
+          { content_key: { _eq: contentKey } },
+          { release_channel: { _eq: queryConfig.releaseChannel } },
+          ...buildGlobalOrSiteScopeFilter(queryConfig.siteKey),
+        ],
+      },
+      {
+        pageSize: 10,
+        maxPages: 1,
+      },
+    );
+    const record = pickScopedContentItemRecord(records, queryConfig.siteKey);
+    const id = record ? asOptionalString(record.id)?.trim() : undefined;
+    if (!record || !id) {
+      logDebug("shell_widget_text_content_missing", {
+        contentKey,
+        siteKey: queryConfig.siteKey,
+        releaseChannel: queryConfig.releaseChannel,
+      });
+      return undefined;
+    }
+
+    const fallbackContentJson = normalizeContentJson(record.content_json);
+    if (Object.keys(fallbackContentJson).length === 0) {
+      return undefined;
+    }
+
+    const resolvedMap = await resolveContentItemsForLanguage(
+      queryConfig,
+      new Map([[id, record]]),
+      new Map(),
+    );
+    const resolved = resolvedMap.get(id);
+
+    return {
+      contentKey: asOptionalString(record.content_key)?.trim() || contentKey,
+      requestedLanguageCode: queryConfig.languageCode,
+      resolvedLanguageCode: resolved?.resolvedLanguageCode
+        ?? normalizeCmsLanguageCode(record.default_language_code),
+      languageFallbackUsed: resolved?.fallbackUsed === true,
+      sourceContentVersion: resolved?.sourceContentVersion
+        ?? asOptionalNumber(record.content_version),
+      contentJson: resolved?.contentJson ?? fallbackContentJson,
+    };
+  } catch (error) {
+    logError("shell_widget_text_content_failed", error, {
+      contentKey,
+      siteKey: queryConfig.siteKey,
+      releaseChannel: queryConfig.releaseChannel,
+      languageCode: queryConfig.languageCode,
+    });
+    return undefined;
   }
 }
 
@@ -3928,6 +4084,7 @@ async function fetchOriginContent(
     .filter((value) => value.length > 0);
   const renderedCss =
     cssParts.length > 0 ? rewriteAbsoluteDirectusAssetUrls(cssParts.join("\n\n")) : undefined;
+  const shellWidgetText = await fetchShellWidgetTextContent(queryConfig);
 
   const contentHash = buildContentHash({
     hero,
@@ -3944,6 +4101,7 @@ async function fetchOriginContent(
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
     widgetDockEnabled,
+    shellWidgetText,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
     analyticsGoogleMeasurementId,
@@ -3993,6 +4151,7 @@ async function fetchOriginContent(
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
     widgetDockEnabled,
+    shellWidgetText,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
     analyticsGoogleMeasurementId,
@@ -4113,6 +4272,10 @@ function sanitizeCachedContent(
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
   const themeMode = normalizeThemeMode(raw.themeMode);
   const widgetDockEnabled = normalizeWidgetDockEnabled(raw.widgetDockEnabled);
+  const shellWidgetText = normalizeShellWidgetTextContent(
+    raw.shellWidgetText ?? raw.shell_widget_text,
+    languageCode,
+  );
   const themeSwitcherPosition = normalizeThemeSwitcherPosition(raw.themeSwitcherPosition);
   const themeSwitcherDockDirection = normalizeThemeSwitcherDockDirection(
     raw.themeSwitcherDockDirection,
@@ -4199,6 +4362,7 @@ function sanitizeCachedContent(
           themePackageKey,
           themeMode,
           widgetDockEnabled,
+          shellWidgetText,
           themeSwitcherPosition,
           themeSwitcherDockDirection,
           analyticsGoogleMeasurementId,
@@ -4248,6 +4412,7 @@ function sanitizeCachedContent(
     themePackageKey,
     themeMode,
     widgetDockEnabled,
+    shellWidgetText,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
     analyticsGoogleMeasurementId,

@@ -138,6 +138,15 @@ export type AppShellSection = {
   [key: string]: unknown;
 };
 
+export type AppShellWidgetTextContent = {
+  contentKey?: string;
+  requestedLanguageCode: string;
+  resolvedLanguageCode: string;
+  languageFallbackUsed: boolean;
+  sourceContentVersion?: number;
+  contentJson: Record<string, unknown>;
+};
+
 export type AppShellContent = {
   collection: string;
   slug: string;
@@ -156,6 +165,7 @@ export type AppShellContent = {
   themePackageKey?: string;
   themeMode?: "auto" | "light" | "dark";
   widgetDockEnabled?: boolean;
+  shellWidgetText?: AppShellWidgetTextContent;
   themeSwitcherPosition?: "top-right" | "top-left" | "bottom-right" | "bottom-left";
   themeSwitcherDockDirection?: "vertical" | "horizontal";
   analyticsGoogleMeasurementId?: string;

@@ -50,6 +50,8 @@ export type ShellUiText = {
   themeMissingVariantsHint: string;
 };
 
+export type ShellUiTextOverrides = Record<string, unknown>;
+
 const FALLBACK_LOCALE = "en";
 
 const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
@@ -114,6 +116,58 @@ const SHELL_UI_TEXT_BY_LOCALE: Record<string, ShellUiText> = {
   },
 };
 
+const SHELL_UI_TEXT_NESTED_PATHS: Partial<Record<keyof ShellUiText, string>> = {
+  dockDescription: "dock.description",
+  dockToggleExpand: "dock.toggleExpand",
+  dockToggleCollapse: "dock.toggleCollapse",
+  dockNotificationsNone: "dock.notificationsNone",
+  dockNotificationsCount: "dock.notificationsCount",
+  notificationsEnableLabel: "notifications.enableLabel",
+  notificationsReadyLabel: "notifications.readyLabel",
+  notificationsPanelLabel: "notifications.panelLabel",
+  notificationsPanelHeading: "notifications.panelHeading",
+  notificationsPermissionText: "notifications.permissionText",
+  notificationsPrivacyText: "notifications.privacyText",
+  notificationsReadyText: "notifications.readyText",
+  notificationsDisabledText: "notifications.disabledText",
+  notificationsBlockedText: "notifications.blockedText",
+  notificationsUnsupportedText: "notifications.unsupportedText",
+  notificationsAuthRequiredText: "notifications.authRequiredText",
+  notificationsErrorText: "notifications.errorText",
+  notificationsPersistentLabel: "notifications.persistentLabel",
+  notificationsPersistentAccountText: "notifications.persistentAccountText",
+  notificationsPersistentNameLabel: "notifications.persistentNameLabel",
+  notificationsPersistentNamePlaceholder: "notifications.persistentNamePlaceholder",
+  notificationsSaveLinkAction: "notifications.saveLinkAction",
+  notificationsSavingAction: "notifications.savingAction",
+  notificationsDisableAction: "notifications.disableAction",
+  notificationsDisablingAction: "notifications.disablingAction",
+  notificationsEnableAction: "notifications.enableAction",
+  notificationsEnablingAction: "notifications.enablingAction",
+  notificationsLaterAction: "notifications.laterAction",
+  authMenuLabel: "auth.menuLabel",
+  authGuestLabel: "auth.guestLabel",
+  authProfileLabel: "auth.profileLabel",
+  authNotSignedIn: "auth.notSignedIn",
+  authSignedInAs: "auth.signedInAs",
+  authUnknownUser: "auth.unknownUser",
+  authSignIn: "auth.signIn",
+  authSigningIn: "auth.signingIn",
+  authProfile: "auth.profile",
+  authPreferences: "auth.preferences",
+  authSignOut: "auth.signOut",
+  themeToggleOpen: "theme.toggleOpen",
+  themeToggleClose: "theme.toggleClose",
+  themePanelLabel: "theme.panelLabel",
+  themePanelClose: "theme.panelClose",
+  themeSelectLabel: "theme.selectLabel",
+  themeOptionAuto: "theme.optionAuto",
+  themeOptionLight: "theme.optionLight",
+  themeOptionDark: "theme.optionDark",
+  themeHelpText: "theme.helpText",
+  themeMissingVariantsHint: "theme.missingVariantsHint",
+};
+
 function normalizeLocale(value: string | null | undefined): string {
   if (!value) {
     return FALLBACK_LOCALE;
@@ -132,14 +186,62 @@ export function getBrowserLanguageTag(): string {
   return normalizeLocale(fromLanguages ?? navigator.language ?? FALLBACK_LOCALE);
 }
 
-export function getShellUiText(languageTag: string | null | undefined): ShellUiText {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function textValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
+function nestedValue(source: Record<string, unknown>, path: string): unknown {
+  let current: unknown = source;
+  for (const segment of path.split(".")) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    current = current[segment];
+  }
+  return current;
+}
+
+export function normalizeShellUiTextOverrides(overrides: unknown): Partial<ShellUiText> {
+  if (!isRecord(overrides)) {
+    return {};
+  }
+
+  const result: Partial<ShellUiText> = {};
+  const fallbackText = SHELL_UI_TEXT_BY_LOCALE[FALLBACK_LOCALE];
+  for (const key of Object.keys(fallbackText) as Array<keyof ShellUiText>) {
+    const nestedPath = SHELL_UI_TEXT_NESTED_PATHS[key];
+    const value = textValue(overrides[key])
+      ?? (nestedPath ? textValue(nestedValue(overrides, nestedPath)) : undefined);
+    if (value) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+export function mergeShellUiText(base: ShellUiText, overrides: unknown): ShellUiText {
+  return {
+    ...base,
+    ...normalizeShellUiTextOverrides(overrides),
+  };
+}
+
+export function getShellUiText(
+  languageTag: string | null | undefined,
+  overrides?: unknown,
+): ShellUiText {
   const normalized = normalizeLocale(languageTag);
   const base = normalized.split("-")[0] ?? FALLBACK_LOCALE;
-  return (
+  const uiText = (
     SHELL_UI_TEXT_BY_LOCALE[normalized] ??
     SHELL_UI_TEXT_BY_LOCALE[base] ??
     SHELL_UI_TEXT_BY_LOCALE[FALLBACK_LOCALE]
   );
+  return mergeShellUiText(uiText, overrides);
 }
 
 export function formatShellUiText(template: string, values: Record<string, string | number>): string {

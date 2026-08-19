@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
-import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
+import { formatShellUiText, getShellUiText, type ShellUiTextOverrides } from "./shellUiText";
 
 type NotificationPermissionValue = NotificationPermission | "unsupported";
 type RegistrationStatus = "not_attempted" | "registered" | "failed" | "disabled";
@@ -780,13 +780,16 @@ export default function ShellBrowserNotifications({
   config,
   position,
   standalone = false,
+  languageTag,
+  uiText: uiTextOverrides,
 }: {
   config: AuthRuntimeConfig;
   position: string | null | undefined;
   standalone?: boolean;
+  languageTag?: string | null;
+  uiText?: ShellUiTextOverrides | null;
 }) {
   const resolvedPosition = normalizePosition(position);
-  const [languageTag, setLanguageTag] = useState("en");
   const [authState, setAuthState] = useState<AuthState>(initialAuthState);
   const [state, setState] = useState<BrowserNotificationState>(initialBrowserNotificationState);
   const [notificationLinkSettings, setNotificationLinkSettings] = useState<NotificationLinkSettings>(
@@ -802,7 +805,10 @@ export default function ShellBrowserNotifications({
   const publicKeyPromiseRef = useRef<Promise<string> | null>(null);
   const registrationPromiseRef = useRef<{ promise: Promise<BrowserNotificationState>; requestPermission: boolean } | null>(null);
   const autoRegistrationKeyRef = useRef("");
-  const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
+  const uiText = useMemo(
+    () => getShellUiText(languageTag, uiTextOverrides),
+    [languageTag, uiTextOverrides],
+  );
 
   const publishState = useCallback((nextState: BrowserNotificationState) => {
     stateRef.current = nextState;
@@ -1173,10 +1179,6 @@ export default function ShellBrowserNotifications({
       })
       .finally(() => setActionBusy(null));
   }, [authState, publishState]);
-
-  useEffect(() => {
-    setLanguageTag(getBrowserLanguageTag());
-  }, []);
 
   useEffect(() => {
     const auth = ensureSuncoastAuth(config);

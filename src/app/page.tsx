@@ -1562,6 +1562,11 @@ export default async function HomePage(props: PageProps) {
   const themeSwitcherPosition = content.themeSwitcherPosition;
   const themeSwitcherDockDirection = content.themeSwitcherDockDirection;
   const widgetDockEnabled = content.widgetDockEnabled === true;
+  const shellWidgetText = asRecord(content.shellWidgetText?.contentJson);
+  const shellWidgetLanguageTag =
+    content.shellWidgetText?.resolvedLanguageCode ??
+    content.resolvedLanguageCode ??
+    content.languageCode;
   const themeStyleMedia = resolveThemeStyleMedia(defaultThemeMode);
   const hasThemeStyles = Boolean(content.themeCssLight || content.themeCssDark);
   const gaMeasurementId = content.analyticsGoogleMeasurementId ?? "";
@@ -1854,6 +1859,9 @@ export default async function HomePage(props: PageProps) {
         data-cms-language={content.languageCode}
         data-cms-resolved-language={content.resolvedLanguageCode}
         data-cms-language-fallback-used={content.languageFallbackUsed ? "true" : "false"}
+        data-shell-widget-text-content-key={content.shellWidgetText?.contentKey}
+        data-shell-widget-text-language={content.shellWidgetText?.resolvedLanguageCode}
+        data-shell-widget-text-fallback-used={content.shellWidgetText?.languageFallbackUsed ? "true" : "false"}
         data-release-channel={content.releaseChannel}
         data-content-hash={content.contentHash}
         data-shell-build-stamp={shellBuildStamp}
@@ -1914,6 +1922,8 @@ export default async function HomePage(props: PageProps) {
         <FloatingWidgetDock
           position={themeSwitcherPosition}
           direction={themeSwitcherDockDirection}
+          languageTag={shellWidgetLanguageTag}
+          uiText={shellWidgetText}
           accessory={
             <ShellAuthProfileButton
               config={authConfig}
@@ -1923,7 +1933,12 @@ export default async function HomePage(props: PageProps) {
             />
           }
         >
-          <ShellBrowserNotifications config={authConfig} position={themeSwitcherPosition} />
+          <ShellBrowserNotifications
+            config={authConfig}
+            position={themeSwitcherPosition}
+            languageTag={shellWidgetLanguageTag}
+            uiText={shellWidgetText}
+          />
           <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
         </FloatingWidgetDock>
       ) : (
@@ -1931,6 +1946,8 @@ export default async function HomePage(props: PageProps) {
           config={authConfig}
           position={themeSwitcherPosition}
           standalone
+          languageTag={shellWidgetLanguageTag}
+          uiText={shellWidgetText}
         />
       )}
       <Script

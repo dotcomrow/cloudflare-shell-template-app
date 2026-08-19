@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
+import { formatShellUiText, getShellUiText, type ShellUiTextOverrides } from "./shellUiText";
 
 export type WidgetDockPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 export type WidgetDockDirection = "vertical" | "horizontal";
@@ -52,11 +52,15 @@ export default function FloatingWidgetDock({
   direction,
   accessory,
   children,
+  languageTag,
+  uiText: uiTextOverrides,
 }: {
   position: string | null | undefined;
   direction: string | null | undefined;
   accessory?: ReactNode;
   children: ReactNode;
+  languageTag?: string | null;
+  uiText?: ShellUiTextOverrides | null;
 }) {
   const resolvedPosition = normalizePosition(position);
   const resolvedDirection = normalizeDirection(direction);
@@ -64,10 +68,12 @@ export default function FloatingWidgetDock({
   const [widgetsVisible, setWidgetsVisible] = useState(true);
   const [widgetAnimationPhase, setWidgetAnimationPhase] = useState<WidgetAnimationPhase>("open");
   const [notificationCount, setNotificationCount] = useState(0);
-  const [languageTag, setLanguageTag] = useState("en");
   const [portalReady, setPortalReady] = useState(false);
   const dockRef = useRef<HTMLDivElement | null>(null);
-  const uiText = useMemo(() => getShellUiText(languageTag), [languageTag]);
+  const uiText = useMemo(
+    () => getShellUiText(languageTag, uiTextOverrides),
+    [languageTag, uiTextOverrides],
+  );
   // Keep profile accessory at the outer browser edge for each dock corner.
   const isRightEdgeDock =
     resolvedPosition === "top-right" || resolvedPosition === "bottom-right";
@@ -87,7 +93,6 @@ export default function FloatingWidgetDock({
   }, [notificationCount]);
 
   useEffect(() => {
-    setLanguageTag(getBrowserLanguageTag());
     setPortalReady(true);
   }, []);
 

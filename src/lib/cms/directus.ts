@@ -82,6 +82,7 @@ import {
   resolveCmsContentCacheKeyPrefix,
 } from "./directus/cache-key";
 import {
+  APP_SHELL_CACHE_PAYLOAD_VERSION,
   purgeCacheEntry,
   purgeCacheEntriesByPrefix,
   purgeCacheTable,
@@ -4140,6 +4141,7 @@ async function fetchOriginContent(
     resolvedLanguageCode,
     languageFallbackUsed,
     releaseChannel: queryConfig.releaseChannel,
+    cachePayloadVersion: APP_SHELL_CACHE_PAYLOAD_VERSION,
     hero,
     sections,
     renderedHtml,
@@ -4267,6 +4269,9 @@ function sanitizeCachedContent(
   );
   const languageFallbackUsed =
     raw.languageFallbackUsed === true || raw.language_fallback_used === true;
+  const cachePayloadVersion = asOptionalNumber(
+    raw.cachePayloadVersion ?? raw.cache_payload_version,
+  ) ?? 0;
   const layoutChrome = normalizeLayoutChrome(raw.layoutChrome);
   const themePackageKey =
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
@@ -4401,6 +4406,7 @@ function sanitizeCachedContent(
     resolvedLanguageCode,
     languageFallbackUsed,
     releaseChannel: queryConfig.releaseChannel,
+    cachePayloadVersion,
     hero,
     sections,
     renderedHtml,
@@ -4669,6 +4675,73 @@ function shouldRefreshCachedLanguageFallback(
   return ageSeconds >= refreshSeconds;
 }
 
+function shouldRefreshCachedPayloadVersion(cachedContent: AppShellContent): boolean {
+  return (cachedContent.cachePayloadVersion ?? 0) < APP_SHELL_CACHE_PAYLOAD_VERSION;
+}
+
+async function refreshCachedPayloadVersion(options: {
+  db: D1Database;
+  queryConfig: CmsQueryConfig;
+  cacheConfig: CmsCacheConfig;
+  cachedContent: AppShellContent;
+  cached: CacheRow;
+}): Promise<AppShellContent> {
+  const { db, queryConfig, cacheConfig, cachedContent, cached } = options;
+  const staleExpiresAt = new Date(cached.expires_at * 1000).toISOString();
+
+  logDebug("cache_hit_payload_version_stale", {
+    cacheKey: cacheConfig.key,
+    slug: queryConfig.slug,
+    languageCode: queryConfig.languageCode,
+    cachePayloadVersion: cachedContent.cachePayloadVersion ?? 0,
+    expectedCachePayloadVersion: APP_SHELL_CACHE_PAYLOAD_VERSION,
+    fetchedAt: new Date(cached.fetched_at * 1000).toISOString(),
+  });
+
+  try {
+    const purgedEntries = await purgeCacheEntry(db, cacheConfig.key);
+    logDebug("cache_hit_payload_version_purged", {
+      cacheKey: cacheConfig.key,
+      purgedEntries,
+    });
+
+    const refreshed = await refreshAppShellCache({
+      slug: queryConfig.slug,
+      languageCode: queryConfig.languageCode,
+    });
+    if (refreshed.ok) {
+      const latest = await readCache(db, cacheConfig.key);
+      if (latest) {
+        const latestContent = sanitizeCachedContent(
+          JSON.parse(latest.payload),
+          queryConfig,
+          cacheConfig,
+        );
+        return {
+          ...latestContent,
+          cacheState: "hit-fresh",
+          expiresAt: new Date(latest.expires_at * 1000).toISOString(),
+        };
+      }
+    }
+
+    logDebug("cache_hit_payload_version_refresh_failed", {
+      cacheKey: cacheConfig.key,
+      error: refreshed.error ?? "Refresh completed without writing a cache row.",
+    });
+  } catch (error) {
+    logError("cache_hit_payload_version_refresh_failed", error, {
+      cacheKey: cacheConfig.key,
+    });
+  }
+
+  return {
+    ...cachedContent,
+    cacheState: "hit-stale",
+    expiresAt: staleExpiresAt,
+  };
+}
+
 async function refreshCachedLanguageFallback(options: {
   db: D1Database;
   queryConfig: CmsQueryConfig;
@@ -4780,6 +4853,16 @@ export async function fetchAppShellContent(
         queryConfig,
         cacheConfig,
       );
+      if (shouldRefreshCachedPayloadVersion(cachedContent)) {
+        return refreshCachedPayloadVersion({
+          db,
+          queryConfig,
+          cacheConfig,
+          cachedContent,
+          cached,
+        });
+      }
+
       if (
         (cacheConfig.allowRuntimeRefresh || cacheConfig.seedOnMiss) &&
         shouldRefreshCachedLanguageFallback(cachedContent, queryConfig, cached)

@@ -1,5 +1,6 @@
 import type { AppShellContent, CacheRow, D1Database } from "./types";
 
+export const APP_SHELL_CACHE_PAYLOAD_VERSION = 2;
 const PERSISTENT_CACHE_EXPIRES_AT_EPOCH = 253402300799; // 9999-12-31T23:59:59Z
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -43,6 +44,7 @@ export async function writeCache(
   const now = Math.floor(Date.now() / 1000);
   const expiresAtEpoch = PERSISTENT_CACHE_EXPIRES_AT_EPOCH;
   const payload = JSON.stringify({
+    cachePayloadVersion: APP_SHELL_CACHE_PAYLOAD_VERSION,
     collection: content.collection,
     slug: content.slug,
     languageCode: content.languageCode,
@@ -59,6 +61,7 @@ export async function writeCache(
     themePackageKey: content.themePackageKey,
     themeMode: content.themeMode,
     widgetDockEnabled: content.widgetDockEnabled,
+    shellWidgetText: content.shellWidgetText,
     themeSwitcherPosition: content.themeSwitcherPosition,
     themeSwitcherDockDirection: content.themeSwitcherDockDirection,
     analyticsGoogleMeasurementId: content.analyticsGoogleMeasurementId,

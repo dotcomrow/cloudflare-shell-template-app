@@ -154,6 +154,7 @@ export type AppShellContent = {
   resolvedLanguageCode?: string;
   languageFallbackUsed?: boolean;
   releaseChannel: "preview" | "prod";
+  cachePayloadVersion?: number;
   hero: AppShellSection | null;
   sections: AppShellSection[];
   renderedHtml: string;

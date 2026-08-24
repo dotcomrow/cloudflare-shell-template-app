@@ -1,6 +1,6 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, cp } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, cp, writeFile } from "node:fs/promises";
 import { get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
 import { homedir, tmpdir } from "node:os";
@@ -17,6 +17,7 @@ const packageJson = JSON.parse(
 
 const DEFAULT_VERSION = "0.4.1";
 const DEST_DIR = path.join(projectRoot, "public", "openobserve");
+const PUBLIC_BASE_PATH = "/openobserve/";
 const PACKAGES = [
   {
     cacheName: "openobserve-browser-rum",
@@ -81,6 +82,31 @@ async function copyDirectoryContents(sourceDir, destinationDir) {
       recursive: true,
     });
   }
+}
+
+async function patchRumBundleChunkPublicPath(bundleFile) {
+  const source = await readFile(bundleFile, "utf8");
+  const patched = source.replace(
+    /import\("\.\/"\+([A-Za-z_$][\w$]*\.u\([^)]+\))\)/g,
+    `import("${PUBLIC_BASE_PATH}"+$1)`,
+  );
+
+  if (patched === source) {
+    throw new Error(
+      `Unable to patch lazy OpenObserve RUM chunk imports in ${path.relative(
+        projectRoot,
+        bundleFile,
+      )}`,
+    );
+  }
+
+  await writeFile(bundleFile, patched);
+  log(
+    `Patched ${path.relative(
+      projectRoot,
+      bundleFile,
+    )} lazy chunk imports to ${PUBLIC_BASE_PATH}`,
+  );
 }
 
 async function resolveTarballUrl(packageName, version) {
@@ -186,6 +212,7 @@ async function vendorPackage(packageSpec, version, sourcePreference) {
 
   if (packageSpec.copy === "bundle") {
     await copyDirectoryContents(bundleDir, DEST_DIR);
+    await patchRumBundleChunkPublicPath(path.join(DEST_DIR, packageSpec.bundleFile));
     return;
   }
 

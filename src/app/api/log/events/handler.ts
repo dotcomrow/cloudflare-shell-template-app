@@ -30,7 +30,6 @@ type OpenObserveDirectSiteResolution = {
   reason: string;
 };
 
-const DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024;
 const DEFAULT_MAX_OPENOBSERVE_SDK_REQUEST_BYTES = 4 * 1024 * 1024;
 const MAX_OPENOBSERVE_SDK_REQUEST_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_EVENTS = 120;
@@ -1152,10 +1151,11 @@ async function handleOpenObserveSdkEventsRequest(
   request: NextRequest,
 ) {
   const maxRequestBytes = readPositiveInt(
-    process.env.APP_LOG_INGEST_MAX_REQUEST_BYTES,
-    DEFAULT_MAX_REQUEST_BYTES,
+    process.env.APP_LOG_OPENOBSERVE_MAX_REQUEST_BYTES ||
+      process.env.APP_LOG_INGEST_MAX_REQUEST_BYTES,
+    DEFAULT_MAX_OPENOBSERVE_SDK_REQUEST_BYTES,
     1024,
-    1024 * 1024,
+    MAX_OPENOBSERVE_SDK_REQUEST_BYTES,
   );
 
   const rawBody = new Uint8Array(await request.arrayBuffer());

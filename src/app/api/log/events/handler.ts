@@ -10,6 +10,28 @@ type OpenObserveForwardTarget = {
   trackType: OpenObserveForwardTrackType;
 };
 type ProxyBody = string | Uint8Array;
+type CloudflareGeoMetadata = {
+  city?: unknown;
+  continent?: unknown;
+  country?: unknown;
+  metroCode?: unknown;
+  region?: unknown;
+  regionCode?: unknown;
+  timezone?: unknown;
+};
+type RequestWithCloudflareGeo = NextRequest & {
+  cf?: CloudflareGeoMetadata;
+};
+type OpenObserveGeoContext = {
+  city?: string;
+  continent?: string;
+  country?: string;
+  countryIsoCode?: string;
+  metroCode?: string;
+  region?: string;
+  regionCode?: string;
+  timezone?: string;
+};
 type BrowserClientLogEvent = {
   timestamp: string;
   channel?: string;
@@ -34,6 +56,7 @@ const DEFAULT_MAX_OPENOBSERVE_SDK_REQUEST_BYTES = 4 * 1024 * 1024;
 const MAX_OPENOBSERVE_SDK_REQUEST_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_EVENTS = 120;
 const DEFAULT_MAX_STRING_LENGTH = 320;
+const DEFAULT_MAX_LOCATION_STRING_LENGTH = 120;
 const MAX_SANITIZE_DEPTH = 4;
 const MAX_SANITIZE_ARRAY_ITEMS = 30;
 const MAX_SANITIZE_OBJECT_KEYS = 50;
@@ -60,6 +83,7 @@ const OPENOBSERVE_FORWARD_QUERY_PARAMS = new Set([
   "o2-request-id",
   "o2source",
 ]);
+const OPENOBSERVE_GEO_COUNTRY_CODE_DENYLIST = new Set(["T1", "XX"]);
 const LEGACY_OPENOBSERVE_UPSTREAM_PATHS: Record<OpenObserveIngestKind, string[]> = {
   rum: [
     "/v1/rum",
@@ -102,6 +126,343 @@ function asRecord(value: unknown): Record<string, unknown> {
     return {};
   }
   return value as Record<string, unknown>;
+}
+
+function hasMeaningfulValue(value: unknown): boolean {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (typeof value === "string") {
+    return Boolean(value.trim());
+  }
+  if (typeof value === "object" && !Array.isArray(value)) {
+    return Object.keys(value).length > 0;
+  }
+  return true;
+}
+
+function assignIfMissing(record: Record<string, unknown>, key: string, value: unknown): boolean {
+  if (!hasMeaningfulValue(value) || hasMeaningfulValue(record[key])) {
+    return false;
+  }
+  record[key] = value;
+  return true;
+}
+
+function normalizeGeoString(value: unknown, max = DEFAULT_MAX_LOCATION_STRING_LENGTH): string {
+  const normalized = asNonEmptyString(value);
+  if (!normalized) {
+    return "";
+  }
+  return truncateString(normalized, max);
+}
+
+function normalizeCountryIsoCode(value: unknown): string {
+  const normalized = normalizeGeoString(value, 8).toUpperCase();
+  if (!/^[A-Z]{2}$/.test(normalized) || OPENOBSERVE_GEO_COUNTRY_CODE_DENYLIST.has(normalized)) {
+    return "";
+  }
+  return normalized;
+}
+
+function readFirstHeader(request: NextRequest, names: string[]): string {
+  for (const name of names) {
+    const value = normalizeGeoString(request.headers.get(name));
+    if (value) {
+      return value;
+    }
+  }
+  return "";
+}
+
+let countryDisplayNames: Intl.DisplayNames | null | undefined;
+
+function getCountryDisplayNames(): Intl.DisplayNames | null {
+  if (countryDisplayNames !== undefined) {
+    return countryDisplayNames;
+  }
+  try {
+    countryDisplayNames = new Intl.DisplayNames(["en"], { type: "region" });
+  } catch {
+    countryDisplayNames = null;
+  }
+  return countryDisplayNames;
+}
+
+function displayCountryName(countryIsoCode: string): string {
+  if (!countryIsoCode) {
+    return "";
+  }
+  try {
+    return normalizeGeoString(getCountryDisplayNames()?.of(countryIsoCode)) || countryIsoCode;
+  } catch {
+    return countryIsoCode;
+  }
+}
+
+function buildRequestGeoContext(request: NextRequest): OpenObserveGeoContext | null {
+  const cf = (request as RequestWithCloudflareGeo).cf ?? {};
+  const countryIsoCode =
+    normalizeCountryIsoCode(cf.country) || normalizeCountryIsoCode(request.headers.get("cf-ipcountry"));
+  const city =
+    normalizeGeoString(cf.city) ||
+    readFirstHeader(request, ["cf-ipcity", "x-vercel-ip-city", "x-geo-city"]);
+  const region =
+    normalizeGeoString(cf.region) ||
+    readFirstHeader(request, ["cf-region", "x-vercel-ip-country-region", "x-geo-region"]);
+  const regionCode =
+    normalizeGeoString(cf.regionCode) ||
+    readFirstHeader(request, ["cf-region-code", "x-vercel-ip-country-region", "x-geo-region-code"]);
+  const continent =
+    normalizeGeoString(cf.continent) ||
+    readFirstHeader(request, ["cf-ipcontinent", "x-vercel-ip-continent", "x-geo-continent"]);
+  const timezone =
+    normalizeGeoString(cf.timezone) ||
+    readFirstHeader(request, ["cf-timezone", "x-vercel-ip-timezone", "x-geo-timezone"]);
+  const metroCode =
+    normalizeGeoString(cf.metroCode) ||
+    readFirstHeader(request, ["cf-metro-code", "x-vercel-ip-metro-code"]);
+
+  const geoContext: OpenObserveGeoContext = {
+    ...(city ? { city } : {}),
+    ...(continent ? { continent } : {}),
+    ...(countryIsoCode
+      ? {
+          country: displayCountryName(countryIsoCode),
+          countryIsoCode,
+        }
+      : {}),
+    ...(metroCode ? { metroCode } : {}),
+    ...(region ? { region } : {}),
+    ...(regionCode ? { regionCode } : {}),
+    ...(timezone ? { timezone } : {}),
+  };
+
+  return Object.keys(geoContext).length > 0 ? geoContext : null;
+}
+
+function buildLocationPayload(geoContext: OpenObserveGeoContext): Record<string, unknown> {
+  return {
+    ...(geoContext.city ? { city: geoContext.city } : {}),
+    ...(geoContext.region ? { region: geoContext.region } : {}),
+    ...(geoContext.regionCode ? { region_code: geoContext.regionCode } : {}),
+    ...(geoContext.country ? { country: geoContext.country } : {}),
+    ...(geoContext.countryIsoCode ? { country_iso_code: geoContext.countryIsoCode } : {}),
+    ...(geoContext.continent ? { continent: geoContext.continent } : {}),
+    ...(geoContext.metroCode ? { metro_code: geoContext.metroCode } : {}),
+    ...(geoContext.timezone ? { timezone: geoContext.timezone } : {}),
+  };
+}
+
+function mergeLocationPayload(
+  existingLocation: unknown,
+  locationPayload: Record<string, unknown>,
+): { location: Record<string, unknown>; changed: boolean } {
+  const location =
+    existingLocation && typeof existingLocation === "object" && !Array.isArray(existingLocation)
+      ? { ...(existingLocation as Record<string, unknown>) }
+      : {};
+  let changed = false;
+
+  for (const [key, value] of Object.entries(locationPayload)) {
+    changed = assignIfMissing(location, key, value) || changed;
+  }
+  return {
+    location,
+    changed: changed || !hasMeaningfulValue(existingLocation),
+  };
+}
+
+function enrichOpenObserveEventRecord(
+  record: Record<string, unknown>,
+  geoContext: OpenObserveGeoContext,
+): { record: Record<string, unknown>; changed: boolean } {
+  const enriched = { ...record };
+  let changed = false;
+
+  changed =
+    assignIfMissing(enriched, "geo_info_city", geoContext.city) ||
+    changed;
+  changed =
+    assignIfMissing(enriched, "geo_info_country", geoContext.country ?? geoContext.countryIsoCode) ||
+    changed;
+  changed =
+    assignIfMissing(enriched, "geo_info_country_iso_code", geoContext.countryIsoCode) ||
+    changed;
+  changed =
+    assignIfMissing(enriched, "geo_info_region", geoContext.region) ||
+    changed;
+  changed =
+    assignIfMissing(enriched, "geo_info_region_code", geoContext.regionCode) ||
+    changed;
+  changed =
+    assignIfMissing(enriched, "geo_info_location_time_zone", geoContext.timezone) ||
+    changed;
+  changed =
+    assignIfMissing(enriched, "geo_info_location_metro_code", geoContext.metroCode) ||
+    changed;
+
+  const locationPayload = buildLocationPayload(geoContext);
+  if (Object.keys(locationPayload).length > 0) {
+    const mergedLocation = mergeLocationPayload(enriched.location, locationPayload);
+    if (mergedLocation.changed && Object.keys(mergedLocation.location).length > 0) {
+      enriched.location = mergedLocation.location;
+      changed = true;
+    }
+  }
+
+  return {
+    record: changed ? enriched : record,
+    changed,
+  };
+}
+
+function enrichOpenObserveJsonValue(
+  value: unknown,
+  geoContext: OpenObserveGeoContext,
+): { value: unknown; changed: boolean } {
+  if (Array.isArray(value)) {
+    let changed = false;
+    const enrichedItems = value.map((entry) => {
+      const result = enrichOpenObserveJsonValue(entry, geoContext);
+      changed = result.changed || changed;
+      return result.value;
+    });
+    return {
+      value: changed ? enrichedItems : value,
+      changed,
+    };
+  }
+
+  if (!value || typeof value !== "object") {
+    return {
+      value,
+      changed: false,
+    };
+  }
+
+  const record = value as Record<string, unknown>;
+  const enrichedRecord = enrichOpenObserveEventRecord(record, geoContext);
+  let changed = enrichedRecord.changed;
+  const output = changed ? { ...enrichedRecord.record } : { ...record };
+
+  for (const key of ["events", "logs", "records"]) {
+    const nestedValue = record[key];
+    if (!Array.isArray(nestedValue)) {
+      continue;
+    }
+    const nestedResult = enrichOpenObserveJsonValue(nestedValue, geoContext);
+    if (nestedResult.changed) {
+      output[key] = nestedResult.value;
+      changed = true;
+    }
+  }
+
+  return {
+    value: changed ? output : value,
+    changed,
+  };
+}
+
+function enrichOpenObserveJsonText(
+  source: string,
+  geoContext: OpenObserveGeoContext,
+): string | null {
+  const trimmedSource = source.trim();
+  if (!trimmedSource) {
+    return null;
+  }
+
+  if (trimmedSource.startsWith("{") || trimmedSource.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(source);
+      const enriched = enrichOpenObserveJsonValue(parsed, geoContext);
+      return enriched.changed ? JSON.stringify(enriched.value) : null;
+    } catch {
+      // The browser SDK normally sends newline-delimited JSON, not one JSON document.
+    }
+  }
+
+  const lines = source.split(/\r?\n/);
+  if (lines.length <= 1) {
+    return null;
+  }
+
+  let changed = false;
+  const enrichedLines = lines.map((line) => {
+    if (!line.trim()) {
+      return line;
+    }
+    try {
+      const parsed = JSON.parse(line);
+      const enriched = enrichOpenObserveJsonValue(parsed, geoContext);
+      if (!enriched.changed) {
+        return line;
+      }
+      changed = true;
+      return JSON.stringify(enriched.value);
+    } catch {
+      return line;
+    }
+  });
+
+  return changed ? enrichedLines.join("\n") : null;
+}
+
+function shouldEnrichOpenObserveBody(
+  kind: OpenObserveIngestKind,
+  forwardTarget?: OpenObserveForwardTarget | null,
+): boolean {
+  if (!forwardTarget) {
+    return true;
+  }
+  return (
+    (kind === "rum" && forwardTarget.trackType === "rum") ||
+    (kind === "log" && forwardTarget.trackType === "logs")
+  );
+}
+
+function readForwardTargetEncoding(forwardTarget?: OpenObserveForwardTarget | null): string {
+  if (!forwardTarget?.search) {
+    return "";
+  }
+  try {
+    return asNonEmptyString(new URLSearchParams(forwardTarget.search).get("o2-evp-encoding"));
+  } catch {
+    return "";
+  }
+}
+
+function isEncodedOpenObserveBody(
+  request: NextRequest,
+  forwardTarget?: OpenObserveForwardTarget | null,
+): boolean {
+  const contentEncoding = asNonEmptyString(request.headers.get("content-encoding"));
+  const eventPlatformEncoding = asNonEmptyString(request.nextUrl.searchParams.get("o2-evp-encoding"));
+  return Boolean(contentEncoding || eventPlatformEncoding || readForwardTargetEncoding(forwardTarget));
+}
+
+function enrichOpenObserveBodyWithRequestGeo(
+  kind: OpenObserveIngestKind,
+  request: NextRequest,
+  rawBody: Uint8Array,
+  forwardTarget?: OpenObserveForwardTarget | null,
+): ProxyBody {
+  if (
+    !shouldEnrichOpenObserveBody(kind, forwardTarget) ||
+    isEncodedOpenObserveBody(request, forwardTarget)
+  ) {
+    return rawBody;
+  }
+
+  const geoContext = buildRequestGeoContext(request);
+  if (!geoContext) {
+    return rawBody;
+  }
+
+  const source = new TextDecoder().decode(rawBody);
+  const enrichedSource = enrichOpenObserveJsonText(source, geoContext);
+  return enrichedSource ?? rawBody;
 }
 
 function readPositiveInt(
@@ -1209,7 +1570,8 @@ async function handleOpenObserveSdkEventsRequest(
     );
   }
 
-  const forwardResult = await forwardToOpenObserveProxy(kind, request, rawBody, forwardTarget);
+  const forwardBody = enrichOpenObserveBodyWithRequestGeo(kind, request, rawBody, forwardTarget);
+  const forwardResult = await forwardToOpenObserveProxy(kind, request, forwardBody, forwardTarget);
   if (!forwardResult.sent) {
     log.warn("openobserve_sdk_forward_failed", {
       path: request.nextUrl.pathname,

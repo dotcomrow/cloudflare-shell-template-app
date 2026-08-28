@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { createServerLogger } from "@lib/cms/logging";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
@@ -14,7 +15,10 @@ type CloudflareGeoMetadata = {
   city?: unknown;
   continent?: unknown;
   country?: unknown;
+  latitude?: unknown;
+  longitude?: unknown;
   metroCode?: unknown;
+  postalCode?: unknown;
   region?: unknown;
   regionCode?: unknown;
   timezone?: unknown;
@@ -22,12 +26,18 @@ type CloudflareGeoMetadata = {
 type RequestWithCloudflareGeo = NextRequest & {
   cf?: CloudflareGeoMetadata;
 };
+type CloudflareRuntimeContext = {
+  cf?: unknown;
+};
 type OpenObserveGeoContext = {
   city?: string;
   continent?: string;
   country?: string;
   countryIsoCode?: string;
+  latitude?: string;
+  longitude?: string;
   metroCode?: string;
+  postalCode?: string;
   region?: string;
   regionCode?: string;
   timezone?: string;
@@ -200,13 +210,41 @@ function displayCountryName(countryIsoCode: string): string {
   }
 }
 
+function asCloudflareGeoMetadata(value: unknown): CloudflareGeoMetadata {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  return value as CloudflareGeoMetadata;
+}
+
+function readCloudflareContextGeoMetadata(): CloudflareGeoMetadata {
+  try {
+    return asCloudflareGeoMetadata((getCloudflareContext() as CloudflareRuntimeContext).cf);
+  } catch {
+    return {};
+  }
+}
+
+function readRequestCloudflareGeoMetadata(request: NextRequest): CloudflareGeoMetadata {
+  return {
+    ...asCloudflareGeoMetadata((request as RequestWithCloudflareGeo).cf),
+    ...readCloudflareContextGeoMetadata(),
+  };
+}
+
 function buildRequestGeoContext(request: NextRequest): OpenObserveGeoContext | null {
-  const cf = (request as RequestWithCloudflareGeo).cf ?? {};
+  const cf = readRequestCloudflareGeoMetadata(request);
   const countryIsoCode =
     normalizeCountryIsoCode(cf.country) || normalizeCountryIsoCode(request.headers.get("cf-ipcountry"));
   const city =
     normalizeGeoString(cf.city) ||
     readFirstHeader(request, ["cf-ipcity", "x-vercel-ip-city", "x-geo-city"]);
+  const latitude =
+    normalizeGeoString(cf.latitude) ||
+    readFirstHeader(request, ["x-vercel-ip-latitude", "x-geo-latitude"]);
+  const longitude =
+    normalizeGeoString(cf.longitude) ||
+    readFirstHeader(request, ["x-vercel-ip-longitude", "x-geo-longitude"]);
   const region =
     normalizeGeoString(cf.region) ||
     readFirstHeader(request, ["cf-region", "x-vercel-ip-country-region", "x-geo-region"]);
@@ -222,6 +260,9 @@ function buildRequestGeoContext(request: NextRequest): OpenObserveGeoContext | n
   const metroCode =
     normalizeGeoString(cf.metroCode) ||
     readFirstHeader(request, ["cf-metro-code", "x-vercel-ip-metro-code"]);
+  const postalCode =
+    normalizeGeoString(cf.postalCode) ||
+    readFirstHeader(request, ["x-vercel-ip-postal-code", "x-geo-postal-code"]);
 
   const geoContext: OpenObserveGeoContext = {
     ...(city ? { city } : {}),
@@ -232,7 +273,10 @@ function buildRequestGeoContext(request: NextRequest): OpenObserveGeoContext | n
           countryIsoCode,
         }
       : {}),
+    ...(latitude ? { latitude } : {}),
+    ...(longitude ? { longitude } : {}),
     ...(metroCode ? { metroCode } : {}),
+    ...(postalCode ? { postalCode } : {}),
     ...(region ? { region } : {}),
     ...(regionCode ? { regionCode } : {}),
     ...(timezone ? { timezone } : {}),
@@ -249,7 +293,10 @@ function buildLocationPayload(geoContext: OpenObserveGeoContext): Record<string,
     ...(geoContext.country ? { country: geoContext.country } : {}),
     ...(geoContext.countryIsoCode ? { country_iso_code: geoContext.countryIsoCode } : {}),
     ...(geoContext.continent ? { continent: geoContext.continent } : {}),
+    ...(geoContext.latitude ? { latitude: geoContext.latitude } : {}),
+    ...(geoContext.longitude ? { longitude: geoContext.longitude } : {}),
     ...(geoContext.metroCode ? { metro_code: geoContext.metroCode } : {}),
+    ...(geoContext.postalCode ? { postal_code: geoContext.postalCode } : {}),
     ...(geoContext.timezone ? { timezone: geoContext.timezone } : {}),
   };
 }
@@ -290,10 +337,19 @@ function enrichOpenObserveEventRecord(
     assignIfMissing(enriched, "geo_info_country_iso_code", geoContext.countryIsoCode) ||
     changed;
   changed =
+    assignIfMissing(enriched, "geo_info_latitude", geoContext.latitude) ||
+    changed;
+  changed =
+    assignIfMissing(enriched, "geo_info_longitude", geoContext.longitude) ||
+    changed;
+  changed =
     assignIfMissing(enriched, "geo_info_region", geoContext.region) ||
     changed;
   changed =
     assignIfMissing(enriched, "geo_info_region_code", geoContext.regionCode) ||
+    changed;
+  changed =
+    assignIfMissing(enriched, "geo_info_postal_code", geoContext.postalCode) ||
     changed;
   changed =
     assignIfMissing(enriched, "geo_info_location_time_zone", geoContext.timezone) ||

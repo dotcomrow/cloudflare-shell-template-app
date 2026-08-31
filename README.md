@@ -33,7 +33,9 @@ renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directl
 - HTML responses default to `Cache-Control: public, max-age=0, must-revalidate` (override with `app_html_cache_control`).
 - Published Directus page rows can opt into HTML delivery caching with `page_cache_enabled`, `page_cache_browser_max_age_seconds`, `page_cache_cdn_max_age_seconds`, and `page_cache_stale_while_revalidate_seconds`. Middleware reads these from the D1 content cache, so a page must be refreshed into D1 before the headers change.
 - CDN caching for language-varying pages requires a Cloudflare Cache Rule Vary setting for `Accept-Language`; otherwise set `page_cache_cdn_max_age_seconds=0` and use browser caching only.
-- Next build assets under `/_next/static/*` use `Cache-Control: public, max-age=31536000, immutable` via [`public/_headers`](public/_headers).
+- `/manifest.json` is generated from Directus page head asset fields, including icons and optional wide/narrow screenshots.
+- Next build assets under `/_next/static/*` use `Cache-Control: public, max-age=31536000, immutable`.
+- Service worker assets under `/sw.js` and `/worker-*.js` use `Cache-Control: public, max-age=0, must-revalidate` (override with `app_service_worker_cache_control`).
 - Worker-handled static routes default to `Cache-Control: public, max-age=31536000, immutable` (override with `app_static_cache_control`).
 - API routes default to `Cache-Control: no-store, no-cache, must-revalidate`.
 - The page includes a content hash (`data-content-hash`) and checks `/api/cache/version`.
@@ -260,6 +262,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_google_ads_client_id` (optional ads client id)
 - `app_html_cache_control` (optional override for HTML cache header)
 - `app_static_cache_control` (optional override for static asset cache header)
+- `app_service_worker_cache_control` (optional override for generated service worker cache header)
 - `app_content_version_check_enabled` (optional, default `true`)
 - `app_content_version_endpoint` (optional, default `/api/cache/version`)
 - `app_content_version_query_param` (optional, default `cmsv`)

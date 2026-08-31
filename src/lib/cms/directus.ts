@@ -31,6 +31,8 @@ import {
   DEFAULT_PAGE_HEAD_ICON_512_URL_FIELD,
   DEFAULT_PAGE_HEAD_ICON_SVG_URL_FIELD,
   DEFAULT_PAGE_HEAD_ICON_URL_FIELD,
+  DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_NARROW_URL_FIELD,
+  DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_WIDE_URL_FIELD,
   DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
   DEFAULT_PAGE_HEAD_MASK_ICON_COLOR_FIELD,
   DEFAULT_PAGE_HEAD_MASK_ICON_URL_FIELD,
@@ -449,6 +451,8 @@ function buildContentHash(
     | "headCanonicalUrl"
     | "headRobots"
     | "headGenerator"
+    | "headManifestScreenshotWideUrl"
+    | "headManifestScreenshotNarrowUrl"
   >,
 ): string {
   const stablePayload = JSON.stringify({
@@ -496,6 +500,8 @@ function buildContentHash(
     headDescription: content.headDescription ?? "",
     headThemeColor: content.headThemeColor ?? "",
     headManifestUrl: content.headManifestUrl ?? "",
+    headManifestScreenshotWideUrl: content.headManifestScreenshotWideUrl ?? "",
+    headManifestScreenshotNarrowUrl: content.headManifestScreenshotNarrowUrl ?? "",
     headIconUrl: content.headIconUrl ?? "",
     headAppleTouchIconUrl: content.headAppleTouchIconUrl ?? "",
     headShortcutIconUrl: content.headShortcutIconUrl ?? "",
@@ -751,6 +757,8 @@ function collectCacheWarmAssetUrls(content: AppShellContent): string[] {
     content.headIcon512Url,
     content.headMaskIconUrl,
     content.headManifestUrl,
+    content.headManifestScreenshotWideUrl,
+    content.headManifestScreenshotNarrowUrl,
   ]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .forEach((value) => {
@@ -1255,6 +1263,14 @@ function readHeadConfig(): CmsHeadConfig {
     pageHeadManifestUrlField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_HEAD_MANIFEST_URL_FIELD,
       DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
+    ),
+    pageHeadManifestScreenshotWideUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MANIFEST_SCREENSHOT_WIDE_URL_FIELD,
+      DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_WIDE_URL_FIELD,
+    ),
+    pageHeadManifestScreenshotNarrowUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MANIFEST_SCREENSHOT_NARROW_URL_FIELD,
+      DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_NARROW_URL_FIELD,
     ),
     pageHeadIconUrlField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_HEAD_ICON_URL_FIELD,
@@ -3776,6 +3792,8 @@ async function fetchOriginContent(
     headConfig.pageHeadDescriptionField,
     headConfig.pageHeadThemeColorField,
     headConfig.pageHeadManifestUrlField,
+    headConfig.pageHeadManifestScreenshotWideUrlField,
+    headConfig.pageHeadManifestScreenshotNarrowUrlField,
     headConfig.pageHeadIconUrlField,
     headConfig.pageHeadAppleTouchIconUrlField,
     headConfig.pageHeadShortcutIconUrlField,
@@ -3797,19 +3815,27 @@ async function fetchOriginContent(
     pageCacheConfig.pageCacheCdnMaxAgeSecondsField,
     pageCacheConfig.pageCacheStaleWhileRevalidateSecondsField,
   ]);
+  const optionalManifestScreenshotFields = new Set([
+    headConfig.pageHeadManifestScreenshotWideUrlField,
+    headConfig.pageHeadManifestScreenshotNarrowUrlField,
+  ]);
+  const optionalCompatibilityFields = new Set([
+    ...optionalPageCacheFields,
+    ...optionalManifestScreenshotFields,
+  ]);
   const fallbackPageFieldsWithoutBlocks = dedupeStrings(
     requestedPageFields.filter((field) => field !== "blocks"),
   );
-  const fallbackPageFieldsWithoutPageCache = dedupeStrings(
-    requestedPageFields.filter((field) => !optionalPageCacheFields.has(field)),
+  const fallbackPageFieldsWithoutOptionalCompatibility = dedupeStrings(
+    requestedPageFields.filter((field) => !optionalCompatibilityFields.has(field)),
   );
-  const fallbackPageFieldsWithoutBlocksAndPageCache = dedupeStrings(
-    requestedPageFields.filter((field) => field !== "blocks" && !optionalPageCacheFields.has(field)),
+  const fallbackPageFieldsWithoutBlocksAndOptionalCompatibility = dedupeStrings(
+    requestedPageFields.filter((field) => field !== "blocks" && !optionalCompatibilityFields.has(field)),
   );
   const retryPageFieldSets = [
-    fallbackPageFieldsWithoutPageCache,
+    fallbackPageFieldsWithoutOptionalCompatibility,
     fallbackPageFieldsWithoutBlocks,
-    fallbackPageFieldsWithoutBlocksAndPageCache,
+    fallbackPageFieldsWithoutBlocksAndOptionalCompatibility,
   ].filter((fields, index, candidates) => {
     if (fields.length === 0 || fields.length >= requestedPageFields.length) {
       return false;
@@ -3833,6 +3859,9 @@ async function fetchOriginContent(
       const retryingWithoutPageCacheFields = [...optionalPageCacheFields].some(
         (field) => requestedPageFields.includes(field) && !retryFields.includes(field),
       );
+      const retryingWithoutManifestScreenshotFields = [...optionalManifestScreenshotFields].some(
+        (field) => requestedPageFields.includes(field) && !retryFields.includes(field),
+      );
 
       logError("origin_page_query_failed_retrying", retryError, {
         cacheKey: cacheConfig.key,
@@ -3840,6 +3869,7 @@ async function fetchOriginContent(
         siteKey: queryConfig.siteKey,
         retryingWithoutBlocks,
         retryingWithoutPageCacheFields,
+        retryingWithoutManifestScreenshotFields,
       });
 
       try {
@@ -3854,6 +3884,7 @@ async function fetchOriginContent(
           siteKey: queryConfig.siteKey,
           retryingWithoutBlocks,
           retryingWithoutPageCacheFields,
+          retryingWithoutManifestScreenshotFields,
         });
         break;
       } catch (candidateError) {
@@ -4009,6 +4040,12 @@ async function fetchOriginContent(
     normalizeTrimmedString(record.seo_description);
   const headThemeColor = normalizeThemeColor(record[headConfig.pageHeadThemeColorField]);
   const headManifestUrl = normalizeHeadUrl(record[headConfig.pageHeadManifestUrlField]);
+  const headManifestScreenshotWideUrl = normalizeHeadIconUrl(
+    record[headConfig.pageHeadManifestScreenshotWideUrlField],
+  );
+  const headManifestScreenshotNarrowUrl = normalizeHeadIconUrl(
+    record[headConfig.pageHeadManifestScreenshotNarrowUrlField],
+  );
   const headIconUrl = normalizeHeadIconUrl(record[headConfig.pageHeadIconUrlField]);
   const headAppleTouchIconUrl = normalizeHeadIconUrl(
     record[headConfig.pageHeadAppleTouchIconUrlField],
@@ -4113,6 +4150,8 @@ async function fetchOriginContent(
     headDescription,
     headThemeColor,
     headManifestUrl,
+    headManifestScreenshotWideUrl,
+    headManifestScreenshotNarrowUrl,
     headIconUrl,
     headAppleTouchIconUrl,
     headShortcutIconUrl,
@@ -4164,6 +4203,8 @@ async function fetchOriginContent(
     headDescription,
     headThemeColor,
     headManifestUrl,
+    headManifestScreenshotWideUrl,
+    headManifestScreenshotNarrowUrl,
     headIconUrl,
     headAppleTouchIconUrl,
     headShortcutIconUrl,
@@ -4330,6 +4371,12 @@ function sanitizeCachedContent(
   const headDescription = normalizeTrimmedString(raw.headDescription) ?? legacyHeroBody;
   const headThemeColor = normalizeThemeColor(raw.headThemeColor);
   const headManifestUrl = normalizeHeadUrl(raw.headManifestUrl);
+  const headManifestScreenshotWideUrl = normalizeHeadIconUrl(
+    raw.headManifestScreenshotWideUrl,
+  );
+  const headManifestScreenshotNarrowUrl = normalizeHeadIconUrl(
+    raw.headManifestScreenshotNarrowUrl,
+  );
   const headIconUrl = normalizeHeadIconUrl(raw.headIconUrl);
   const headAppleTouchIconUrl = normalizeHeadIconUrl(raw.headAppleTouchIconUrl);
   const headShortcutIconUrl = normalizeHeadIconUrl(raw.headShortcutIconUrl);
@@ -4378,6 +4425,8 @@ function sanitizeCachedContent(
           headDescription,
           headThemeColor,
           headManifestUrl,
+          headManifestScreenshotWideUrl,
+          headManifestScreenshotNarrowUrl,
           headIconUrl,
           headAppleTouchIconUrl,
           headShortcutIconUrl,
@@ -4429,6 +4478,8 @@ function sanitizeCachedContent(
     headDescription,
     headThemeColor,
     headManifestUrl,
+    headManifestScreenshotWideUrl,
+    headManifestScreenshotNarrowUrl,
     headIconUrl,
     headAppleTouchIconUrl,
     headShortcutIconUrl,

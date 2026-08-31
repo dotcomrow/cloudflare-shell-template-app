@@ -22,6 +22,28 @@ export function isDataImageUrl(value: string | undefined): boolean {
   return /^data:image\/[a-z0-9.+-]+[;,]/i.test(value ?? "");
 }
 
+export function deriveSizedCmsIconUrl(url: string | undefined, size: number): string | undefined {
+  const source = asNonEmptyString(url);
+  if (!source) return undefined;
+  if (!/\/assets\/[^/?#]+/i.test(source)) {
+    return source;
+  }
+
+  const isAbsolute = /^https?:\/\//i.test(source);
+  try {
+    const parsed = new URL(source, "https://cms.local");
+    if (!parsed.searchParams.has("width")) parsed.searchParams.set("width", String(size));
+    if (!parsed.searchParams.has("height")) parsed.searchParams.set("height", String(size));
+    if (!parsed.searchParams.has("fit")) parsed.searchParams.set("fit", "cover");
+    if (isAbsolute) {
+      return parsed.toString();
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return source;
+  }
+}
+
 function decodeBase64(value: string): Uint8Array {
   const binary = atob(value.replace(/\s+/g, ""));
   const bytes = new Uint8Array(binary.length);
@@ -87,21 +109,21 @@ export function selectCmsIconUrl(
     case "shortcut":
       return shortcutIcon ?? baseIcon ?? svgIcon ?? icon32 ?? icon16 ?? icon192 ?? icon512;
     case "apple":
-      return appleIcon ?? icon180 ?? baseIcon ?? icon192 ?? icon512 ?? svgIcon;
+      return appleIcon ?? icon180 ?? deriveSizedCmsIconUrl(baseIcon, 180) ?? icon192 ?? icon512 ?? svgIcon;
     case "mask":
       return maskIcon ?? svgIcon ?? baseIcon ?? icon32 ?? icon16;
     case "icon-svg":
       return svgIcon ?? baseIcon ?? icon32 ?? icon16 ?? icon192 ?? icon512;
     case "icon-16":
-      return icon16 ?? baseIcon ?? svgIcon ?? icon32 ?? icon192 ?? icon512;
+      return icon16 ?? deriveSizedCmsIconUrl(baseIcon, 16) ?? svgIcon ?? icon32 ?? icon192 ?? icon512;
     case "icon-32":
-      return icon32 ?? baseIcon ?? svgIcon ?? icon16 ?? icon192 ?? icon512;
+      return icon32 ?? deriveSizedCmsIconUrl(baseIcon, 32) ?? svgIcon ?? icon16 ?? icon192 ?? icon512;
     case "icon-180":
-      return icon180 ?? appleIcon ?? baseIcon ?? icon192 ?? icon512 ?? svgIcon;
+      return icon180 ?? appleIcon ?? deriveSizedCmsIconUrl(baseIcon, 180) ?? icon192 ?? icon512 ?? svgIcon;
     case "icon-192":
-      return icon192 ?? baseIcon ?? svgIcon ?? icon512 ?? icon32 ?? icon16;
+      return icon192 ?? deriveSizedCmsIconUrl(baseIcon, 192) ?? svgIcon ?? icon512 ?? icon32 ?? icon16;
     case "icon-512":
-      return icon512 ?? baseIcon ?? svgIcon ?? icon192 ?? icon32 ?? icon16;
+      return icon512 ?? deriveSizedCmsIconUrl(baseIcon, 512) ?? svgIcon ?? icon192 ?? icon32 ?? icon16;
     case "icon":
     default:
       return baseIcon ?? svgIcon ?? icon32 ?? icon16 ?? icon192 ?? icon512 ?? appleIcon;

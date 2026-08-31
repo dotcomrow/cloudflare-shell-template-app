@@ -1228,6 +1228,13 @@ variable "app_static_cache_control" {
   nullable    = false
 }
 
+variable "app_service_worker_cache_control" {
+  description = "Optional Cache-Control value applied to generated service worker assets."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "app_content_version_check_enabled" {
   description = "Enable browser-side content hash checks against /api/cache/version."
   type        = string

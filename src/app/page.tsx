@@ -14,6 +14,7 @@ import { headers } from "next/headers";
 import { resolveAuthRuntimeConfig } from "@lib/auth/runtimeConfig";
 import {
   cmsIconRouteUrl,
+  deriveSizedCmsIconUrl,
   isDataImageUrl,
   type CmsIconKind,
 } from "@lib/cms/icon-response";
@@ -1332,28 +1333,6 @@ function inferIconMimeType(url: string): string | undefined {
   return undefined;
 }
 
-function deriveSizedIconUrl(url: string | undefined, size: number): string | undefined {
-  const source = asNonEmptyString(url);
-  if (!source) return undefined;
-  if (!/\/assets\/[^/?#]+/i.test(source)) {
-    return source;
-  }
-
-  const isAbsolute = /^https?:\/\//i.test(source);
-  try {
-    const parsed = new URL(source, "https://cms.local");
-    if (!parsed.searchParams.has("width")) parsed.searchParams.set("width", String(size));
-    if (!parsed.searchParams.has("height")) parsed.searchParams.set("height", String(size));
-    if (!parsed.searchParams.has("fit")) parsed.searchParams.set("fit", "cover");
-    if (isAbsolute) {
-      return parsed.toString();
-    }
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return source;
-  }
-}
-
 function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undefined {
   type IconEntry = { url: string; sizes?: string; type?: string };
   const iconEntries: IconEntry[] = [];
@@ -1392,14 +1371,14 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
   };
 
   const baseIconUrl = asNonEmptyString(content.headIconUrl);
-  const icon16 = asNonEmptyString(content.headIcon16Url) ?? deriveSizedIconUrl(baseIconUrl, 16);
-  const icon32 = asNonEmptyString(content.headIcon32Url) ?? deriveSizedIconUrl(baseIconUrl, 32);
+  const icon16 = asNonEmptyString(content.headIcon16Url) ?? deriveSizedCmsIconUrl(baseIconUrl, 16);
+  const icon32 = asNonEmptyString(content.headIcon32Url) ?? deriveSizedCmsIconUrl(baseIconUrl, 32);
   const icon180 =
     asNonEmptyString(content.headIcon180Url) ??
     asNonEmptyString(content.headAppleTouchIconUrl) ??
-    deriveSizedIconUrl(baseIconUrl, 180);
-  const icon192 = asNonEmptyString(content.headIcon192Url) ?? deriveSizedIconUrl(baseIconUrl, 192);
-  const icon512 = asNonEmptyString(content.headIcon512Url) ?? deriveSizedIconUrl(baseIconUrl, 512);
+    deriveSizedCmsIconUrl(baseIconUrl, 180);
+  const icon192 = asNonEmptyString(content.headIcon192Url) ?? deriveSizedCmsIconUrl(baseIconUrl, 192);
+  const icon512 = asNonEmptyString(content.headIcon512Url) ?? deriveSizedCmsIconUrl(baseIconUrl, 512);
   const iconSvg = asNonEmptyString(content.headIconSvgUrl);
   const shortcut = asNonEmptyString(content.headShortcutIconUrl) ?? baseIconUrl;
   const maskIconUrl = asNonEmptyString(content.headMaskIconUrl);
@@ -1457,6 +1436,18 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
   return undefined;
 }
 
+function buildManifestRouteUrl(content: AppShellContent): string {
+  const slug = normalizeCmsContentSlug(content.slug);
+  if (!slug || slug === "home") {
+    return "/manifest.json";
+  }
+  const params = new URLSearchParams({ slug });
+  if (content.contentHash) {
+    params.set("cmsv", content.contentHash);
+  }
+  return `/manifest.json?${params.toString()}`;
+}
+
 function resolveRouteSlugFromParams(params: PageRouteParams | undefined): string | undefined {
   const rawSlug = params?.slug;
   if (Array.isArray(rawSlug)) {
@@ -1502,9 +1493,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
     metadata.generator = content.headGenerator;
   }
 
-  if (content.headManifestUrl) {
-    metadata.manifest = content.headManifestUrl;
-  }
+  metadata.manifest = content.headManifestUrl ?? buildManifestRouteUrl(content);
 
   const metadataIcons = buildMetadataIcons(content);
   if (metadataIcons) {

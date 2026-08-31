@@ -14,6 +14,7 @@ import type { D1Database } from "./lib/cms/directus/types";
 
 const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const DEFAULT_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const DEFAULT_SERVICE_WORKER_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate";
 const DEFAULT_REFERRER_POLICY = "strict-origin-when-cross-origin";
 const DEFAULT_X_CONTENT_TYPE_OPTIONS = "nosniff";
@@ -117,6 +118,10 @@ function isStaticAssetPath(pathname: string): boolean {
     return true;
   }
   return ASSET_FILE_PATTERN.test(pathname);
+}
+
+function isServiceWorkerAssetPath(pathname: string): boolean {
+  return pathname === "/sw.js" || /^\/worker-[A-Za-z0-9_.-]+\.js$/.test(pathname);
 }
 
 function applyCacheHeaders(
@@ -364,6 +369,14 @@ export async function middleware(request: NextRequest) {
 
   if (pathname.startsWith("/auth/callback")) {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
+    return response;
+  }
+
+  if (isServiceWorkerAssetPath(pathname)) {
+    applyCacheHeaders(
+      response,
+      readHeaderValue("APP_SERVICE_WORKER_CACHE_CONTROL", DEFAULT_SERVICE_WORKER_CACHE_CONTROL),
+    );
     return response;
   }
 

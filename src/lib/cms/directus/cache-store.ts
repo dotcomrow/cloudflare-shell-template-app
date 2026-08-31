@@ -77,6 +77,8 @@ export async function writeCache(
     headDescription: content.headDescription,
     headThemeColor: content.headThemeColor,
     headManifestUrl: content.headManifestUrl,
+    headManifestScreenshotWideUrl: content.headManifestScreenshotWideUrl,
+    headManifestScreenshotNarrowUrl: content.headManifestScreenshotNarrowUrl,
     headIconUrl: content.headIconUrl,
     headAppleTouchIconUrl: content.headAppleTouchIconUrl,
     headShortcutIconUrl: content.headShortcutIconUrl,

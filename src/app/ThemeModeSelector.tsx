@@ -62,9 +62,11 @@ function applyThemeMode(mode: ThemeMode): void {
 export default function ThemeModeSelector({
   defaultMode,
   enabled,
+  nonce,
 }: {
   defaultMode: ThemeMode;
   enabled: boolean;
+  nonce?: string;
 }) {
   const [mode, setMode] = useState<ThemeMode>(normalizeThemeMode(defaultMode));
   const [open, setOpen] = useState(false);
@@ -190,7 +192,7 @@ export default function ThemeModeSelector({
             </Select.Trigger>
             <Select.Portal>
               <Select.Content className="shell-theme-selector__content" position="popper" sideOffset={6}>
-                <Select.Viewport className="shell-theme-selector__viewport">
+                <Select.Viewport className="shell-theme-selector__viewport" nonce={nonce}>
                   <Select.Item className="shell-theme-selector__item" value="auto">
                     <Select.ItemText>{uiText.themeOptionAuto}</Select.ItemText>
                   </Select.Item>

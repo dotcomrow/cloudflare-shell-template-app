@@ -1,5 +1,6 @@
 import Script from "next/script";
 import { headers } from "next/headers";
+import { buildCspNonceBootstrapScript } from "@lib/csp/nonce";
 import { resolveCmsLanguageFromAcceptLanguage } from "@lib/cms/directus";
 import ScrollPositionGuard from "./ScrollPositionGuard";
 import "./globals.css";
@@ -126,10 +127,19 @@ export default async function RootLayout({
     contentVersionCheckEnabled && contentVersionEndpoint.length > 0
       ? buildCacheVersionCheckScript(contentVersionEndpoint, contentVersionQueryParam)
       : "";
+  const cspNonceBootstrapScript = nonce ? buildCspNonceBootstrapScript(nonce) : "";
 
   return (
     <html lang={languageCode}>
       <body>
+        {cspNonceBootstrapScript ? (
+          <Script
+            id="app-csp-nonce-bootstrap"
+            strategy="beforeInteractive"
+            nonce={nonce}
+            dangerouslySetInnerHTML={{ __html: cspNonceBootstrapScript }}
+          />
+        ) : null}
         <ScrollPositionGuard />
         {children}
         {contentVersionCheckScript ? (

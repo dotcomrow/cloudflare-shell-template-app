@@ -245,7 +245,6 @@ export default function FloatingWidgetDock({
       <div
         className="shell-widget-dock__cluster"
         data-position={resolvedPosition}
-        style={{ flexDirection: "row", direction: "ltr" }}
       >
         {isRightEdgeDock ? (
           <>

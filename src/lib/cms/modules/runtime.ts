@@ -3,6 +3,7 @@
 import { decodeModuleProps, normalizeModuleProps } from "./contract";
 import type { CmsModuleDefinition, CmsModuleStyleSpec } from "./contract";
 import { getCmsModuleDefinition } from "./registry";
+import { readClientCspNonce } from "@lib/csp/nonce";
 import { createClientLogger, summarizeAuthStateForLog } from "@lib/cms/logging";
 
 type MountedModule = {
@@ -40,6 +41,12 @@ function appendStyleNode(container: StyleContainer, node: HTMLStyleElement | HTM
 
 function getStyleNonce(): string | null {
   if (cachedStyleNonce !== undefined) {
+    return cachedStyleNonce;
+  }
+
+  const clientNonce = readClientCspNonce();
+  if (clientNonce) {
+    cachedStyleNonce = clientNonce;
     return cachedStyleNonce;
   }
 

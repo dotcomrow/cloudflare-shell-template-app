@@ -1928,7 +1928,7 @@ export default async function HomePage(props: PageProps) {
             languageTag={shellWidgetLanguageTag}
             uiText={shellWidgetText}
           />
-          <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} />
+          <ThemeModeSelector defaultMode={defaultThemeMode} enabled={hasThemeStyles} nonce={nonce} />
         </FloatingWidgetDock>
       ) : (
         <ShellBrowserNotifications

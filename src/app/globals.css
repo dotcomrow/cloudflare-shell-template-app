@@ -107,6 +107,8 @@ svg {
 
 .shell-widget-dock__cluster {
   display: inline-flex;
+  flex-direction: row;
+  direction: ltr;
   gap: var(--shell-widget-accessory-gap);
   align-items: flex-start;
   pointer-events: none;
@@ -119,7 +121,7 @@ svg {
 
 .shell-widget-dock__cluster[data-position="top-left"],
 .shell-widget-dock__cluster[data-position="bottom-left"] {
-  flex-direction: row-reverse;
+  flex-direction: row;
 }
 
 .shell-widget-dock__cluster[data-position="bottom-right"],

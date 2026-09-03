@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import * as Select from "@radix-ui/react-select";
 import { createRoot } from "react-dom/client";
+import { readClientCspNonce } from "@lib/csp/nonce";
 import type { CmsModuleDefinition, CmsModuleProps } from "./contract";
 import { normalizeModuleProps } from "./contract";
 
@@ -86,6 +87,7 @@ function RadixSelectWidget({ props }: { props: RadixSelectProps }) {
   const [selectedValue, setSelectedValue] = useState(initialValue);
   const sizeClass = `cms-radix-select--${props.size}`;
   const selectedOption = props.options.find((option) => option.value === selectedValue) ?? null;
+  const styleNonce = useMemo(() => readClientCspNonce(), []);
 
   return (
     <section className={`cms-module-radix-select ${sizeClass}`}>
@@ -97,7 +99,7 @@ function RadixSelectWidget({ props }: { props: RadixSelectProps }) {
         </Select.Trigger>
         <Select.Portal>
           <Select.Content className="cms-module-radix-select__content" position="popper" sideOffset={6}>
-            <Select.Viewport className="cms-module-radix-select__viewport">
+            <Select.Viewport className="cms-module-radix-select__viewport" nonce={styleNonce}>
               {props.options.map((option) => (
                 <Select.Item
                   className="cms-module-radix-select__item"

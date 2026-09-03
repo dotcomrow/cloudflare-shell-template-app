@@ -4,6 +4,7 @@ import withPWAInit from "next-pwa";
 initOpenNextCloudflareForDev();
 
 const nextConfig = {
+  productionBrowserSourceMaps: process.env.OPENOBSERVE_SOURCEMAPS_ENABLED === "true",
   reactStrictMode: true,
 };
 

@@ -2,7 +2,12 @@
 
 import { useEffect, useMemo } from "react";
 import { openobserveLogs, type LogsInitConfiguration } from "@openobserve/browser-logs";
-import { openobserveRum, type RumInitConfiguration } from "@openobserve/browser-rum";
+import {
+  openobserveRum,
+  type Context,
+  type ContextValue,
+  type RumInitConfiguration,
+} from "@openobserve/browser-rum";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthProfile, AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import { createClientLogger } from "@lib/cms/logging";
@@ -23,6 +28,12 @@ type OpenObserveUser = {
 type OpenObserveProxyOptions = {
   path?: string;
   parameters?: string;
+};
+
+type OpenObserveContextApi = {
+  getGlobalContext?: () => Context;
+  setGlobalContext?: (context: Context) => void;
+  setGlobalContextProperty?: (key: string, value: ContextValue) => void;
 };
 
 const log = createClientLogger("openobserve-telemetry");
@@ -200,6 +211,74 @@ function applyUserContext(state: AuthState): void {
   }
 }
 
+function setContextString(context: Context, key: string, value: unknown): void {
+  const normalized = asNonEmptyString(value);
+  if (normalized) {
+    context[key] = normalized;
+  }
+}
+
+function setContextBoolean(context: Context, key: string, value: unknown): void {
+  if (value === "true" || value === true) {
+    context[key] = true;
+  } else if (value === "false" || value === false) {
+    context[key] = false;
+  }
+}
+
+function buildGlobalContext(config: Record<string, unknown>): Context {
+  const root = typeof document !== "undefined" ? document.getElementById("cms-root") : null;
+  const dataset = root?.dataset;
+  const context: Context = {};
+
+  setContextString(context, "rum_application_id", config.applicationId);
+  setContextString(context, "rum_service", config.service);
+  setContextString(context, "rum_env", config.env);
+  setContextString(context, "rum_version", config.version);
+  setContextString(context, "site_tag", dataset?.siteTag);
+  setContextString(context, "content_source", dataset?.source);
+  setContextString(context, "content_cache_state", dataset?.cacheState);
+  setContextString(context, "cms_slug", dataset?.cmsSlug);
+  setContextString(context, "cms_language", dataset?.cmsLanguage);
+  setContextString(context, "cms_resolved_language", dataset?.cmsResolvedLanguage);
+  setContextBoolean(context, "cms_language_fallback_used", dataset?.cmsLanguageFallbackUsed);
+  setContextString(context, "release_channel", dataset?.releaseChannel);
+  setContextString(context, "content_hash", dataset?.contentHash);
+  setContextString(context, "layout_chrome", dataset?.layoutChrome);
+  setContextString(context, "shell_build_stamp", dataset?.shellBuildStamp);
+  setContextString(context, "shell_build_version", dataset?.shellBuildVersion);
+  setContextString(context, "shell_build_commit", dataset?.shellBuildCommit);
+  setContextString(context, "shell_build_timestamp", dataset?.shellBuildTimestamp);
+  setContextBoolean(context, "auth_enabled", dataset?.authEnabled);
+  setContextBoolean(context, "force_login_for_page_access", dataset?.forceLoginForPageAccess);
+
+  return context;
+}
+
+function applyGlobalContext(config: Record<string, unknown>): void {
+  const context = buildGlobalContext(config);
+  const entries = Object.entries(context) as Array<[string, ContextValue]>;
+  if (entries.length === 0) {
+    return;
+  }
+
+  const apis: OpenObserveContextApi[] = [openobserveRum, openobserveLogs];
+  for (const api of apis) {
+    try {
+      if (typeof api.setGlobalContextProperty === "function") {
+        for (const [key, value] of entries) {
+          api.setGlobalContextProperty(key, value);
+        }
+      } else if (typeof api.setGlobalContext === "function") {
+        const current = typeof api.getGlobalContext === "function" ? api.getGlobalContext() : {};
+        api.setGlobalContext({ ...current, ...context });
+      }
+    } catch {
+      log.warn("global_context_update_failed");
+    }
+  }
+}
+
 export default function OpenObserveTelemetry({
   authConfig,
   config,
@@ -230,6 +309,7 @@ export default function OpenObserveTelemetry({
       openObserveWindow.OO_LOGS = openobserveLogs;
       openobserveRum.init(rumConfig);
       openobserveLogs.init(logsConfig);
+      applyGlobalContext(config);
       openobserveRum.startSessionReplayRecording();
       log.info("sdk_initialized");
     } catch {

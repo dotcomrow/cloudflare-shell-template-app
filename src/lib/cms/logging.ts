@@ -405,6 +405,11 @@ function readClientLogContext(): Record<string, unknown> | undefined {
     : null;
   const siteTag = asNonEmptyString(root?.dataset.siteTag);
   const shellBuildStamp = asNonEmptyString(root?.dataset.shellBuildStamp);
+  const shellBuildVersion = asNonEmptyString(root?.dataset.shellBuildVersion);
+  const shellBuildCommit = asNonEmptyString(root?.dataset.shellBuildCommit);
+  const shellBuildTimestamp = asNonEmptyString(root?.dataset.shellBuildTimestamp);
+  const releaseChannel = asNonEmptyString(root?.dataset.releaseChannel);
+  const cacheState = asNonEmptyString(root?.dataset.cacheState);
   const source = asNonEmptyString(root?.dataset.source);
   const result: Record<string, unknown> = {
     path: window.location.pathname,
@@ -417,8 +422,23 @@ function readClientLogContext(): Record<string, unknown> | undefined {
   if (source) {
     result.contentSource = source;
   }
+  if (releaseChannel) {
+    result.releaseChannel = releaseChannel;
+  }
+  if (cacheState) {
+    result.contentCacheState = cacheState;
+  }
   if (shellBuildStamp) {
     result.shellBuildStamp = shellBuildStamp;
+  }
+  if (shellBuildVersion) {
+    result.shellBuildVersion = shellBuildVersion;
+  }
+  if (shellBuildCommit) {
+    result.shellBuildCommit = shellBuildCommit;
+  }
+  if (shellBuildTimestamp) {
+    result.shellBuildTimestamp = shellBuildTimestamp;
   }
   return result;
 }

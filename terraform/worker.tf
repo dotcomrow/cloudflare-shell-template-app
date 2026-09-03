@@ -1,8 +1,19 @@
 locals {
-  worker_build_dir  = "${path.module}/.open-next"
-  worker_entry_file = "${local.worker_build_dir}/worker.js"
-  worker_assets_dir = "${local.worker_build_dir}/assets"
-  cache_refresh_aud = trimspace(local.cache_refresh_auth_audience_effective)
+  worker_build_dir                         = "${path.module}/.open-next"
+  worker_entry_file                        = "${local.worker_build_dir}/worker.js"
+  worker_assets_dir                        = "${local.worker_build_dir}/assets"
+  openobserve_rum_application_id           = trimspace(var.app_log_openobserve_application_id) != "" ? trimspace(var.app_log_openobserve_application_id) : trimspace(var.project_name)
+  openobserve_rum_service                  = trimspace(var.app_log_openobserve_service) != "" ? trimspace(var.app_log_openobserve_service) : trimspace(var.project_name)
+  openobserve_rum_env                      = trimspace(var.app_log_openobserve_env) != "" ? trimspace(var.app_log_openobserve_env) : trimspace(var.deployment_environment)
+  openobserve_rum_version                  = trimspace(var.app_log_openobserve_version) != "" ? trimspace(var.app_log_openobserve_version) : trimspace(var.app_build_version)
+  openobserve_rum_organization_identifier  = trimspace(var.app_log_openobserve_organization_identifier)
+  openobserve_sourcemap_archive_file       = "${local.worker_build_dir}/sourcemaps/sourcemaps.zip"
+  openobserve_sourcemap_upload_url = trimsuffix(
+    trimspace(var.openobserve_sourcemap_upload_url) != "" ? trimspace(var.openobserve_sourcemap_upload_url) : trimspace(var.app_log_openobserve_proxy_url),
+    "/",
+  )
+  openobserve_sourcemap_upload_auth_scheme = trimspace(var.openobserve_sourcemap_upload_auth_scheme)
+  cache_refresh_aud                        = trimspace(local.cache_refresh_auth_audience_effective)
 }
 
 resource "cloudflare_worker" "app_production" {
@@ -450,7 +461,7 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_APPLICATION_ID"
-      text = trimspace(var.app_log_openobserve_application_id) != "" ? var.app_log_openobserve_application_id : var.project_name
+      text = local.openobserve_rum_application_id
     },
     {
       type = "plain_text"
@@ -465,22 +476,22 @@ resource "cloudflare_worker_version" "app_production" {
     {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_SERVICE"
-      text = trimspace(var.app_log_openobserve_service) != "" ? var.app_log_openobserve_service : var.project_name
+      text = local.openobserve_rum_service
     },
     {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_ENV"
-      text = trimspace(var.app_log_openobserve_env) != "" ? var.app_log_openobserve_env : var.deployment_environment
+      text = local.openobserve_rum_env
     },
     {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_VERSION"
-      text = trimspace(var.app_log_openobserve_version) != "" ? var.app_log_openobserve_version : var.app_build_version
+      text = local.openobserve_rum_version
     },
     {
       type = "plain_text"
       name = "APP_LOG_OPENOBSERVE_ORGANIZATION_IDENTIFIER"
-      text = var.app_log_openobserve_organization_identifier
+      text = local.openobserve_rum_organization_identifier
     },
     {
       type = "plain_text"
@@ -640,10 +651,86 @@ resource "cloudflare_worker_version" "app_production" {
   }
 }
 
+resource "terraform_data" "openobserve_sourcemaps_upload" {
+  count = var.openobserve_sourcemap_upload_enabled ? 1 : 0
+
+  input = {
+    archive_file      = local.openobserve_sourcemap_archive_file
+    env               = local.openobserve_rum_env
+    organization      = local.openobserve_rum_organization_identifier
+    service           = local.openobserve_rum_service
+    upload_url        = local.openobserve_sourcemap_upload_url
+    version           = local.openobserve_rum_version
+    worker_version_id = cloudflare_worker_version.app_production.id
+  }
+
+  triggers_replace = {
+    archive_sha256    = fileexists(local.openobserve_sourcemap_archive_file) ? filesha256(local.openobserve_sourcemap_archive_file) : ""
+    env               = local.openobserve_rum_env
+    organization      = local.openobserve_rum_organization_identifier
+    service           = local.openobserve_rum_service
+    upload_url        = local.openobserve_sourcemap_upload_url
+    version           = local.openobserve_rum_version
+    worker_version_id = cloudflare_worker_version.app_production.id
+  }
+
+  depends_on = [
+    cloudflare_worker_version.app_production,
+  ]
+
+  lifecycle {
+    precondition {
+      condition     = trimspace(local.openobserve_sourcemap_upload_url) != ""
+      error_message = "openobserve_sourcemap_upload_url or app_log_openobserve_proxy_url must be set when OpenObserve source-map upload is enabled."
+    }
+    precondition {
+      condition     = trimspace(local.openobserve_rum_organization_identifier) != ""
+      error_message = "app_log_openobserve_organization_identifier must be set when OpenObserve source-map upload is enabled."
+    }
+    precondition {
+      condition     = trimspace(local.openobserve_rum_service) != ""
+      error_message = "OpenObserve source-map upload service resolved empty."
+    }
+    precondition {
+      condition     = trimspace(local.openobserve_rum_env) != ""
+      error_message = "OpenObserve source-map upload env resolved empty."
+    }
+    precondition {
+      condition     = trimspace(local.openobserve_rum_version) != ""
+      error_message = "OpenObserve source-map upload version resolved empty."
+    }
+    precondition {
+      condition     = fileexists(local.openobserve_sourcemap_archive_file)
+      error_message = "Missing staged OpenObserve source-map archive at ${local.openobserve_sourcemap_archive_file}. Run npm run openobserve:sourcemaps:stage before uploading Terraform config."
+    }
+  }
+
+  provisioner "local-exec" {
+    interpreter = ["/bin/sh", "-c"]
+    command     = "python3 scripts/upload-openobserve-sourcemaps.py"
+
+    environment = {
+      OPENOBSERVE_AUTH_SCHEME           = local.openobserve_sourcemap_upload_auth_scheme
+      OPENOBSERVE_AUTH_TOKEN            = local.openobserve_sourcemap_upload_auth_token_effective
+      OPENOBSERVE_SOURCEMAP_ARCHIVE     = self.input.archive_file
+      OPENOBSERVE_SOURCEMAP_ENV         = self.input.env
+      OPENOBSERVE_SOURCEMAP_ORG         = self.input.organization
+      OPENOBSERVE_SOURCEMAP_SERVICE     = self.input.service
+      OPENOBSERVE_SOURCEMAP_UPLOAD_URL  = self.input.upload_url
+      OPENOBSERVE_SOURCEMAP_VERSION     = self.input.version
+      OPENOBSERVE_WORKER_VERSION_ID     = self.input.worker_version_id
+    }
+  }
+}
+
 resource "cloudflare_workers_deployment" "app_production" {
   account_id  = var.cloudflare_account_id
   script_name = cloudflare_worker.app_production.name
   strategy    = "percentage"
+
+  depends_on = [
+    terraform_data.openobserve_sourcemaps_upload,
+  ]
 
   versions = [
     {

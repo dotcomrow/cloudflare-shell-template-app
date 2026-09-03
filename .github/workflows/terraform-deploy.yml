@@ -430,6 +430,12 @@ jobs:
 
       - name: Build OpenNext worker artifacts
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        env:
+          APP_BUILD_VERSION: ${{ steps.build_meta.outputs.app_build_version }}
+          APP_BUILD_COMMIT: ${{ steps.build_meta.outputs.app_build_commit }}
+          APP_BUILD_TIMESTAMP: ${{ steps.build_meta.outputs.app_build_timestamp }}
+          NEXT_PUBLIC_APP_BUILD_STAMP: ${{ steps.build_meta.outputs.app_build_version }}+${{ steps.build_meta.outputs.app_build_commit }}@${{ steps.build_meta.outputs.app_build_timestamp }}
+          OPENOBSERVE_SOURCEMAPS_ENABLED: "true"
         run: npm run cf:build
 
       - name: Bundle worker entrypoint with Wrangler
@@ -444,6 +450,10 @@ jobs:
         run: |
           rm -rf terraform/.open-next/assets
           cp -R .open-next/assets terraform/.open-next/assets
+
+      - name: Stage OpenObserve source maps for Terraform Cloud
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        run: npm run openobserve:sourcemaps:stage
 
       - name: Upload Terraform Config
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}

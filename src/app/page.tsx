@@ -1023,6 +1023,80 @@ function buildOpenObserveRumBootstrapScript(
       }
     }
 
+    function setContextString(context, key, value) {
+      var normalized = typeof value === "string" ? value.trim() : "";
+      if (normalized) {
+        context[key] = normalized;
+      }
+    }
+
+    function setContextBoolean(context, key, value) {
+      if (value === "true") {
+        context[key] = true;
+      } else if (value === "false") {
+        context[key] = false;
+      }
+    }
+
+    function buildGlobalContext() {
+      var context = {};
+      setContextString(context, "rum_application_id", config.applicationId);
+      setContextString(context, "rum_service", config.service);
+      setContextString(context, "rum_env", config.env);
+      setContextString(context, "rum_version", config.version);
+      setContextString(context, "site_tag", root.dataset.siteTag);
+      setContextString(context, "content_source", root.dataset.source);
+      setContextString(context, "content_cache_state", root.dataset.cacheState);
+      setContextString(context, "cms_slug", root.dataset.cmsSlug);
+      setContextString(context, "cms_language", root.dataset.cmsLanguage);
+      setContextString(context, "cms_resolved_language", root.dataset.cmsResolvedLanguage);
+      setContextBoolean(context, "cms_language_fallback_used", root.dataset.cmsLanguageFallbackUsed);
+      setContextString(context, "release_channel", root.dataset.releaseChannel);
+      setContextString(context, "content_hash", root.dataset.contentHash);
+      setContextString(context, "layout_chrome", root.dataset.layoutChrome);
+      setContextString(context, "shell_build_stamp", root.dataset.shellBuildStamp);
+      setContextString(context, "shell_build_version", root.dataset.shellBuildVersion);
+      setContextString(context, "shell_build_commit", root.dataset.shellBuildCommit);
+      setContextString(context, "shell_build_timestamp", root.dataset.shellBuildTimestamp);
+      setContextBoolean(context, "auth_enabled", root.dataset.authEnabled);
+      setContextBoolean(context, "force_login_for_page_access", root.dataset.forceLoginForPageAccess);
+      return context;
+    }
+
+    function applyGlobalContext() {
+      var context = buildGlobalContext();
+      var keys = Object.keys(context);
+      if (!keys.length) {
+        return;
+      }
+      var apis = [window.openobserveRum, window.O2Rum, window.OO_RUM, window.openobserveLogs, window.OO_LOGS];
+      for (var index = 0; index < apis.length; index++) {
+        var api = apis[index];
+        if (!api || typeof api !== "object") {
+          continue;
+        }
+        try {
+          if (typeof api.setGlobalContextProperty === "function") {
+            for (var keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+              var key = keys[keyIndex];
+              api.setGlobalContextProperty(key, context[key]);
+            }
+          } else if (typeof api.setGlobalContext === "function") {
+            var existing = {};
+            if (typeof api.getGlobalContext === "function") {
+              try {
+                var current = api.getGlobalContext();
+                if (current && typeof current === "object") {
+                  existing = current;
+                }
+              } catch (_readError) {}
+            }
+            api.setGlobalContext(Object.assign({}, existing, context));
+          }
+        } catch (_error) {}
+      }
+    }
+
     function applyRuntimeUserContext() {
       var runtime = window.__SUNCOAST_RUNTIME__;
       var auth = runtime && typeof runtime === "object" ? runtime.auth : null;
@@ -1162,6 +1236,7 @@ function buildOpenObserveRumBootstrapScript(
     }
 
     function afterInit() {
+      applyGlobalContext();
       applyRuntimeUserContext();
       if (
         !replayStarted &&
@@ -1290,7 +1365,12 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function resolveShellBuildStamp(): string {
+function resolveShellBuildInfo(): {
+  commit: string;
+  stamp: string;
+  timestamp: string;
+  version: string;
+} {
   const version =
     asNonEmptyString(process.env.APP_BUILD_VERSION) ??
     asNonEmptyString(process.env.npm_package_version) ??
@@ -1312,7 +1392,12 @@ function resolveShellBuildStamp(): string {
     "";
   const commitPart = commit ? `+${commit.slice(0, 7)}` : "";
   const timePart = buildTime ? `@${buildTime}` : "";
-  return `${version}${commitPart}${timePart}`;
+  return {
+    commit,
+    stamp: `${version}${commitPart}${timePart}`,
+    timestamp: buildTime,
+    version,
+  };
 }
 
 function inferIconMimeType(url: string): string | undefined {
@@ -1601,72 +1686,31 @@ export default async function HomePage(props: PageProps) {
     process.env.APP_LOG_OPENOBSERVE_ORGANIZATION_IDENTIFIER,
   );
   const openObserveRumApiVersion = asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_API_VERSION);
-  if (
-    openObserveRumClientToken &&
-    !asNonEmptyString(
-      typeof openObserveRumConfig.clientToken === "string" ? openObserveRumConfig.clientToken : undefined,
-    )
-  ) {
+  if (openObserveRumClientToken) {
     openObserveRumConfig.clientToken = openObserveRumClientToken;
   }
-  if (
-    openObserveRumApplicationId &&
-    !asNonEmptyString(
-      typeof openObserveRumConfig.applicationId === "string" ? openObserveRumConfig.applicationId : undefined,
-    )
-  ) {
+  if (openObserveRumApplicationId) {
     openObserveRumConfig.applicationId = openObserveRumApplicationId;
   }
-  if (
-    openObserveRumSite &&
-    !asNonEmptyString(typeof openObserveRumConfig.site === "string" ? openObserveRumConfig.site : undefined)
-  ) {
+  if (openObserveRumSite) {
     openObserveRumConfig.site = openObserveRumSite;
   }
-  if (
-    openObserveRumService &&
-    !asNonEmptyString(
-      typeof openObserveRumConfig.service === "string" ? openObserveRumConfig.service : undefined,
-    )
-  ) {
+  if (openObserveRumService) {
     openObserveRumConfig.service = openObserveRumService;
   }
-  if (
-    openObserveRumEnv &&
-    !asNonEmptyString(typeof openObserveRumConfig.env === "string" ? openObserveRumConfig.env : undefined)
-  ) {
+  if (openObserveRumEnv) {
     openObserveRumConfig.env = openObserveRumEnv;
   }
-  if (
-    openObserveRumVersion &&
-    !asNonEmptyString(
-      typeof openObserveRumConfig.version === "string" ? openObserveRumConfig.version : undefined,
-    )
-  ) {
+  if (openObserveRumVersion) {
     openObserveRumConfig.version = openObserveRumVersion;
   }
-  if (
-    openObserveRumOrganizationIdentifier &&
-    !asNonEmptyString(
-      typeof openObserveRumConfig.organizationIdentifier === "string"
-        ? openObserveRumConfig.organizationIdentifier
-        : undefined,
-    )
-  ) {
+  if (openObserveRumOrganizationIdentifier) {
     openObserveRumConfig.organizationIdentifier = openObserveRumOrganizationIdentifier;
   }
-  if (
-    openObserveRumApiVersion &&
-    !asNonEmptyString(
-      typeof openObserveRumConfig.apiVersion === "string" ? openObserveRumConfig.apiVersion : undefined,
-    )
-  ) {
+  if (openObserveRumApiVersion) {
     openObserveRumConfig.apiVersion = openObserveRumApiVersion;
   }
-  if (
-    typeof openObserveRumConfig.insecureHTTP !== "boolean" &&
-    asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_INSECURE_HTTP)
-  ) {
+  if (asNonEmptyString(process.env.APP_LOG_OPENOBSERVE_INSECURE_HTTP)) {
     openObserveRumConfig.insecureHTTP = parseBooleanFlag(
       process.env.APP_LOG_OPENOBSERVE_INSECURE_HTTP,
       false,
@@ -1788,7 +1832,8 @@ export default async function HomePage(props: PageProps) {
   const authConfig = resolveAuthRuntimeConfig();
   const accessDeniedActionConfig = resolveAccessDeniedActionConfig();
   const siteTag = resolveSiteTag(process.env.DIRECTUS_CONTENT_SITE_KEY);
-  const shellBuildStamp = resolveShellBuildStamp();
+  const shellBuildInfo = resolveShellBuildInfo();
+  const shellBuildStamp = shellBuildInfo.stamp;
   const layoutChrome = content.layoutChrome ?? "carded";
   const forceLoginForPageAccess = content.forceLoginForPageAccess === true;
   const requiredRoleForPageAccess = forceLoginForPageAccess
@@ -1853,6 +1898,9 @@ export default async function HomePage(props: PageProps) {
         data-shell-widget-text-fallback-used={content.shellWidgetText?.languageFallbackUsed ? "true" : "false"}
         data-release-channel={content.releaseChannel}
         data-content-hash={content.contentHash}
+        data-shell-build-version={shellBuildInfo.version}
+        data-shell-build-commit={shellBuildInfo.commit || undefined}
+        data-shell-build-timestamp={shellBuildInfo.timestamp || undefined}
         data-shell-build-stamp={shellBuildStamp}
         data-layout-chrome={layoutChrome}
         data-graphql-http-url={runtimeGraphqlHttpUrl}

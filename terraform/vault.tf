@@ -39,6 +39,16 @@ data "vault_kv_secret_v2" "directus_client_secret" {
   name  = local.directus_client_secret_vault_name_effective
 }
 
+data "vault_kv_secret_v2" "openobserve_sourcemap_upload_auth_token" {
+  count = (
+    var.openobserve_sourcemap_upload_enabled &&
+    var.openobserve_sourcemap_upload_auth_token_lookup_from_vault
+  ) ? 1 : 0
+
+  mount = var.openobserve_sourcemap_upload_auth_token_vault_mount
+  name  = var.openobserve_sourcemap_upload_auth_token_vault_name
+}
+
 locals {
   cache_refresh_auth_audience_effective = var.cache_refresh_auth_audience_lookup_from_vault ? trimspace(
     try(
@@ -61,4 +71,13 @@ locals {
       "",
     )
   ) : trimspace(var.directus_client_secret)
+  openobserve_sourcemap_upload_auth_token_effective = (
+    var.openobserve_sourcemap_upload_enabled &&
+    var.openobserve_sourcemap_upload_auth_token_lookup_from_vault
+  ) ? trimspace(
+    try(
+      data.vault_kv_secret_v2.openobserve_sourcemap_upload_auth_token[0].data[var.openobserve_sourcemap_upload_auth_token_vault_field],
+      "",
+    )
+  ) : trimspace(var.openobserve_sourcemap_upload_auth_token)
 }

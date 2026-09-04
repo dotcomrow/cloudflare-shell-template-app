@@ -23,6 +23,12 @@ jobs:
       APP_AUTH_BASE_URL_PRODUCTION: ${{ vars.APP_AUTH_BASE_URL_PRODUCTION }}
       APP_AUTH_BASE_URL_PREVIEW: ${{ vars.APP_AUTH_BASE_URL_PREVIEW }}
       OPENOBSERVE_BROWSER_RUM_VERSION: ${{ vars.OPENOBSERVE_BROWSER_RUM_VERSION || '0.4.1' }}
+      OPENOBSERVE_SOURCEMAP_UPLOAD_URL: ${{ vars.OPENOBSERVE_SOURCEMAP_UPLOAD_URL || 'http://openobserve-router.openobserve.svc.cluster.local:5080' }}
+      APP_LOG_OPENOBSERVE_ORGANIZATION_IDENTIFIER: ${{ vars.APP_LOG_OPENOBSERVE_ORGANIZATION_IDENTIFIER || 'default' }}
+      OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_SCHEME: ${{ vars.OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_SCHEME || 'Basic' }}
+      OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_MOUNT: ${{ vars.OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_MOUNT || 'secret' }}
+      OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_NAME: ${{ vars.OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_NAME || 'openobserve-sourcemap-upload-auth-token' }}
+      OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_FIELD: ${{ vars.OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_FIELD || 'value' }}
     name: "Build and Deploy"
     runs-on: ubuntu-latest
 
@@ -677,6 +683,13 @@ jobs:
           TF_VAR_directus_client_lookup_from_vault: "true"
           TF_VAR_cache_refresh_auth_audience_lookup_from_vault: "true"
           TF_VAR_openobserve_sourcemap_upload_enabled: "true"
+          TF_VAR_openobserve_sourcemap_upload_url: ${{ toJSON(env.OPENOBSERVE_SOURCEMAP_UPLOAD_URL) }}
+          TF_VAR_app_log_openobserve_organization_identifier: ${{ toJSON(env.APP_LOG_OPENOBSERVE_ORGANIZATION_IDENTIFIER) }}
+          TF_VAR_openobserve_sourcemap_upload_auth_scheme: ${{ toJSON(env.OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_SCHEME) }}
+          TF_VAR_openobserve_sourcemap_upload_auth_token_lookup_from_vault: "true"
+          TF_VAR_openobserve_sourcemap_upload_auth_token_vault_mount: ${{ toJSON(env.OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_MOUNT) }}
+          TF_VAR_openobserve_sourcemap_upload_auth_token_vault_name: ${{ toJSON(env.OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_NAME) }}
+          TF_VAR_openobserve_sourcemap_upload_auth_token_vault_field: ${{ toJSON(env.OPENOBSERVE_SOURCEMAP_UPLOAD_AUTH_TOKEN_VAULT_FIELD) }}
           TF_VAR_keycloak_realm: ${{ toJSON(steps.create_workspaces.outputs.keycloak_realm) }}
           TF_VAR_directus_content_site_key: ${{ toJSON(steps.create_workspace_vars.outputs.directus_content_site_key) }}
           TF_VAR_directus_auth_token_url: ${{ toJSON(steps.create_workspace_vars.outputs.directus_auth_token_url) }}

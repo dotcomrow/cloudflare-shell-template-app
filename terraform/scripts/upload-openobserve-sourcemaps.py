@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 
 def env_required(name: str) -> str:
@@ -28,7 +29,7 @@ def authorization_header(token: str, scheme: str) -> str:
     return f"{normalized_scheme} {token}"
 
 
-def request(method: str, url: str, headers: dict[str, str], body: bytes | None = None) -> tuple[int, dict[str, str], str]:
+def request(method: str, url: str, headers: Dict[str, str], body: Optional[bytes] = None) -> Tuple[int, Dict[str, str], str]:
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -39,7 +40,7 @@ def request(method: str, url: str, headers: dict[str, str], body: bytes | None =
         raise SystemExit(f"OpenObserve source-map request failed before response for {method} {url}: {err.reason}")
 
 
-def fail(message: str, status: int, response_headers: dict[str, str], response_body: str) -> None:
+def fail(message: str, status: int, response_headers: Dict[str, str], response_body: str) -> None:
     details = []
     for header in ("x-request-id", "cf-ray", "server"):
         value = response_headers.get(header, "")
@@ -52,9 +53,9 @@ def fail(message: str, status: int, response_headers: dict[str, str], response_b
     raise SystemExit(f"{message} (HTTP {status}){suffix}. Response body: {trimmed}")
 
 
-def multipart_body(fields: dict[str, str], file_field: str, file_path: Path) -> tuple[bytes, str]:
+def multipart_body(fields: Dict[str, str], file_field: str, file_path: Path) -> Tuple[bytes, str]:
     boundary = f"----suncoast-openobserve-sourcemaps-{uuid.uuid4().hex}"
-    chunks: list[bytes] = []
+    chunks: List[bytes] = []
     for key, value in fields.items():
         chunks.extend(
             [

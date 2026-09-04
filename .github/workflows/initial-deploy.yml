@@ -676,6 +676,7 @@ jobs:
           TF_VAR_manage_r2_resources: "true"
           TF_VAR_directus_client_lookup_from_vault: "true"
           TF_VAR_cache_refresh_auth_audience_lookup_from_vault: "true"
+          TF_VAR_openobserve_sourcemap_upload_enabled: "true"
           TF_VAR_keycloak_realm: ${{ toJSON(steps.create_workspaces.outputs.keycloak_realm) }}
           TF_VAR_directus_content_site_key: ${{ toJSON(steps.create_workspace_vars.outputs.directus_content_site_key) }}
           TF_VAR_directus_auth_token_url: ${{ toJSON(steps.create_workspace_vars.outputs.directus_auth_token_url) }}

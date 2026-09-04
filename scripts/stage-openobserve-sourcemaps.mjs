@@ -169,6 +169,23 @@ async function stripSourceMappingComment(jsFile) {
   return false;
 }
 
+async function removeSourceMapPrecacheEntries(jsFile) {
+  const source = await readFile(jsFile, "utf8");
+  let removed = 0;
+  const cleaned = source.replace(
+    /(,?)\{url:"[^"]+\.map(?:\?[^"]*)?",revision:"[^"]*"\}(,?)/gu,
+    (_match, leadingComma, trailingComma) => {
+      removed += 1;
+      return leadingComma && trailingComma ? leadingComma : "";
+    },
+  );
+
+  if (cleaned !== source) {
+    await writeFile(jsFile, cleaned);
+  }
+  return removed;
+}
+
 async function removeWorkerSourceMapReference() {
   if (!removePublicMaps) {
     return { removed: false, stripped: false };
@@ -207,6 +224,7 @@ const mapFiles = allMapFiles.filter((file) => /\.(?:m?js)\.map$/u.test(file));
 const archiveMembers = new Set();
 const sourceFiles = new Set();
 const publicSourceFiles = new Set();
+const precacheManifestFiles = allFiles.filter((file) => /\.(?:m?js)$/u.test(file));
 
 for (const mapFile of allMapFiles) {
   const sourceFile = mapFile.slice(0, -".map".length);
@@ -241,7 +259,11 @@ await writeFile(
 if (mapFiles.length === 0) {
   console.log(`No JavaScript source maps found under ${path.relative(cwd, assetDir)}.`);
   const workerMapCleanup = await removeWorkerSourceMapReference();
+  let sourceMapPrecacheEntriesRemoved = 0;
   if (removePublicMaps) {
+    for (const manifestFile of precacheManifestFiles) {
+      sourceMapPrecacheEntriesRemoved += await removeSourceMapPrecacheEntries(manifestFile);
+    }
     for (const sourceFile of publicSourceFiles) {
       await stripSourceMappingComment(sourceFile);
     }
@@ -253,6 +275,7 @@ if (mapFiles.length === 0) {
     console.log(
       [
         "Cleaned OpenNext Worker source-map artifact",
+        `source_map_precache_entries_removed=${sourceMapPrecacheEntriesRemoved}`,
         `worker_map_removed=${workerMapCleanup.removed}`,
         `worker_source_mapping_comment_stripped=${workerMapCleanup.stripped}`,
       ].join(" "),
@@ -266,8 +289,12 @@ await writeZipArchive(sortedMembers);
 
 let strippedSourceComments = 0;
 let removedPublicMaps = 0;
+let sourceMapPrecacheEntriesRemoved = 0;
 const workerMapCleanup = await removeWorkerSourceMapReference();
 if (removePublicMaps) {
+  for (const manifestFile of precacheManifestFiles) {
+    sourceMapPrecacheEntriesRemoved += await removeSourceMapPrecacheEntries(manifestFile);
+  }
   for (const sourceFile of publicSourceFiles) {
     if (await stripSourceMappingComment(sourceFile)) {
       strippedSourceComments += 1;
@@ -286,6 +313,7 @@ console.log(
     `sources=${sourceFiles.size}`,
     `removed_public_maps=${removedPublicMaps}`,
     `stripped_source_mapping_comments=${strippedSourceComments}`,
+    `source_map_precache_entries_removed=${sourceMapPrecacheEntriesRemoved}`,
     `worker_map_removed=${workerMapCleanup.removed}`,
     `worker_source_mapping_comment_stripped=${workerMapCleanup.stripped}`,
   ].join(" "),

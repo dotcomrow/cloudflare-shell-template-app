@@ -16,6 +16,10 @@ const archivePath = path.resolve(
   cwd,
   process.env.OPENOBSERVE_SOURCEMAP_ARCHIVE || path.join(stagingDir, "sourcemaps.zip"),
 );
+const workerEntryFile = path.resolve(
+  cwd,
+  process.env.OPENOBSERVE_SOURCEMAP_WORKER_ENTRY || "terraform/.open-next/worker.js",
+);
 const removePublicMaps = !/^(0|false|no|off)$/i.test(
   (process.env.OPENOBSERVE_SOURCEMAP_REMOVE_PUBLIC || "true").trim(),
 );
@@ -165,6 +169,26 @@ async function stripSourceMappingComment(jsFile) {
   return false;
 }
 
+async function removeWorkerSourceMapReference() {
+  if (!removePublicMaps) {
+    return { removed: false, stripped: false };
+  }
+
+  const workerMapFile = `${workerEntryFile}.map`;
+  let stripped = false;
+  let removed = false;
+
+  if (existsSync(workerEntryFile)) {
+    stripped = await stripSourceMappingComment(workerEntryFile);
+  }
+  if (existsSync(workerMapFile)) {
+    await rm(workerMapFile, { force: true });
+    removed = true;
+  }
+
+  return { removed, stripped };
+}
+
 if (!existsSync(assetDir)) {
   throw new Error(`OpenObserve source-map asset directory does not exist: ${assetDir}`);
 }
@@ -216,6 +240,7 @@ await writeFile(
 
 if (mapFiles.length === 0) {
   console.log(`No JavaScript source maps found under ${path.relative(cwd, assetDir)}.`);
+  const workerMapCleanup = await removeWorkerSourceMapReference();
   if (removePublicMaps) {
     for (const sourceFile of publicSourceFiles) {
       await stripSourceMappingComment(sourceFile);
@@ -223,6 +248,15 @@ if (mapFiles.length === 0) {
     for (const mapFile of allMapFiles) {
       await rm(mapFile, { force: true });
     }
+  }
+  if (workerMapCleanup.removed || workerMapCleanup.stripped) {
+    console.log(
+      [
+        "Cleaned OpenNext Worker source-map artifact",
+        `worker_map_removed=${workerMapCleanup.removed}`,
+        `worker_source_mapping_comment_stripped=${workerMapCleanup.stripped}`,
+      ].join(" "),
+    );
   }
   process.exit(0);
 }
@@ -232,6 +266,7 @@ await writeZipArchive(sortedMembers);
 
 let strippedSourceComments = 0;
 let removedPublicMaps = 0;
+const workerMapCleanup = await removeWorkerSourceMapReference();
 if (removePublicMaps) {
   for (const sourceFile of publicSourceFiles) {
     if (await stripSourceMappingComment(sourceFile)) {
@@ -251,5 +286,7 @@ console.log(
     `sources=${sourceFiles.size}`,
     `removed_public_maps=${removedPublicMaps}`,
     `stripped_source_mapping_comments=${strippedSourceComments}`,
+    `worker_map_removed=${workerMapCleanup.removed}`,
+    `worker_source_mapping_comment_stripped=${workerMapCleanup.stripped}`,
   ].join(" "),
 );

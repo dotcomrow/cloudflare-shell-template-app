@@ -6,6 +6,9 @@ import {
   openobserveRum,
   type Context,
   type ContextValue,
+  type RumBeforeSend,
+  type RumEvent,
+  type RumEventDomainContext,
   type RumInitConfiguration,
 } from "@openobserve/browser-rum";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
@@ -38,15 +41,50 @@ type OpenObserveContextApi = {
 
 const log = createClientLogger("openobserve-telemetry");
 
+type SuncoastMfeBuildInfo = {
+  moduleKey?: string;
+  moduleVersion?: string;
+  buildVersion?: string;
+  buildCommit?: string;
+  buildTimestamp?: string;
+  buildMode?: string;
+};
+
 type WindowWithOpenObserve = Window & {
   OO_LOGS?: typeof openobserveLogs;
   OO_RUM?: typeof openobserveRum;
+  __SUNCOAST_GET_MFE_BUILD_INFO__?: (
+    moduleKey?: string,
+  ) => SuncoastMfeBuildInfo | Record<string, SuncoastMfeBuildInfo> | null;
+  __SUNCOAST_REPORT_MFE_ERROR__?: (error: unknown, context?: Record<string, unknown>) => void;
   openobserveLogs?: typeof openobserveLogs;
   openobserveRum?: typeof openobserveRum;
 };
 
+type MutableRumErrorEvent = RumEvent & {
+  context?: Record<string, unknown>;
+  error?: {
+    resource?: {
+      url?: string;
+    };
+    stack?: string;
+  };
+  service?: string;
+  version?: string;
+};
+
+const MFE_BUNDLE_URL_PATTERN =
+  /\/assets\/modules\/(preview|prod)\/([^/?#\s)]+)\/([^/?#\s)]+)\/bundle\.js(?:[?#][^\s)]*)?/iu;
+
 function asNonEmptyString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  return value as Record<string, unknown>;
 }
 
 function asNumberInRange(value: unknown, fallback: number, min: number, max: number): number {
@@ -72,6 +110,174 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
     return false;
   }
   return fallback;
+}
+
+function firstNonEmptyString(...values: unknown[]): string {
+  for (const value of values) {
+    const normalized = asNonEmptyString(value);
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return "";
+}
+
+function decodeUrlPathSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function findMfeBundleContext(value: unknown):
+  | { channel: string; moduleKey: string; moduleVersion: string }
+  | null {
+  const source = asNonEmptyString(value);
+  if (!source) {
+    return null;
+  }
+
+  const match = MFE_BUNDLE_URL_PATTERN.exec(source);
+  if (!match) {
+    return null;
+  }
+
+  return {
+    channel: match[1] === "prod" ? "prod" : "preview",
+    moduleKey: decodeUrlPathSegment(match[2]),
+    moduleVersion: decodeUrlPathSegment(match[3]),
+  };
+}
+
+function readMfeBuildInfo(moduleKey: string): SuncoastMfeBuildInfo | null {
+  if (typeof window === "undefined" || !moduleKey) {
+    return null;
+  }
+
+  const lookup = (window as WindowWithOpenObserve).__SUNCOAST_GET_MFE_BUILD_INFO__;
+  if (typeof lookup !== "function") {
+    return null;
+  }
+
+  try {
+    const match = lookup(moduleKey);
+    const record = asRecord(match);
+    if (!record || !asNonEmptyString(record.moduleKey)) {
+      return null;
+    }
+    return record as SuncoastMfeBuildInfo;
+  } catch {
+    return null;
+  }
+}
+
+function buildMfeTelemetryContext(context: Record<string, unknown>): Record<string, unknown> {
+  const moduleKey = firstNonEmptyString(
+    context.moduleKey,
+    context.module_key,
+    context.mfeModuleKey,
+    context.mfe_module_key,
+    context.service,
+  );
+  const buildInfo = moduleKey ? readMfeBuildInfo(moduleKey) : null;
+  const moduleVersion = firstNonEmptyString(
+    context.moduleVersion,
+    context.module_version,
+    context.mfeModuleVersion,
+    context.mfe_module_version,
+    buildInfo?.moduleVersion,
+  );
+  const buildVersion = firstNonEmptyString(
+    context.buildVersion,
+    context.build_version,
+    context.mfeBuildVersion,
+    context.mfe_build_version,
+    buildInfo?.buildVersion,
+    moduleVersion,
+  );
+
+  return {
+    ...context,
+    ...(moduleKey ? { mfe_module_key: moduleKey, mfe_openobserve_service: moduleKey } : {}),
+    ...(moduleVersion ? { mfe_module_version: moduleVersion } : {}),
+    ...(buildVersion ? { mfe_build_version: buildVersion, mfe_openobserve_version: buildVersion } : {}),
+    ...(buildInfo?.buildCommit ? { mfe_build_commit: buildInfo.buildCommit } : {}),
+    ...(buildInfo?.buildTimestamp ? { mfe_build_timestamp: buildInfo.buildTimestamp } : {}),
+    ...(buildInfo?.buildMode ? { mfe_build_mode: buildInfo.buildMode } : {}),
+  };
+}
+
+function applyMfeSourceMapContext(event: RumEvent): void {
+  if (event.type !== "error") {
+    return;
+  }
+
+  const mutable = event as MutableRumErrorEvent;
+  const eventContext = asRecord(mutable.context);
+  const stackContext =
+    findMfeBundleContext(mutable.error?.stack) ??
+    findMfeBundleContext(mutable.error?.resource?.url);
+
+  const moduleKey = firstNonEmptyString(
+    eventContext.mfe_openobserve_service,
+    eventContext.mfe_module_key,
+    eventContext.moduleKey,
+    stackContext?.moduleKey,
+  );
+  const version = firstNonEmptyString(
+    eventContext.mfe_openobserve_version,
+    eventContext.mfe_build_version,
+    stackContext?.moduleVersion,
+    eventContext.mfe_module_version,
+  );
+
+  if (!moduleKey || !version) {
+    return;
+  }
+
+  mutable.service = moduleKey;
+  mutable.version = version;
+  mutable.context = {
+    ...eventContext,
+    mfe_module_key: moduleKey,
+    mfe_openobserve_service: moduleKey,
+    mfe_openobserve_version: version,
+    ...(stackContext?.channel ? { mfe_registry_channel: stackContext.channel } : {}),
+    ...(stackContext?.moduleVersion ? { mfe_registry_version: stackContext.moduleVersion } : {}),
+  };
+}
+
+function createBeforeSend(configuredBeforeSend: unknown): RumBeforeSend {
+  const delegatedBeforeSend =
+    typeof configuredBeforeSend === "function" ? (configuredBeforeSend as RumBeforeSend) : null;
+
+  return (event: RumEvent, context: RumEventDomainContext): boolean => {
+    applyMfeSourceMapContext(event);
+    return delegatedBeforeSend ? delegatedBeforeSend(event, context) !== false : true;
+  };
+}
+
+function installMfeErrorReporter(): () => void {
+  const openObserveWindow = window as WindowWithOpenObserve;
+  const reportMfeError = (error: unknown, context: Record<string, unknown> = {}) => {
+    const telemetryContext = buildMfeTelemetryContext(asRecord(context));
+    try {
+      openobserveRum.addError(error, telemetryContext);
+    } catch {
+      log.warn("mfe_error_report_failed", {
+        moduleKey: telemetryContext.mfe_module_key,
+        version: telemetryContext.mfe_openobserve_version,
+      });
+    }
+  };
+
+  openObserveWindow.__SUNCOAST_REPORT_MFE_ERROR__ = reportMfeError;
+  return () => {
+    if (openObserveWindow.__SUNCOAST_REPORT_MFE_ERROR__ === reportMfeError) {
+      delete openObserveWindow.__SUNCOAST_REPORT_MFE_ERROR__;
+    }
+  };
 }
 
 function sanitizeSdkConfig(config: Record<string, unknown>): Record<string, unknown> {
@@ -136,6 +342,7 @@ function buildRumConfig(
   return {
     ...sanitized,
     applicationId,
+    beforeSend: createBeforeSend(sanitized.beforeSend),
     clientToken,
     site,
     proxy: buildOpenObserveProxy(rumEndpoint, logsEndpoint, site),
@@ -310,17 +517,23 @@ export default function OpenObserveTelemetry({
       openobserveRum.init(rumConfig);
       openobserveLogs.init(logsConfig);
       applyGlobalContext(config);
+      const uninstallMfeErrorReporter = installMfeErrorReporter();
       openobserveRum.startSessionReplayRecording();
       log.info("sdk_initialized");
+      const auth = ensureSuncoastAuth(authConfig);
+      applyUserContext(auth.getState());
+      const unsubscribeAuth = auth.subscribe((state) => {
+        applyUserContext(state);
+      });
+      return () => {
+        unsubscribeAuth();
+        uninstallMfeErrorReporter();
+      };
     } catch {
       log.warn("sdk_init_failed");
     }
 
-    const auth = ensureSuncoastAuth(authConfig);
-    applyUserContext(auth.getState());
-    return auth.subscribe((state) => {
-      applyUserContext(state);
-    });
+    return undefined;
   }, [authConfig, config, configKey, logsEndpoint, rumEndpoint]);
 
   return null;

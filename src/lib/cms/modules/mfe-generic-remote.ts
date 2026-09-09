@@ -458,6 +458,7 @@ function ensureRemoteScriptLoaded(bundleUrl: string): Promise<void> {
     const script = document.createElement("script");
     script.src = normalizedUrl;
     script.async = true;
+    script.crossOrigin = "anonymous";
     script.dataset.cmsRemoteBundle = normalizedUrl;
     script.addEventListener(
       "load",

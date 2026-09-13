@@ -225,9 +225,11 @@ function applyMfeSourceMapContext(event: RumEvent): void {
     eventContext.moduleKey,
     stackContext?.moduleKey,
   );
+  const buildInfo = moduleKey ? readMfeBuildInfo(moduleKey) : null;
   const version = firstNonEmptyString(
     eventContext.mfe_openobserve_version,
     eventContext.mfe_build_version,
+    buildInfo?.buildVersion,
     stackContext?.moduleVersion,
     eventContext.mfe_module_version,
   );
@@ -243,6 +245,10 @@ function applyMfeSourceMapContext(event: RumEvent): void {
     mfe_module_key: moduleKey,
     mfe_openobserve_service: moduleKey,
     mfe_openobserve_version: version,
+    ...(buildInfo?.moduleVersion ? { mfe_module_version: buildInfo.moduleVersion } : {}),
+    ...(buildInfo?.buildCommit ? { mfe_build_commit: buildInfo.buildCommit } : {}),
+    ...(buildInfo?.buildTimestamp ? { mfe_build_timestamp: buildInfo.buildTimestamp } : {}),
+    ...(buildInfo?.buildMode ? { mfe_build_mode: buildInfo.buildMode } : {}),
     ...(stackContext?.channel ? { mfe_registry_channel: stackContext.channel } : {}),
     ...(stackContext?.moduleVersion ? { mfe_registry_version: stackContext.moduleVersion } : {}),
   };

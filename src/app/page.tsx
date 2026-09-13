@@ -969,6 +969,247 @@ function buildOpenObserveRumBootstrapScript(
 
     config.proxy = buildSdkProxy;
 
+    var configuredBeforeSend = typeof config.beforeSend === "function" ? config.beforeSend : null;
+    var pendingMfeErrors = [];
+    var maxPendingMfeErrors = 25;
+    var mfeBundleUrlPattern =
+      /\\/assets\\/modules\\/(preview|prod)\\/([^/?#\\s)]+)\\/([^/?#\\s)]+)\\/bundle\\.js(?:[?#][^\\s)]*)?/i;
+
+    function asTelemetryRecord(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return {};
+      }
+      return value;
+    }
+
+    function normalizeTelemetryString(value) {
+      return typeof value === "string" ? value.trim() : "";
+    }
+
+    function firstNonEmptyString() {
+      for (var index = 0; index < arguments.length; index++) {
+        var normalized = normalizeTelemetryString(arguments[index]);
+        if (normalized) {
+          return normalized;
+        }
+      }
+      return "";
+    }
+
+    function decodeUrlPathSegment(value) {
+      var normalized = normalizeTelemetryString(value);
+      if (!normalized) {
+        return "";
+      }
+      try {
+        return decodeURIComponent(normalized);
+      } catch (_error) {
+        return normalized;
+      }
+    }
+
+    function findMfeBundleContext(source) {
+      var normalized = normalizeTelemetryString(source);
+      if (!normalized) {
+        return null;
+      }
+      var match = mfeBundleUrlPattern.exec(normalized);
+      if (!match) {
+        return null;
+      }
+      return {
+        channel: match[1] === "prod" ? "prod" : "preview",
+        moduleKey: decodeUrlPathSegment(match[2]),
+        moduleVersion: decodeUrlPathSegment(match[3]),
+      };
+    }
+
+    function readMfeBuildInfo(moduleKey) {
+      var normalizedModuleKey = normalizeTelemetryString(moduleKey);
+      if (!normalizedModuleKey) {
+        return {};
+      }
+      var lookup = window.__SUNCOAST_GET_MFE_BUILD_INFO__;
+      if (typeof lookup !== "function") {
+        return {};
+      }
+      try {
+        var match = lookup(normalizedModuleKey);
+        return asTelemetryRecord(match);
+      } catch (_error) {
+        return {};
+      }
+    }
+
+    function buildMfeTelemetryContext(context) {
+      var telemetryContext = asTelemetryRecord(context);
+      var moduleKey = firstNonEmptyString(
+        telemetryContext.moduleKey,
+        telemetryContext.module_key,
+        telemetryContext.mfeModuleKey,
+        telemetryContext.mfe_module_key,
+        telemetryContext.service,
+      );
+      var buildInfo = moduleKey ? readMfeBuildInfo(moduleKey) : {};
+      var moduleVersion = firstNonEmptyString(
+        telemetryContext.moduleVersion,
+        telemetryContext.module_version,
+        telemetryContext.mfeModuleVersion,
+        telemetryContext.mfe_module_version,
+        buildInfo.moduleVersion,
+      );
+      var buildVersion = firstNonEmptyString(
+        telemetryContext.buildVersion,
+        telemetryContext.build_version,
+        telemetryContext.mfeBuildVersion,
+        telemetryContext.mfe_build_version,
+        buildInfo.buildVersion,
+        moduleVersion,
+      );
+      var enriched = Object.assign({}, telemetryContext);
+      if (moduleKey) {
+        enriched.mfe_module_key = moduleKey;
+        enriched.mfe_openobserve_service = moduleKey;
+      }
+      if (moduleVersion) {
+        enriched.mfe_module_version = moduleVersion;
+      }
+      if (buildVersion) {
+        enriched.mfe_build_version = buildVersion;
+        enriched.mfe_openobserve_version = buildVersion;
+      }
+      if (normalizeTelemetryString(buildInfo.buildCommit)) {
+        enriched.mfe_build_commit = normalizeTelemetryString(buildInfo.buildCommit);
+      }
+      if (normalizeTelemetryString(buildInfo.buildTimestamp)) {
+        enriched.mfe_build_timestamp = normalizeTelemetryString(buildInfo.buildTimestamp);
+      }
+      if (normalizeTelemetryString(buildInfo.buildMode)) {
+        enriched.mfe_build_mode = normalizeTelemetryString(buildInfo.buildMode);
+      }
+      return enriched;
+    }
+
+    function applyMfeSourceMapContext(event) {
+      if (!event || event.type !== "error") {
+        return;
+      }
+      var eventContext = asTelemetryRecord(event.context);
+      var errorContext = asTelemetryRecord(event.error);
+      var resourceContext = asTelemetryRecord(errorContext.resource);
+      var stackContext =
+        findMfeBundleContext(errorContext.stack) ||
+        findMfeBundleContext(resourceContext.url);
+      var moduleKey = firstNonEmptyString(
+        eventContext.mfe_openobserve_service,
+        eventContext.mfe_module_key,
+        eventContext.moduleKey,
+        stackContext && stackContext.moduleKey,
+      );
+      var buildInfo = moduleKey ? readMfeBuildInfo(moduleKey) : {};
+      var version = firstNonEmptyString(
+        eventContext.mfe_openobserve_version,
+        eventContext.mfe_build_version,
+        buildInfo.buildVersion,
+        stackContext && stackContext.moduleVersion,
+        eventContext.mfe_module_version,
+      );
+      if (!moduleKey || !version) {
+        return;
+      }
+      event.service = moduleKey;
+      event.version = version;
+      var enrichedContext = Object.assign({}, eventContext, {
+        mfe_module_key: moduleKey,
+        mfe_openobserve_service: moduleKey,
+        mfe_openobserve_version: version,
+      });
+      if (normalizeTelemetryString(buildInfo.moduleVersion)) {
+        enrichedContext.mfe_module_version = normalizeTelemetryString(buildInfo.moduleVersion);
+      }
+      if (normalizeTelemetryString(buildInfo.buildCommit)) {
+        enrichedContext.mfe_build_commit = normalizeTelemetryString(buildInfo.buildCommit);
+      }
+      if (normalizeTelemetryString(buildInfo.buildTimestamp)) {
+        enrichedContext.mfe_build_timestamp = normalizeTelemetryString(buildInfo.buildTimestamp);
+      }
+      if (normalizeTelemetryString(buildInfo.buildMode)) {
+        enrichedContext.mfe_build_mode = normalizeTelemetryString(buildInfo.buildMode);
+      }
+      if (stackContext && stackContext.channel) {
+        enrichedContext.mfe_registry_channel = stackContext.channel;
+      }
+      if (stackContext && stackContext.moduleVersion) {
+        enrichedContext.mfe_registry_version = stackContext.moduleVersion;
+      }
+      event.context = enrichedContext;
+    }
+
+    function resolveRumErrorApi() {
+      var candidates = [
+        rumApi,
+        window.openobserveRum,
+        window.O2Rum,
+        window.OpenObserve,
+        window.Openobserve,
+        window.O2,
+        window.OO_RUM,
+      ];
+      for (var index = 0; index < candidates.length; index++) {
+        var candidate = candidates[index];
+        if (candidate && typeof candidate === "object" && typeof candidate.addError === "function") {
+          return candidate;
+        }
+      }
+      return null;
+    }
+
+    function emitMfeError(error, telemetryContext) {
+      var api = resolveRumErrorApi();
+      if (!api) {
+        return false;
+      }
+      try {
+        api.addError(error, telemetryContext);
+        return true;
+      } catch (_error) {
+        return false;
+      }
+    }
+
+    function flushPendingMfeErrors() {
+      if (!pendingMfeErrors.length) {
+        return;
+      }
+      var remaining = [];
+      for (var index = 0; index < pendingMfeErrors.length; index++) {
+        var pending = pendingMfeErrors[index];
+        if (!emitMfeError(pending.error, pending.context)) {
+          remaining.push(pending);
+        }
+      }
+      pendingMfeErrors = remaining.slice(-maxPendingMfeErrors);
+    }
+
+    config.beforeSend = function (event, context) {
+      applyMfeSourceMapContext(event);
+      if (configuredBeforeSend) {
+        try {
+          return configuredBeforeSend(event, context) !== false;
+        } catch (_error) {
+          return true;
+        }
+      }
+      return true;
+    };
+
+    window.__SUNCOAST_REPORT_MFE_ERROR__ = function (error, context) {
+      var telemetryContext = buildMfeTelemetryContext(asTelemetryRecord(context));
+      if (!emitMfeError(error, telemetryContext) && pendingMfeErrors.length < maxPendingMfeErrors) {
+        pendingMfeErrors.push({ error: error, context: telemetryContext });
+      }
+    };
+
     try {
       root.dataset.openobserveRumConfig = JSON.stringify(config);
     } catch (_error) {}
@@ -1238,6 +1479,7 @@ function buildOpenObserveRumBootstrapScript(
     function afterInit() {
       applyGlobalContext();
       applyRuntimeUserContext();
+      flushPendingMfeErrors();
       if (
         !replayStarted &&
         rumApi &&

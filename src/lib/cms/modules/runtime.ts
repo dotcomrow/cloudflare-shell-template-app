@@ -17,6 +17,17 @@ type ModuleStyleRecord = {
   node: HTMLStyleElement | HTMLLinkElement;
   refCount: number;
 };
+type ModuleRumErrorApi = {
+  addError?: (error: unknown, context?: Record<string, unknown>) => void;
+};
+type WindowWithModuleTelemetry = Window & {
+  OO_RUM?: ModuleRumErrorApi;
+  O2Rum?: ModuleRumErrorApi;
+  OpenObserve?: ModuleRumErrorApi;
+  Openobserve?: ModuleRumErrorApi;
+  __SUNCOAST_REPORT_MFE_ERROR__?: (error: unknown, context?: Record<string, unknown>) => void;
+  openobserveRum?: ModuleRumErrorApi;
+};
 
 const mountedModules = new WeakMap<HTMLElement, MountedModule>();
 const log = createClientLogger("cms-modules-runtime");
@@ -359,6 +370,83 @@ function asString(value: unknown): string {
   return value.trim();
 }
 
+function firstStringProp(source: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = asString(source[key]);
+    if (value) {
+      return value;
+    }
+  }
+  return "";
+}
+
+function findRumErrorApi(): ModuleRumErrorApi | null {
+  const win = window as WindowWithModuleTelemetry;
+  const candidates: ModuleRumErrorApi[] = [
+    win.openobserveRum ?? {},
+    win.O2Rum ?? {},
+    win.OpenObserve ?? {},
+    win.Openobserve ?? {},
+    win.OO_RUM ?? {},
+  ];
+  return candidates.find((candidate) => typeof candidate.addError === "function") ?? null;
+}
+
+function reportShellModuleError(
+  error: unknown,
+  moduleKey: string,
+  phase: string,
+  details: Record<string, unknown>,
+): void {
+  const api = findRumErrorApi();
+  if (!api || typeof api.addError !== "function") {
+    return;
+  }
+  try {
+    api.addError(error, {
+      ...details,
+      cms_module_key: moduleKey,
+      moduleKey,
+      phase,
+      source: "cms-module-runtime",
+    });
+  } catch {
+    log.warn("mount_error_rum_report_failed", { moduleKey, phase });
+  }
+}
+
+function reportModuleMountError(
+  error: unknown,
+  moduleKey: string,
+  props: Record<string, unknown>,
+  details: Record<string, unknown>,
+): void {
+  const remoteModuleKey =
+    moduleKey === "mfe-generic-remote"
+      ? firstStringProp(props, ["registryKey", "registry_key", "moduleKey", "module_key"])
+      : "";
+  if (remoteModuleKey) {
+    const reporter = (window as WindowWithModuleTelemetry).__SUNCOAST_REPORT_MFE_ERROR__;
+    if (typeof reporter === "function") {
+      try {
+        reporter(error, {
+          ...details,
+          cms_module_key: moduleKey,
+          moduleKey: remoteModuleKey,
+          moduleVersion: firstStringProp(props, ["version", "moduleVersion", "module_version"]),
+          phase: "mount",
+          source: "cms-module-runtime",
+        });
+        return;
+      } catch {
+        log.warn("mount_error_mfe_report_failed", { moduleKey, remoteModuleKey });
+      }
+    }
+  }
+
+  reportShellModuleError(error, moduleKey, "mount", details);
+}
+
 function asBoolean(value: unknown): boolean {
   if (typeof value === "boolean") {
     return value;
@@ -602,6 +690,15 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
       console.error("[cms-modules] mount_failed", { moduleKey, message });
     }
     log.error("mount_failed", { moduleKey, message });
+    const cmsRoot = document.getElementById("cms-root");
+    reportModuleMountError(error, moduleKey, props, {
+      cacheKey: cmsRoot?.dataset.cacheKey ?? "",
+      cmsSlug: cmsRoot?.dataset.cmsSlug ?? "",
+      contentHash: cmsRoot?.dataset.contentHash ?? "",
+      message,
+      releaseChannel: cmsRoot?.dataset.releaseChannel ?? "",
+      shellBuildVersion: cmsRoot?.dataset.shellBuildVersion ?? "",
+    });
   }
 }
 

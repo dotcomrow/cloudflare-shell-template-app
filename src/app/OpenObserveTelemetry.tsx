@@ -122,6 +122,94 @@ function firstNonEmptyString(...values: unknown[]): string {
   return "";
 }
 
+function normalizeTelemetryVersion(value: unknown): string {
+  return asNonEmptyString(value).replace(/_/gu, ".");
+}
+
+function telemetryVersionMajor(value: unknown): string {
+  const version = normalizeTelemetryVersion(value);
+  return version ? version.split(".")[0] ?? "" : "";
+}
+
+function matchUserAgentVersion(userAgent: string, pattern: RegExp): string {
+  return normalizeTelemetryVersion(pattern.exec(userAgent)?.[1]);
+}
+
+function parseBrowserFromUserAgent(userAgent: string): {
+  browserName?: string;
+  browserVersion?: string;
+  browserVersionMajor?: string;
+} {
+  const browserChecks: Array<[string, RegExp]> = [
+    ["Microsoft Edge", /\bEdgA?\/([0-9._]+)/iu],
+    ["Opera", /\b(?:OPR|Opera)\/([0-9._]+)/iu],
+    ["Samsung Internet", /\bSamsungBrowser\/([0-9._]+)/iu],
+    ["Chrome", /\b(?:Chrome|CriOS|HeadlessChrome)\/([0-9._]+)/iu],
+    ["Firefox", /\b(?:Firefox|FxiOS)\/([0-9._]+)/iu],
+    ["Safari", /\bVersion\/([0-9._]+).*?\bSafari\//iu],
+    ["Internet Explorer", /\b(?:MSIE\s|rv:)([0-9._]+)/iu],
+  ];
+
+  for (const [browserName, pattern] of browserChecks) {
+    const browserVersion = matchUserAgentVersion(userAgent, pattern);
+    if (browserVersion) {
+      return {
+        browserName,
+        browserVersion,
+        browserVersionMajor: telemetryVersionMajor(browserVersion),
+      };
+    }
+  }
+
+  if (/\b(bot|crawler|spider|crawling|facebookexternalhit|slurp)\b/iu.test(userAgent)) {
+    return { browserName: "Bot" };
+  }
+  return {};
+}
+
+function parseOsFromUserAgent(userAgent: string): {
+  osName?: string;
+  osVersion?: string;
+  osVersionMajor?: string;
+} {
+  const osChecks: Array<[string, RegExp]> = [
+    ["iOS", /\b(?:iPhone OS|CPU OS)\s([0-9_]+)/iu],
+    ["Android", /\bAndroid\s([0-9.]+)/iu],
+    ["Chrome OS", /\bCrOS\s+[^\s]+\s+([0-9.]+)/iu],
+    ["macOS", /\bMac OS X\s([0-9_]+)/iu],
+    ["Windows", /\bWindows NT\s([0-9.]+)/iu],
+  ];
+
+  for (const [osName, pattern] of osChecks) {
+    const osVersion = matchUserAgentVersion(userAgent, pattern);
+    if (osVersion) {
+      return {
+        osName,
+        osVersion,
+        osVersionMajor: telemetryVersionMajor(osVersion),
+      };
+    }
+  }
+
+  if (/\bLinux\b/iu.test(userAgent)) {
+    return { osName: "Linux" };
+  }
+  return {};
+}
+
+function parseDeviceTypeFromUserAgent(userAgent: string): string {
+  if (/\b(bot|crawler|spider|crawling|facebookexternalhit|slurp)\b/iu.test(userAgent)) {
+    return "bot";
+  }
+  if (/\b(iPad|Tablet)\b/iu.test(userAgent) || (/\bAndroid\b/iu.test(userAgent) && !/\bMobile\b/iu.test(userAgent))) {
+    return "tablet";
+  }
+  if (/\b(Mobile|iPhone|iPod|Android)\b/iu.test(userAgent)) {
+    return "mobile";
+  }
+  return "desktop";
+}
+
 function decodeUrlPathSegment(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -259,6 +347,7 @@ function createBeforeSend(configuredBeforeSend: unknown): RumBeforeSend {
     typeof configuredBeforeSend === "function" ? (configuredBeforeSend as RumBeforeSend) : null;
 
   return (event: RumEvent, context: RumEventDomainContext): boolean => {
+    applyBrowserSessionContext(event);
     applyMfeSourceMapContext(event);
     return delegatedBeforeSend ? delegatedBeforeSend(event, context) !== false : true;
   };
@@ -439,6 +528,43 @@ function setContextBoolean(context: Context, key: string, value: unknown): void 
   }
 }
 
+function buildBrowserSessionContext(): Context {
+  const context: Context = {};
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return context;
+  }
+
+  const userAgent = asNonEmptyString(navigator.userAgent);
+  if (!userAgent) {
+    return context;
+  }
+
+  const browser = parseBrowserFromUserAgent(userAgent);
+  const os = parseOsFromUserAgent(userAgent);
+
+  setContextString(context, "browser_name", browser.browserName);
+  setContextString(context, "browser_version", browser.browserVersion);
+  setContextString(context, "browser_version_major", browser.browserVersionMajor);
+  setContextString(context, "os_name", os.osName);
+  setContextString(context, "os_version", os.osVersion);
+  setContextString(context, "os_version_major", os.osVersionMajor);
+  setContextString(context, "device_type", parseDeviceTypeFromUserAgent(userAgent));
+
+  return context;
+}
+
+function applyBrowserSessionContext(event: RumEvent): void {
+  const browserContext = buildBrowserSessionContext();
+  if (Object.keys(browserContext).length === 0) {
+    return;
+  }
+  const mutable = event as RumEvent & { context?: Record<string, unknown> };
+  mutable.context = {
+    ...browserContext,
+    ...asRecord(mutable.context),
+  };
+}
+
 function buildGlobalContext(config: Record<string, unknown>): Context {
   const root = typeof document !== "undefined" ? document.getElementById("cms-root") : null;
   const dataset = root?.dataset;
@@ -464,6 +590,7 @@ function buildGlobalContext(config: Record<string, unknown>): Context {
   setContextString(context, "shell_build_timestamp", dataset?.shellBuildTimestamp);
   setContextBoolean(context, "auth_enabled", dataset?.authEnabled);
   setContextBoolean(context, "force_login_for_page_access", dataset?.forceLoginForPageAccess);
+  Object.assign(context, buildBrowserSessionContext());
 
   return context;
 }

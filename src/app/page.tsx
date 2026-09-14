@@ -996,6 +996,121 @@ function buildOpenObserveRumBootstrapScript(
       return "";
     }
 
+    function normalizeTelemetryVersion(value) {
+      return normalizeTelemetryString(value).replace(/_/g, ".");
+    }
+
+    function telemetryVersionMajor(value) {
+      var version = normalizeTelemetryVersion(value);
+      return version ? version.split(".")[0] || "" : "";
+    }
+
+    function matchUserAgentVersion(userAgent, pattern) {
+      var match = pattern.exec(userAgent);
+      return normalizeTelemetryVersion(match && match[1]);
+    }
+
+    function parseBrowserFromUserAgent(userAgent) {
+      var browserChecks = [
+        ["Microsoft Edge", /\\bEdgA?\\/([0-9._]+)/i],
+        ["Opera", /\\b(?:OPR|Opera)\\/([0-9._]+)/i],
+        ["Samsung Internet", /\\bSamsungBrowser\\/([0-9._]+)/i],
+        ["Chrome", /\\b(?:Chrome|CriOS|HeadlessChrome)\\/([0-9._]+)/i],
+        ["Firefox", /\\b(?:Firefox|FxiOS)\\/([0-9._]+)/i],
+        ["Safari", /\\bVersion\\/([0-9._]+).*?\\bSafari\\//i],
+        ["Internet Explorer", /\\b(?:MSIE\\s|rv:)([0-9._]+)/i],
+      ];
+
+      for (var index = 0; index < browserChecks.length; index++) {
+        var browserName = browserChecks[index][0];
+        var browserVersion = matchUserAgentVersion(userAgent, browserChecks[index][1]);
+        if (browserVersion) {
+          return {
+            browserName: browserName,
+            browserVersion: browserVersion,
+            browserVersionMajor: telemetryVersionMajor(browserVersion),
+          };
+        }
+      }
+
+      if (/\\b(bot|crawler|spider|crawling|facebookexternalhit|slurp)\\b/i.test(userAgent)) {
+        return { browserName: "Bot" };
+      }
+      return {};
+    }
+
+    function parseOsFromUserAgent(userAgent) {
+      var osChecks = [
+        ["iOS", /\\b(?:iPhone OS|CPU OS)\\s([0-9_]+)/i],
+        ["Android", /\\bAndroid\\s([0-9.]+)/i],
+        ["Chrome OS", /\\bCrOS\\s+[^\\s]+\\s+([0-9.]+)/i],
+        ["macOS", /\\bMac OS X\\s([0-9_]+)/i],
+        ["Windows", /\\bWindows NT\\s([0-9.]+)/i],
+      ];
+
+      for (var index = 0; index < osChecks.length; index++) {
+        var osName = osChecks[index][0];
+        var osVersion = matchUserAgentVersion(userAgent, osChecks[index][1]);
+        if (osVersion) {
+          return {
+            osName: osName,
+            osVersion: osVersion,
+            osVersionMajor: telemetryVersionMajor(osVersion),
+          };
+        }
+      }
+
+      if (/\\bLinux\\b/i.test(userAgent)) {
+        return { osName: "Linux" };
+      }
+      return {};
+    }
+
+    function parseDeviceTypeFromUserAgent(userAgent) {
+      if (/\\b(bot|crawler|spider|crawling|facebookexternalhit|slurp)\\b/i.test(userAgent)) {
+        return "bot";
+      }
+      if (/\\b(iPad|Tablet)\\b/i.test(userAgent) || (/\\bAndroid\\b/i.test(userAgent) && !/\\bMobile\\b/i.test(userAgent))) {
+        return "tablet";
+      }
+      if (/\\b(Mobile|iPhone|iPod|Android)\\b/i.test(userAgent)) {
+        return "mobile";
+      }
+      return "desktop";
+    }
+
+    function buildBrowserSessionContext() {
+      var context = {};
+      if (typeof navigator === "undefined") {
+        return context;
+      }
+      var userAgent = normalizeTelemetryString(navigator.userAgent);
+      if (!userAgent) {
+        return context;
+      }
+      var browser = parseBrowserFromUserAgent(userAgent);
+      var os = parseOsFromUserAgent(userAgent);
+      setContextString(context, "browser_name", browser.browserName);
+      setContextString(context, "browser_version", browser.browserVersion);
+      setContextString(context, "browser_version_major", browser.browserVersionMajor);
+      setContextString(context, "os_name", os.osName);
+      setContextString(context, "os_version", os.osVersion);
+      setContextString(context, "os_version_major", os.osVersionMajor);
+      setContextString(context, "device_type", parseDeviceTypeFromUserAgent(userAgent));
+      return context;
+    }
+
+    function applyBrowserSessionContext(event) {
+      if (!event || typeof event !== "object") {
+        return;
+      }
+      var browserContext = buildBrowserSessionContext();
+      if (!Object.keys(browserContext).length) {
+        return;
+      }
+      event.context = Object.assign({}, browserContext, asTelemetryRecord(event.context));
+    }
+
     function decodeUrlPathSegment(value) {
       var normalized = normalizeTelemetryString(value);
       if (!normalized) {
@@ -1192,6 +1307,7 @@ function buildOpenObserveRumBootstrapScript(
     }
 
     config.beforeSend = function (event, context) {
+      applyBrowserSessionContext(event);
       applyMfeSourceMapContext(event);
       if (configuredBeforeSend) {
         try {
@@ -1301,6 +1417,7 @@ function buildOpenObserveRumBootstrapScript(
       setContextString(context, "shell_build_timestamp", root.dataset.shellBuildTimestamp);
       setContextBoolean(context, "auth_enabled", root.dataset.authEnabled);
       setContextBoolean(context, "force_login_for_page_access", root.dataset.forceLoginForPageAccess);
+      Object.assign(context, buildBrowserSessionContext());
       return context;
     }
 

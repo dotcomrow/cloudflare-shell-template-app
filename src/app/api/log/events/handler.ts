@@ -42,6 +42,21 @@ type OpenObserveGeoContext = {
   regionCode?: string;
   timezone?: string;
 };
+type OpenObserveClientContext = {
+  browserName?: string;
+  browserVersion?: string;
+  browserVersionMajor?: string;
+  deviceType?: string;
+  ip?: string;
+  ipSource?: string;
+  osName?: string;
+  osVersion?: string;
+  osVersionMajor?: string;
+};
+type OpenObserveRequestContext = {
+  client?: OpenObserveClientContext | null;
+  geo?: OpenObserveGeoContext | null;
+};
 type BrowserClientLogEvent = {
   timestamp: string;
   channel?: string;
@@ -173,6 +188,189 @@ function normalizeCountryIsoCode(value: unknown): string {
     return "";
   }
   return normalized;
+}
+
+function normalizeTelemetryHeaderValue(value: unknown, max = DEFAULT_MAX_STRING_LENGTH): string {
+  const normalized = asNonEmptyString(value);
+  if (!normalized || /^unknown$/i.test(normalized)) {
+    return "";
+  }
+  return truncateString(normalized, max);
+}
+
+function normalizeClientIp(value: unknown): string {
+  let normalized = normalizeTelemetryHeaderValue(value, 128);
+  if (!normalized) {
+    return "";
+  }
+  normalized = normalized.replace(/^"|"$/g, "").trim();
+  if (!normalized || /^unknown$/i.test(normalized)) {
+    return "";
+  }
+  if (normalized.startsWith("[") && normalized.includes("]")) {
+    return normalized.slice(1, normalized.indexOf("]")).trim();
+  }
+  if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/u.test(normalized)) {
+    return normalized.replace(/:\d+$/u, "");
+  }
+  return normalized;
+}
+
+function firstForwardedFor(value: unknown): string {
+  const headerValue = normalizeTelemetryHeaderValue(value, 512);
+  if (!headerValue) {
+    return "";
+  }
+
+  for (const part of headerValue.split(",")) {
+    const match = /(?:^|;)\s*for=(?:"([^"]+)"|([^;]+))/iu.exec(part.trim());
+    const candidate = normalizeClientIp(match?.[1] ?? match?.[2]);
+    if (candidate) {
+      return candidate;
+    }
+  }
+  return "";
+}
+
+function firstForwardedListEntry(value: unknown): string {
+  const headerValue = normalizeTelemetryHeaderValue(value, 512);
+  if (!headerValue) {
+    return "";
+  }
+  for (const part of headerValue.split(",")) {
+    const candidate = normalizeClientIp(part);
+    if (candidate) {
+      return candidate;
+    }
+  }
+  return "";
+}
+
+function readClientIpContext(request: NextRequest): Pick<OpenObserveClientContext, "ip" | "ipSource"> {
+  const candidates: Array<[string, string, (value: unknown) => string]> = [
+    ["cf-connecting-ip", "cf-connecting-ip", normalizeClientIp],
+    ["true-client-ip", "true-client-ip", normalizeClientIp],
+    ["x-real-ip", "x-real-ip", normalizeClientIp],
+    ["x-forwarded-for", "x-forwarded-for", firstForwardedListEntry],
+    ["forwarded", "forwarded", firstForwardedFor],
+  ];
+
+  for (const [headerName, source, read] of candidates) {
+    const ip = read(request.headers.get(headerName));
+    if (ip) {
+      return {
+        ip,
+        ipSource: source,
+      };
+    }
+  }
+  return {};
+}
+
+function normalizeUserAgentVersion(value: unknown): string {
+  return normalizeTelemetryHeaderValue(value, 80).replace(/_/gu, ".");
+}
+
+function versionMajor(value: unknown): string {
+  const version = normalizeUserAgentVersion(value);
+  if (!version) {
+    return "";
+  }
+  return version.split(".")[0] ?? "";
+}
+
+function matchUserAgentVersion(userAgent: string, pattern: RegExp): string {
+  return normalizeUserAgentVersion(pattern.exec(userAgent)?.[1]);
+}
+
+function parseBrowserFromUserAgent(userAgent: string): Pick<
+  OpenObserveClientContext,
+  "browserName" | "browserVersion" | "browserVersionMajor"
+> {
+  const browserChecks: Array<[string, RegExp]> = [
+    ["Microsoft Edge", /\bEdgA?\/([0-9._]+)/iu],
+    ["Opera", /\b(?:OPR|Opera)\/([0-9._]+)/iu],
+    ["Samsung Internet", /\bSamsungBrowser\/([0-9._]+)/iu],
+    ["Chrome", /\b(?:Chrome|CriOS|HeadlessChrome)\/([0-9._]+)/iu],
+    ["Firefox", /\b(?:Firefox|FxiOS)\/([0-9._]+)/iu],
+    ["Safari", /\bVersion\/([0-9._]+).*?\bSafari\//iu],
+    ["Internet Explorer", /\b(?:MSIE\s|rv:)([0-9._]+)/iu],
+  ];
+
+  for (const [browserName, pattern] of browserChecks) {
+    const browserVersion = matchUserAgentVersion(userAgent, pattern);
+    if (browserVersion) {
+      return {
+        browserName,
+        browserVersion,
+        browserVersionMajor: versionMajor(browserVersion),
+      };
+    }
+  }
+
+  if (/\b(bot|crawler|spider|crawling|facebookexternalhit|slurp)\b/iu.test(userAgent)) {
+    return { browserName: "Bot" };
+  }
+  return {};
+}
+
+function parseOsFromUserAgent(userAgent: string): Pick<
+  OpenObserveClientContext,
+  "osName" | "osVersion" | "osVersionMajor"
+> {
+  const osChecks: Array<[string, RegExp]> = [
+    ["iOS", /\b(?:iPhone OS|CPU OS)\s([0-9_]+)/iu],
+    ["Android", /\bAndroid\s([0-9.]+)/iu],
+    ["Chrome OS", /\bCrOS\s+[^\s]+\s+([0-9.]+)/iu],
+    ["macOS", /\bMac OS X\s([0-9_]+)/iu],
+    ["Windows", /\bWindows NT\s([0-9.]+)/iu],
+  ];
+
+  for (const [osName, pattern] of osChecks) {
+    const osVersion = matchUserAgentVersion(userAgent, pattern);
+    if (osVersion) {
+      return {
+        osName,
+        osVersion,
+        osVersionMajor: versionMajor(osVersion),
+      };
+    }
+  }
+
+  if (/\bLinux\b/iu.test(userAgent)) {
+    return { osName: "Linux" };
+  }
+  return {};
+}
+
+function parseDeviceTypeFromUserAgent(userAgent: string): string {
+  if (/\b(bot|crawler|spider|crawling|facebookexternalhit|slurp)\b/iu.test(userAgent)) {
+    return "bot";
+  }
+  if (/\b(iPad|Tablet)\b/iu.test(userAgent) || (/\bAndroid\b/iu.test(userAgent) && !/\bMobile\b/iu.test(userAgent))) {
+    return "tablet";
+  }
+  if (/\b(Mobile|iPhone|iPod|Android)\b/iu.test(userAgent)) {
+    return "mobile";
+  }
+  return "desktop";
+}
+
+function buildRequestClientContext(request: NextRequest): OpenObserveClientContext | null {
+  const userAgent = normalizeTelemetryHeaderValue(request.headers.get("user-agent"), 512);
+  const ipContext = readClientIpContext(request);
+  const clientContext: OpenObserveClientContext = {
+    ...ipContext,
+    ...(userAgent
+      ? {
+          ...parseBrowserFromUserAgent(userAgent),
+          ...parseOsFromUserAgent(userAgent),
+          deviceType: parseDeviceTypeFromUserAgent(userAgent),
+        }
+      : {}),
+  };
+
+  return Object.keys(clientContext).length > 0 ? clientContext : null;
 }
 
 function readFirstHeader(request: NextRequest, names: string[]): string {
@@ -320,51 +518,151 @@ function mergeLocationPayload(
   };
 }
 
+function mergeRecordPayload(
+  existingValue: unknown,
+  payload: Record<string, unknown>,
+): { record: Record<string, unknown>; changed: boolean } {
+  const record =
+    existingValue && typeof existingValue === "object" && !Array.isArray(existingValue)
+      ? { ...(existingValue as Record<string, unknown>) }
+      : {};
+  let changed = false;
+
+  for (const [key, value] of Object.entries(payload)) {
+    changed = assignIfMissing(record, key, value) || changed;
+  }
+  return {
+    record,
+    changed: changed || (!hasMeaningfulValue(existingValue) && Object.keys(record).length > 0),
+  };
+}
+
+function assignMergedRecordPayload(
+  target: Record<string, unknown>,
+  key: string,
+  payload: Record<string, unknown>,
+): boolean {
+  if (Object.keys(payload).length === 0) {
+    return false;
+  }
+  const merged = mergeRecordPayload(target[key], payload);
+  if (!merged.changed) {
+    return false;
+  }
+  target[key] = merged.record;
+  return true;
+}
+
+function clientFlatPayload(clientContext: OpenObserveClientContext): Record<string, unknown> {
+  return {
+    ...(clientContext.ip
+      ? {
+          client_ip: clientContext.ip,
+          http_client_ip: clientContext.ip,
+          network_client_ip: clientContext.ip,
+        }
+      : {}),
+    ...(clientContext.ipSource ? { client_ip_source: clientContext.ipSource } : {}),
+    ...(clientContext.browserName ? { browser_name: clientContext.browserName } : {}),
+    ...(clientContext.browserVersion ? { browser_version: clientContext.browserVersion } : {}),
+    ...(clientContext.browserVersionMajor
+      ? { browser_version_major: clientContext.browserVersionMajor }
+      : {}),
+    ...(clientContext.osName ? { os_name: clientContext.osName } : {}),
+    ...(clientContext.osVersion ? { os_version: clientContext.osVersion } : {}),
+    ...(clientContext.osVersionMajor ? { os_version_major: clientContext.osVersionMajor } : {}),
+    ...(clientContext.deviceType ? { device_type: clientContext.deviceType } : {}),
+  };
+}
+
+function clientUserPayload(clientContext: OpenObserveClientContext): Record<string, unknown> {
+  return {
+    ...(clientContext.ip ? { ip: clientContext.ip } : {}),
+  };
+}
+
+function clientBrowserPayload(clientContext: OpenObserveClientContext): Record<string, unknown> {
+  return {
+    ...(clientContext.browserName ? { name: clientContext.browserName } : {}),
+    ...(clientContext.browserVersion ? { version: clientContext.browserVersion } : {}),
+    ...(clientContext.browserVersionMajor ? { version_major: clientContext.browserVersionMajor } : {}),
+  };
+}
+
+function clientOsPayload(clientContext: OpenObserveClientContext): Record<string, unknown> {
+  return {
+    ...(clientContext.osName ? { name: clientContext.osName } : {}),
+    ...(clientContext.osVersion ? { version: clientContext.osVersion } : {}),
+    ...(clientContext.osVersionMajor ? { version_major: clientContext.osVersionMajor } : {}),
+  };
+}
+
+function clientDevicePayload(clientContext: OpenObserveClientContext): Record<string, unknown> {
+  return {
+    ...(clientContext.deviceType ? { type: clientContext.deviceType } : {}),
+  };
+}
+
 function enrichOpenObserveEventRecord(
   record: Record<string, unknown>,
-  geoContext: OpenObserveGeoContext,
+  requestContext: OpenObserveRequestContext,
 ): { record: Record<string, unknown>; changed: boolean } {
   const enriched = { ...record };
   let changed = false;
+  const geoContext = requestContext.geo;
 
-  changed =
-    assignIfMissing(enriched, "geo_info_city", geoContext.city) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_country", geoContext.country ?? geoContext.countryIsoCode) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_country_iso_code", geoContext.countryIsoCode) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_latitude", geoContext.latitude) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_longitude", geoContext.longitude) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_region", geoContext.region) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_region_code", geoContext.regionCode) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_postal_code", geoContext.postalCode) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_location_time_zone", geoContext.timezone) ||
-    changed;
-  changed =
-    assignIfMissing(enriched, "geo_info_location_metro_code", geoContext.metroCode) ||
-    changed;
+  if (geoContext) {
+    changed =
+      assignIfMissing(enriched, "geo_info_city", geoContext.city) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_country", geoContext.country ?? geoContext.countryIsoCode) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_country_iso_code", geoContext.countryIsoCode) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_latitude", geoContext.latitude) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_longitude", geoContext.longitude) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_region", geoContext.region) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_region_code", geoContext.regionCode) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_postal_code", geoContext.postalCode) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_location_time_zone", geoContext.timezone) ||
+      changed;
+    changed =
+      assignIfMissing(enriched, "geo_info_location_metro_code", geoContext.metroCode) ||
+      changed;
 
-  const locationPayload = buildLocationPayload(geoContext);
-  if (Object.keys(locationPayload).length > 0) {
-    const mergedLocation = mergeLocationPayload(enriched.location, locationPayload);
-    if (mergedLocation.changed && Object.keys(mergedLocation.location).length > 0) {
-      enriched.location = mergedLocation.location;
-      changed = true;
+    const locationPayload = buildLocationPayload(geoContext);
+    if (Object.keys(locationPayload).length > 0) {
+      const mergedLocation = mergeLocationPayload(enriched.location, locationPayload);
+      if (mergedLocation.changed && Object.keys(mergedLocation.location).length > 0) {
+        enriched.location = mergedLocation.location;
+        changed = true;
+      }
     }
+  }
+
+  const clientContext = requestContext.client;
+  if (clientContext) {
+    for (const [key, value] of Object.entries(clientFlatPayload(clientContext))) {
+      changed = assignIfMissing(enriched, key, value) || changed;
+    }
+    changed = assignMergedRecordPayload(enriched, "context", clientFlatPayload(clientContext)) || changed;
+    changed = assignMergedRecordPayload(enriched, "usr", clientUserPayload(clientContext)) || changed;
+    changed = assignMergedRecordPayload(enriched, "browser", clientBrowserPayload(clientContext)) || changed;
+    changed = assignMergedRecordPayload(enriched, "os", clientOsPayload(clientContext)) || changed;
+    changed = assignMergedRecordPayload(enriched, "device", clientDevicePayload(clientContext)) || changed;
   }
 
   return {
@@ -373,14 +671,23 @@ function enrichOpenObserveEventRecord(
   };
 }
 
+function buildOpenObserveRequestContext(request: NextRequest): OpenObserveRequestContext | null {
+  const requestContext: OpenObserveRequestContext = {
+    client: buildRequestClientContext(request),
+    geo: buildRequestGeoContext(request),
+  };
+
+  return requestContext.client || requestContext.geo ? requestContext : null;
+}
+
 function enrichOpenObserveJsonValue(
   value: unknown,
-  geoContext: OpenObserveGeoContext,
+  requestContext: OpenObserveRequestContext,
 ): { value: unknown; changed: boolean } {
   if (Array.isArray(value)) {
     let changed = false;
     const enrichedItems = value.map((entry) => {
-      const result = enrichOpenObserveJsonValue(entry, geoContext);
+      const result = enrichOpenObserveJsonValue(entry, requestContext);
       changed = result.changed || changed;
       return result.value;
     });
@@ -398,7 +705,7 @@ function enrichOpenObserveJsonValue(
   }
 
   const record = value as Record<string, unknown>;
-  const enrichedRecord = enrichOpenObserveEventRecord(record, geoContext);
+  const enrichedRecord = enrichOpenObserveEventRecord(record, requestContext);
   let changed = enrichedRecord.changed;
   const output = changed ? { ...enrichedRecord.record } : { ...record };
 
@@ -407,7 +714,7 @@ function enrichOpenObserveJsonValue(
     if (!Array.isArray(nestedValue)) {
       continue;
     }
-    const nestedResult = enrichOpenObserveJsonValue(nestedValue, geoContext);
+    const nestedResult = enrichOpenObserveJsonValue(nestedValue, requestContext);
     if (nestedResult.changed) {
       output[key] = nestedResult.value;
       changed = true;
@@ -422,7 +729,7 @@ function enrichOpenObserveJsonValue(
 
 function enrichOpenObserveJsonText(
   source: string,
-  geoContext: OpenObserveGeoContext,
+  requestContext: OpenObserveRequestContext,
 ): string | null {
   const trimmedSource = source.trim();
   if (!trimmedSource) {
@@ -432,7 +739,7 @@ function enrichOpenObserveJsonText(
   if (trimmedSource.startsWith("{") || trimmedSource.startsWith("[")) {
     try {
       const parsed = JSON.parse(source);
-      const enriched = enrichOpenObserveJsonValue(parsed, geoContext);
+      const enriched = enrichOpenObserveJsonValue(parsed, requestContext);
       return enriched.changed ? JSON.stringify(enriched.value) : null;
     } catch {
       // The browser SDK normally sends newline-delimited JSON, not one JSON document.
@@ -451,7 +758,7 @@ function enrichOpenObserveJsonText(
     }
     try {
       const parsed = JSON.parse(line);
-      const enriched = enrichOpenObserveJsonValue(parsed, geoContext);
+      const enriched = enrichOpenObserveJsonValue(parsed, requestContext);
       if (!enriched.changed) {
         return line;
       }
@@ -498,7 +805,7 @@ function isEncodedOpenObserveBody(
   return Boolean(contentEncoding || eventPlatformEncoding || readForwardTargetEncoding(forwardTarget));
 }
 
-function enrichOpenObserveBodyWithRequestGeo(
+function enrichOpenObserveBodyWithRequestContext(
   kind: OpenObserveIngestKind,
   request: NextRequest,
   rawBody: Uint8Array,
@@ -511,13 +818,13 @@ function enrichOpenObserveBodyWithRequestGeo(
     return rawBody;
   }
 
-  const geoContext = buildRequestGeoContext(request);
-  if (!geoContext) {
+  const requestContext = buildOpenObserveRequestContext(request);
+  if (!requestContext) {
     return rawBody;
   }
 
   const source = new TextDecoder().decode(rawBody);
-  const enrichedSource = enrichOpenObserveJsonText(source, geoContext);
+  const enrichedSource = enrichOpenObserveJsonText(source, requestContext);
   return enrichedSource ?? rawBody;
 }
 
@@ -1626,7 +1933,7 @@ async function handleOpenObserveSdkEventsRequest(
     );
   }
 
-  const forwardBody = enrichOpenObserveBodyWithRequestGeo(kind, request, rawBody, forwardTarget);
+  const forwardBody = enrichOpenObserveBodyWithRequestContext(kind, request, rawBody, forwardTarget);
   const forwardResult = await forwardToOpenObserveProxy(kind, request, forwardBody, forwardTarget);
   if (!forwardResult.sent) {
     log.warn("openobserve_sdk_forward_failed", {

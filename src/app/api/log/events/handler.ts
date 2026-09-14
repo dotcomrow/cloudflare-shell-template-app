@@ -46,12 +46,16 @@ type OpenObserveClientContext = {
   browserName?: string;
   browserVersion?: string;
   browserVersionMajor?: string;
+  browserVersionMinor?: string;
+  browserVersionPatch?: string;
   deviceType?: string;
   ip?: string;
   ipSource?: string;
   osName?: string;
   osVersion?: string;
   osVersionMajor?: string;
+  osVersionMinor?: string;
+  osVersionPatch?: string;
 };
 type OpenObserveRequestContext = {
   client?: OpenObserveClientContext | null;
@@ -279,13 +283,25 @@ function versionMajor(value: unknown): string {
   return version.split(".")[0] ?? "";
 }
 
+function versionPart(value: unknown, index: number): string {
+  const version = normalizeUserAgentVersion(value);
+  if (!version) {
+    return "";
+  }
+  return version.split(".")[index] ?? "";
+}
+
 function matchUserAgentVersion(userAgent: string, pattern: RegExp): string {
   return normalizeUserAgentVersion(pattern.exec(userAgent)?.[1]);
 }
 
 function parseBrowserFromUserAgent(userAgent: string): Pick<
   OpenObserveClientContext,
-  "browserName" | "browserVersion" | "browserVersionMajor"
+  | "browserName"
+  | "browserVersion"
+  | "browserVersionMajor"
+  | "browserVersionMinor"
+  | "browserVersionPatch"
 > {
   const browserChecks: Array<[string, RegExp]> = [
     ["Microsoft Edge", /\bEdgA?\/([0-9._]+)/iu],
@@ -304,6 +320,8 @@ function parseBrowserFromUserAgent(userAgent: string): Pick<
         browserName,
         browserVersion,
         browserVersionMajor: versionMajor(browserVersion),
+        browserVersionMinor: versionPart(browserVersion, 1),
+        browserVersionPatch: versionPart(browserVersion, 2),
       };
     }
   }
@@ -316,7 +334,7 @@ function parseBrowserFromUserAgent(userAgent: string): Pick<
 
 function parseOsFromUserAgent(userAgent: string): Pick<
   OpenObserveClientContext,
-  "osName" | "osVersion" | "osVersionMajor"
+  "osName" | "osVersion" | "osVersionMajor" | "osVersionMinor" | "osVersionPatch"
 > {
   const osChecks: Array<[string, RegExp]> = [
     ["iOS", /\b(?:iPhone OS|CPU OS)\s([0-9_]+)/iu],
@@ -333,6 +351,8 @@ function parseOsFromUserAgent(userAgent: string): Pick<
         osName,
         osVersion,
         osVersionMajor: versionMajor(osVersion),
+        osVersionMinor: versionPart(osVersion, 1),
+        osVersionPatch: versionPart(osVersion, 2),
       };
     }
   }
@@ -557,6 +577,7 @@ function clientFlatPayload(clientContext: OpenObserveClientContext): Record<stri
   return {
     ...(clientContext.ip
       ? {
+          ip: clientContext.ip,
           client_ip: clientContext.ip,
           http_client_ip: clientContext.ip,
           network_client_ip: clientContext.ip,
@@ -568,10 +589,35 @@ function clientFlatPayload(clientContext: OpenObserveClientContext): Record<stri
     ...(clientContext.browserVersionMajor
       ? { browser_version_major: clientContext.browserVersionMajor }
       : {}),
+    ...(clientContext.browserVersionMinor
+      ? { browser_version_minor: clientContext.browserVersionMinor }
+      : {}),
+    ...(clientContext.browserVersionPatch
+      ? { browser_version_patch: clientContext.browserVersionPatch }
+      : {}),
     ...(clientContext.osName ? { os_name: clientContext.osName } : {}),
     ...(clientContext.osVersion ? { os_version: clientContext.osVersion } : {}),
     ...(clientContext.osVersionMajor ? { os_version_major: clientContext.osVersionMajor } : {}),
+    ...(clientContext.osVersionMinor ? { os_version_minor: clientContext.osVersionMinor } : {}),
+    ...(clientContext.osVersionPatch ? { os_version_patch: clientContext.osVersionPatch } : {}),
     ...(clientContext.deviceType ? { device_type: clientContext.deviceType } : {}),
+    ...(clientContext.browserName
+      ? { user_agent_user_agent_family: clientContext.browserName }
+      : {}),
+    ...(clientContext.browserVersionMajor
+      ? { user_agent_user_agent_major: clientContext.browserVersionMajor }
+      : {}),
+    ...(clientContext.browserVersionMinor
+      ? { user_agent_user_agent_minor: clientContext.browserVersionMinor }
+      : {}),
+    ...(clientContext.browserVersionPatch
+      ? { user_agent_user_agent_patch: clientContext.browserVersionPatch }
+      : {}),
+    ...(clientContext.osName ? { user_agent_os_family: clientContext.osName } : {}),
+    ...(clientContext.osVersionMajor ? { user_agent_os_major: clientContext.osVersionMajor } : {}),
+    ...(clientContext.osVersionMinor ? { user_agent_os_minor: clientContext.osVersionMinor } : {}),
+    ...(clientContext.osVersionPatch ? { user_agent_os_patch: clientContext.osVersionPatch } : {}),
+    ...(clientContext.deviceType ? { user_agent_device_family: clientContext.deviceType } : {}),
   };
 }
 
@@ -586,6 +632,8 @@ function clientBrowserPayload(clientContext: OpenObserveClientContext): Record<s
     ...(clientContext.browserName ? { name: clientContext.browserName } : {}),
     ...(clientContext.browserVersion ? { version: clientContext.browserVersion } : {}),
     ...(clientContext.browserVersionMajor ? { version_major: clientContext.browserVersionMajor } : {}),
+    ...(clientContext.browserVersionMinor ? { version_minor: clientContext.browserVersionMinor } : {}),
+    ...(clientContext.browserVersionPatch ? { version_patch: clientContext.browserVersionPatch } : {}),
   };
 }
 
@@ -594,6 +642,8 @@ function clientOsPayload(clientContext: OpenObserveClientContext): Record<string
     ...(clientContext.osName ? { name: clientContext.osName } : {}),
     ...(clientContext.osVersion ? { version: clientContext.osVersion } : {}),
     ...(clientContext.osVersionMajor ? { version_major: clientContext.osVersionMajor } : {}),
+    ...(clientContext.osVersionMinor ? { version_minor: clientContext.osVersionMinor } : {}),
+    ...(clientContext.osVersionPatch ? { version_patch: clientContext.osVersionPatch } : {}),
   };
 }
 

@@ -1005,6 +1005,11 @@ function buildOpenObserveRumBootstrapScript(
       return version ? version.split(".")[0] || "" : "";
     }
 
+    function telemetryVersionPart(value, index) {
+      var version = normalizeTelemetryVersion(value);
+      return version ? version.split(".")[index] || "" : "";
+    }
+
     function matchUserAgentVersion(userAgent, pattern) {
       var match = pattern.exec(userAgent);
       return normalizeTelemetryVersion(match && match[1]);
@@ -1029,6 +1034,8 @@ function buildOpenObserveRumBootstrapScript(
             browserName: browserName,
             browserVersion: browserVersion,
             browserVersionMajor: telemetryVersionMajor(browserVersion),
+            browserVersionMinor: telemetryVersionPart(browserVersion, 1),
+            browserVersionPatch: telemetryVersionPart(browserVersion, 2),
           };
         }
       }
@@ -1056,6 +1063,8 @@ function buildOpenObserveRumBootstrapScript(
             osName: osName,
             osVersion: osVersion,
             osVersionMajor: telemetryVersionMajor(osVersion),
+            osVersionMinor: telemetryVersionPart(osVersion, 1),
+            osVersionPatch: telemetryVersionPart(osVersion, 2),
           };
         }
       }
@@ -1093,10 +1102,24 @@ function buildOpenObserveRumBootstrapScript(
       setContextString(context, "browser_name", browser.browserName);
       setContextString(context, "browser_version", browser.browserVersion);
       setContextString(context, "browser_version_major", browser.browserVersionMajor);
+      setContextString(context, "browser_version_minor", browser.browserVersionMinor);
+      setContextString(context, "browser_version_patch", browser.browserVersionPatch);
       setContextString(context, "os_name", os.osName);
       setContextString(context, "os_version", os.osVersion);
       setContextString(context, "os_version_major", os.osVersionMajor);
-      setContextString(context, "device_type", parseDeviceTypeFromUserAgent(userAgent));
+      setContextString(context, "os_version_minor", os.osVersionMinor);
+      setContextString(context, "os_version_patch", os.osVersionPatch);
+      var deviceType = parseDeviceTypeFromUserAgent(userAgent);
+      setContextString(context, "device_type", deviceType);
+      setContextString(context, "user_agent_user_agent_family", browser.browserName);
+      setContextString(context, "user_agent_user_agent_major", browser.browserVersionMajor);
+      setContextString(context, "user_agent_user_agent_minor", browser.browserVersionMinor);
+      setContextString(context, "user_agent_user_agent_patch", browser.browserVersionPatch);
+      setContextString(context, "user_agent_os_family", os.osName);
+      setContextString(context, "user_agent_os_major", os.osVersionMajor);
+      setContextString(context, "user_agent_os_minor", os.osVersionMinor);
+      setContextString(context, "user_agent_os_patch", os.osVersionPatch);
+      setContextString(context, "user_agent_device_family", deviceType);
       return context;
     }
 

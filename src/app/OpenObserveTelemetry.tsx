@@ -131,6 +131,11 @@ function telemetryVersionMajor(value: unknown): string {
   return version ? version.split(".")[0] ?? "" : "";
 }
 
+function telemetryVersionPart(value: unknown, index: number): string {
+  const version = normalizeTelemetryVersion(value);
+  return version ? version.split(".")[index] ?? "" : "";
+}
+
 function matchUserAgentVersion(userAgent: string, pattern: RegExp): string {
   return normalizeTelemetryVersion(pattern.exec(userAgent)?.[1]);
 }
@@ -139,6 +144,8 @@ function parseBrowserFromUserAgent(userAgent: string): {
   browserName?: string;
   browserVersion?: string;
   browserVersionMajor?: string;
+  browserVersionMinor?: string;
+  browserVersionPatch?: string;
 } {
   const browserChecks: Array<[string, RegExp]> = [
     ["Microsoft Edge", /\bEdgA?\/([0-9._]+)/iu],
@@ -157,6 +164,8 @@ function parseBrowserFromUserAgent(userAgent: string): {
         browserName,
         browserVersion,
         browserVersionMajor: telemetryVersionMajor(browserVersion),
+        browserVersionMinor: telemetryVersionPart(browserVersion, 1),
+        browserVersionPatch: telemetryVersionPart(browserVersion, 2),
       };
     }
   }
@@ -171,6 +180,8 @@ function parseOsFromUserAgent(userAgent: string): {
   osName?: string;
   osVersion?: string;
   osVersionMajor?: string;
+  osVersionMinor?: string;
+  osVersionPatch?: string;
 } {
   const osChecks: Array<[string, RegExp]> = [
     ["iOS", /\b(?:iPhone OS|CPU OS)\s([0-9_]+)/iu],
@@ -187,6 +198,8 @@ function parseOsFromUserAgent(userAgent: string): {
         osName,
         osVersion,
         osVersionMajor: telemetryVersionMajor(osVersion),
+        osVersionMinor: telemetryVersionPart(osVersion, 1),
+        osVersionPatch: telemetryVersionPart(osVersion, 2),
       };
     }
   }
@@ -545,10 +558,24 @@ function buildBrowserSessionContext(): Context {
   setContextString(context, "browser_name", browser.browserName);
   setContextString(context, "browser_version", browser.browserVersion);
   setContextString(context, "browser_version_major", browser.browserVersionMajor);
+  setContextString(context, "browser_version_minor", browser.browserVersionMinor);
+  setContextString(context, "browser_version_patch", browser.browserVersionPatch);
   setContextString(context, "os_name", os.osName);
   setContextString(context, "os_version", os.osVersion);
   setContextString(context, "os_version_major", os.osVersionMajor);
-  setContextString(context, "device_type", parseDeviceTypeFromUserAgent(userAgent));
+  setContextString(context, "os_version_minor", os.osVersionMinor);
+  setContextString(context, "os_version_patch", os.osVersionPatch);
+  const deviceType = parseDeviceTypeFromUserAgent(userAgent);
+  setContextString(context, "device_type", deviceType);
+  setContextString(context, "user_agent_user_agent_family", browser.browserName);
+  setContextString(context, "user_agent_user_agent_major", browser.browserVersionMajor);
+  setContextString(context, "user_agent_user_agent_minor", browser.browserVersionMinor);
+  setContextString(context, "user_agent_user_agent_patch", browser.browserVersionPatch);
+  setContextString(context, "user_agent_os_family", os.osName);
+  setContextString(context, "user_agent_os_major", os.osVersionMajor);
+  setContextString(context, "user_agent_os_minor", os.osVersionMinor);
+  setContextString(context, "user_agent_os_patch", os.osVersionPatch);
+  setContextString(context, "user_agent_device_family", deviceType);
 
   return context;
 }

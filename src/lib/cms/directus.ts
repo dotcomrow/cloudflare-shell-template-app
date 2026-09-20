@@ -2022,14 +2022,191 @@ function lookupTemplateValue(
   return current;
 }
 
+function lookupTemplateValueFromUnknown(source: unknown, path: string): unknown {
+  const segments = path.split(".").map((segment) => segment.trim()).filter(Boolean);
+  if (segments.length === 0) {
+    return source;
+  }
+
+  let current: unknown = source;
+  for (const segment of segments) {
+    if (segment === "this") {
+      continue;
+    }
+    if (Array.isArray(current) && /^\d+$/.test(segment)) {
+      current = current[Number.parseInt(segment, 10)];
+      continue;
+    }
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    current = current[segment];
+  }
+  return current;
+}
+
 type ContentTemplateContext = {
   content: Record<string, unknown>;
   props: Record<string, unknown>;
   system: Record<string, unknown>;
+  current?: unknown;
+  loop?: Record<string, unknown>;
 };
 
 const CONTENT_TEMPLATE_TOKEN_PATTERN =
-  /\{\{\s*(?:(content|props|system)\.)?([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
+  /\{\{\s*(?:(content|props|system|this)\.)?(@?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
+const CONTENT_TEMPLATE_EACH_START_PATTERN =
+  /\{\{\s*#each\s+((?:(?:content|props|system|this)\.)?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
+const CONTENT_TEMPLATE_EACH_CONTROL_PATTERN =
+  /\{\{\s*(#each\s+(?:(?:(?:content|props|system|this)\.)?[A-Za-z_][A-Za-z0-9_.-]*|this)|\/each|else)\s*\}\}/g;
+
+function parseContentTemplatePathExpression(expression: string): {
+  scope: string | undefined;
+  path: string;
+} {
+  const normalized = expression.trim();
+  if (normalized === "this") {
+    return { scope: "this", path: "" };
+  }
+  const scoped = normalized.match(/^(content|props|system|this)\.(.+)$/);
+  if (scoped) {
+    return { scope: scoped[1], path: scoped[2] ?? "" };
+  }
+  return { scope: undefined, path: normalized };
+}
+
+function normalizeContentTemplateIterable(value: unknown): Array<{
+  key: string;
+  value: unknown;
+}> {
+  const parsed = parseJsonIfString(value);
+  if (Array.isArray(parsed)) {
+    return parsed.map((entry, index) => ({ key: String(index), value: entry }));
+  }
+  if (isRecord(parsed)) {
+    return Object.entries(parsed).map(([key, entry]) => ({ key, value: entry }));
+  }
+  return [];
+}
+
+function findMatchingEachClose(templateValue: string, bodyStartIndex: number): {
+  closeStart: number;
+  closeEnd: number;
+} | null {
+  const controlPattern = new RegExp(CONTENT_TEMPLATE_EACH_CONTROL_PATTERN.source, "g");
+  controlPattern.lastIndex = bodyStartIndex;
+  let depth = 1;
+  let match: RegExpExecArray | null;
+
+  while ((match = controlPattern.exec(templateValue)) !== null) {
+    const control = match[1]?.trim() ?? "";
+    if (control.startsWith("#each")) {
+      depth += 1;
+      continue;
+    }
+    if (control === "/each") {
+      depth -= 1;
+      if (depth === 0) {
+        return {
+          closeStart: match.index,
+          closeEnd: controlPattern.lastIndex,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+function splitEachBody(body: string): {
+  itemTemplate: string;
+  emptyTemplate: string;
+} {
+  const controlPattern = new RegExp(CONTENT_TEMPLATE_EACH_CONTROL_PATTERN.source, "g");
+  let depth = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = controlPattern.exec(body)) !== null) {
+    const control = match[1]?.trim() ?? "";
+    if (control.startsWith("#each")) {
+      depth += 1;
+      continue;
+    }
+    if (control === "/each") {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (control === "else" && depth === 0) {
+      return {
+        itemTemplate: body.slice(0, match.index),
+        emptyTemplate: body.slice(controlPattern.lastIndex),
+      };
+    }
+  }
+
+  return {
+    itemTemplate: body,
+    emptyTemplate: "",
+  };
+}
+
+function renderContentTemplateEachBlocks(
+  templateValue: string,
+  context: ContentTemplateContext,
+  depth = 0,
+): string {
+  if (depth > 20) {
+    return templateValue;
+  }
+
+  const startPattern = new RegExp(CONTENT_TEMPLATE_EACH_START_PATTERN.source, "g");
+  let rendered = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = startPattern.exec(templateValue)) !== null) {
+    const close = findMatchingEachClose(templateValue, startPattern.lastIndex);
+    if (!close) {
+      rendered += templateValue.slice(cursor);
+      return rendered;
+    }
+
+    rendered += templateValue.slice(cursor, match.index);
+    const expression = match[1] ?? "";
+    const { scope, path } = parseContentTemplatePathExpression(expression);
+    const rawItems = normalizeContentTemplateIterable(
+      resolveContentTemplateValue(context, scope, path),
+    );
+    const { itemTemplate, emptyTemplate } = splitEachBody(
+      templateValue.slice(startPattern.lastIndex, close.closeStart),
+    );
+
+    if (rawItems.length > 0) {
+      rendered += rawItems.map((item, index) => renderContentTemplateString(
+        itemTemplate,
+        {
+          ...context,
+          current: item.value,
+          loop: {
+            index,
+            key: item.key,
+            first: index === 0,
+            last: index === rawItems.length - 1,
+          },
+        },
+        depth + 1,
+      )).join("");
+    } else if (emptyTemplate) {
+      rendered += renderContentTemplateString(emptyTemplate, context, depth + 1);
+    }
+
+    cursor = close.closeEnd;
+    startPattern.lastIndex = close.closeEnd;
+  }
+
+  rendered += templateValue.slice(cursor);
+  return rendered;
+}
 
 function buildFallbackContentTemplateSystemContext(): Record<string, unknown> {
   const currentYear = new Date().getFullYear();
@@ -2572,6 +2749,9 @@ function resolveContentTemplateValue(
   scope: string | undefined,
   path: string,
 ): unknown {
+  if (scope === "this") {
+    return lookupTemplateValueFromUnknown(context.current, path);
+  }
   if (scope === "props") {
     return lookupTemplateValue(context.props, path);
   }
@@ -2581,17 +2761,30 @@ function resolveContentTemplateValue(
   if (scope === "system") {
     return lookupTemplateValue(context.system, path);
   }
+  if (path === "this") {
+    return context.current;
+  }
+  if (path.startsWith("@")) {
+    return lookupTemplateValue(context.loop ?? {}, path.slice(1));
+  }
+  if (context.current !== undefined) {
+    const currentValue = lookupTemplateValueFromUnknown(context.current, path);
+    if (currentValue !== undefined) {
+      return currentValue;
+    }
+  }
   return lookupTemplateValue(context.content, path) ?? lookupTemplateValue(context.props, path);
 }
 
 function renderContentTemplateString(
   templateValue: string,
   context: ContentTemplateContext,
+  depth = 0,
 ): string {
   let rendered = templateValue;
 
   for (let pass = 0; pass < 3; pass += 1) {
-    const next = rendered.replace(
+    const next = renderContentTemplateEachBlocks(rendered, context, depth).replace(
       CONTENT_TEMPLATE_TOKEN_PATTERN,
       (_match, scope: string | undefined, path: string) => {
         return stringifyTemplateValue(resolveContentTemplateValue(context, scope, path));

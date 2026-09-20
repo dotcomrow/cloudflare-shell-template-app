@@ -2057,8 +2057,10 @@ const CONTENT_TEMPLATE_TOKEN_PATTERN =
   /\{\{\s*(?:(content|props|system|this)\.)?(@?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
 const CONTENT_TEMPLATE_EACH_START_PATTERN =
   /\{\{\s*#each\s+((?:(?:content|props|system|this)\.)?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
-const CONTENT_TEMPLATE_EACH_CONTROL_PATTERN =
-  /\{\{\s*(#each\s+(?:(?:(?:content|props|system|this)\.)?[A-Za-z_][A-Za-z0-9_.-]*|this)|\/each|else)\s*\}\}/g;
+const CONTENT_TEMPLATE_IF_START_PATTERN =
+  /\{\{\s*#if\s+(!?\s*(?:(?:content|props|system|this)\.)?(?:@?[A-Za-z_][A-Za-z0-9_.-]*|this))\s*\}\}/g;
+const CONTENT_TEMPLATE_BLOCK_CONTROL_PATTERN =
+  /\{\{\s*(#(?:each|if)\s+!?\s*(?:(?:(?:content|props|system|this)\.)?(?:@?[A-Za-z_][A-Za-z0-9_.-]*|this))|\/(?:each|if)|else)\s*\}\}/g;
 
 function parseContentTemplatePathExpression(expression: string): {
   scope: string | undefined;
@@ -2075,6 +2077,48 @@ function parseContentTemplatePathExpression(expression: string): {
   return { scope: undefined, path: normalized };
 }
 
+function parseContentTemplateConditionExpression(expression: string): {
+  negate: boolean;
+  scope: string | undefined;
+  path: string;
+} {
+  let normalized = expression.trim();
+  let negate = false;
+  while (normalized.startsWith("!")) {
+    negate = !negate;
+    normalized = normalized.slice(1).trim();
+  }
+  const { scope, path } = parseContentTemplatePathExpression(normalized);
+  return { negate, scope, path };
+}
+
+function isTruthyContentTemplateValue(value: unknown): boolean {
+  const parsed = parseJsonIfString(value);
+  if (parsed === null || parsed === undefined) {
+    return false;
+  }
+  if (typeof parsed === "boolean") {
+    return parsed;
+  }
+  if (typeof parsed === "number") {
+    return Number.isFinite(parsed) && parsed !== 0;
+  }
+  if (typeof parsed === "string") {
+    const normalized = parsed.trim().toLowerCase();
+    if (!normalized) {
+      return false;
+    }
+    return !["0", "false", "no", "off", "null", "undefined"].includes(normalized);
+  }
+  if (Array.isArray(parsed)) {
+    return parsed.length > 0;
+  }
+  if (isRecord(parsed)) {
+    return Object.keys(parsed).length > 0;
+  }
+  return true;
+}
+
 function normalizeContentTemplateIterable(value: unknown): Array<{
   key: string;
   value: unknown;
@@ -2089,22 +2133,22 @@ function normalizeContentTemplateIterable(value: unknown): Array<{
   return [];
 }
 
-function findMatchingEachClose(templateValue: string, bodyStartIndex: number): {
+function findMatchingTemplateBlockClose(templateValue: string, bodyStartIndex: number): {
   closeStart: number;
   closeEnd: number;
 } | null {
-  const controlPattern = new RegExp(CONTENT_TEMPLATE_EACH_CONTROL_PATTERN.source, "g");
+  const controlPattern = new RegExp(CONTENT_TEMPLATE_BLOCK_CONTROL_PATTERN.source, "g");
   controlPattern.lastIndex = bodyStartIndex;
   let depth = 1;
   let match: RegExpExecArray | null;
 
   while ((match = controlPattern.exec(templateValue)) !== null) {
     const control = match[1]?.trim() ?? "";
-    if (control.startsWith("#each")) {
+    if (control.startsWith("#each") || control.startsWith("#if")) {
       depth += 1;
       continue;
     }
-    if (control === "/each") {
+    if (control === "/each" || control === "/if") {
       depth -= 1;
       if (depth === 0) {
         return {
@@ -2118,34 +2162,34 @@ function findMatchingEachClose(templateValue: string, bodyStartIndex: number): {
   return null;
 }
 
-function splitEachBody(body: string): {
-  itemTemplate: string;
+function splitTemplateBlockBody(body: string): {
+  truthyTemplate: string;
   emptyTemplate: string;
 } {
-  const controlPattern = new RegExp(CONTENT_TEMPLATE_EACH_CONTROL_PATTERN.source, "g");
+  const controlPattern = new RegExp(CONTENT_TEMPLATE_BLOCK_CONTROL_PATTERN.source, "g");
   let depth = 0;
   let match: RegExpExecArray | null;
 
   while ((match = controlPattern.exec(body)) !== null) {
     const control = match[1]?.trim() ?? "";
-    if (control.startsWith("#each")) {
+    if (control.startsWith("#each") || control.startsWith("#if")) {
       depth += 1;
       continue;
     }
-    if (control === "/each") {
+    if (control === "/each" || control === "/if") {
       depth = Math.max(0, depth - 1);
       continue;
     }
     if (control === "else" && depth === 0) {
       return {
-        itemTemplate: body.slice(0, match.index),
+        truthyTemplate: body.slice(0, match.index),
         emptyTemplate: body.slice(controlPattern.lastIndex),
       };
     }
   }
 
   return {
-    itemTemplate: body,
+    truthyTemplate: body,
     emptyTemplate: "",
   };
 }
@@ -2165,7 +2209,7 @@ function renderContentTemplateEachBlocks(
   let match: RegExpExecArray | null;
 
   while ((match = startPattern.exec(templateValue)) !== null) {
-    const close = findMatchingEachClose(templateValue, startPattern.lastIndex);
+    const close = findMatchingTemplateBlockClose(templateValue, startPattern.lastIndex);
     if (!close) {
       rendered += templateValue.slice(cursor);
       return rendered;
@@ -2177,13 +2221,13 @@ function renderContentTemplateEachBlocks(
     const rawItems = normalizeContentTemplateIterable(
       resolveContentTemplateValue(context, scope, path),
     );
-    const { itemTemplate, emptyTemplate } = splitEachBody(
+    const { truthyTemplate, emptyTemplate } = splitTemplateBlockBody(
       templateValue.slice(startPattern.lastIndex, close.closeStart),
     );
 
     if (rawItems.length > 0) {
       rendered += rawItems.map((item, index) => renderContentTemplateString(
-        itemTemplate,
+        truthyTemplate,
         {
           ...context,
           current: item.value,
@@ -2199,6 +2243,49 @@ function renderContentTemplateEachBlocks(
     } else if (emptyTemplate) {
       rendered += renderContentTemplateString(emptyTemplate, context, depth + 1);
     }
+
+    cursor = close.closeEnd;
+    startPattern.lastIndex = close.closeEnd;
+  }
+
+  rendered += templateValue.slice(cursor);
+  return rendered;
+}
+
+function renderContentTemplateIfBlocks(
+  templateValue: string,
+  context: ContentTemplateContext,
+  depth = 0,
+): string {
+  if (depth > 20) {
+    return templateValue;
+  }
+
+  const startPattern = new RegExp(CONTENT_TEMPLATE_IF_START_PATTERN.source, "g");
+  let rendered = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = startPattern.exec(templateValue)) !== null) {
+    const close = findMatchingTemplateBlockClose(templateValue, startPattern.lastIndex);
+    if (!close) {
+      rendered += templateValue.slice(cursor);
+      return rendered;
+    }
+
+    rendered += templateValue.slice(cursor, match.index);
+    const expression = match[1] ?? "";
+    const { negate, scope, path } = parseContentTemplateConditionExpression(expression);
+    const conditionValue = resolveContentTemplateValue(context, scope, path);
+    const conditionMatches = isTruthyContentTemplateValue(conditionValue);
+    const { truthyTemplate, emptyTemplate } = splitTemplateBlockBody(
+      templateValue.slice(startPattern.lastIndex, close.closeStart),
+    );
+    rendered += renderContentTemplateString(
+      (conditionMatches !== negate) ? truthyTemplate : emptyTemplate,
+      context,
+      depth + 1,
+    );
 
     cursor = close.closeEnd;
     startPattern.lastIndex = close.closeEnd;
@@ -2784,7 +2871,11 @@ function renderContentTemplateString(
   let rendered = templateValue;
 
   for (let pass = 0; pass < 3; pass += 1) {
-    const next = renderContentTemplateEachBlocks(rendered, context, depth).replace(
+    const next = renderContentTemplateIfBlocks(
+      renderContentTemplateEachBlocks(rendered, context, depth),
+      context,
+      depth,
+    ).replace(
       CONTENT_TEMPLATE_TOKEN_PATTERN,
       (_match, scope: string | undefined, path: string) => {
         return stringifyTemplateValue(resolveContentTemplateValue(context, scope, path));

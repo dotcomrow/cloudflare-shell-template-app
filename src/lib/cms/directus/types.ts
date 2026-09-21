@@ -218,6 +218,13 @@ export type AppShellCacheVersion = {
   cacheState: AppShellContent["cacheState"];
 };
 
+export type AppShellSitemapEntry = {
+  slug: string;
+  path: string;
+  canonicalUrl?: string;
+  lastModified?: string;
+};
+
 export type AppShellCacheRefreshResult = {
   ok: boolean;
   cacheKey: string;

@@ -110,6 +110,7 @@ import type {
   AppShellContentOptions,
   AppShellContent,
   AppShellSection,
+  AppShellSitemapEntry,
   AppShellWidgetTextContent,
   CacheRow,
   CmsAnalyticsConfig,
@@ -134,6 +135,7 @@ export type {
   AppShellCacheRefreshResult,
   AppShellContent,
   AppShellSection,
+  AppShellSitemapEntry,
 } from "./directus/types";
 export {
   normalizeCmsContentSlug,
@@ -1669,6 +1671,48 @@ function buildHomepageFilter(config: CmsQueryConfig): Record<string, unknown> {
   return { _and: filterClauses };
 }
 
+function buildSitemapFilter(config: CmsQueryConfig): Record<string, unknown> {
+  const filterClauses: Record<string, unknown>[] = [
+    { status: { _eq: "published" } },
+    { release_channel: { _eq: config.releaseChannel } },
+  ];
+  if (config.siteKey) {
+    filterClauses.push({ site_key: { _eq: config.siteKey } });
+  }
+  return { _and: filterClauses };
+}
+
+function normalizeSitemapPath(slug: string): string {
+  const normalized = normalizeCmsContentSlug(slug);
+  if (!normalized || normalized === "home") {
+    return "/";
+  }
+  return `/${normalized}`;
+}
+
+function normalizeIsoDate(value: unknown): string | undefined {
+  const candidate = normalizeTrimmedString(value);
+  if (!candidate) {
+    return undefined;
+  }
+  const timestamp = Date.parse(candidate);
+  if (!Number.isFinite(timestamp)) {
+    return undefined;
+  }
+  return new Date(timestamp).toISOString();
+}
+
+function shouldIncludeSitemapRecord(record: Record<string, unknown>): boolean {
+  const robots = normalizeTrimmedString(record.head_robots)?.toLowerCase() ?? "";
+  if (/(^|[,\s])noindex([,\s]|$)/.test(robots)) {
+    return false;
+  }
+  if (normalizeForceLoginForPageAccess(record.force_login_for_page_access)) {
+    return false;
+  }
+  return true;
+}
+
 function shouldBypassGraphQLHttpCache(): boolean {
   return asBoolean(process.env.DIRECTUS_GRAPHQL_HTTP_CACHE_BUST, true);
 }
@@ -1997,6 +2041,51 @@ async function fetchCollectionRecordsPaged(
   }
 
   return records;
+}
+
+export async function fetchAppShellSitemapEntries(): Promise<AppShellSitemapEntry[]> {
+  const queryConfig = readQueryConfig();
+  const records = await fetchCollectionRecordsPaged(
+    queryConfig.collection,
+    [
+      "id",
+      queryConfig.slugField,
+      "date_created",
+      "date_updated",
+      "head_canonical_url",
+      "head_robots",
+      "force_login_for_page_access",
+    ],
+    buildSitemapFilter(queryConfig),
+    {
+      pageSize: asPositiveInteger(process.env.DIRECTUS_SITEMAP_PAGE_SIZE, 500),
+      maxPages: asPositiveInteger(process.env.DIRECTUS_SITEMAP_MAX_PAGES, 100),
+      sort: queryConfig.slugField,
+    },
+  );
+
+  const entries = records
+    .filter(shouldIncludeSitemapRecord)
+    .map((record): AppShellSitemapEntry | null => {
+      const slug = normalizeCmsContentSlug(record[queryConfig.slugField]);
+      if (!slug) {
+        return null;
+      }
+      return {
+        slug,
+        path: normalizeSitemapPath(slug),
+        canonicalUrl: normalizeHeadUrl(record.head_canonical_url),
+        lastModified:
+          normalizeIsoDate(record.date_updated) ?? normalizeIsoDate(record.date_created),
+      };
+    })
+    .filter((entry): entry is AppShellSitemapEntry => entry !== null);
+
+  const byPath = new Map<string, AppShellSitemapEntry>();
+  for (const entry of entries) {
+    byPath.set(entry.path, entry);
+  }
+  return Array.from(byPath.values());
 }
 
 function dedupeStrings(values: string[]): string[] {

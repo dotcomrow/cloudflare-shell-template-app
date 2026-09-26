@@ -156,6 +156,7 @@ const CONTENT_TEMPLATE_PAGE_CONTEXT_FIELDS = [
   "release_channel",
   "show_social_in_header",
   "show_social_in_footer",
+  "social_profile_id",
   "social_profile_id.id",
   "social_profile_id.accounts",
   "social_profile_id.open_in_new_tab",
@@ -167,6 +168,7 @@ const CONTENT_TEMPLATE_PAGE_CONTEXT_FIELDS = [
 const CONTENT_TEMPLATE_OPTIONAL_PAGE_CONTEXT_FIELDS = new Set([
   "show_social_in_header",
   "show_social_in_footer",
+  "social_profile_id",
   "social_profile_id.id",
   "social_profile_id.accounts",
   "social_profile_id.open_in_new_tab",
@@ -2430,7 +2432,8 @@ async function buildContentTemplatePageContext(
       show_social_in_footer: normalizeContentTemplateContextBoolean(
         pageRecord.show_social_in_footer,
       ),
-      social_profile_id: socialProfileId ?? null,
+      social_profile_id: socialProfile ?? socialProfileId ?? null,
+      social_profile_uuid: socialProfileId ?? null,
       social_profile: socialProfile,
     },
     cms: {
@@ -3307,6 +3310,17 @@ function stringifyTemplateValue(value: unknown): string {
   return "";
 }
 
+function buildContentTemplateRootContext(
+  context: ContentTemplateContext,
+): Record<string, unknown> {
+  return {
+    content: context.content,
+    props: context.props,
+    system: context.system,
+    cms: context.cms,
+  };
+}
+
 function resolveContentTemplateValue(
   context: ContentTemplateContext,
   scope: string | undefined,
@@ -3329,6 +3343,15 @@ function resolveContentTemplateValue(
   }
   if (path === "this") {
     return context.current;
+  }
+  if (path === "@root") {
+    return buildContentTemplateRootContext(context);
+  }
+  if (path.startsWith("@root.")) {
+    return lookupTemplateValue(
+      buildContentTemplateRootContext(context),
+      path.slice("@root.".length),
+    );
   }
   if (path.startsWith("@")) {
     return lookupTemplateValue(context.loop ?? {}, path.slice(1));

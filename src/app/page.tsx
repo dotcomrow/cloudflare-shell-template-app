@@ -1907,14 +1907,15 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
 
 function buildManifestRouteUrl(content: AppShellContent): string {
   const slug = normalizeCmsContentSlug(content.slug);
-  if (!slug || slug === "home") {
-    return "/api/cms/manifest";
+  const params = new URLSearchParams();
+  if (slug && slug !== "home") {
+    params.set("slug", slug);
   }
-  const params = new URLSearchParams({ slug });
   if (content.contentHash) {
     params.set("cmsv", content.contentHash);
   }
-  return `/api/cms/manifest?${params.toString()}`;
+  const query = params.toString();
+  return `/api/cms/manifest${query ? `?${query}` : ""}`;
 }
 
 function resolveRouteSlugFromParams(params: PageRouteParams | undefined): string | undefined {

@@ -1,11 +1,24 @@
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import withPWAInit from "next-pwa";
+import type { NextConfig } from "next";
 
 initOpenNextCloudflareForDev();
 
-const nextConfig = {
+const nextConfig: NextConfig = {
   productionBrowserSourceMaps: process.env.OPENOBSERVE_SOURCEMAPS_ENABLED === "true",
   reactStrictMode: true,
+  webpack(config) {
+    config.module.rules.push({
+      test: /@resvg[/\\]resvg-wasm[/\\]index_bg\.wasm$/,
+      type: "asset",
+      parser: {
+        dataUrlCondition: {
+          maxSize: 4 * 1024 * 1024,
+        },
+      },
+    });
+    return config;
+  },
 };
 
 export default withPWAInit({

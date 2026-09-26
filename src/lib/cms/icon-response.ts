@@ -13,14 +13,19 @@ export type CmsIconKind =
   | "icon-512";
 
 const DEFAULT_ICON_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=86400";
-const MANIFEST_RASTER_ICON_TYPES = new Set(["image/png", "image/webp"]);
-const MANIFEST_RASTER_ICON_FALLBACK_PATHS: Record<string, string> = {
-  "icon-192": "/manifest-icon-192.png",
-  "icon-512": "/manifest-icon-512.png",
-};
+const SVG_TEXT_DECODER = new TextDecoder();
+const PNG_HEADER_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function uint8ArrayToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+function baseContentType(value: string | undefined): string | undefined {
+  return value?.split(";", 1)[0]?.trim().toLowerCase() || undefined;
 }
 
 export function isDataImageUrl(value: string | undefined): boolean {
@@ -223,6 +228,92 @@ function decodeDataImageUrl(value: string): { body: Uint8Array; contentType: str
   };
 }
 
+function imageResponse(body: Uint8Array, contentType: string): Response {
+  return new Response(uint8ArrayToArrayBuffer(body), {
+    status: 200,
+    headers: {
+      "Cache-Control": DEFAULT_ICON_CACHE_CONTROL,
+      "Content-Type": contentType,
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+function isPngBytes(body: Uint8Array): boolean {
+  return PNG_HEADER_BYTES.every((byte, index) => body[index] === byte);
+}
+
+function decodeSvgBody(body: Uint8Array, contentType: string | undefined): string | undefined {
+  const preview = SVG_TEXT_DECODER.decode(body.slice(0, 512));
+  const looksLikeSvg = /^\s*(?:<\?xml\b[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg\b/i.test(preview);
+  if (baseContentType(contentType) !== "image/svg+xml" && !looksLikeSvg) {
+    return undefined;
+  }
+  return SVG_TEXT_DECODER.decode(body);
+}
+
+type LoadedImageSource = {
+  body: Uint8Array;
+  contentType: string;
+};
+
+async function loadCmsImageSource(
+  request: Request,
+  source: string | undefined,
+  fallbackSvg?: string,
+): Promise<LoadedImageSource | null> {
+  const imageUrl = asNonEmptyString(source)
+    ?? (fallbackSvg
+      ? `data:image/svg+xml;charset=utf-8,${encodeDataUrlPayload(fallbackSvg)}`
+      : undefined);
+
+  if (!imageUrl) {
+    return null;
+  }
+
+  const normalizedDataUrl = normalizeDataImageUrl(imageUrl);
+  if (normalizedDataUrl && isDataImageUrl(normalizedDataUrl)) {
+    const decoded = decodeDataImageUrl(normalizedDataUrl);
+    if (!decoded) {
+      return null;
+    }
+    return {
+      body: decoded.body,
+      contentType: decoded.contentType,
+    };
+  }
+
+  if (!imageUrl.startsWith("/") && !/^https?:\/\//i.test(imageUrl)) {
+    return null;
+  }
+
+  const response = await fetch(new URL(imageUrl, request.url), {
+    headers: {
+      Accept: "image/svg+xml,image/png,image/webp,image/*;q=0.8",
+    },
+    redirect: "follow",
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const inferredContentType =
+    baseContentType(response.headers.get("Content-Type") ?? undefined)
+    ?? imageMimeTypeFromSource(imageUrl)
+    ?? "application/octet-stream";
+
+  return {
+    body: new Uint8Array(await response.arrayBuffer()),
+    contentType: inferredContentType,
+  };
+}
+
+async function renderSvgAsPng(svg: string, size: number): Promise<Uint8Array> {
+  const { renderSvgToPng } = await import("./svg-rasterizer");
+  return renderSvgToPng(setSvgRootDimensions(svg, size), size);
+}
+
 export function selectCmsIconUrl(
   content: AppShellContent,
   kind: CmsIconKind | string,
@@ -371,40 +462,61 @@ function manifestIconSvgSize(kind: CmsIconKind | string): number | undefined {
   }
 }
 
-function manifestRasterIconFallbackPath(kind: CmsIconKind | string): string | undefined {
-  return MANIFEST_RASTER_ICON_FALLBACK_PATHS[kind];
-}
-
-function isManifestRasterIconSource(source: string | undefined): boolean {
-  if (!asNonEmptyString(source)) {
-    return false;
+function manifestPngIconSize(kind: CmsIconKind | string): number | undefined {
+  switch (kind) {
+    case "icon-192":
+      return 192;
+    case "icon-512":
+      return 512;
+    default:
+      return undefined;
   }
-  const mimeType = imageMimeTypeFromSource(source);
-  return !mimeType || MANIFEST_RASTER_ICON_TYPES.has(mimeType);
 }
 
-function redirectToManifestRasterIconFallback(request: Request, path: string): Response {
-  return new Response(null, {
-    status: 302,
-    headers: {
-      "Cache-Control": DEFAULT_ICON_CACHE_CONTROL,
-      Location: new URL(path, request.url).toString(),
-    },
-  });
-}
-
-export function respondWithCmsIcon(
+async function respondWithCmsManifestPngIcon(
   request: Request,
   content: AppShellContent,
   kind: CmsIconKind | string,
-): Response {
+  size: number,
+): Promise<Response> {
   const iconUrl = selectCmsIconUrl(content, kind);
-  const manifestRasterFallbackPath = manifestRasterIconFallbackPath(kind);
-  if (manifestRasterFallbackPath && !isManifestRasterIconSource(iconUrl)) {
-    return redirectToManifestRasterIconFallback(request, manifestRasterFallbackPath);
+  const fallbackSvg = buildFallbackCmsIconSvg(content);
+  const loaded = await loadCmsImageSource(request, iconUrl, fallbackSvg);
+
+  if (!loaded) {
+    return imageResponse(await renderSvgAsPng(fallbackSvg, size), "image/png");
   }
+
+  const contentType = baseContentType(loaded.contentType);
+  if (contentType === "image/png" || isPngBytes(loaded.body)) {
+    return imageResponse(loaded.body, "image/png");
+  }
+
+  const svg = decodeSvgBody(loaded.body, loaded.contentType);
+  if (!svg) {
+    return imageResponse(await renderSvgAsPng(fallbackSvg, size), "image/png");
+  }
+
+  try {
+    return imageResponse(await renderSvgAsPng(svg, size), "image/png");
+  } catch {
+    return imageResponse(await renderSvgAsPng(fallbackSvg, size), "image/png");
+  }
+}
+
+export async function respondWithCmsIcon(
+  request: Request,
+  content: AppShellContent,
+  kind: CmsIconKind | string,
+): Promise<Response> {
+  const manifestPngSize = manifestPngIconSize(kind);
+  if (manifestPngSize) {
+    return respondWithCmsManifestPngIcon(request, content, kind, manifestPngSize);
+  }
+
+  const iconUrl = selectCmsIconUrl(content, kind);
   return respondWithCmsImageSource(request, iconUrl, {
-    fallbackSvg: manifestRasterFallbackPath ? undefined : buildFallbackCmsIconSvg(content),
+    fallbackSvg: buildFallbackCmsIconSvg(content),
     notConfiguredMessage: "CMS icon is not configured.",
     svgSize: manifestIconSvgSize(kind),
   });

@@ -15,6 +15,10 @@ export type CmsIconKind =
 const DEFAULT_ICON_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=86400";
 const SVG_TEXT_DECODER = new TextDecoder();
 const PNG_HEADER_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_CHUNK_IHDR = new Uint8Array([0x49, 0x48, 0x44, 0x52]);
+const PNG_CHUNK_IDAT = new Uint8Array([0x49, 0x44, 0x41, 0x54]);
+const PNG_CHUNK_IEND = new Uint8Array([0x49, 0x45, 0x4e, 0x44]);
 
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -26,6 +30,18 @@ function uint8ArrayToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 
 function baseContentType(value: string | undefined): string | undefined {
   return value?.split(";", 1)[0]?.trim().toLowerCase() || undefined;
+}
+
+function parseSvgColor(value: string | undefined, fallback: [number, number, number]): [number, number, number] {
+  const normalized = asNonEmptyString(value);
+  if (!normalized) return fallback;
+  const shorthandMatch = normalized.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+  if (shorthandMatch) {
+    return shorthandMatch.slice(1).map((part) => Number.parseInt(`${part}${part}`, 16)) as [number, number, number];
+  }
+  const match = normalized.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (!match) return fallback;
+  return match.slice(1).map((part) => Number.parseInt(part, 16)) as [number, number, number];
 }
 
 export function isDataImageUrl(value: string | undefined): boolean {
@@ -228,6 +244,238 @@ function decodeDataImageUrl(value: string): { body: Uint8Array; contentType: str
   };
 }
 
+function writeUint32Be(target: Uint8Array, offset: number, value: number): void {
+  target[offset] = (value >>> 24) & 0xff;
+  target[offset + 1] = (value >>> 16) & 0xff;
+  target[offset + 2] = (value >>> 8) & 0xff;
+  target[offset + 3] = value & 0xff;
+}
+
+let pngCrcTable: Uint32Array | undefined;
+
+function getPngCrcTable(): Uint32Array {
+  if (pngCrcTable) return pngCrcTable;
+  const table = new Uint32Array(256);
+  for (let index = 0; index < table.length; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    }
+    table[index] = value >>> 0;
+  }
+  pngCrcTable = table;
+  return table;
+}
+
+function pngCrc32(type: Uint8Array, data: Uint8Array): number {
+  const table = getPngCrcTable();
+  let crc = 0xffffffff;
+  for (const byte of type) {
+    crc = table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  }
+  for (const byte of data) {
+    crc = table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: Uint8Array, data: Uint8Array): Uint8Array {
+  const chunk = new Uint8Array(12 + data.length);
+  writeUint32Be(chunk, 0, data.length);
+  chunk.set(type, 4);
+  chunk.set(data, 8);
+  writeUint32Be(chunk, 8 + data.length, pngCrc32(type, data));
+  return chunk;
+}
+
+function adler32(data: Uint8Array): number {
+  let a = 1;
+  let b = 0;
+  for (const byte of data) {
+    a = (a + byte) % 65521;
+    b = (b + a) % 65521;
+  }
+  return ((b << 16) | a) >>> 0;
+}
+
+function zlibStore(data: Uint8Array): Uint8Array {
+  const blockCount = Math.ceil(data.length / 65535);
+  const output = new Uint8Array(2 + data.length + blockCount * 5 + 4);
+  let outputOffset = 0;
+  let inputOffset = 0;
+
+  output[outputOffset] = 0x78;
+  output[outputOffset + 1] = 0x01;
+  outputOffset += 2;
+
+  for (let blockIndex = 0; blockIndex < blockCount; blockIndex += 1) {
+    const blockLength = Math.min(65535, data.length - inputOffset);
+    const isFinal = blockIndex === blockCount - 1;
+    output[outputOffset] = isFinal ? 1 : 0;
+    output[outputOffset + 1] = blockLength & 0xff;
+    output[outputOffset + 2] = (blockLength >>> 8) & 0xff;
+    output[outputOffset + 3] = (~blockLength) & 0xff;
+    output[outputOffset + 4] = ((~blockLength) >>> 8) & 0xff;
+    outputOffset += 5;
+    output.set(data.subarray(inputOffset, inputOffset + blockLength), outputOffset);
+    outputOffset += blockLength;
+    inputOffset += blockLength;
+  }
+
+  writeUint32Be(output, outputOffset, adler32(data));
+  return output;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const length = parts.reduce((total, part) => total + part.length, 0);
+  const output = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+  return output;
+}
+
+function encodePngRgba(width: number, height: number, pixels: Uint8Array): Uint8Array {
+  const scanlines = new Uint8Array(height * (width * 4 + 1));
+  let sourceOffset = 0;
+  for (let row = 0; row < height; row += 1) {
+    const rowOffset = row * (width * 4 + 1);
+    scanlines[rowOffset] = 0;
+    scanlines.set(pixels.subarray(sourceOffset, sourceOffset + width * 4), rowOffset + 1);
+    sourceOffset += width * 4;
+  }
+
+  const ihdr = new Uint8Array(13);
+  writeUint32Be(ihdr, 0, width);
+  writeUint32Be(ihdr, 4, height);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+
+  return concatBytes([
+    PNG_SIGNATURE,
+    pngChunk(PNG_CHUNK_IHDR, ihdr),
+    pngChunk(PNG_CHUNK_IDAT, zlibStore(scanlines)),
+    pngChunk(PNG_CHUNK_IEND, new Uint8Array()),
+  ]);
+}
+
+function setPixel(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  color: [number, number, number],
+): void {
+  const px = Math.round(x);
+  const py = Math.round(y);
+  if (px < 0 || py < 0 || px >= width || py >= height) return;
+  const offset = (py * width + px) * 4;
+  pixels[offset] = color[0];
+  pixels[offset + 1] = color[1];
+  pixels[offset + 2] = color[2];
+  pixels[offset + 3] = 255;
+}
+
+function fillCircle(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  color: [number, number, number],
+): void {
+  const radiusSquared = radius * radius;
+  for (let y = Math.floor(cy - radius); y <= Math.ceil(cy + radius); y += 1) {
+    for (let x = Math.floor(cx - radius); x <= Math.ceil(cx + radius); x += 1) {
+      const dx = x - cx;
+      const dy = y - cy;
+      if (dx * dx + dy * dy <= radiusSquared) {
+        setPixel(pixels, width, height, x, y, color);
+      }
+    }
+  }
+}
+
+function drawLine(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  start: [number, number],
+  end: [number, number],
+  thickness: number,
+  color: [number, number, number],
+): void {
+  const radius = thickness / 2;
+  const radiusSquared = radius * radius;
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  const lengthSquared = dx * dx + dy * dy || 1;
+  const minX = Math.floor(Math.min(start[0], end[0]) - radius);
+  const maxX = Math.ceil(Math.max(start[0], end[0]) + radius);
+  const minY = Math.floor(Math.min(start[1], end[1]) - radius);
+  const maxY = Math.ceil(Math.max(start[1], end[1]) + radius);
+
+  for (let y = minY; y <= maxY; y += 1) {
+    for (let x = minX; x <= maxX; x += 1) {
+      const t = Math.max(0, Math.min(1, ((x - start[0]) * dx + (y - start[1]) * dy) / lengthSquared));
+      const px = start[0] + t * dx;
+      const py = start[1] + t * dy;
+      const distanceX = x - px;
+      const distanceY = y - py;
+      if (distanceX * distanceX + distanceY * distanceY <= radiusSquared) {
+        setPixel(pixels, width, height, x, y, color);
+      }
+    }
+  }
+}
+
+function renderGeneratedFallbackPng(content: AppShellContent, size: number): Uint8Array {
+  const pixels = new Uint8Array(size * size * 4);
+  const background = parseSvgColor(content.headThemeColor, [15, 29, 47]);
+  const accent = parseSvgColor("#326CE5", [50, 108, 229]);
+  const white: [number, number, number] = [255, 255, 255];
+  const scale = size / 512;
+
+  for (let index = 0; index < pixels.length; index += 4) {
+    pixels[index] = background[0];
+    pixels[index + 1] = background[1];
+    pixels[index + 2] = background[2];
+    pixels[index + 3] = 255;
+  }
+
+  const points = [
+    [256, 86],
+    [378, 156],
+    [378, 296],
+    [256, 426],
+    [134, 296],
+    [134, 156],
+  ].map(([x, y]) => [x * scale, y * scale] as [number, number]);
+  for (let index = 0; index < points.length; index += 1) {
+    drawLine(pixels, size, size, points[index], points[(index + 1) % points.length], 34 * scale, accent);
+  }
+
+  fillCircle(pixels, size, size, 256 * scale, 232 * scale, 62 * scale, white);
+  fillCircle(pixels, size, size, 256 * scale, 232 * scale, 34 * scale, background);
+
+  let previous: [number, number] | null = null;
+  for (let step = 0; step <= 36; step += 1) {
+    const t = step / 36;
+    const x = (196 * (1 - t) * (1 - t) + 256 * 2 * (1 - t) * t + 316 * t * t) * scale;
+    const y = (326 * (1 - t) * (1 - t) + 356 * 2 * (1 - t) * t + 326 * t * t) * scale;
+    if (previous) {
+      drawLine(pixels, size, size, previous, [x, y], 26 * scale, white);
+    }
+    previous = [x, y];
+  }
+
+  return encodePngRgba(size, size, pixels);
+}
+
 function imageResponse(body: Uint8Array, contentType: string): Response {
   return new Response(uint8ArrayToArrayBuffer(body), {
     status: 200,
@@ -312,6 +560,22 @@ async function loadCmsImageSource(
 async function renderSvgAsPng(svg: string, size: number): Promise<Uint8Array> {
   const { renderSvgToPng } = await import("./svg-rasterizer");
   return renderSvgToPng(setSvgRootDimensions(svg, size), size);
+}
+
+async function renderSvgAsPngOrGeneratedFallback(
+  svg: string,
+  size: number,
+  content: AppShellContent,
+): Promise<Uint8Array> {
+  try {
+    return await renderSvgAsPng(svg, size);
+  } catch (error) {
+    console.error("[cms-icon] svg_png_rasterize_failed", {
+      message: error instanceof Error ? error.message : "Unknown rasterization error",
+      size,
+    });
+    return renderGeneratedFallbackPng(content, size);
+  }
 }
 
 export function selectCmsIconUrl(
@@ -484,7 +748,10 @@ async function respondWithCmsManifestPngIcon(
   const loaded = await loadCmsImageSource(request, iconUrl, fallbackSvg);
 
   if (!loaded) {
-    return imageResponse(await renderSvgAsPng(fallbackSvg, size), "image/png");
+    return imageResponse(
+      await renderSvgAsPngOrGeneratedFallback(fallbackSvg, size, content),
+      "image/png",
+    );
   }
 
   const contentType = baseContentType(loaded.contentType);
@@ -494,14 +761,13 @@ async function respondWithCmsManifestPngIcon(
 
   const svg = decodeSvgBody(loaded.body, loaded.contentType);
   if (!svg) {
-    return imageResponse(await renderSvgAsPng(fallbackSvg, size), "image/png");
+    return imageResponse(
+      await renderSvgAsPngOrGeneratedFallback(fallbackSvg, size, content),
+      "image/png",
+    );
   }
 
-  try {
-    return imageResponse(await renderSvgAsPng(svg, size), "image/png");
-  } catch {
-    return imageResponse(await renderSvgAsPng(fallbackSvg, size), "image/png");
-  }
+  return imageResponse(await renderSvgAsPngOrGeneratedFallback(svg, size, content), "image/png");
 }
 
 export async function respondWithCmsIcon(

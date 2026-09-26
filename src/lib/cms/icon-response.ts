@@ -22,6 +22,56 @@ export function isDataImageUrl(value: string | undefined): boolean {
   return /^data:image\/[a-z0-9.+-]+[;,]/i.test(value ?? "");
 }
 
+function encodeDataUrlPayload(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (char) =>
+    `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+export function normalizeDataImageUrl(value: string | undefined): string | undefined {
+  const source = asNonEmptyString(value);
+  if (!source || !isDataImageUrl(source)) {
+    return source;
+  }
+
+  const commaIndex = source.indexOf(",");
+  if (commaIndex < 0) {
+    return undefined;
+  }
+
+  const metadata = source.slice(5, commaIndex);
+  const rawPayload = source.slice(commaIndex + 1);
+  const parts = metadata.split(";").map((part) => part.trim()).filter(Boolean);
+  const mediaType = (parts[0] || "text/plain").toLowerCase();
+  if (!mediaType.startsWith("image/")) {
+    return undefined;
+  }
+
+  const metadataFlags = parts.slice(1);
+  const isBase64 = metadataFlags.some((part) => part.toLowerCase() === "base64");
+  if (isBase64) {
+    const normalizedFlags = metadataFlags.filter((part) => part.toLowerCase() !== "utf8");
+    return `data:${[mediaType, ...normalizedFlags].join(";")},${rawPayload.replace(/\s+/g, "")}`;
+  }
+
+  let textPayload = rawPayload;
+  try {
+    textPayload = decodeURIComponent(rawPayload);
+  } catch {
+    textPayload = rawPayload;
+  }
+
+  const normalizedFlags = metadataFlags.filter((part) => {
+    const normalized = part.toLowerCase();
+    return normalized !== "utf8" && normalized !== "base64";
+  });
+  const hasCharset = normalizedFlags.some((part) => part.toLowerCase().startsWith("charset="));
+  if (mediaType === "image/svg+xml" && !hasCharset) {
+    normalizedFlags.unshift("charset=utf-8");
+  }
+
+  return `data:${[mediaType, ...normalizedFlags].join(";")},${encodeDataUrlPayload(textPayload)}`;
+}
+
 export function deriveSizedCmsIconUrl(url: string | undefined, size: number): string | undefined {
   const source = asNonEmptyString(url);
   if (!source) return undefined;

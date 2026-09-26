@@ -16,6 +16,7 @@ import {
   cmsIconRouteUrl,
   deriveSizedCmsIconUrl,
   isDataImageUrl,
+  normalizeDataImageUrl,
   type CmsIconKind,
 } from "@lib/cms/icon-response";
 import AuthRuntimeInitializer from "./AuthRuntimeInitializer";
@@ -1810,7 +1811,8 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
     const normalizedUrl = asNonEmptyString(url);
     if (!normalizedUrl) return undefined;
     if (isDataImageUrl(normalizedUrl)) {
-      return cmsIconRouteUrl(kind, content.contentHash, content.slug);
+      return normalizeDataImageUrl(normalizedUrl)
+        ?? cmsIconRouteUrl(kind, content.contentHash, content.slug);
     }
     return normalizedUrl;
   };

@@ -88,7 +88,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^7.5.0",
-    "@cloudflare/workers-types": "^4.20241011.0",
+    "@cloudflare/workers-types": "^5.20260926.1",
     "@opennextjs/cloudflare": "^1.17.1",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/lodash": "^4.14.191",

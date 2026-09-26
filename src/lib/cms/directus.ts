@@ -31,6 +31,7 @@ import {
   DEFAULT_PAGE_HEAD_ICON_512_URL_FIELD,
   DEFAULT_PAGE_HEAD_ICON_SVG_URL_FIELD,
   DEFAULT_PAGE_HEAD_ICON_URL_FIELD,
+  DEFAULT_PAGE_HEAD_MANIFEST_SHORT_NAME_FIELD,
   DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_NARROW_URL_FIELD,
   DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_WIDE_URL_FIELD,
   DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
@@ -486,6 +487,7 @@ function buildContentHash(
     | "headDescription"
     | "headThemeColor"
     | "headManifestUrl"
+    | "headManifestShortName"
     | "headIconUrl"
     | "headAppleTouchIconUrl"
     | "headShortcutIconUrl"
@@ -549,6 +551,7 @@ function buildContentHash(
     headDescription: content.headDescription ?? "",
     headThemeColor: content.headThemeColor ?? "",
     headManifestUrl: content.headManifestUrl ?? "",
+    headManifestShortName: content.headManifestShortName ?? "",
     headManifestScreenshotWideUrl: content.headManifestScreenshotWideUrl ?? "",
     headManifestScreenshotNarrowUrl: content.headManifestScreenshotNarrowUrl ?? "",
     headIconUrl: content.headIconUrl ?? "",
@@ -1312,6 +1315,10 @@ function readHeadConfig(): CmsHeadConfig {
     pageHeadManifestUrlField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_HEAD_MANIFEST_URL_FIELD,
       DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
+    ),
+    pageHeadManifestShortNameField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_MANIFEST_SHORT_NAME_FIELD,
+      DEFAULT_PAGE_HEAD_MANIFEST_SHORT_NAME_FIELD,
     ),
     pageHeadManifestScreenshotWideUrlField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_HEAD_MANIFEST_SCREENSHOT_WIDE_URL_FIELD,
@@ -4605,6 +4612,7 @@ async function fetchOriginContent(
     headConfig.pageHeadDescriptionField,
     headConfig.pageHeadThemeColorField,
     headConfig.pageHeadManifestUrlField,
+    headConfig.pageHeadManifestShortNameField,
     headConfig.pageHeadManifestScreenshotWideUrlField,
     headConfig.pageHeadManifestScreenshotNarrowUrlField,
     headConfig.pageHeadIconUrlField,
@@ -4628,13 +4636,14 @@ async function fetchOriginContent(
     pageCacheConfig.pageCacheCdnMaxAgeSecondsField,
     pageCacheConfig.pageCacheStaleWhileRevalidateSecondsField,
   ]);
-  const optionalManifestScreenshotFields = new Set([
+  const optionalManifestFields = new Set([
+    headConfig.pageHeadManifestShortNameField,
     headConfig.pageHeadManifestScreenshotWideUrlField,
     headConfig.pageHeadManifestScreenshotNarrowUrlField,
   ]);
   const optionalCompatibilityFields = new Set([
     ...optionalPageCacheFields,
-    ...optionalManifestScreenshotFields,
+    ...optionalManifestFields,
     ...CONTENT_TEMPLATE_OPTIONAL_PAGE_CONTEXT_FIELDS,
   ]);
   const fallbackPageFieldsWithoutBlocks = dedupeStrings(
@@ -4673,7 +4682,7 @@ async function fetchOriginContent(
       const retryingWithoutPageCacheFields = [...optionalPageCacheFields].some(
         (field) => requestedPageFields.includes(field) && !retryFields.includes(field),
       );
-      const retryingWithoutManifestScreenshotFields = [...optionalManifestScreenshotFields].some(
+      const retryingWithoutManifestFields = [...optionalManifestFields].some(
         (field) => requestedPageFields.includes(field) && !retryFields.includes(field),
       );
       const retryingWithoutTemplatePageContextFields = [
@@ -4686,7 +4695,7 @@ async function fetchOriginContent(
         siteKey: queryConfig.siteKey,
         retryingWithoutBlocks,
         retryingWithoutPageCacheFields,
-        retryingWithoutManifestScreenshotFields,
+        retryingWithoutManifestFields,
         retryingWithoutTemplatePageContextFields,
       });
 
@@ -4702,7 +4711,7 @@ async function fetchOriginContent(
           siteKey: queryConfig.siteKey,
           retryingWithoutBlocks,
           retryingWithoutPageCacheFields,
-          retryingWithoutManifestScreenshotFields,
+          retryingWithoutManifestFields,
           retryingWithoutTemplatePageContextFields,
         });
         break;
@@ -4864,6 +4873,9 @@ async function fetchOriginContent(
     normalizeTrimmedString(record.seo_description);
   const headThemeColor = normalizeThemeColor(record[headConfig.pageHeadThemeColorField]);
   const headManifestUrl = normalizeHeadUrl(record[headConfig.pageHeadManifestUrlField]);
+  const headManifestShortName = normalizeTrimmedString(
+    record[headConfig.pageHeadManifestShortNameField],
+  );
   const headManifestScreenshotWideUrl = normalizeHeadIconUrl(
     record[headConfig.pageHeadManifestScreenshotWideUrlField],
   );
@@ -4974,6 +4986,7 @@ async function fetchOriginContent(
     headDescription,
     headThemeColor,
     headManifestUrl,
+    headManifestShortName,
     headManifestScreenshotWideUrl,
     headManifestScreenshotNarrowUrl,
     headIconUrl,
@@ -5027,6 +5040,7 @@ async function fetchOriginContent(
     headDescription,
     headThemeColor,
     headManifestUrl,
+    headManifestShortName,
     headManifestScreenshotWideUrl,
     headManifestScreenshotNarrowUrl,
     headIconUrl,
@@ -5195,6 +5209,7 @@ function sanitizeCachedContent(
   const headDescription = normalizeTrimmedString(raw.headDescription) ?? legacyHeroBody;
   const headThemeColor = normalizeThemeColor(raw.headThemeColor);
   const headManifestUrl = normalizeHeadUrl(raw.headManifestUrl);
+  const headManifestShortName = normalizeTrimmedString(raw.headManifestShortName);
   const headManifestScreenshotWideUrl = normalizeHeadIconUrl(
     raw.headManifestScreenshotWideUrl,
   );
@@ -5249,6 +5264,7 @@ function sanitizeCachedContent(
           headDescription,
           headThemeColor,
           headManifestUrl,
+          headManifestShortName,
           headManifestScreenshotWideUrl,
           headManifestScreenshotNarrowUrl,
           headIconUrl,
@@ -5302,6 +5318,7 @@ function sanitizeCachedContent(
     headDescription,
     headThemeColor,
     headManifestUrl,
+    headManifestShortName,
     headManifestScreenshotWideUrl,
     headManifestScreenshotNarrowUrl,
     headIconUrl,

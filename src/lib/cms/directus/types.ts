@@ -99,6 +99,7 @@ export type CmsHeadConfig = {
   pageHeadDescriptionField: string;
   pageHeadThemeColorField: string;
   pageHeadManifestUrlField: string;
+  pageHeadManifestShortNameField: string;
   pageHeadManifestScreenshotWideUrlField: string;
   pageHeadManifestScreenshotNarrowUrlField: string;
   pageHeadIconUrlField: string;
@@ -184,6 +185,7 @@ export type AppShellContent = {
   headDescription?: string;
   headThemeColor?: string;
   headManifestUrl?: string;
+  headManifestShortName?: string;
   headManifestScreenshotWideUrl?: string;
   headManifestScreenshotNarrowUrl?: string;
   headIconUrl?: string;

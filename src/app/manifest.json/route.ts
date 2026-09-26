@@ -127,7 +127,10 @@ function resolveManifestName(content: AppShellContent): string {
   return asNonEmptyString(content.headTitle) ?? DEFAULT_MANIFEST_NAME;
 }
 
-function resolveManifestShortName(name: string): string {
+function resolveManifestShortName(content: AppShellContent, name: string): string {
+  const configured = asNonEmptyString(content.headManifestShortName);
+  if (configured) return configured.replace(/\s+/g, " ").trim();
+
   const compact = name.replace(/\s+/g, " ").trim();
   if (!compact) return DEFAULT_SHORT_NAME;
   if (compact.length <= 20) return compact;
@@ -154,7 +157,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const name = resolveManifestName(content);
   const manifest: WebAppManifest = {
     name,
-    short_name: resolveManifestShortName(name),
+    short_name: resolveManifestShortName(content, name),
     ...(content.headDescription ? { description: content.headDescription } : {}),
     theme_color: content.headThemeColor ?? DEFAULT_THEME_COLOR,
     background_color: DEFAULT_BACKGROUND_COLOR,

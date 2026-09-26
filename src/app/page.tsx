@@ -1908,13 +1908,13 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
 function buildManifestRouteUrl(content: AppShellContent): string {
   const slug = normalizeCmsContentSlug(content.slug);
   if (!slug || slug === "home") {
-    return "/manifest.json";
+    return "/api/cms/manifest";
   }
   const params = new URLSearchParams({ slug });
   if (content.contentHash) {
     params.set("cmsv", content.contentHash);
   }
-  return `/manifest.json?${params.toString()}`;
+  return `/api/cms/manifest?${params.toString()}`;
 }
 
 function resolveRouteSlugFromParams(params: PageRouteParams | undefined): string | undefined {

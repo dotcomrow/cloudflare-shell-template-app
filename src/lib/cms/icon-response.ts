@@ -72,6 +72,26 @@ export function normalizeDataImageUrl(value: string | undefined): string | undef
   return `data:${[mediaType, ...normalizedFlags].join(";")},${encodeDataUrlPayload(textPayload)}`;
 }
 
+function normalizeSvgColor(value: string | undefined, fallback: string): string {
+  const normalized = asNonEmptyString(value);
+  if (!normalized) return fallback;
+  if (/^#[0-9a-f]{3}(?:[0-9a-f]{3})?(?:[0-9a-f]{2})?$/i.test(normalized)) {
+    return normalized;
+  }
+  return fallback;
+}
+
+function buildFallbackCmsIconSvg(content: AppShellContent): string {
+  const accentColor = normalizeSvgColor(content.headThemeColor, "#326CE5");
+  const backgroundColor = normalizeSvgColor(content.headThemeColor, "#0f1d2f");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">`
+    + `<rect width="512" height="512" rx="112" fill="${backgroundColor}"/>`
+    + `<path d="M256 86 378 156v140L256 426 134 296V156z" fill="none" stroke="${accentColor}" stroke-width="34" stroke-linejoin="round"/>`
+    + `<circle cx="256" cy="232" r="48" fill="none" stroke="#ffffff" stroke-width="28"/>`
+    + `<path d="M196 326c38 30 82 30 120 0" fill="none" stroke="#ffffff" stroke-width="28" stroke-linecap="round"/>`
+    + `</svg>`;
+}
+
 export function deriveSizedCmsIconUrl(url: string | undefined, size: number): string | undefined {
   const source = asNonEmptyString(url);
   if (!source) return undefined;
@@ -197,14 +217,21 @@ export function cmsIconRouteUrl(
   return `/api/cms/icon?${params.toString()}`;
 }
 
-export function respondWithCmsIcon(
+export function respondWithCmsImageSource(
   request: Request,
-  content: AppShellContent,
-  kind: CmsIconKind | string,
+  source: string | undefined,
+  options: {
+    fallbackSvg?: string;
+    notConfiguredMessage?: string;
+  } = {},
 ): Response {
-  const iconUrl = selectCmsIconUrl(content, kind);
-  if (!iconUrl) {
-    return new Response("CMS icon is not configured.", {
+  const imageUrl = asNonEmptyString(source)
+    ?? (options.fallbackSvg
+      ? `data:image/svg+xml;charset=utf-8,${encodeDataUrlPayload(options.fallbackSvg)}`
+      : undefined);
+
+  if (!imageUrl) {
+    return new Response(options.notConfiguredMessage ?? "CMS image is not configured.", {
       status: 404,
       headers: {
         "Cache-Control": "no-store",
@@ -213,10 +240,11 @@ export function respondWithCmsIcon(
     });
   }
 
-  if (isDataImageUrl(iconUrl)) {
-    const decoded = decodeDataImageUrl(iconUrl);
+  const normalizedDataUrl = normalizeDataImageUrl(imageUrl);
+  if (normalizedDataUrl && isDataImageUrl(normalizedDataUrl)) {
+    const decoded = decodeDataImageUrl(normalizedDataUrl);
     if (!decoded) {
-      return new Response("CMS icon data URL is invalid.", {
+      return new Response("CMS image data URL is invalid.", {
         status: 422,
         headers: {
           "Cache-Control": "no-store",
@@ -240,15 +268,27 @@ export function respondWithCmsIcon(
     });
   }
 
-  if (iconUrl.startsWith("/") || /^https?:\/\//i.test(iconUrl)) {
-    return Response.redirect(new URL(iconUrl, request.url), 302);
+  if (imageUrl.startsWith("/") || /^https?:\/\//i.test(imageUrl)) {
+    return Response.redirect(new URL(imageUrl, request.url), 302);
   }
 
-  return new Response("CMS icon URL is unsupported.", {
+  return new Response("CMS image URL is unsupported.", {
     status: 422,
     headers: {
       "Cache-Control": "no-store",
       "Content-Type": "text/plain; charset=utf-8",
     },
+  });
+}
+
+export function respondWithCmsIcon(
+  request: Request,
+  content: AppShellContent,
+  kind: CmsIconKind | string,
+): Response {
+  const iconUrl = selectCmsIconUrl(content, kind);
+  return respondWithCmsImageSource(request, iconUrl, {
+    fallbackSvg: buildFallbackCmsIconSvg(content),
+    notConfiguredMessage: "CMS icon is not configured.",
   });
 }

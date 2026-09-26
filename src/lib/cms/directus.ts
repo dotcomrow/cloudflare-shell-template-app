@@ -178,6 +178,21 @@ const CONTENT_TEMPLATE_OPTIONAL_PAGE_CONTEXT_FIELDS = new Set([
 const DEFAULT_SOCIAL_PROFILE_LABEL_PREFIX = "Social Profiles";
 const DEFAULT_SOCIAL_PROFILE_ICON_SIZE = 20;
 const DEFAULT_SOCIAL_PROFILE_ORIENTATION = "horizontal";
+const DEFAULT_SOCIAL_PROFILES_COLLECTION = "cms_social_profiles";
+const SOCIAL_PROFILE_FIELDS = [
+  "id",
+  "accounts",
+  "open_in_new_tab",
+  "accessible_label_prefix",
+  "icon_size",
+  "icon_color",
+  "orientation",
+];
+const SOCIAL_PROFILE_FALLBACK_FIELD_SETS = [
+  SOCIAL_PROFILE_FIELDS,
+  ["id", "accounts"],
+  ["id"],
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -2313,11 +2328,99 @@ function normalizeContentTemplateSocialIconSize(value: unknown): number {
   return Math.max(1, Math.floor(rawValue));
 }
 
-function buildContentTemplatePageContext(
+function readSocialProfilesCollection(): string {
+  return sanitizeIdentifier(
+    process.env.DIRECTUS_SOCIAL_PROFILES_COLLECTION,
+    DEFAULT_SOCIAL_PROFILES_COLLECTION,
+  );
+}
+
+function resolveContentTemplateSocialProfileId(value: unknown): string | undefined {
+  const parsed = parseJsonIfString(value);
+  if (isRecord(parsed)) {
+    return asOptionalString(parsed.id)?.trim() || undefined;
+  }
+  return asOptionalString(parsed)?.trim() || undefined;
+}
+
+function hasContentTemplateSocialProfileFields(value: Record<string, unknown>): boolean {
+  return SOCIAL_PROFILE_FIELDS.some((field) => field !== "id" && field in value);
+}
+
+function normalizeContentTemplateSocialProfile(
+  value: unknown,
+): Record<string, unknown> | null {
+  const socialProfile = parseJsonIfString(value);
+  if (!isRecord(socialProfile)) {
+    return null;
+  }
+
+  return {
+    id: asOptionalString(socialProfile.id),
+    accounts: normalizeContentTemplateSocialAccounts(socialProfile.accounts),
+    open_in_new_tab: normalizeContentTemplateContextBoolean(
+      socialProfile.open_in_new_tab,
+    ),
+    accessible_label_prefix:
+      normalizeTrimmedString(socialProfile.accessible_label_prefix)
+      ?? DEFAULT_SOCIAL_PROFILE_LABEL_PREFIX,
+    icon_size: normalizeContentTemplateSocialIconSize(socialProfile.icon_size),
+    icon_color: normalizeTrimmedString(socialProfile.icon_color) ?? null,
+    orientation:
+      normalizeTrimmedString(socialProfile.orientation)
+      ?? DEFAULT_SOCIAL_PROFILE_ORIENTATION,
+  };
+}
+
+async function fetchContentTemplateSocialProfileById(
+  socialProfileId: string,
+): Promise<Record<string, unknown> | null> {
+  const collection = readSocialProfilesCollection();
+  let lastError: unknown;
+
+  for (const fields of SOCIAL_PROFILE_FALLBACK_FIELD_SETS) {
+    try {
+      return await fetchSingleCollectionRecord(collection, fields, {
+        id: { _eq: socialProfileId },
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  logError("social_profile_fetch_failed", lastError, {
+    collection,
+    socialProfileId,
+  });
+  return null;
+}
+
+async function resolveContentTemplateSocialProfile(
   pageRecord: Record<string, unknown>,
-): ContentTemplatePageContext {
+): Promise<Record<string, unknown> | null> {
   const socialProfile = parseJsonIfString(pageRecord.social_profile_id);
   const socialProfileRecord = isRecord(socialProfile) ? socialProfile : null;
+  const socialProfileId = resolveContentTemplateSocialProfileId(socialProfile);
+
+  if (socialProfileRecord && hasContentTemplateSocialProfileFields(socialProfileRecord)) {
+    return normalizeContentTemplateSocialProfile(socialProfileRecord);
+  }
+
+  if (socialProfileId) {
+    const fetchedSocialProfile = await fetchContentTemplateSocialProfileById(socialProfileId);
+    return normalizeContentTemplateSocialProfile(fetchedSocialProfile ?? socialProfileRecord);
+  }
+
+  return normalizeContentTemplateSocialProfile(socialProfileRecord);
+}
+
+async function buildContentTemplatePageContext(
+  pageRecord: Record<string, unknown>,
+): Promise<ContentTemplatePageContext> {
+  const socialProfile = await resolveContentTemplateSocialProfile(pageRecord);
+  const socialProfileId =
+    asOptionalString(socialProfile?.id) ??
+    resolveContentTemplateSocialProfileId(pageRecord.social_profile_id);
 
   return {
     content: {
@@ -2327,25 +2430,12 @@ function buildContentTemplatePageContext(
       show_social_in_footer: normalizeContentTemplateContextBoolean(
         pageRecord.show_social_in_footer,
       ),
+      social_profile_id: socialProfileId ?? null,
+      social_profile: socialProfile,
     },
     cms: {
-      social_profiles: socialProfileRecord
-        ? {
-            id: asOptionalString(socialProfileRecord.id),
-            accounts: normalizeContentTemplateSocialAccounts(socialProfileRecord.accounts),
-            open_in_new_tab: normalizeContentTemplateContextBoolean(
-              socialProfileRecord.open_in_new_tab,
-            ),
-            accessible_label_prefix:
-              normalizeTrimmedString(socialProfileRecord.accessible_label_prefix)
-              ?? DEFAULT_SOCIAL_PROFILE_LABEL_PREFIX,
-            icon_size: normalizeContentTemplateSocialIconSize(socialProfileRecord.icon_size),
-            icon_color: normalizeTrimmedString(socialProfileRecord.icon_color) ?? null,
-            orientation:
-              normalizeTrimmedString(socialProfileRecord.orientation)
-              ?? DEFAULT_SOCIAL_PROFILE_ORIENTATION,
-          }
-        : null,
+      social_profile: socialProfile,
+      social_profiles: socialProfile,
     },
   };
 }
@@ -3296,6 +3386,24 @@ function renderContentTemplateHtml(
     system: systemContext,
     cms: pageContext?.cms ?? {},
   });
+}
+
+function renderLayoutTemplateHtmlWithContext(
+  templateHtml: string,
+  hero: AppShellSection | null,
+  sections: AppShellSection[],
+  pageContext?: ContentTemplatePageContext,
+): string {
+  const renderedTemplateHtml = pageContext
+    ? renderContentTemplateString(templateHtml, {
+        content: pageContext.content,
+        props: {},
+        system: {},
+        cms: pageContext.cms,
+      })
+    : templateHtml;
+
+  return renderLayoutTemplateHtml(renderedTemplateHtml, hero, sections);
 }
 
 type LanguageResolvedContentItem = {
@@ -4333,10 +4441,11 @@ async function fetchSectionsFromBlockCollections(
           `Layout template '${templateKey}' for block '${block.id}' is missing or has empty HTML.`,
         );
       }
-      const nestedHtml = renderLayoutTemplateHtml(
+      const nestedHtml = renderLayoutTemplateHtmlWithContext(
         templateHtml,
         nestedResult.hero,
         nestedResult.sections,
+        pageContext,
       );
 
       if (!configuredSlot) {
@@ -4598,7 +4707,7 @@ async function fetchOriginContent(
   let hero: AppShellSection | null = null;
   let sections = extractHomepageSections(record.blocks);
   let contentTemplateCssParts: string[] = [];
-  const contentTemplatePageContext = buildContentTemplatePageContext(record);
+  const contentTemplatePageContext = await buildContentTemplatePageContext(record);
   let resolvedLanguageCode = queryConfig.languageCode;
   let languageFallbackUsed = false;
   const relationBlocksWereEmpty = sections.length === 0;
@@ -4777,7 +4886,7 @@ async function fetchOriginContent(
     throw new Error(`Layout template '${layoutTemplateKey}' is missing required HTML content.`);
   }
   const renderedHtml = rewriteAbsoluteDirectusAssetUrls(
-    renderLayoutTemplateHtml(templateHtml, hero, sections),
+    renderLayoutTemplateHtmlWithContext(templateHtml, hero, sections, contentTemplatePageContext),
   );
   const layoutCss = templateCss;
 

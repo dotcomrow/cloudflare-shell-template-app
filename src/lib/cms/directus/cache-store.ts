@@ -1,6 +1,6 @@
 import type { AppShellContent, CacheRow, D1Database } from "./types";
 
-export const APP_SHELL_CACHE_PAYLOAD_VERSION = 3;
+export const APP_SHELL_CACHE_PAYLOAD_VERSION = 4;
 const PERSISTENT_CACHE_EXPIRES_AT_EPOCH = 253402300799; // 9999-12-31T23:59:59Z
 
 function isRecord(value: unknown): value is Record<string, unknown> {

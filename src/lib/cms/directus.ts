@@ -148,6 +148,36 @@ let inFlightAccessTokenRequest: Promise<string> | null = null;
 let loggedAuthConfigSnapshot = false;
 
 const DEFAULT_SHELL_WIDGET_TEXT_CONTENT_KEY = "shell:widget:browser-notifications:v1";
+const CONTENT_TEMPLATE_PAGE_CONTEXT_FIELDS = [
+  "id",
+  "title",
+  "slug",
+  "site_key",
+  "release_channel",
+  "show_social_in_header",
+  "show_social_in_footer",
+  "social_profile_id.id",
+  "social_profile_id.accounts",
+  "social_profile_id.open_in_new_tab",
+  "social_profile_id.accessible_label_prefix",
+  "social_profile_id.icon_size",
+  "social_profile_id.icon_color",
+  "social_profile_id.orientation",
+];
+const CONTENT_TEMPLATE_OPTIONAL_PAGE_CONTEXT_FIELDS = new Set([
+  "show_social_in_header",
+  "show_social_in_footer",
+  "social_profile_id.id",
+  "social_profile_id.accounts",
+  "social_profile_id.open_in_new_tab",
+  "social_profile_id.accessible_label_prefix",
+  "social_profile_id.icon_size",
+  "social_profile_id.icon_color",
+  "social_profile_id.orientation",
+]);
+const DEFAULT_SOCIAL_PROFILE_LABEL_PREFIX = "Social Profiles";
+const DEFAULT_SOCIAL_PROFILE_ICON_SIZE = 20;
+const DEFAULT_SOCIAL_PROFILE_ORIENTATION = "horizontal";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -2138,12 +2168,18 @@ type ContentTemplateContext = {
   content: Record<string, unknown>;
   props: Record<string, unknown>;
   system: Record<string, unknown>;
+  cms: Record<string, unknown>;
   current?: unknown;
   loop?: Record<string, unknown>;
 };
 
+type ContentTemplatePageContext = {
+  content: Record<string, unknown>;
+  cms: Record<string, unknown>;
+};
+
 const CONTENT_TEMPLATE_TOKEN_PATTERN =
-  /\{\{\s*(?:(content|props|system|this)\.)?(@?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
+  /\{\{\s*(?:(content|props|system|cms|this)\.)?(@?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
 const CONTENT_TEMPLATE_EACH_START_PATTERN = new RegExp(
   String.raw`\{\{\s*#each\s+([^{}]+?)\s*\}\}`,
   "g",
@@ -2165,7 +2201,7 @@ function parseContentTemplatePathExpression(expression: string): {
   if (normalized === "this") {
     return { scope: "this", path: "" };
   }
-  const scoped = normalized.match(/^(content|props|system|this)\.(.+)$/);
+  const scoped = normalized.match(/^(content|props|system|cms|this)\.(.+)$/);
   if (scoped) {
     return { scope: scoped[1], path: scoped[2] ?? "" };
   }
@@ -2248,6 +2284,70 @@ function parseContentTemplateConditionOperand(expression: string): ContentTempla
 
   const { scope, path } = parseContentTemplatePathExpression(normalized);
   return { type: "path", scope, path };
+}
+
+function normalizeContentTemplateContextBoolean(value: unknown): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  const normalized = asOptionalString(value)?.trim().toLowerCase();
+  if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
+    return true;
+  }
+  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
+    return false;
+  }
+  return false;
+}
+
+function normalizeContentTemplateSocialAccounts(value: unknown): unknown[] {
+  const parsed = parseJsonIfString(value);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+function normalizeContentTemplateSocialIconSize(value: unknown): number {
+  const rawValue = typeof value === "number" ? value : Number.parseInt(asOptionalString(value) ?? "", 10);
+  if (!Number.isFinite(rawValue)) {
+    return DEFAULT_SOCIAL_PROFILE_ICON_SIZE;
+  }
+  return Math.max(1, Math.floor(rawValue));
+}
+
+function buildContentTemplatePageContext(
+  pageRecord: Record<string, unknown>,
+): ContentTemplatePageContext {
+  const socialProfile = parseJsonIfString(pageRecord.social_profile_id);
+  const socialProfileRecord = isRecord(socialProfile) ? socialProfile : null;
+
+  return {
+    content: {
+      show_social_in_header: normalizeContentTemplateContextBoolean(
+        pageRecord.show_social_in_header,
+      ),
+      show_social_in_footer: normalizeContentTemplateContextBoolean(
+        pageRecord.show_social_in_footer,
+      ),
+    },
+    cms: {
+      social_profiles: socialProfileRecord
+        ? {
+            id: asOptionalString(socialProfileRecord.id),
+            accounts: normalizeContentTemplateSocialAccounts(socialProfileRecord.accounts),
+            open_in_new_tab: normalizeContentTemplateContextBoolean(
+              socialProfileRecord.open_in_new_tab,
+            ),
+            accessible_label_prefix:
+              normalizeTrimmedString(socialProfileRecord.accessible_label_prefix)
+              ?? DEFAULT_SOCIAL_PROFILE_LABEL_PREFIX,
+            icon_size: normalizeContentTemplateSocialIconSize(socialProfileRecord.icon_size),
+            icon_color: normalizeTrimmedString(socialProfileRecord.icon_color) ?? null,
+            orientation:
+              normalizeTrimmedString(socialProfileRecord.orientation)
+              ?? DEFAULT_SOCIAL_PROFILE_ORIENTATION,
+          }
+        : null,
+    },
+  };
 }
 
 function splitContentTemplateHelperArgs(expression: string): string[] {
@@ -3134,6 +3234,9 @@ function resolveContentTemplateValue(
   if (scope === "system") {
     return lookupTemplateValue(context.system, path);
   }
+  if (scope === "cms") {
+    return lookupTemplateValue(context.cms, path);
+  }
   if (path === "this") {
     return context.current;
   }
@@ -3182,11 +3285,16 @@ function renderContentTemplateHtml(
   contentJson: Record<string, unknown>,
   propsJson: Record<string, unknown>,
   systemContext: Record<string, unknown>,
+  pageContext?: ContentTemplatePageContext,
 ): string {
   return renderContentTemplateString(templateHtml, {
-    content: contentJson,
+    content: {
+      ...contentJson,
+      ...(pageContext?.content ?? {}),
+    },
     props: propsJson,
     system: systemContext,
+    cms: pageContext?.cms ?? {},
   });
 }
 
@@ -3560,6 +3668,7 @@ async function fetchShellWidgetTextContent(
 async function fetchSectionsFromBlockCollections(
   queryConfig: CmsQueryConfig,
   layoutConfig: CmsLayoutConfig,
+  pageContext: ContentTemplatePageContext,
 ): Promise<{
   hero: AppShellSection | null;
   sections: AppShellSection[];
@@ -4141,6 +4250,7 @@ async function fetchSectionsFromBlockCollections(
         contentJson,
         propsJson,
         contentTemplateSystemContext,
+        pageContext,
       );
 
       return {
@@ -4338,6 +4448,7 @@ async function fetchOriginContent(
   const pageMutation = buildReadItemsMutation(queryConfig.collection);
   const requestedPageFields = dedupeStrings([
     ...queryConfig.fields,
+    ...CONTENT_TEMPLATE_PAGE_CONTEXT_FIELDS,
     "title",
     "seo_title",
     "seo_description",
@@ -4392,6 +4503,7 @@ async function fetchOriginContent(
   const optionalCompatibilityFields = new Set([
     ...optionalPageCacheFields,
     ...optionalManifestScreenshotFields,
+    ...CONTENT_TEMPLATE_OPTIONAL_PAGE_CONTEXT_FIELDS,
   ]);
   const fallbackPageFieldsWithoutBlocks = dedupeStrings(
     requestedPageFields.filter((field) => field !== "blocks"),
@@ -4432,6 +4544,9 @@ async function fetchOriginContent(
       const retryingWithoutManifestScreenshotFields = [...optionalManifestScreenshotFields].some(
         (field) => requestedPageFields.includes(field) && !retryFields.includes(field),
       );
+      const retryingWithoutTemplatePageContextFields = [
+        ...CONTENT_TEMPLATE_OPTIONAL_PAGE_CONTEXT_FIELDS,
+      ].some((field) => requestedPageFields.includes(field) && !retryFields.includes(field));
 
       logError("origin_page_query_failed_retrying", retryError, {
         cacheKey: cacheConfig.key,
@@ -4440,6 +4555,7 @@ async function fetchOriginContent(
         retryingWithoutBlocks,
         retryingWithoutPageCacheFields,
         retryingWithoutManifestScreenshotFields,
+        retryingWithoutTemplatePageContextFields,
       });
 
       try {
@@ -4455,6 +4571,7 @@ async function fetchOriginContent(
           retryingWithoutBlocks,
           retryingWithoutPageCacheFields,
           retryingWithoutManifestScreenshotFields,
+          retryingWithoutTemplatePageContextFields,
         });
         break;
       } catch (candidateError) {
@@ -4481,6 +4598,7 @@ async function fetchOriginContent(
   let hero: AppShellSection | null = null;
   let sections = extractHomepageSections(record.blocks);
   let contentTemplateCssParts: string[] = [];
+  const contentTemplatePageContext = buildContentTemplatePageContext(record);
   let resolvedLanguageCode = queryConfig.languageCode;
   let languageFallbackUsed = false;
   const relationBlocksWereEmpty = sections.length === 0;
@@ -4492,7 +4610,11 @@ async function fetchOriginContent(
   const shouldResolveContentLanguage =
     queryConfig.languageCode.toLowerCase() !== DEFAULT_LANGUAGE_CODE.toLowerCase();
   try {
-    const graphBlocks = await fetchSectionsFromBlockCollections(queryConfig, layoutConfig);
+    const graphBlocks = await fetchSectionsFromBlockCollections(
+      queryConfig,
+      layoutConfig,
+      contentTemplatePageContext,
+    );
     const graphBlocksWereEmpty = !graphBlocks.hero && graphBlocks.sections.length === 0;
 
     if (graphBlocksWereEmpty && !relationBlocksWereEmpty) {

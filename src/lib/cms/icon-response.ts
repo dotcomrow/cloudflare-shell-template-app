@@ -72,6 +72,64 @@ export function normalizeDataImageUrl(value: string | undefined): string | undef
   return `data:${[mediaType, ...normalizedFlags].join(";")},${encodeDataUrlPayload(textPayload)}`;
 }
 
+export function imageMimeTypeFromSource(value: string | undefined): string | undefined {
+  const source = asNonEmptyString(value);
+  if (!source) return undefined;
+
+  const dataMatch = source.match(/^data:(image\/[a-z0-9.+-]+)[;,]/i);
+  if (dataMatch?.[1]) {
+    return dataMatch[1].toLowerCase();
+  }
+
+  let pathname = source;
+  try {
+    pathname = new URL(source, "https://cms.local").pathname;
+  } catch {
+    pathname = source.split(/[?#]/, 1)[0] ?? source;
+  }
+
+  const lowerPath = pathname.toLowerCase();
+  if (lowerPath.endsWith(".png")) return "image/png";
+  if (lowerPath.endsWith(".webp")) return "image/webp";
+  if (lowerPath.endsWith(".jpg") || lowerPath.endsWith(".jpeg")) return "image/jpeg";
+  if (lowerPath.endsWith(".svg")) return "image/svg+xml";
+  if (lowerPath.endsWith(".ico")) return "image/x-icon";
+  return undefined;
+}
+
+export function isSvgImageSource(value: string | undefined): boolean {
+  return imageMimeTypeFromSource(value) === "image/svg+xml";
+}
+
+type SvgSize = number | { width: number; height: number };
+
+function normalizeSvgSize(size: SvgSize | undefined): { width: number; height: number } | undefined {
+  if (!size) return undefined;
+  if (typeof size === "number") {
+    return { width: size, height: size };
+  }
+  return size;
+}
+
+function setOrAddSvgAttribute(attributes: string, name: "width" | "height", value: number): string {
+  const pattern = new RegExp(`\\s${name}\\s*=\\s*("[^"]*"|'[^']*'|[^\\s>]+)`, "i");
+  if (pattern.test(attributes)) {
+    return attributes.replace(pattern, ` ${name}="${value}"`);
+  }
+  return `${attributes} ${name}="${value}"`;
+}
+
+function setSvgRootDimensions(svg: string, size: SvgSize | undefined): string {
+  const normalizedSize = normalizeSvgSize(size);
+  if (!normalizedSize) return svg;
+
+  return svg.replace(/<svg\b([^>]*)>/i, (_match, attributes: string) => {
+    const withWidth = setOrAddSvgAttribute(attributes, "width", normalizedSize.width);
+    const withHeight = setOrAddSvgAttribute(withWidth, "height", normalizedSize.height);
+    return `<svg${withHeight}>`;
+  });
+}
+
 function normalizeSvgColor(value: string | undefined, fallback: string): string {
   const normalized = asNonEmptyString(value);
   if (!normalized) return fallback;
@@ -84,7 +142,7 @@ function normalizeSvgColor(value: string | undefined, fallback: string): string 
 function buildFallbackCmsIconSvg(content: AppShellContent): string {
   const accentColor = normalizeSvgColor(content.headThemeColor, "#326CE5");
   const backgroundColor = normalizeSvgColor(content.headThemeColor, "#0f1d2f");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">`
     + `<rect width="512" height="512" rx="112" fill="${backgroundColor}"/>`
     + `<path d="M256 86 378 156v140L256 426 134 296V156z" fill="none" stroke="${accentColor}" stroke-width="34" stroke-linejoin="round"/>`
     + `<circle cx="256" cy="232" r="48" fill="none" stroke="#ffffff" stroke-width="28"/>`
@@ -223,6 +281,7 @@ export function respondWithCmsImageSource(
   options: {
     fallbackSvg?: string;
     notConfiguredMessage?: string;
+    svgSize?: SvgSize;
   } = {},
 ): Response {
   const imageUrl = asNonEmptyString(source)
@@ -253,9 +312,14 @@ export function respondWithCmsImageSource(
       });
     }
 
-    const responseBody = decoded.body.buffer.slice(
-      decoded.body.byteOffset,
-      decoded.body.byteOffset + decoded.body.byteLength,
+    const responseBytes = decoded.contentType.toLowerCase().startsWith("image/svg+xml")
+      ? new TextEncoder().encode(
+        setSvgRootDimensions(new TextDecoder().decode(decoded.body), options.svgSize),
+      )
+      : decoded.body;
+    const responseBody = responseBytes.buffer.slice(
+      responseBytes.byteOffset,
+      responseBytes.byteOffset + responseBytes.byteLength,
     ) as ArrayBuffer;
 
     return new Response(responseBody, {
@@ -281,6 +345,27 @@ export function respondWithCmsImageSource(
   });
 }
 
+function manifestIconSvgSize(kind: CmsIconKind | string): number | undefined {
+  switch (kind) {
+    case "icon-16":
+      return 16;
+    case "shortcut":
+    case "icon-32":
+      return 32;
+    case "apple":
+    case "icon-180":
+      return 180;
+    case "icon-192":
+      return 192;
+    case "icon":
+    case "icon-svg":
+    case "icon-512":
+      return 512;
+    default:
+      return undefined;
+  }
+}
+
 export function respondWithCmsIcon(
   request: Request,
   content: AppShellContent,
@@ -290,5 +375,6 @@ export function respondWithCmsIcon(
   return respondWithCmsImageSource(request, iconUrl, {
     fallbackSvg: buildFallbackCmsIconSvg(content),
     notConfiguredMessage: "CMS icon is not configured.",
+    svgSize: manifestIconSvgSize(kind),
   });
 }

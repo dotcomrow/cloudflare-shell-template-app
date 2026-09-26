@@ -6,6 +6,8 @@ import {
 } from "@lib/cms/directus";
 import {
   cmsIconRouteUrl,
+  imageMimeTypeFromSource,
+  selectCmsIconUrl,
   type CmsIconKind,
 } from "@lib/cms/icon-response";
 import type { NextRequest } from "next/server";
@@ -47,6 +49,9 @@ const DEFAULT_MANIFEST_NAME = "Suncoast Home";
 const DEFAULT_SHORT_NAME = "Suncoast";
 const DEFAULT_THEME_COLOR = "#0f1d2f";
 const DEFAULT_BACKGROUND_COLOR = "#091a2f";
+const DEFAULT_MANIFEST_SCREENSHOT_TYPE = "image/png";
+const SUPPORTED_MANIFEST_ICON_TYPES = new Set(["image/png", "image/svg+xml", "image/webp"]);
+const SUPPORTED_MANIFEST_SCREENSHOT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -75,10 +80,20 @@ function pushManifestIcon(
   kind: CmsIconKind,
   sizes: string,
 ): void {
+  const source = selectCmsIconUrl(content, kind);
+  const mimeType = source ? imageMimeTypeFromSource(source) : "image/svg+xml";
+  if (kind === "icon-svg" && mimeType !== "image/svg+xml") {
+    return;
+  }
+  if (mimeType && !SUPPORTED_MANIFEST_ICON_TYPES.has(mimeType)) {
+    return;
+  }
+
   icons.push({
     src: cmsIconRouteUrl(kind, content.contentHash, content.slug),
     sizes,
     purpose: "any",
+    ...(mimeType ? { type: mimeType } : {}),
   });
 }
 
@@ -91,20 +106,32 @@ function buildManifestIcons(content: AppShellContent): WebAppManifestIcon[] {
 }
 
 function buildManifestScreenshots(content: AppShellContent): WebAppManifestScreenshot[] {
+  const wideType = manifestScreenshotType(content.headManifestScreenshotWideUrl);
+  const narrowType = manifestScreenshotType(content.headManifestScreenshotNarrowUrl);
   return [
     {
       src: cmsManifestScreenshotRouteUrl("wide", content.contentHash, content.slug),
       sizes: "1280x720",
       form_factor: "wide",
       label: "Home screen",
+      ...(wideType ? { type: wideType } : {}),
     },
     {
       src: cmsManifestScreenshotRouteUrl("narrow", content.contentHash, content.slug),
       sizes: "390x844",
       form_factor: "narrow",
       label: "Home screen",
+      ...(narrowType ? { type: narrowType } : {}),
     },
   ];
+}
+
+function manifestScreenshotType(source: string | undefined): string | undefined {
+  const mimeType = imageMimeTypeFromSource(source);
+  if (!source || (mimeType && !SUPPORTED_MANIFEST_SCREENSHOT_TYPES.has(mimeType))) {
+    return DEFAULT_MANIFEST_SCREENSHOT_TYPE;
+  }
+  return mimeType;
 }
 
 function resolveManifestName(content: AppShellContent): string {

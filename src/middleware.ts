@@ -124,6 +124,10 @@ function isServiceWorkerAssetPath(pathname: string): boolean {
   return pathname === "/sw.js" || /^\/worker-[A-Za-z0-9_.-]+\.js$/.test(pathname);
 }
 
+function isDynamicManifestPath(pathname: string): boolean {
+  return pathname === "/manifest.json" || pathname === "/api/cms/manifest";
+}
+
 function applyCacheHeaders(
   response: NextResponse,
   cacheControl: string,
@@ -361,6 +365,12 @@ export async function middleware(request: NextRequest) {
     },
   });
   applySecurityHeaders(response, request, { csp: cspHeader });
+
+  if (isDynamicManifestPath(pathname)) {
+    applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
+    appendVaryHeader(response, "Accept-Language");
+    return response;
+  }
 
   if (pathname.startsWith("/api/")) {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);

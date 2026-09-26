@@ -13,6 +13,11 @@ export type CmsIconKind =
   | "icon-512";
 
 const DEFAULT_ICON_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=86400";
+const MANIFEST_RASTER_ICON_TYPES = new Set(["image/png", "image/webp"]);
+const MANIFEST_RASTER_ICON_FALLBACK_PATHS: Record<string, string> = {
+  "icon-192": "/manifest-icon-192.png",
+  "icon-512": "/manifest-icon-512.png",
+};
 
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -366,14 +371,40 @@ function manifestIconSvgSize(kind: CmsIconKind | string): number | undefined {
   }
 }
 
+function manifestRasterIconFallbackPath(kind: CmsIconKind | string): string | undefined {
+  return MANIFEST_RASTER_ICON_FALLBACK_PATHS[kind];
+}
+
+function isManifestRasterIconSource(source: string | undefined): boolean {
+  if (!asNonEmptyString(source)) {
+    return false;
+  }
+  const mimeType = imageMimeTypeFromSource(source);
+  return !mimeType || MANIFEST_RASTER_ICON_TYPES.has(mimeType);
+}
+
+function redirectToManifestRasterIconFallback(request: Request, path: string): Response {
+  return new Response(null, {
+    status: 302,
+    headers: {
+      "Cache-Control": DEFAULT_ICON_CACHE_CONTROL,
+      Location: new URL(path, request.url).toString(),
+    },
+  });
+}
+
 export function respondWithCmsIcon(
   request: Request,
   content: AppShellContent,
   kind: CmsIconKind | string,
 ): Response {
   const iconUrl = selectCmsIconUrl(content, kind);
+  const manifestRasterFallbackPath = manifestRasterIconFallbackPath(kind);
+  if (manifestRasterFallbackPath && !isManifestRasterIconSource(iconUrl)) {
+    return redirectToManifestRasterIconFallback(request, manifestRasterFallbackPath);
+  }
   return respondWithCmsImageSource(request, iconUrl, {
-    fallbackSvg: buildFallbackCmsIconSvg(content),
+    fallbackSvg: manifestRasterFallbackPath ? undefined : buildFallbackCmsIconSvg(content),
     notConfiguredMessage: "CMS icon is not configured.",
     svgSize: manifestIconSvgSize(kind),
   });

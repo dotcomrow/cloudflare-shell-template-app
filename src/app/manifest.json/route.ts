@@ -49,8 +49,9 @@ const DEFAULT_MANIFEST_NAME = "Suncoast Home";
 const DEFAULT_SHORT_NAME = "Suncoast";
 const DEFAULT_THEME_COLOR = "#0f1d2f";
 const DEFAULT_BACKGROUND_COLOR = "#091a2f";
+const DEFAULT_MANIFEST_ICON_TYPE = "image/png";
 const DEFAULT_MANIFEST_SCREENSHOT_TYPE = "image/png";
-const SUPPORTED_MANIFEST_ICON_TYPES = new Set(["image/png", "image/svg+xml", "image/webp"]);
+const SUPPORTED_MANIFEST_ICON_TYPES = new Set(["image/png", "image/webp"]);
 const SUPPORTED_MANIFEST_SCREENSHOT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 function asNonEmptyString(value: unknown): string | undefined {
@@ -80,14 +81,7 @@ function pushManifestIcon(
   kind: CmsIconKind,
   sizes: string,
 ): void {
-  const source = selectCmsIconUrl(content, kind);
-  const mimeType = source ? imageMimeTypeFromSource(source) : "image/svg+xml";
-  if (kind === "icon-svg" && mimeType !== "image/svg+xml") {
-    return;
-  }
-  if (mimeType && !SUPPORTED_MANIFEST_ICON_TYPES.has(mimeType)) {
-    return;
-  }
+  const mimeType = manifestIconType(content, kind);
 
   icons.push({
     src: cmsIconRouteUrl(kind, content.contentHash, content.slug),
@@ -101,8 +95,15 @@ function buildManifestIcons(content: AppShellContent): WebAppManifestIcon[] {
   const icons: WebAppManifestIcon[] = [];
   pushManifestIcon(icons, content, "icon-192", "192x192");
   pushManifestIcon(icons, content, "icon-512", "512x512");
-  pushManifestIcon(icons, content, "icon-svg", "any");
   return icons;
+}
+
+function manifestIconType(content: AppShellContent, kind: CmsIconKind): string {
+  const mimeType = imageMimeTypeFromSource(selectCmsIconUrl(content, kind));
+  if (mimeType && SUPPORTED_MANIFEST_ICON_TYPES.has(mimeType)) {
+    return mimeType;
+  }
+  return DEFAULT_MANIFEST_ICON_TYPE;
 }
 
 function buildManifestScreenshots(content: AppShellContent): WebAppManifestScreenshot[] {

@@ -2144,30 +2144,16 @@ type ContentTemplateContext = {
 
 const CONTENT_TEMPLATE_TOKEN_PATTERN =
   /\{\{\s*(?:(content|props|system|this)\.)?(@?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
-const CONTENT_TEMPLATE_PATH_EXPRESSION_SOURCE =
-  String.raw`(?:(?:content|props|system|this)\.)?(?:@?[A-Za-z_][A-Za-z0-9_.-]*|this)`;
-const CONTENT_TEMPLATE_EACH_EXPRESSION_SOURCE =
-  String.raw`(?:(?:content|props|system|this)\.)?[A-Za-z_][A-Za-z0-9_.-]*|this`;
-const CONTENT_TEMPLATE_QUOTED_STRING_SOURCE =
-  String.raw`(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`;
-const CONTENT_TEMPLATE_LITERAL_EXPRESSION_SOURCE =
-  String.raw`(?:${CONTENT_TEMPLATE_QUOTED_STRING_SOURCE}|-?\d+(?:\.\d+)?|true|false|null|undefined)`;
-const CONTENT_TEMPLATE_HELPER_OPERAND_SOURCE =
-  String.raw`(?:${CONTENT_TEMPLATE_LITERAL_EXPRESSION_SOURCE}|${CONTENT_TEMPLATE_PATH_EXPRESSION_SOURCE})`;
-const CONTENT_TEMPLATE_EQ_EXPRESSION_SOURCE =
-  String.raw`\(\s*eq\s+${CONTENT_TEMPLATE_HELPER_OPERAND_SOURCE}\s+${CONTENT_TEMPLATE_HELPER_OPERAND_SOURCE}\s*\)`;
-const CONTENT_TEMPLATE_CONDITION_EXPRESSION_SOURCE =
-  String.raw`!?\s*(?:${CONTENT_TEMPLATE_PATH_EXPRESSION_SOURCE}|${CONTENT_TEMPLATE_EQ_EXPRESSION_SOURCE})`;
 const CONTENT_TEMPLATE_EACH_START_PATTERN = new RegExp(
-  String.raw`\{\{\s*#each\s+(${CONTENT_TEMPLATE_EACH_EXPRESSION_SOURCE})\s*\}\}`,
+  String.raw`\{\{\s*#each\s+([^{}]+?)\s*\}\}`,
   "g",
 );
 const CONTENT_TEMPLATE_IF_START_PATTERN = new RegExp(
-  String.raw`\{\{\s*#if\s+(${CONTENT_TEMPLATE_CONDITION_EXPRESSION_SOURCE})\s*\}\}`,
+  String.raw`\{\{\s*#if\s+([^{}]+?)\s*\}\}`,
   "g",
 );
 const CONTENT_TEMPLATE_BLOCK_CONTROL_PATTERN = new RegExp(
-  String.raw`\{\{\s*(#each\s+(?:${CONTENT_TEMPLATE_EACH_EXPRESSION_SOURCE})|#if\s+${CONTENT_TEMPLATE_CONDITION_EXPRESSION_SOURCE}|\/(?:each|if)|else)\s*\}\}`,
+  String.raw`\{\{\s*(#each\s+[^{}]+?|#if\s+[^{}]+?|\/(?:each|if)|else)\s*\}\}`,
   "g",
 );
 
@@ -2225,8 +2211,18 @@ function unescapeContentTemplateStringLiteral(value: string): string {
   });
 }
 
+function normalizeContentTemplateConditionOperandSource(value: string): string {
+  return value.trim()
+    .replace(/^&quot;([\s\S]*)&quot;$/i, "\"$1\"")
+    .replace(/^&#34;([\s\S]*)&#34;$/i, "\"$1\"")
+    .replace(/^&#x22;([\s\S]*)&#x22;$/i, "\"$1\"")
+    .replace(/^&apos;([\s\S]*)&apos;$/i, "'$1'")
+    .replace(/^&#39;([\s\S]*)&#39;$/i, "'$1'")
+    .replace(/^&#x27;([\s\S]*)&#x27;$/i, "'$1'");
+}
+
 function parseContentTemplateConditionOperand(expression: string): ContentTemplateConditionOperand {
-  const normalized = expression.trim();
+  const normalized = normalizeContentTemplateConditionOperandSource(expression);
   const quote = normalized.at(0);
   if ((quote === '"' || quote === "'") && normalized.endsWith(quote)) {
     return {

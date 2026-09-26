@@ -2144,12 +2144,32 @@ type ContentTemplateContext = {
 
 const CONTENT_TEMPLATE_TOKEN_PATTERN =
   /\{\{\s*(?:(content|props|system|this)\.)?(@?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
-const CONTENT_TEMPLATE_EACH_START_PATTERN =
-  /\{\{\s*#each\s+((?:(?:content|props|system|this)\.)?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
-const CONTENT_TEMPLATE_IF_START_PATTERN =
-  /\{\{\s*#if\s+(!?\s*(?:(?:content|props|system|this)\.)?(?:@?[A-Za-z_][A-Za-z0-9_.-]*|this))\s*\}\}/g;
-const CONTENT_TEMPLATE_BLOCK_CONTROL_PATTERN =
-  /\{\{\s*(#(?:each|if)\s+!?\s*(?:(?:(?:content|props|system|this)\.)?(?:@?[A-Za-z_][A-Za-z0-9_.-]*|this))|\/(?:each|if)|else)\s*\}\}/g;
+const CONTENT_TEMPLATE_PATH_EXPRESSION_SOURCE =
+  String.raw`(?:(?:content|props|system|this)\.)?(?:@?[A-Za-z_][A-Za-z0-9_.-]*|this)`;
+const CONTENT_TEMPLATE_EACH_EXPRESSION_SOURCE =
+  String.raw`(?:(?:content|props|system|this)\.)?[A-Za-z_][A-Za-z0-9_.-]*|this`;
+const CONTENT_TEMPLATE_QUOTED_STRING_SOURCE =
+  String.raw`(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`;
+const CONTENT_TEMPLATE_LITERAL_EXPRESSION_SOURCE =
+  String.raw`(?:${CONTENT_TEMPLATE_QUOTED_STRING_SOURCE}|-?\d+(?:\.\d+)?|true|false|null|undefined)`;
+const CONTENT_TEMPLATE_HELPER_OPERAND_SOURCE =
+  String.raw`(?:${CONTENT_TEMPLATE_LITERAL_EXPRESSION_SOURCE}|${CONTENT_TEMPLATE_PATH_EXPRESSION_SOURCE})`;
+const CONTENT_TEMPLATE_EQ_EXPRESSION_SOURCE =
+  String.raw`\(\s*eq\s+${CONTENT_TEMPLATE_HELPER_OPERAND_SOURCE}\s+${CONTENT_TEMPLATE_HELPER_OPERAND_SOURCE}\s*\)`;
+const CONTENT_TEMPLATE_CONDITION_EXPRESSION_SOURCE =
+  String.raw`!?\s*(?:${CONTENT_TEMPLATE_PATH_EXPRESSION_SOURCE}|${CONTENT_TEMPLATE_EQ_EXPRESSION_SOURCE})`;
+const CONTENT_TEMPLATE_EACH_START_PATTERN = new RegExp(
+  String.raw`\{\{\s*#each\s+(${CONTENT_TEMPLATE_EACH_EXPRESSION_SOURCE})\s*\}\}`,
+  "g",
+);
+const CONTENT_TEMPLATE_IF_START_PATTERN = new RegExp(
+  String.raw`\{\{\s*#if\s+(${CONTENT_TEMPLATE_CONDITION_EXPRESSION_SOURCE})\s*\}\}`,
+  "g",
+);
+const CONTENT_TEMPLATE_BLOCK_CONTROL_PATTERN = new RegExp(
+  String.raw`\{\{\s*(#each\s+(?:${CONTENT_TEMPLATE_EACH_EXPRESSION_SOURCE})|#if\s+${CONTENT_TEMPLATE_CONDITION_EXPRESSION_SOURCE}|\/(?:each|if)|else)\s*\}\}`,
+  "g",
+);
 
 function parseContentTemplatePathExpression(expression: string): {
   scope: string | undefined;
@@ -2166,19 +2186,117 @@ function parseContentTemplatePathExpression(expression: string): {
   return { scope: undefined, path: normalized };
 }
 
-function parseContentTemplateConditionExpression(expression: string): {
-  negate: boolean;
-  scope: string | undefined;
-  path: string;
-} {
-  let normalized = expression.trim();
-  let negate = false;
-  while (normalized.startsWith("!")) {
-    negate = !negate;
-    normalized = normalized.slice(1).trim();
+type ContentTemplateConditionOperand =
+  | {
+      type: "literal";
+      value: unknown;
+    }
+  | {
+      type: "path";
+      scope: string | undefined;
+      path: string;
+    };
+
+function unescapeContentTemplateStringLiteral(value: string): string {
+  const quote = value.at(0);
+  const body = value.slice(1, -1);
+  if (quote === '"') {
+    try {
+      const parsed = JSON.parse(value);
+      if (typeof parsed === "string") {
+        return parsed;
+      }
+    } catch {
+      // Fall through to the light unescape path used for single quoted strings.
+    }
   }
+
+  return body.replace(/\\(['"\\nrt])/g, (_match, escaped: string) => {
+    switch (escaped) {
+      case "n":
+        return "\n";
+      case "r":
+        return "\r";
+      case "t":
+        return "\t";
+      default:
+        return escaped;
+    }
+  });
+}
+
+function parseContentTemplateConditionOperand(expression: string): ContentTemplateConditionOperand {
+  const normalized = expression.trim();
+  const quote = normalized.at(0);
+  if ((quote === '"' || quote === "'") && normalized.endsWith(quote)) {
+    return {
+      type: "literal",
+      value: unescapeContentTemplateStringLiteral(normalized),
+    };
+  }
+  if (normalized === "true") {
+    return { type: "literal", value: true };
+  }
+  if (normalized === "false") {
+    return { type: "literal", value: false };
+  }
+  if (normalized === "null") {
+    return { type: "literal", value: null };
+  }
+  if (normalized === "undefined") {
+    return { type: "literal", value: undefined };
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(normalized)) {
+    return { type: "literal", value: Number(normalized) };
+  }
+
   const { scope, path } = parseContentTemplatePathExpression(normalized);
-  return { negate, scope, path };
+  return { type: "path", scope, path };
+}
+
+function splitContentTemplateHelperArgs(expression: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+  let escaped = false;
+
+  for (const char of expression) {
+    if (escaped) {
+      current += char;
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      current += char;
+      if (char === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (char === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (current.trim()) {
+        args.push(current.trim());
+        current = "";
+      }
+      continue;
+    }
+    current += char;
+  }
+
+  if (current.trim()) {
+    args.push(current.trim());
+  }
+
+  return args;
 }
 
 function isTruthyContentTemplateValue(value: unknown): boolean {
@@ -2206,6 +2324,91 @@ function isTruthyContentTemplateValue(value: unknown): boolean {
     return Object.keys(parsed).length > 0;
   }
   return true;
+}
+
+function resolveContentTemplateConditionOperand(
+  context: ContentTemplateContext,
+  operand: ContentTemplateConditionOperand,
+): unknown {
+  if (operand.type === "literal") {
+    return operand.value;
+  }
+  return resolveContentTemplateValue(context, operand.scope, operand.path);
+}
+
+function isContentTemplateScalarValue(value: unknown): boolean {
+  return value === null
+    || value === undefined
+    || typeof value === "string"
+    || typeof value === "number"
+    || typeof value === "boolean";
+}
+
+function normalizeContentTemplateComparableValue(value: unknown): unknown {
+  return parseJsonIfString(value);
+}
+
+function areContentTemplateValuesEqual(left: unknown, right: unknown): boolean {
+  const normalizedLeft = normalizeContentTemplateComparableValue(left);
+  const normalizedRight = normalizeContentTemplateComparableValue(right);
+  if (Object.is(normalizedLeft, normalizedRight)) {
+    return true;
+  }
+  if (
+    isContentTemplateScalarValue(normalizedLeft)
+    && isContentTemplateScalarValue(normalizedRight)
+  ) {
+    return String(normalizedLeft) === String(normalizedRight);
+  }
+  return false;
+}
+
+function evaluateContentTemplateConditionHelper(
+  expression: string,
+  context: ContentTemplateContext,
+): boolean {
+  const helperMatch = expression.match(/^\(\s*([A-Za-z_][A-Za-z0-9_-]*)\s+([\s\S]*?)\s*\)$/);
+  if (!helperMatch) {
+    return false;
+  }
+
+  const helperName = helperMatch[1]?.toLowerCase();
+  const args = splitContentTemplateHelperArgs(helperMatch[2] ?? "");
+  if (helperName === "eq" && args.length === 2) {
+    return areContentTemplateValuesEqual(
+      resolveContentTemplateConditionOperand(
+        context,
+        parseContentTemplateConditionOperand(args[0] ?? ""),
+      ),
+      resolveContentTemplateConditionOperand(
+        context,
+        parseContentTemplateConditionOperand(args[1] ?? ""),
+      ),
+    );
+  }
+
+  return false;
+}
+
+function evaluateContentTemplateConditionExpression(
+  expression: string,
+  context: ContentTemplateContext,
+): boolean {
+  let normalized = expression.trim();
+  let negate = false;
+  while (normalized.startsWith("!")) {
+    negate = !negate;
+    normalized = normalized.slice(1).trim();
+  }
+
+  const conditionMatches = normalized.startsWith("(")
+    ? evaluateContentTemplateConditionHelper(normalized, context)
+    : (() => {
+        const { scope, path } = parseContentTemplatePathExpression(normalized);
+        return isTruthyContentTemplateValue(resolveContentTemplateValue(context, scope, path));
+      })();
+
+  return negate ? !conditionMatches : conditionMatches;
 }
 
 function normalizeContentTemplateIterable(value: unknown): Array<{
@@ -2364,14 +2567,12 @@ function renderContentTemplateIfBlocks(
 
     rendered += templateValue.slice(cursor, match.index);
     const expression = match[1] ?? "";
-    const { negate, scope, path } = parseContentTemplateConditionExpression(expression);
-    const conditionValue = resolveContentTemplateValue(context, scope, path);
-    const conditionMatches = isTruthyContentTemplateValue(conditionValue);
+    const conditionMatches = evaluateContentTemplateConditionExpression(expression, context);
     const { truthyTemplate, emptyTemplate } = splitTemplateBlockBody(
       templateValue.slice(startPattern.lastIndex, close.closeStart),
     );
     rendered += renderContentTemplateString(
-      (conditionMatches !== negate) ? truthyTemplate : emptyTemplate,
+      conditionMatches ? truthyTemplate : emptyTemplate,
       context,
       depth + 1,
     );

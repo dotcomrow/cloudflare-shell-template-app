@@ -20,6 +20,10 @@ type NotificationLinkSettings = {
   updated_at: string;
 };
 
+function isValidNotificationEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
 type BrowserPushState = {
   supported: boolean;
   available: boolean;
@@ -111,7 +115,6 @@ const BROWSER_SUBSCRIPTION_KEEP_ALIVE_RETRY_MS = 15000;
 const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
 const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
-const INSTALLATION_SECRET_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-secret:v1";
 const SUBSCRIPTION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:subscription-id:v1";
 const STATE_STORAGE_KEY = "suncoast:shell:browser-notifications:state:v1";
 const DISABLED_BY_USER_STORAGE_KEY = "suncoast:shell:browser-notifications:disabled-by-user:v1";
@@ -258,19 +261,6 @@ function getOrCreateInstallationId(): string {
   }
   const next = createUuid();
   writeStorageValue(INSTALLATION_ID_STORAGE_KEY, next);
-  return next;
-}
-
-function getOrCreateInstallationSecret(): string {
-  if (typeof window === "undefined") {
-    return "";
-  }
-  const existing = readStorageValue(INSTALLATION_SECRET_STORAGE_KEY);
-  if (existing) {
-    return existing;
-  }
-  const next = `${createUuid()}-${createUuid()}`;
-  writeStorageValue(INSTALLATION_SECRET_STORAGE_KEY, next);
   return next;
 }
 
@@ -603,9 +593,10 @@ function buildBrowserCapabilityPayload(
     source: "suncoast-shell-app",
     browser_subscription_id: normalizedBrowserPush.subscription_id || undefined,
     browser_installation_id: normalizedBrowserPush.browser_installation_id,
-    browser_subscription_client_secret: getOrCreateInstallationSecret(),
     user_id: user.user_id || undefined,
-    user_email: user.email || undefined,
+    user_email: linkMetadata.persistent && isValidNotificationEmail(asString(linkMetadata.display_name))
+      ? asString(linkMetadata.display_name)
+      : user.email || undefined,
     user_phone: user.phone || undefined,
     user_agent: window.navigator.userAgent,
     permission: normalizedBrowserPush.permission,
@@ -686,6 +677,15 @@ async function requestJson<TResponse>(url: string, init?: RequestInit): Promise<
 async function postJson<TResponse>(url: string, body: Record<string, unknown>): Promise<TResponse> {
   return requestJson<TResponse>(url, {
     method: "POST",
+    headers: { "x-suncoast-browser-request": "1" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function deleteJson<TResponse>(url: string, body: Record<string, unknown>): Promise<TResponse> {
+  return requestJson<TResponse>(url, {
+    method: "DELETE",
+    headers: { "x-suncoast-browser-request": "1" },
     body: JSON.stringify(body),
   });
 }
@@ -701,13 +701,13 @@ function isRecoverableBrowserSubscriptionRegistrationError(error: unknown, persi
     (persistentLink && message === "internal error");
 }
 
-function browserSubscriptionLifecycleEndpoint(subscriptionId: string): string {
-  return `${BROWSER_SUBSCRIPTION_ENDPOINT}/${encodeURIComponent(subscriptionId)}/lifecycle`;
-}
-
 function browserSubscriptionDetailsEndpoint(subscriptionId: string, browserInstallationId: string): string {
   const query = new URLSearchParams({ browser_installation_id: browserInstallationId });
   return `${BROWSER_SUBSCRIPTION_ENDPOINT}/${encodeURIComponent(subscriptionId)}?${query.toString()}`;
+}
+
+function browserSubscriptionDeleteEndpoint(subscriptionId: string): string {
+  return `${BROWSER_SUBSCRIPTION_ENDPOINT}/${encodeURIComponent(subscriptionId)}`;
 }
 
 function pushSubscriptionPayload(subscription: PushSubscription): BrowserPushSubscriptionJson & { endpoint: string } {
@@ -851,7 +851,6 @@ export default function ShellBrowserNotifications({
   const listenersRef = useRef(new Set<(state: BrowserNotificationState) => void>());
   const publicKeyPromiseRef = useRef<Promise<string> | null>(null);
   const registrationPromiseRef = useRef<{ promise: Promise<BrowserNotificationState>; requestPermission: boolean } | null>(null);
-  const autoRegistrationKeyRef = useRef("");
   const keepAliveInFlightRef = useRef(false);
   const uiText = useMemo(
     () => getShellUiText(languageTag, uiTextOverrides),
@@ -1276,41 +1275,35 @@ export default function ShellBrowserNotifications({
     }
   }, [authState, ensureRegistered, publishState]);
 
-  const onEnableNotifications = useCallback(() => {
-    setActionBusy("enable");
-    setLastError("");
-    removeStorageValue(DISABLED_BY_USER_STORAGE_KEY);
-    void ensureRegistered(true)
-      .then((nextState) => {
-        if (nextState.status === "ready") {
-          setMenuOpen(false);
-        } else if (nextState.browser_push.registration_error) {
-          setLastError(nextState.browser_push.registration_error);
-        }
-      })
-      .catch((error) => {
-        setLastError(error instanceof Error ? error.message : "Unable to enable browser notifications.");
-      })
-      .finally(() => setActionBusy(null));
-  }, [ensureRegistered]);
-
   const onSaveNotificationLink = useCallback(() => {
+    const email = notificationLinkSettingsRef.current.display_name.trim().toLowerCase();
+    if (!isValidNotificationEmail(email)) {
+      setLastSuccess("");
+      setLastError("Enter a valid email address before subscribing.");
+      return;
+    }
+    publishNotificationLinkSettings(normalizeNotificationLinkSettings({
+      ...notificationLinkSettingsRef.current,
+      persistent: true,
+      display_name: email,
+      updated_at: new Date().toISOString(),
+    }, readUserHint(authState), getOrCreateInstallationId(), authState.isAuthenticated));
     setActionBusy("save");
     setLastError("");
     setLastSuccess("");
-    void ensureRegistered(false, true)
+    void ensureRegistered(true, true)
       .then((nextState) => {
         if (nextState.status !== "ready") {
           setLastError(nextState.browser_push.registration_error || uiText.notificationsErrorText);
           return;
         }
-        setLastSuccess("Persistent browser link settings saved.");
+        setLastSuccess("Subscribed for notifications.");
       })
       .catch((error) => {
         setLastError(error instanceof Error ? error.message : "Unable to save notification settings.");
       })
       .finally(() => setActionBusy(null));
-  }, [ensureRegistered, uiText.notificationsErrorText]);
+  }, [authState, ensureRegistered, publishNotificationLinkSettings, uiText.notificationsErrorText]);
 
   const onDisableNotifications = useCallback(() => {
     setActionBusy("disable");
@@ -1319,9 +1312,13 @@ export default function ShellBrowserNotifications({
       const currentBrowserPush = stateRef.current.browser_push;
       const subscriptionId = currentBrowserPush.subscription_id || readStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
       const browserInstallationId = currentBrowserPush.browser_installation_id || getOrCreateInstallationId();
-      let unsubscribeError: unknown = null;
-      let lifecycleError: unknown = null;
+      if (subscriptionId) {
+        await deleteJson<unknown>(browserSubscriptionDeleteEndpoint(subscriptionId), {
+          browser_installation_id: browserInstallationId,
+        });
+      }
 
+      let unsubscribeError: unknown = null;
       if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
         try {
           const registration = await navigator.serviceWorker.ready;
@@ -1332,46 +1329,16 @@ export default function ShellBrowserNotifications({
         }
       }
 
-      if (subscriptionId) {
-        const user = readUserHint(authState);
-        try {
-          await postJson<unknown>(
-            browserSubscriptionLifecycleEndpoint(subscriptionId),
-            {
-              source: "suncoast-shell-app",
-              browser_installation_id: browserInstallationId,
-              browser_subscription_client_secret: getOrCreateInstallationSecret(),
-              user_id: user.user_id || undefined,
-              user_email: user.email || undefined,
-              user_phone: user.phone || undefined,
-              user_agent: window.navigator.userAgent,
-              permission: currentBrowserPush.permission,
-              supported: currentBrowserPush.supported,
-              reason: "disabled_by_user",
-              message: "Browser notifications were disabled from the shell notification settings.",
-              metadata: {
-                notification_link: notificationLinkMetadata(
-                  readNotificationLinkSettings(
-                    user,
-                    browserInstallationId,
-                    authState.isAuthenticated,
-                  ),
-                  user,
-                  browserInstallationId,
-                  authState.isAuthenticated,
-                ),
-                disabled_at: new Date().toISOString(),
-                disabled_from_url: window.location.href,
-              },
-            },
-          );
-        } catch (error) {
-          lifecycleError = error;
-        }
-      }
-
       writeStorageValue(DISABLED_BY_USER_STORAGE_KEY, "true");
       removeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
+      const user = readUserHint(authState);
+      publishNotificationLinkSettings({
+        persistent: false,
+        display_name: "",
+        identity_type: authState.isAuthenticated ? "authenticated_user" : "browser_link",
+        identity_key: linkIdentityKey(user, browserInstallationId, authState.isAuthenticated),
+        updated_at: new Date().toISOString(),
+      });
       const disabledBrowserPush = withFallbackState({
         ...currentBrowserPush,
         browser_installation_id: browserInstallationId,
@@ -1384,15 +1351,15 @@ export default function ShellBrowserNotifications({
       });
       publishState(createState(disabledBrowserPush, authState));
 
-      if (lifecycleError || unsubscribeError) {
-        throw lifecycleError ?? unsubscribeError;
+      if (unsubscribeError) {
+        throw unsubscribeError;
       }
     })()
       .catch((error) => {
-        setLastError(error instanceof Error ? error.message : "Unable to disable browser notifications.");
+        setLastError(error instanceof Error ? error.message : "Unable to unsubscribe from notifications.");
       })
       .finally(() => setActionBusy(null));
-  }, [authState, publishState]);
+  }, [authState, publishNotificationLinkSettings, publishState]);
 
   useEffect(() => {
     const auth = ensureSuncoastAuth(config);
@@ -1482,22 +1449,6 @@ export default function ShellBrowserNotifications({
       },
     }));
   }, [ensureRegistered]);
-
-  useEffect(() => {
-    const user = readUserHint(authState);
-    const identityKey = authState.isAuthenticated
-      ? user.user_id || user.email || user.display_name || "authenticated"
-      : "anonymous";
-    const permission = typeof window !== "undefined" && "Notification" in window
-      ? Notification.permission
-      : "unsupported";
-    const autoRegistrationKey = `${identityKey}:${permission}`;
-    if (autoRegistrationKeyRef.current === autoRegistrationKey) {
-      return;
-    }
-    autoRegistrationKeyRef.current = autoRegistrationKey;
-    void ensureRegistered(false);
-  }, [authState, ensureRegistered]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1643,27 +1594,22 @@ export default function ShellBrowserNotifications({
           <p className="shell-browser-notifications__text">{statusText}</p>
           <p className="shell-browser-notifications__meta">{uiText.notificationsPrivacyText}</p>
           <div className="shell-browser-notifications__section">
-            <label className="shell-browser-notifications__toggle">
-              <input
-                type="checkbox"
-                checked={notificationLinkSettings.persistent}
-                onChange={(event) => updateNotificationLinkSettings({ persistent: event.currentTarget.checked })}
-              />
-              <span>{uiText.notificationsPersistentLabel}</span>
-            </label>
+            <p className="shell-browser-notifications__text">
+              Subscribe for notifications by entering your email and pressing Subscribe. When browser notifications are available, messages are sent to this browser; otherwise they are sent by email.
+            </p>
             {notificationLinkSettings.persistent && isAuthenticatedLink ? (
               <p className="shell-browser-notifications__meta">
                 {formatShellUiText(uiText.notificationsPersistentAccountText, { user: notificationLinkDisplayName })}
               </p>
             ) : null}
-            {notificationLinkSettings.persistent ? (
+            {(
               <>
                 <label className="shell-browser-notifications__field">
-                  <span>{uiText.notificationsPersistentNameLabel}</span>
+                  <span>Email address</span>
                   <input
-                    type="text"
+                    type="email"
                     value={notificationLinkSettings.display_name}
-                    placeholder={uiText.notificationsPersistentNamePlaceholder}
+                    placeholder="you@example.com"
                     maxLength={80}
                     onChange={(event) => updateNotificationLinkSettings({ display_name: event.currentTarget.value })}
                   />
@@ -1681,7 +1627,7 @@ export default function ShellBrowserNotifications({
                   Last saved: {notificationLinkSettings.updated_at || "Not available"}
                 </p>
               </>
-            ) : null}
+            )}
           </div>
           {lastError ? <p className="shell-browser-notifications__error">{lastError}</p> : null}
           {lastSuccess ? <p className="shell-browser-notifications__meta" role="status">{lastSuccess}</p> : null}
@@ -1703,28 +1649,17 @@ export default function ShellBrowserNotifications({
                 disabled={busy}
                 onClick={onDisableNotifications}
               >
-                {actionBusy === "disable" ? uiText.notificationsDisablingAction : uiText.notificationsDisableAction}
+                  {actionBusy === "disable" ? "Unsubscribing..." : "Unsubscribe"}
               </button>
             ) : null}
-            {state.status === "ready" ? (
-              <button
-                type="button"
-                className="shell-browser-notifications__button shell-browser-notifications__button--primary"
-                disabled={busy}
-                onClick={onSaveNotificationLink}
-              >
-                {actionBusy === "save" ? uiText.notificationsSavingAction : uiText.notificationsSaveLinkAction}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="shell-browser-notifications__button shell-browser-notifications__button--primary"
-                disabled={!canRequestPermission || busy}
-                onClick={onEnableNotifications}
-              >
-                {actionBusy === "enable" ? uiText.notificationsEnablingAction : uiText.notificationsEnableAction}
-              </button>
-            )}
+            <button
+              type="button"
+              className="shell-browser-notifications__button shell-browser-notifications__button--primary"
+              disabled={!canRequestPermission && state.status !== "ready" || busy}
+              onClick={onSaveNotificationLink}
+            >
+              {actionBusy === "save" ? "Subscribing..." : "Subscribe"}
+            </button>
           </div>
         </div>
       ) : null}

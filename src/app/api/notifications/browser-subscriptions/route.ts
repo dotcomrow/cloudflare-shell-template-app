@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { randomUUID } from "node:crypto";
 import {
   errorResponse,
   jsonResponse,
@@ -10,6 +11,9 @@ export const runtime = "nodejs";
 
 const DEFAULT_ACTION_NAME = "gravitee_platform_notification_api_upsertbrowsersubscription";
 const MAX_BODY_BYTES = 24 * 1024;
+const BROWSER_REQUEST_HEADER = "x-suncoast-browser-request";
+const OWNERSHIP_COOKIE_NAME = "suncoast_browser_subscription_proof";
+const OWNERSHIP_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
 function actionName(): string {
   return (process.env.PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_ACTION_NAME ?? DEFAULT_ACTION_NAME).trim();
@@ -56,6 +60,43 @@ function sameOriginRequest(request: NextRequest): boolean {
   }
 }
 
+function browserMutationRequest(request: NextRequest): boolean {
+  const fetchSite = asString(request.headers.get("sec-fetch-site")).toLowerCase();
+  const fetchMode = asString(request.headers.get("sec-fetch-mode")).toLowerCase();
+  return sameOriginRequest(request) &&
+    request.headers.get(BROWSER_REQUEST_HEADER) === "1" &&
+    fetchSite === "same-origin" &&
+    (fetchMode === "cors" || fetchMode === "same-origin");
+}
+
+function ownershipCookieValue(subscriptionId: string, installationId: string, secret: string): string {
+  return Buffer.from(JSON.stringify({ subscriptionId, installationId, secret }), "utf8").toString("base64url");
+}
+
+function ownershipCookie(request: NextRequest): {
+  subscriptionId: string;
+  installationId: string;
+  secret: string;
+} | null {
+  const encoded = asString(request.cookies.get(OWNERSHIP_COOKIE_NAME)?.value);
+  if (!encoded) return null;
+  try {
+    const parsed = asRecord(JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")));
+    const subscriptionId = asString(parsed?.subscriptionId);
+    const installationId = asString(parsed?.installationId);
+    const secret = asString(parsed?.secret);
+    return subscriptionId && installationId && secret.length >= 32
+      ? { subscriptionId, installationId, secret }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function ownershipCookieHeader(value: string): string {
+  return `${OWNERSHIP_COOKIE_NAME}=${value}; Path=/; Max-Age=${OWNERSHIP_COOKIE_MAX_AGE_SECONDS}; HttpOnly; Secure; SameSite=Strict`;
+}
+
 async function readJsonBody(request: NextRequest): Promise<Record<string, unknown>> {
   const rawBody = await request.text();
   if (rawBody.length > MAX_BODY_BYTES) {
@@ -79,7 +120,6 @@ function validateSubscription(input: Record<string, unknown>): void {
   const fallbackRequired = capabilities?.fallback_required === true;
   const registrationStatus = asString(capabilities?.registration_status);
   const disabledByUser = capabilities?.disabled_by_user === true || registrationStatus === "disabled";
-  const clientSecret = asString(input.browser_subscription_client_secret);
 
   if (!isBrowserPermission(permission)) {
     throw Object.assign(new Error("Browser notification permission state is invalid."), { status: 400 });
@@ -90,10 +130,6 @@ function validateSubscription(input: Record<string, unknown>): void {
   if (!asString(input.browser_installation_id)) {
     throw Object.assign(new Error("Browser installation id is required."), { status: 400 });
   }
-  if (clientSecret && clientSecret.length < 32) {
-    throw Object.assign(new Error("Browser subscription ownership token is invalid."), { status: 400 });
-  }
-
   if (!subscription) {
     if (permission === "granted" && supported && !fallbackRequired && registrationStatus !== "failed" && !disabledByUser) {
       throw Object.assign(new Error("Browser push subscription is required after permission is granted."), { status: 400 });
@@ -120,19 +156,32 @@ function requestStatus(error: unknown): number {
 
 export async function POST(request: NextRequest): Promise<Response> {
   try {
-    if (!sameOriginRequest(request)) {
-      return errorResponse(new Error("Origin is not allowed."), "Origin is not allowed.", 403);
+    if (!browserMutationRequest(request)) {
+      return errorResponse(new Error("A same-origin browser request is required."), "Browser request verification failed.", 403);
     }
     const body = await readJsonBody(request);
     validateSubscription(body);
+    const installationId = asString(body.browser_installation_id);
+    const requestedSubscriptionId = asString(body.browser_subscription_id);
+    const existingProof = ownershipCookie(request);
+    if (
+      existingProof &&
+      (existingProof.installationId !== installationId ||
+        (requestedSubscriptionId && existingProof.subscriptionId !== requestedSubscriptionId))
+    ) {
+      return errorResponse(new Error("Browser subscription ownership proof does not match this browser."), "Browser subscription ownership proof does not match this browser.", 403);
+    }
+    const clientSecret = existingProof?.secret ?? `${randomUUID()}-${randomUUID()}`;
     const forwardedBody = { ...body };
     delete forwardedBody.organization_id;
     delete forwardedBody.app_id;
+    delete forwardedBody.browser_subscription_client_secret;
     const payload = await requestPlatformNotificationAction<unknown>(actionName(), {
       body: {
         ...forwardedBody,
         ...configuredNotificationScope(),
         source: asString(body.source) || "suncoast-shell-app",
+        browser_subscription_client_secret: clientSecret,
       },
     });
     const envelope = asRecord(payload) ?? {};
@@ -144,7 +193,14 @@ export async function POST(request: NextRequest): Promise<Response> {
         502,
       );
     }
-    return jsonResponse(payload);
+    const subscriptionId = asString(payloadBody.browser_subscription_id);
+    const response = jsonResponse(payload);
+    if (subscriptionId && installationId && clientSecret) {
+      response.headers.append("set-cookie", ownershipCookieHeader(
+        ownershipCookieValue(subscriptionId, installationId, clientSecret),
+      ));
+    }
+    return response;
   } catch (error) {
     return errorResponse(error, "Unable to register browser push subscription.", requestStatus(error));
   }

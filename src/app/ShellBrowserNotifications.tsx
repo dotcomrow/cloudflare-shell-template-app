@@ -838,6 +838,7 @@ export default function ShellBrowserNotifications({
   const [menuOpen, setMenuOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState<"enable" | "disable" | "save" | null>(null);
   const [lastError, setLastError] = useState("");
+  const [lastSuccess, setLastSuccess] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef(state);
   const notificationLinkSettingsRef = useRef(notificationLinkSettings);
@@ -955,6 +956,21 @@ export default function ShellBrowserNotifications({
     const subscriptionId = asString(body.browser_subscription_id);
     if (!subscriptionId) {
       throw new Error("Notification service did not return a browser subscription id.");
+    }
+    const expectedLink = notificationLinkMetadata(
+      notificationLinkSettingsRef.current,
+      user,
+      registeredBrowserPush.browser_installation_id,
+      authState.isAuthenticated,
+    );
+    const persistedLink = asRecord(body.notification_link);
+    if (
+      body.notification_link_persisted !== true ||
+      !persistedLink ||
+      persistedLink.persistent !== expectedLink.persistent ||
+      asString(persistedLink.display_name) !== asString(expectedLink.display_name)
+    ) {
+      throw new Error("The notification service did not confirm that the persistent browser link settings were saved.");
     }
     writeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY, subscriptionId);
     return subscriptionId;
@@ -1090,10 +1106,13 @@ export default function ShellBrowserNotifications({
     return nextState;
   }, [authState, loadPublicKey, publishState, reportBrowserCapabilityQuietly, upsertSubscription]);
 
-  const ensureRegistered = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
+  const ensureRegistered = useCallback(async (
+    requestPermission: boolean,
+    forceNewRegistration = false,
+  ): Promise<BrowserNotificationState> => {
     while (registrationPromiseRef.current) {
       const inFlight = registrationPromiseRef.current;
-      if (!requestPermission || inFlight.requestPermission) {
+      if (!forceNewRegistration && (!requestPermission || inFlight.requestPermission)) {
         return inFlight.promise;
       }
       await inFlight.promise.catch(() => undefined);
@@ -1221,11 +1240,14 @@ export default function ShellBrowserNotifications({
   const onSaveNotificationLink = useCallback(() => {
     setActionBusy("save");
     setLastError("");
-    void ensureRegistered(false)
+    setLastSuccess("");
+    void ensureRegistered(false, true)
       .then((nextState) => {
         if (nextState.status !== "ready") {
           setLastError(nextState.browser_push.registration_error || uiText.notificationsErrorText);
+          return;
         }
+        setLastSuccess("Persistent browser link settings saved.");
       })
       .catch((error) => {
         setLastError(error instanceof Error ? error.message : "Unable to save notification settings.");
@@ -1497,6 +1519,7 @@ export default function ShellBrowserNotifications({
   const hideUnsupportedWidget = !browserPushPlatformSupported(state.browser_push);
 
   const updateNotificationLinkSettings = (patch: Partial<NotificationLinkSettings>): void => {
+    setLastSuccess("");
     const nextSettings = normalizeNotificationLinkSettings(
       {
         ...notificationLinkSettingsRef.current,
@@ -1565,6 +1588,7 @@ export default function ShellBrowserNotifications({
             ) : null}
           </div>
           {lastError ? <p className="shell-browser-notifications__error">{lastError}</p> : null}
+          {lastSuccess ? <p className="shell-browser-notifications__meta" role="status">{lastSuccess}</p> : null}
           <div className="shell-browser-notifications__actions">
             <button
               type="button"

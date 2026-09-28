@@ -117,6 +117,7 @@ const STATE_STORAGE_KEY = "suncoast:shell:browser-notifications:state:v1";
 const DISABLED_BY_USER_STORAGE_KEY = "suncoast:shell:browser-notifications:disabled-by-user:v1";
 const LINK_SETTINGS_STORAGE_KEY = "suncoast:shell:browser-notifications:link-settings:v1";
 const EVENT_NAME = "suncoast-browser-notifications";
+const LINK_SETTINGS_EVENT_NAME = "suncoast-browser-notification-link-settings";
 const FALLBACK_CHANNELS: FallbackChannel[] = [];
 
 const initialAuthState: AuthState = {
@@ -704,6 +705,11 @@ function browserSubscriptionLifecycleEndpoint(subscriptionId: string): string {
   return `${BROWSER_SUBSCRIPTION_ENDPOINT}/${encodeURIComponent(subscriptionId)}/lifecycle`;
 }
 
+function browserSubscriptionDetailsEndpoint(subscriptionId: string, browserInstallationId: string): string {
+  const query = new URLSearchParams({ browser_installation_id: browserInstallationId });
+  return `${BROWSER_SUBSCRIPTION_ENDPOINT}/${encodeURIComponent(subscriptionId)}?${query.toString()}`;
+}
+
 function pushSubscriptionPayload(subscription: PushSubscription): BrowserPushSubscriptionJson & { endpoint: string } {
   const subscriptionJson = subscription.toJSON() as BrowserPushSubscriptionJson;
   const endpoint = subscriptionJson.endpoint || subscription.endpoint;
@@ -872,7 +878,37 @@ export default function ShellBrowserNotifications({
     notificationLinkSettingsRef.current = nextSettings;
     setNotificationLinkSettings(nextSettings);
     writeNotificationLinkSettings(nextSettings);
+    window.dispatchEvent(new CustomEvent(LINK_SETTINGS_EVENT_NAME, { detail: nextSettings }));
   }, []);
+
+  const hydrateNotificationLinkSettings = useCallback(async (
+    browserPush: BrowserPushState,
+    user: NotificationUserHint,
+  ): Promise<void> => {
+    if (!browserPush.subscription_id || !browserPush.browser_installation_id) {
+      return;
+    }
+    const response = await requestJson<unknown>(browserSubscriptionDetailsEndpoint(
+      browserPush.subscription_id,
+      browserPush.browser_installation_id,
+    ));
+    const envelope = asRecord(response) ?? {};
+    const body = asRecord(envelope.body) ?? envelope;
+    const notificationLink = asRecord(body.notification_link);
+    if (
+      asString(body.browser_subscription_id) !== browserPush.subscription_id ||
+      asString(body.browser_installation_id) !== browserPush.browser_installation_id ||
+      !notificationLink
+    ) {
+      return;
+    }
+    publishNotificationLinkSettings(normalizeNotificationLinkSettings(
+      notificationLink,
+      user,
+      browserPush.browser_installation_id,
+      authState.isAuthenticated,
+    ));
+  }, [authState.isAuthenticated, publishNotificationLinkSettings]);
 
   const loadPublicKey = useCallback(async (): Promise<string> => {
     if (!publicKeyPromiseRef.current) {
@@ -1071,6 +1107,12 @@ export default function ShellBrowserNotifications({
         });
       }
       const user = readUserHint(authState);
+      await hydrateNotificationLinkSettings(nextBrowserPush, user).catch((error) => {
+        console.warn(
+          "[suncoast-shell] browser notification link hydration failed",
+          error instanceof Error ? error.message : error,
+        );
+      });
       let subscriptionId: string;
       try {
         subscriptionId = await upsertSubscription(nextBrowserPush, user, subscription);
@@ -1114,7 +1156,7 @@ export default function ShellBrowserNotifications({
     const nextState = createState(nextBrowserPush, authState);
     publishState(nextState);
     return nextState;
-  }, [authState, loadPublicKey, publishState, reportBrowserCapabilityQuietly, upsertSubscription]);
+  }, [authState, hydrateNotificationLinkSettings, loadPublicKey, publishState, reportBrowserCapabilityQuietly, upsertSubscription]);
 
   const ensureRegistered = useCallback(async (
     requestPermission: boolean,
@@ -1384,7 +1426,7 @@ export default function ShellBrowserNotifications({
     const user = readUserHint(authState);
     const browserInstallationId = stateRef.current.browser_push.browser_installation_id || getOrCreateInstallationId();
     const nextSettings = normalizeNotificationLinkSettings(
-      notificationLinkSettingsRef.current,
+      readNotificationLinkSettings(user, browserInstallationId, authState.isAuthenticated),
       user,
       browserInstallationId,
       authState.isAuthenticated,
@@ -1394,6 +1436,27 @@ export default function ShellBrowserNotifications({
     authState,
     publishNotificationLinkSettings,
   ]);
+
+  useEffect(() => {
+    const handleLinkSettings = (event: Event) => {
+      const nextSettings = asRecord((event as CustomEvent<unknown>).detail);
+      if (!nextSettings) {
+        return;
+      }
+      const user = readUserHint(authState);
+      const browserInstallationId = stateRef.current.browser_push.browser_installation_id || getOrCreateInstallationId();
+      const normalized = normalizeNotificationLinkSettings(
+        nextSettings,
+        user,
+        browserInstallationId,
+        authState.isAuthenticated,
+      );
+      notificationLinkSettingsRef.current = normalized;
+      setNotificationLinkSettings(normalized);
+    };
+    window.addEventListener(LINK_SETTINGS_EVENT_NAME, handleLinkSettings);
+    return () => window.removeEventListener(LINK_SETTINGS_EVENT_NAME, handleLinkSettings);
+  }, [authState]);
 
   useEffect(() => {
     const api: BrowserNotificationApi = {
@@ -1594,16 +1657,30 @@ export default function ShellBrowserNotifications({
               </p>
             ) : null}
             {notificationLinkSettings.persistent ? (
-              <label className="shell-browser-notifications__field">
-                <span>{uiText.notificationsPersistentNameLabel}</span>
-                <input
-                  type="text"
-                  value={notificationLinkSettings.display_name}
-                  placeholder={uiText.notificationsPersistentNamePlaceholder}
-                  maxLength={80}
-                  onChange={(event) => updateNotificationLinkSettings({ display_name: event.currentTarget.value })}
-                />
-              </label>
+              <>
+                <label className="shell-browser-notifications__field">
+                  <span>{uiText.notificationsPersistentNameLabel}</span>
+                  <input
+                    type="text"
+                    value={notificationLinkSettings.display_name}
+                    placeholder={uiText.notificationsPersistentNamePlaceholder}
+                    maxLength={80}
+                    onChange={(event) => updateNotificationLinkSettings({ display_name: event.currentTarget.value })}
+                  />
+                </label>
+                <p className="shell-browser-notifications__meta">
+                  Link type: {notificationLinkSettings.identity_type === "authenticated_user" ? "Authenticated user" : "Browser link"}
+                </p>
+                <p className="shell-browser-notifications__meta">
+                  Link identity: {notificationLinkSettings.identity_key || "Not available"}
+                </p>
+                <p className="shell-browser-notifications__meta">
+                  Subscription: {state.browser_push.subscription_id || "Not available"}
+                </p>
+                <p className="shell-browser-notifications__meta">
+                  Last saved: {notificationLinkSettings.updated_at || "Not available"}
+                </p>
+              </>
             ) : null}
           </div>
           {lastError ? <p className="shell-browser-notifications__error">{lastError}</p> : null}

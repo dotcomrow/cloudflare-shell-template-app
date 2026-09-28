@@ -894,16 +894,21 @@ export default function ShellBrowserNotifications({
     browserPush: BrowserPushState,
     user: NotificationUserHint,
   ): Promise<void> => {
+    const linkSettings = readNotificationLinkSettings(
+      user,
+      browserPush.browser_installation_id,
+      authState.isAuthenticated,
+    );
     await postJson<unknown>(
       BROWSER_SUBSCRIPTION_ENDPOINT,
       buildBrowserCapabilityPayload(
         browserPush,
         user,
         !authState.accessToken,
-        notificationLinkSettingsRef.current,
+        linkSettings,
       ),
     );
-  }, [authState.accessToken]);
+  }, [authState.accessToken, authState.isAuthenticated]);
 
   const reportBrowserCapabilityQuietly = useCallback((browserPush: BrowserPushState): void => {
     const reportableBrowserPush = withFallbackState(browserPush);
@@ -934,13 +939,18 @@ export default function ShellBrowserNotifications({
       registration_status: "registered",
       registration_error: null,
     });
+    const linkSettings = readNotificationLinkSettings(
+      user,
+      registeredBrowserPush.browser_installation_id,
+      authState.isAuthenticated,
+    );
     const response = await postJson<unknown>(
       BROWSER_SUBSCRIPTION_ENDPOINT,
       buildBrowserCapabilityPayload(
         registeredBrowserPush,
         user,
         !authState.accessToken,
-        notificationLinkSettingsRef.current,
+        linkSettings,
         {
           endpoint,
           expirationTime: subscriptionJson.expirationTime ?? null,
@@ -958,7 +968,7 @@ export default function ShellBrowserNotifications({
       throw new Error("Notification service did not return a browser subscription id.");
     }
     const expectedLink = notificationLinkMetadata(
-      notificationLinkSettingsRef.current,
+      linkSettings,
       user,
       registeredBrowserPush.browser_installation_id,
       authState.isAuthenticated,
@@ -974,7 +984,7 @@ export default function ShellBrowserNotifications({
     }
     writeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY, subscriptionId);
     return subscriptionId;
-  }, [authState.accessToken]);
+  }, [authState.accessToken, authState.isAuthenticated]);
 
   const runRegistration = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
     const baseBrowserPush = createBaseBrowserPushState();
@@ -1172,13 +1182,18 @@ export default function ShellBrowserNotifications({
         registration_error: null,
         disabled_by_user: false,
       });
+      const linkSettings = readNotificationLinkSettings(
+        user,
+        heartbeatBrowserPush.browser_installation_id,
+        authState.isAuthenticated,
+      );
       const response = await postJson<unknown>(
         BROWSER_SUBSCRIPTION_ENDPOINT,
         buildBrowserCapabilityPayload(
           heartbeatBrowserPush,
           user,
           !authState.accessToken,
-          notificationLinkSettingsRef.current,
+          linkSettings,
           pushSubscriptionPayload(subscription),
         ),
       );
@@ -1294,7 +1309,11 @@ export default function ShellBrowserNotifications({
               message: "Browser notifications were disabled from the shell notification settings.",
               metadata: {
                 notification_link: notificationLinkMetadata(
-                  notificationLinkSettingsRef.current,
+                  readNotificationLinkSettings(
+                    user,
+                    browserInstallationId,
+                    authState.isAuthenticated,
+                  ),
                   user,
                   browserInstallationId,
                   authState.isAuthenticated,

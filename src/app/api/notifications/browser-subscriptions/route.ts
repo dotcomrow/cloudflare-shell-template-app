@@ -162,12 +162,10 @@ export async function POST(request: NextRequest): Promise<Response> {
     const body = await readJsonBody(request);
     validateSubscription(body);
     const installationId = asString(body.browser_installation_id);
-    const requestedSubscriptionId = asString(body.browser_subscription_id);
     const existingProof = ownershipCookie(request);
     if (
       existingProof &&
-      (existingProof.installationId !== installationId ||
-        (requestedSubscriptionId && existingProof.subscriptionId !== requestedSubscriptionId))
+      existingProof.installationId !== installationId
     ) {
       return errorResponse(new Error("Browser subscription ownership proof does not match this browser."), "Browser subscription ownership proof does not match this browser.", 403);
     }

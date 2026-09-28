@@ -732,7 +732,10 @@ function shouldKeepBrowserSubscriptionAlive(state: BrowserNotificationState): bo
   if (!browserPushPlatformSupported(browserPush)) {
     return false;
   }
-  return browserPush.permission === "granted" || Boolean(browserPush.subscription_id);
+  return state.status === "ready" &&
+    browserPush.available &&
+    browserPush.registration_status === "registered" &&
+    Boolean(browserPush.subscription_id);
 }
 
 function waitForWorkerActivation(worker: ServiceWorker): Promise<void> {
@@ -1122,6 +1125,12 @@ export default function ShellBrowserNotifications({
 
         await subscription.unsubscribe().catch(() => undefined);
         removeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
+        nextBrowserPush = {
+          ...nextBrowserPush,
+          subscription_id: null,
+          available: false,
+          registration_status: "not_attempted",
+        };
         const publicKey = await loadPublicKey();
         if (!publicKey) {
           throw new Error("Browser push VAPID public key is not configured.");

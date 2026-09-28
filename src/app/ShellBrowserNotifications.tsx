@@ -829,12 +829,14 @@ export default function ShellBrowserNotifications({
   config,
   position,
   standalone = false,
+  showTechnicalDetails = false,
   languageTag,
   uiText: uiTextOverrides,
 }: {
   config: AuthRuntimeConfig;
   position: string | null | undefined;
   standalone?: boolean;
+  showTechnicalDetails?: boolean;
   languageTag?: string | null;
   uiText?: ShellUiTextOverrides | null;
 }) {
@@ -1061,7 +1063,22 @@ export default function ShellBrowserNotifications({
 
     let permission = Notification.permission;
     if (permission === "default" && requestPermission) {
-      permission = await Notification.requestPermission();
+      try {
+        permission = await Notification.requestPermission();
+      } catch (error) {
+        nextBrowserPush = {
+          ...nextBrowserPush,
+          permission: Notification.permission,
+          reason: "permission_request_failed",
+          registration_status: "failed",
+          registration_error: error instanceof Error
+            ? `Unable to request notification permission: ${error.message}`
+            : "Unable to request notification permission.",
+        };
+        const nextState = createState(nextBrowserPush, authState);
+        publishState(nextState);
+        return nextState;
+      }
     }
     nextBrowserPush = {
       ...nextBrowserPush,
@@ -1303,10 +1320,19 @@ export default function ShellBrowserNotifications({
     void ensureRegistered(true, true)
       .then((nextState) => {
         if (nextState.status !== "ready") {
-          setLastError(nextState.browser_push.registration_error || uiText.notificationsErrorText);
+          if (nextState.browser_push.registration_error) {
+            setLastError(nextState.browser_push.registration_error);
+          } else if (nextState.browser_push.permission === "default") {
+            setLastError("Notification permission was not granted. Press Subscribe again and choose Allow in the browser prompt.");
+          } else if (nextState.browser_push.permission === "denied") {
+            setLastError("Notification permission is blocked for this site. Allow notifications in the browser site settings, then press Subscribe again.");
+          } else {
+            setLastError(nextState.browser_push.registration_error || uiText.notificationsErrorText);
+          }
           return;
         }
         setLastSuccess("Subscribed for notifications.");
+        setMenuOpen(false);
       })
       .catch((error) => {
         setLastError(error instanceof Error ? error.message : "Unable to save notification settings.");
@@ -1547,22 +1573,29 @@ export default function ShellBrowserNotifications({
       case "ready":
         return uiText.notificationsReadyText;
       case "disabled":
-        return uiText.notificationsDisabledText;
+        return "Notifications are turned off. Enter your email and press Subscribe to turn them on.";
       case "blocked":
-        return uiText.notificationsBlockedText;
+        return "Notifications are blocked. Allow notifications for this site in your browser settings, then press Subscribe again.";
       case "unsupported":
-        return uiText.notificationsUnsupportedText;
+        return "This browser cannot receive browser notifications here. Use a supported browser, or install and open this site as a web app on iPhone or iPad.";
       case "error":
-        return state.browser_push.registration_error || uiText.notificationsErrorText;
+        return `${state.browser_push.registration_error || uiText.notificationsErrorText} Correct the problem, then press Subscribe again.`;
+      case "needs_permission":
+        return "Enter your email, press Subscribe, and choose Allow when the browser asks for notification permission.";
+      case "checking":
+        return state.browser_push.permission === "granted"
+          ? "Notification permission is granted, but registration is incomplete. Enter your email and press Subscribe to finish."
+          : "Enter your email, press Subscribe, and choose Allow when the browser asks for notification permission.";
+      case "auth_required":
+        return "Sign in, then enter your email and press Subscribe to finish enabling notifications.";
       default:
-        return uiText.notificationsPermissionText;
+        return "Enter your email and press Subscribe to enable notifications.";
     }
   }, [state, uiText]);
 
   const canRequestPermission =
     state.status !== "ready" &&
-    state.status !== "unsupported" &&
-    state.status !== "blocked";
+    state.status !== "unsupported";
   const busy = actionBusy !== null;
   const canDisableNotifications =
     state.status === "ready" &&
@@ -1634,18 +1667,28 @@ export default function ShellBrowserNotifications({
                     onChange={(event) => updateNotificationLinkSettings({ display_name: event.currentTarget.value })}
                   />
                 </label>
-                <p className="shell-browser-notifications__meta">
-                  Link type: {notificationLinkSettings.identity_type === "authenticated_user" ? "Authenticated user" : "Browser link"}
-                </p>
-                <p className="shell-browser-notifications__meta">
-                  Link identity: {notificationLinkSettings.identity_key || "Not available"}
-                </p>
-                <p className="shell-browser-notifications__meta">
-                  Subscription: {state.browser_push.subscription_id || "Not available"}
-                </p>
-                <p className="shell-browser-notifications__meta">
-                  Last saved: {notificationLinkSettings.updated_at || "Not available"}
-                </p>
+                {showTechnicalDetails ? (
+                  <>
+                    <p className="shell-browser-notifications__meta">
+                      Link type: {notificationLinkSettings.identity_type === "authenticated_user" ? "Authenticated user" : "Browser link"}
+                    </p>
+                    <p className="shell-browser-notifications__meta">
+                      Link identity: {notificationLinkSettings.identity_key || "Not available"}
+                    </p>
+                    <p className="shell-browser-notifications__meta">
+                      Subscription: {state.browser_push.subscription_id || "Not available"}
+                    </p>
+                    <p className="shell-browser-notifications__meta">
+                      Browser permission: {state.browser_push.permission}
+                    </p>
+                    <p className="shell-browser-notifications__meta">
+                      Registration status: {state.browser_push.registration_status}
+                    </p>
+                    <p className="shell-browser-notifications__meta">
+                      Last saved: {notificationLinkSettings.updated_at || "Not available"}
+                    </p>
+                  </>
+                ) : null}
               </>
             )}
           </div>

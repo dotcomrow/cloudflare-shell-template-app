@@ -2358,6 +2358,7 @@ export default async function HomePage(props: PageProps) {
           <ShellBrowserNotifications
             config={authConfig}
             position={themeSwitcherPosition}
+            showTechnicalDetails={content.releaseChannel === "preview"}
             languageTag={shellWidgetLanguageTag}
             uiText={shellWidgetText}
           />
@@ -2368,6 +2369,7 @@ export default async function HomePage(props: PageProps) {
           config={authConfig}
           position={themeSwitcherPosition}
           standalone
+          showTechnicalDetails={content.releaseChannel === "preview"}
           languageTag={shellWidgetLanguageTag}
           uiText={shellWidgetText}
         />

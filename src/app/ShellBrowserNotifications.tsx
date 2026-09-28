@@ -1390,6 +1390,17 @@ export default function ShellBrowserNotifications({
   ]);
 
   useEffect(() => {
+    if (stateRef.current.updated_at) {
+      return;
+    }
+    const browserPush = createBaseBrowserPushState();
+    publishState(createState({
+      ...browserPush,
+      supported: browserPushPlatformSupported(browserPush),
+    }, authState));
+  }, [authState, publishState]);
+
+  useEffect(() => {
     const user = readUserHint(authState);
     const browserInstallationId = stateRef.current.browser_push.browser_installation_id || getOrCreateInstallationId();
     const nextSettings = normalizeNotificationLinkSettings(

@@ -41,6 +41,7 @@ type PageRouteParams = {
 
 type PageProps = {
   params?: Promise<PageRouteParams>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
 const GRAPHQL_AUTH_TOKEN_STORAGE_KEYS = [
@@ -71,6 +72,42 @@ function resolveCookieBearerAuthorization(value: string | undefined): string | u
   } catch {
     return undefined;
   }
+}
+
+async function resolvePageQuery(
+  props: PageProps,
+): Promise<Record<string, string | string[]>> {
+  const searchParams = await props.searchParams;
+  if (!searchParams) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(searchParams).filter(
+      (entry): entry is [string, string | string[]] => entry[1] !== undefined,
+    ),
+  );
+}
+
+function resolvePageUrl(
+  requestHeaders: Headers,
+  path: string,
+  query: Record<string, string | string[]>,
+): string {
+  const forwardedHost = requestHeaders.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || requestHeaders.get("host")?.trim() || "";
+  const forwardedProtocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const protocol = forwardedProtocol === "http" ? "http" : "https";
+  const searchParams = new URLSearchParams();
+  Object.entries(query).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value.forEach((entry) => searchParams.append(key, entry));
+    } else {
+      searchParams.append(key, value);
+    }
+  });
+  const queryString = searchParams.toString();
+  const relativeUrl = `${path}${queryString ? `?${queryString}` : ""}`;
+  return host ? `${protocol}://${host}${relativeUrl}` : relativeUrl;
 }
 
 function isMissingCmsPageContent(content: AppShellContent): boolean {
@@ -2027,6 +2064,7 @@ export default async function HomePage(props: PageProps) {
     requestHeaders.get("accept-language"),
   );
   const slug = await resolveRouteSlug(props);
+  const pageQuery = await resolvePageQuery(props);
   const content = await resolvePageContent(slug, languageCode);
 
   if (content.renderedHtml.trim().length === 0) {
@@ -2038,6 +2076,13 @@ export default async function HomePage(props: PageProps) {
   const serverRenderedHtml = await renderServerRenderedSections(content.renderedHtml, {
     slug: content.slug,
     languageCode: content.resolvedLanguageCode ?? content.languageCode,
+    path: content.slug === "home" ? "/" : `/${content.slug}`,
+    url: resolvePageUrl(
+      requestHeaders,
+      content.slug === "home" ? "/" : `/${content.slug}`,
+      pageQuery,
+    ),
+    query: pageQuery,
     authorization:
       resolveBearerAuthorization(requestHeaders.get("authorization"))
       ?? resolveCookieBearerAuthorization(

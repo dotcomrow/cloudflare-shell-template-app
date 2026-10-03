@@ -83,9 +83,19 @@ uses `module_key: server-rendered-section` and supports these props:
   its data with `templateDataPath` (default `data`, with the full JSON response
   as fallback).
 - `templateProcessing` defaults to `handlebars`. The supported constrained
-  syntax includes variables, `#if`, `#each`, and the `eq` condition helper.
+  syntax includes variables, `#if`, `#unless`, `#each`, `#with`, `lookup`, and
+  the `eq`, `ne`/`neq`, `and`, `or`, `not`, `gt`, `gte`, `lt`, `lte`, and
+  `includes` condition helpers.
   Response data is the `content` scope, section `templateData` is the `props`
   scope, and page information is available under `cms.page`.
+- Common Handlebars context values are supported: `this`, `this.field`, `../`
+  parent traversal, `@root`, `@index`, `@key`, `@first`, and `@last`. The root
+  context exposes `content`, `props`, `system`, `cms`, `page`, and `request`.
+  For example, `{{@root.page.query.category}}` reads the current request's
+  `category` query parameter. Repeated query parameters are exposed as arrays.
+  The guaranteed page values include `{{@root.page.path}}`,
+  `{{@root.page.url}}`, `{{@root.page.query.category}}`, and
+  `{{@root.page.query.q}}`.
 - `onError` defaults to `fallback`; set it to `fail-page` when a backend failure
   should fail the whole page request.
 - If the incoming page request contains a valid `Authorization: Bearer ...`

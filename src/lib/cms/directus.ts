@@ -2196,6 +2196,10 @@ type ContentTemplateContext = {
   cms: Record<string, unknown>;
   current?: unknown;
   loop?: Record<string, unknown>;
+  parents?: Array<{
+    current?: unknown;
+    loop?: Record<string, unknown>;
+  }>;
 };
 
 type ContentTemplatePageContext = {
@@ -2204,17 +2208,22 @@ type ContentTemplatePageContext = {
 };
 
 const CONTENT_TEMPLATE_TOKEN_PATTERN =
-  /\{\{\s*(?:(content|props|system|cms|this)\.)?(@?[A-Za-z_][A-Za-z0-9_.-]*|this)\s*\}\}/g;
+  /\{\{\s*(?:(content|props|system|cms|this)\.)?((?:\.\.\/)*@?[A-Za-z_][A-Za-z0-9_.-]*|(?:\.\.\/)*this|\.)\s*\}\}/g;
+const CONTENT_TEMPLATE_LOOKUP_PATTERN = /\{\{\s*lookup\s+([^{}]+?)\s*\}\}/g;
 const CONTENT_TEMPLATE_EACH_START_PATTERN = new RegExp(
   String.raw`\{\{\s*#each\s+([^{}]+?)\s*\}\}`,
   "g",
 );
 const CONTENT_TEMPLATE_IF_START_PATTERN = new RegExp(
-  String.raw`\{\{\s*#if\s+([^{}]+?)\s*\}\}`,
+  String.raw`\{\{\s*#(if|unless)\s+([^{}]+?)\s*\}\}`,
+  "g",
+);
+const CONTENT_TEMPLATE_WITH_START_PATTERN = new RegExp(
+  String.raw`\{\{\s*#with\s+([^{}]+?)\s*\}\}`,
   "g",
 );
 const CONTENT_TEMPLATE_BLOCK_CONTROL_PATTERN = new RegExp(
-  String.raw`\{\{\s*(#each\s+[^{}]+?|#if\s+[^{}]+?|\/(?:each|if)|else)\s*\}\}`,
+  String.raw`\{\{\s*(#each\s+[^{}]+?|#(?:if|unless)\s+[^{}]+?|#with\s+[^{}]+?|\/(?:each|if|unless|with)|else)\s*\}\}`,
   "g",
 );
 
@@ -2456,6 +2465,7 @@ function splitContentTemplateHelperArgs(expression: string): string[] {
   let current = "";
   let quote: string | null = null;
   let escaped = false;
+  let parenthesisDepth = 0;
 
   for (const char of expression) {
     if (escaped) {
@@ -2479,7 +2489,17 @@ function splitContentTemplateHelperArgs(expression: string): string[] {
       current += char;
       continue;
     }
-    if (/\s/.test(char)) {
+    if (char === "(") {
+      parenthesisDepth += 1;
+      current += char;
+      continue;
+    }
+    if (char === ")") {
+      parenthesisDepth = Math.max(0, parenthesisDepth - 1);
+      current += char;
+      continue;
+    }
+    if (/\s/.test(char) && parenthesisDepth === 0) {
       if (current.trim()) {
         args.push(current.trim());
         current = "";
@@ -2571,17 +2591,44 @@ function evaluateContentTemplateConditionHelper(
 
   const helperName = helperMatch[1]?.toLowerCase();
   const args = splitContentTemplateHelperArgs(helperMatch[2] ?? "");
-  if (helperName === "eq" && args.length === 2) {
-    return areContentTemplateValuesEqual(
-      resolveContentTemplateConditionOperand(
+  const values = args.map((argument) => argument.trim().startsWith("(")
+    ? evaluateContentTemplateConditionHelper(argument, context)
+    : resolveContentTemplateConditionOperand(
         context,
-        parseContentTemplateConditionOperand(args[0] ?? ""),
-      ),
-      resolveContentTemplateConditionOperand(
-        context,
-        parseContentTemplateConditionOperand(args[1] ?? ""),
-      ),
-    );
+        parseContentTemplateConditionOperand(argument),
+      ));
+  if (helperName === "eq" && values.length === 2) {
+    return areContentTemplateValuesEqual(values[0], values[1]);
+  }
+  if ((helperName === "ne" || helperName === "neq") && values.length === 2) {
+    return !areContentTemplateValuesEqual(values[0], values[1]);
+  }
+  if (helperName === "and" && values.length > 0) {
+    return values.every(isTruthyContentTemplateValue);
+  }
+  if (helperName === "or" && values.length > 0) {
+    return values.some(isTruthyContentTemplateValue);
+  }
+  if (helperName === "not" && values.length === 1) {
+    return !isTruthyContentTemplateValue(values[0]);
+  }
+  if (["gt", "gte", "lt", "lte"].includes(helperName ?? "") && values.length === 2) {
+    const left = Number(values[0]);
+    const right = Number(values[1]);
+    if (!Number.isFinite(left) || !Number.isFinite(right)) {
+      return false;
+    }
+    if (helperName === "gt") return left > right;
+    if (helperName === "gte") return left >= right;
+    if (helperName === "lt") return left < right;
+    return left <= right;
+  }
+  if (helperName === "includes" && values.length === 2) {
+    const collection = parseJsonIfString(values[0]);
+    if (Array.isArray(collection)) {
+      return collection.some((value) => areContentTemplateValuesEqual(value, values[1]));
+    }
+    return typeof collection === "string" && collection.includes(String(values[1] ?? ""));
   }
 
   return false;
@@ -2633,11 +2680,11 @@ function findMatchingTemplateBlockClose(templateValue: string, bodyStartIndex: n
 
   while ((match = controlPattern.exec(templateValue)) !== null) {
     const control = match[1]?.trim() ?? "";
-    if (control.startsWith("#each") || control.startsWith("#if")) {
+    if (control.startsWith("#each") || control.startsWith("#if") || control.startsWith("#unless") || control.startsWith("#with")) {
       depth += 1;
       continue;
     }
-    if (control === "/each" || control === "/if") {
+    if (control === "/each" || control === "/if" || control === "/unless" || control === "/with") {
       depth -= 1;
       if (depth === 0) {
         return {
@@ -2661,11 +2708,11 @@ function splitTemplateBlockBody(body: string): {
 
   while ((match = controlPattern.exec(body)) !== null) {
     const control = match[1]?.trim() ?? "";
-    if (control.startsWith("#each") || control.startsWith("#if")) {
+    if (control.startsWith("#each") || control.startsWith("#if") || control.startsWith("#unless") || control.startsWith("#with")) {
       depth += 1;
       continue;
     }
-    if (control === "/each" || control === "/if") {
+    if (control === "/each" || control === "/if" || control === "/unless" || control === "/with") {
       depth = Math.max(0, depth - 1);
       continue;
     }
@@ -2720,6 +2767,10 @@ function renderContentTemplateEachBlocks(
         {
           ...context,
           current: item.value,
+          parents: [
+            { current: context.current, loop: context.loop },
+            ...(context.parents ?? []),
+          ],
           loop: {
             index,
             key: item.key,
@@ -2763,8 +2814,10 @@ function renderContentTemplateIfBlocks(
     }
 
     rendered += templateValue.slice(cursor, match.index);
-    const expression = match[1] ?? "";
-    const conditionMatches = evaluateContentTemplateConditionExpression(expression, context);
+    const blockKind = match[1] ?? "if";
+    const expression = match[2] ?? "";
+    const rawConditionMatches = evaluateContentTemplateConditionExpression(expression, context);
+    const conditionMatches = blockKind === "unless" ? !rawConditionMatches : rawConditionMatches;
     const { truthyTemplate, emptyTemplate } = splitTemplateBlockBody(
       templateValue.slice(startPattern.lastIndex, close.closeStart),
     );
@@ -2780,6 +2833,46 @@ function renderContentTemplateIfBlocks(
 
   rendered += templateValue.slice(cursor);
   return rendered;
+}
+
+function renderContentTemplateWithBlocks(
+  templateValue: string,
+  context: ContentTemplateContext,
+  depth = 0,
+): string {
+  if (depth > 20) {
+    return templateValue;
+  }
+  const startPattern = new RegExp(CONTENT_TEMPLATE_WITH_START_PATTERN.source, "g");
+  let rendered = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = startPattern.exec(templateValue)) !== null) {
+    const close = findMatchingTemplateBlockClose(templateValue, startPattern.lastIndex);
+    if (!close) {
+      rendered += templateValue.slice(cursor);
+      return rendered;
+    }
+    rendered += templateValue.slice(cursor, match.index);
+    const { scope, path } = parseContentTemplatePathExpression(match[1] ?? "");
+    const value = resolveContentTemplateValue(context, scope, path);
+    const { truthyTemplate, emptyTemplate } = splitTemplateBlockBody(
+      templateValue.slice(startPattern.lastIndex, close.closeStart),
+    );
+    rendered += isTruthyContentTemplateValue(value)
+      ? renderContentTemplateString(truthyTemplate, {
+          ...context,
+          current: value,
+          parents: [
+            { current: context.current, loop: context.loop },
+            ...(context.parents ?? []),
+          ],
+        }, depth + 1)
+      : renderContentTemplateString(emptyTemplate, context, depth + 1);
+    cursor = close.closeEnd;
+    startPattern.lastIndex = close.closeEnd;
+  }
+  return rendered + templateValue.slice(cursor);
 }
 
 function buildFallbackContentTemplateSystemContext(): Record<string, unknown> {
@@ -3321,11 +3414,19 @@ function stringifyTemplateValue(value: unknown): string {
 function buildContentTemplateRootContext(
   context: ContentTemplateContext,
 ): Record<string, unknown> {
+  const page = isRecord(context.cms.page) ? context.cms.page : {};
   return {
     content: context.content,
     props: context.props,
     system: context.system,
     cms: context.cms,
+    page,
+    request: {
+      path: page.path,
+      url: page.url,
+      query: isRecord(page.query) ? page.query : {},
+      languageCode: page.languageCode,
+    },
   };
 }
 
@@ -3334,6 +3435,26 @@ function resolveContentTemplateValue(
   scope: string | undefined,
   path: string,
 ): unknown {
+  let parentDepth = 0;
+  let normalizedPath = path;
+  while (normalizedPath.startsWith("../")) {
+    parentDepth += 1;
+    normalizedPath = normalizedPath.slice(3);
+  }
+  const parent = parentDepth > 0 ? context.parents?.[parentDepth - 1] : undefined;
+  if (parentDepth > 0) {
+    if (!parent) {
+      return undefined;
+    }
+    if (normalizedPath.startsWith("@")) {
+      return lookupTemplateValue(parent.loop ?? {}, normalizedPath.slice(1));
+    }
+    return lookupTemplateValueFromUnknown(parent.current, normalizedPath);
+  }
+  path = normalizedPath;
+  if (path === ".") {
+    return context.current;
+  }
   if (scope === "this") {
     return lookupTemplateValueFromUnknown(context.current, path);
   }
@@ -3373,6 +3494,23 @@ function resolveContentTemplateValue(
   return lookupTemplateValue(context.content, path) ?? lookupTemplateValue(context.props, path);
 }
 
+function renderContentTemplateLookupHelpers(
+  templateValue: string,
+  context: ContentTemplateContext,
+): string {
+  return templateValue.replace(CONTENT_TEMPLATE_LOOKUP_PATTERN, (_match, rawArgs: string) => {
+    const args = splitContentTemplateHelperArgs(rawArgs);
+    if (args.length !== 2) {
+      return "";
+    }
+    const sourceOperand = parseContentTemplateConditionOperand(args[0] ?? "");
+    const keyOperand = parseContentTemplateConditionOperand(args[1] ?? "");
+    const source = resolveContentTemplateConditionOperand(context, sourceOperand);
+    const key = stringifyTemplateValue(resolveContentTemplateConditionOperand(context, keyOperand));
+    return stringifyTemplateValue(lookupTemplateValueFromUnknown(source, key));
+  });
+}
+
 function renderContentTemplateString(
   templateValue: string,
   context: ContentTemplateContext,
@@ -3382,20 +3520,26 @@ function renderContentTemplateString(
 
   for (let pass = 0; pass < 3; pass += 1) {
     const next = renderContentTemplateIfBlocks(
-      renderContentTemplateEachBlocks(rendered, context, depth),
+      renderContentTemplateWithBlocks(
+        renderContentTemplateEachBlocks(rendered, context, depth),
+        context,
+        depth,
+      ),
       context,
       depth,
-    ).replace(
+    );
+    const withHelpers = renderContentTemplateLookupHelpers(next, context);
+    const replaced = withHelpers.replace(
       CONTENT_TEMPLATE_TOKEN_PATTERN,
       (_match, scope: string | undefined, path: string) => {
         return stringifyTemplateValue(resolveContentTemplateValue(context, scope, path));
       },
     );
 
-    if (next === rendered) {
-      return next;
+    if (replaced === rendered) {
+      return replaced;
     }
-    rendered = next;
+    rendered = replaced;
   }
 
   return rendered;
@@ -3408,14 +3552,16 @@ function renderContentTemplateHtml(
   systemContext: Record<string, unknown>,
   pageContext?: ContentTemplatePageContext,
 ): string {
+  const content = {
+    ...contentJson,
+    ...(pageContext?.content ?? {}),
+  };
   return renderContentTemplateString(templateHtml, {
-    content: {
-      ...contentJson,
-      ...(pageContext?.content ?? {}),
-    },
+    content,
     props: propsJson,
     system: systemContext,
     cms: pageContext?.cms ?? {},
+    current: content,
   });
 }
 
@@ -3430,6 +3576,7 @@ export function renderCmsHandlebarsTemplate(
     props,
     system: buildFallbackContentTemplateSystemContext(),
     cms,
+    current: content,
   });
 }
 

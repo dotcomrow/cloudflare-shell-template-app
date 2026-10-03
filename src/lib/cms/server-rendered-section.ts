@@ -30,6 +30,9 @@ type ServerRenderedSectionProps = {
 export type ServerRenderedSectionContext = {
   slug: string;
   languageCode?: string;
+  path?: string;
+  url?: string;
+  query?: Record<string, string | string[]>;
   authorization?: string;
 };
 
@@ -182,6 +185,9 @@ async function fetchSectionHtml(
             context: {
               slug: context.slug,
               languageCode: context.languageCode,
+              path: context.path,
+              url: context.url,
+              query: context.query ?? {},
             },
           }
         : props.body ?? {},
@@ -225,6 +231,9 @@ async function fetchSectionHtml(
       page: {
         slug: context.slug,
         languageCode: context.languageCode,
+        path: context.path,
+        url: context.url,
+        query: context.query ?? {},
       },
       response: responseValue,
     },

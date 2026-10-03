@@ -4,6 +4,10 @@ import { useEffect } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig } from "@lib/auth/types";
 import {
+  SSR_ACCESS_TOKEN_SYNC_ENDPOINT,
+  SSR_ACCESS_TOKEN_SYNC_HEADER,
+} from "@lib/auth/ssr-token-cookie";
+import {
   createClientLogger,
   summarizeAuthConfigForLog,
   summarizeAuthStateForLog,
@@ -114,6 +118,33 @@ export default function AuthRuntimeInitializer({
     let localLogoutInFlight = false;
     let callbackInFlight = false;
     let callbackHandled = false;
+    let lastSsrToken: string | null = null;
+
+    const syncServerRenderToken = (accessToken: string | undefined) => {
+      const normalizedToken = accessToken?.trim() ?? "";
+      if (lastSsrToken === normalizedToken) {
+        return;
+      }
+      lastSsrToken = normalizedToken;
+      void fetch(SSR_ACCESS_TOKEN_SYNC_ENDPOINT, {
+        method: normalizedToken ? "POST" : "DELETE",
+        credentials: "same-origin",
+        cache: "no-store",
+        keepalive: true,
+        headers: {
+          [SSR_ACCESS_TOKEN_SYNC_HEADER]: "1",
+          ...(normalizedToken ? { authorization: `Bearer ${normalizedToken}` } : {}),
+        },
+      }).then((response) => {
+        if (!response.ok) {
+          lastSsrToken = null;
+          log.warn("ssr_token_sync_failed", { status: response.status });
+        }
+      }).catch(() => {
+        lastSsrToken = null;
+        log.warn("ssr_token_sync_failed");
+      });
+    };
 
     const clearLogoutTimer = () => {
       if (logoutTimer !== null) {
@@ -272,9 +303,11 @@ export default function AuthRuntimeInitializer({
     };
 
     const unsubscribe = auth.subscribe(() => {
+      const state = auth.getState();
       log.debug("auth_state_changed", {
-        state: summarizeAuthStateForLog(auth.getState() as unknown as Record<string, unknown>),
+        state: summarizeAuthStateForLog(state as unknown as Record<string, unknown>),
       });
+      syncServerRenderToken(state.accessToken);
       scheduleLogout();
       maybeSyncLocalSignOutFromSharedCookie();
     });
@@ -288,6 +321,7 @@ export default function AuthRuntimeInitializer({
     };
 
     window.addEventListener("focus", onWindowFocus);
+    syncServerRenderToken(auth.getState().accessToken);
     maybeHandleInlineAuthCallback();
     scheduleLogout();
     maybeSyncLocalSignOutFromSharedCookie();

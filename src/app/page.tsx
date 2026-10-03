@@ -11,6 +11,8 @@ import { notFound } from "next/navigation";
 import Script from "next/script";
 import { cache } from "react";
 import { headers } from "next/headers";
+import { cookies } from "next/headers";
+import { Buffer } from "node:buffer";
 import { resolveAuthRuntimeConfig } from "@lib/auth/runtimeConfig";
 import {
   cmsIconRouteUrl,
@@ -28,6 +30,8 @@ import PageAccessGate from "./PageAccessGate";
 import ShellBrowserNotifications from "./ShellBrowserNotifications";
 import ShellAuthProfileButton from "./ShellAuthProfileButton";
 import ThemeModeSelector from "./ThemeModeSelector";
+import { renderServerRenderedSections } from "@lib/cms/server-rendered-section";
+import { SSR_ACCESS_TOKEN_COOKIE_NAME } from "@lib/auth/ssr-token-cookie";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +54,23 @@ const AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY = "suncoast.auth.access_token";
 
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
+}
+
+function resolveBearerAuthorization(value: string | null): string | undefined {
+  const normalized = value?.trim();
+  return normalized && /^Bearer\s+\S+$/i.test(normalized) ? normalized : undefined;
+}
+
+function resolveCookieBearerAuthorization(value: string | undefined): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  try {
+    const token = Buffer.from(value, "base64url").toString("utf8").trim();
+    return token ? `Bearer ${token}` : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function isMissingCmsPageContent(content: AppShellContent): boolean {
@@ -2000,6 +2021,7 @@ export async function generateViewport(props: PageProps): Promise<Viewport> {
 
 export default async function HomePage(props: PageProps) {
   const requestHeaders = await headers();
+  const requestCookies = await cookies();
   const nonce = requestHeaders.get("x-nonce") ?? undefined;
   const languageCode = resolveCmsLanguageFromAcceptLanguage(
     requestHeaders.get("accept-language"),
@@ -2013,7 +2035,16 @@ export default async function HomePage(props: PageProps) {
     }
     throw new Error(content.error ?? "No CMS HTML content is configured for this page.");
   }
-  const renderedHtml = ensureRenderedScriptNonces(content.renderedHtml, nonce);
+  const serverRenderedHtml = await renderServerRenderedSections(content.renderedHtml, {
+    slug: content.slug,
+    languageCode: content.resolvedLanguageCode ?? content.languageCode,
+    authorization:
+      resolveBearerAuthorization(requestHeaders.get("authorization"))
+      ?? resolveCookieBearerAuthorization(
+        requestCookies.get(SSR_ACCESS_TOKEN_COOKIE_NAME)?.value,
+      ),
+  });
+  const renderedHtml = ensureRenderedScriptNonces(serverRenderedHtml, nonce);
   if (!content.themeMode || !content.themeSwitcherPosition || !content.themeSwitcherDockDirection) {
     throw new Error("Required theme/widget settings are missing from CMS page configuration.");
   }

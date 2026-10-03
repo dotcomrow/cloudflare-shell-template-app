@@ -22,6 +22,84 @@ Homepage origin query uses GraphQL read-items mutations generated from:
 The shell fetches the page row, resolves `layout_template_key`, fetches the template HTML/CSS,
 renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directly.
 
+### Server-rendered page sections
+
+Use the `server-rendered-section` CMS module when one section of a page must be
+rendered by a backend at request time. The shell resolves these placeholders on
+the server before applying CSP nonces and returning the page; they are not
+hydrated as browser modules.
+
+Backend destinations are stored in the Directus `cms_modules` registry rather
+than shell deployment variables. On the published `server-rendered-section`
+module, configure `default_props.sources` as an object whose keys are source
+names that page sections may select:
+
+```json
+{
+  "account-summary": {
+    "url": "https://renderer.internal/sections/",
+    "method": "POST",
+    "headers": { "authorization": "Bearer deployment-managed-token" },
+    "timeoutMs": 5000,
+    "maxResponseBytes": 1048576,
+    "responseFormat": "html",
+    "templateProcessing": "handlebars"
+  },
+  "news": {
+    "url": "https://renderer.internal/",
+    "method": "GET",
+    "responseFormat": "json",
+    "htmlPath": "result.template",
+    "templateDataPath": "result.data",
+    "templateProcessing": "handlebars"
+  }
+}
+```
+
+The source registry is loaded when the page cache is refreshed, so endpoint and
+transport changes require a page refresh but no shell rebuild or deployment.
+Restrict write permission on the module registry to platform administrators,
+because its URL and headers define server-side outbound calls. Each page section
+uses `module_key: server-rendered-section` and supports these props:
+
+```json
+{
+  "source": "account-summary",
+  "query": { "view": "summary" },
+  "body": { "display": "compact" },
+  "templateData": { "heading": "Account summary" },
+  "fallbackHtml": "<p>Account information is temporarily unavailable.</p>",
+  "onError": "fallback"
+}
+```
+
+- `source` is required and must match the Directus module registry.
+- `query` accepts string, number, and boolean values.
+- A source with `bodyMode: raw` sends the section `body` directly. A source with
+  `bodyMode: envelope` sends `{ input, context }`; `context` contains the page
+  `slug` and `languageCode`.
+- `responseFormat: html` treats the response body as the template.
+  `responseFormat: json` selects it with `htmlPath` (default `html`) and selects
+  its data with `templateDataPath` (default `data`, with the full JSON response
+  as fallback).
+- `templateProcessing` defaults to `handlebars`. The supported constrained
+  syntax includes variables, `#if`, `#each`, and the `eq` condition helper.
+  Response data is the `content` scope, section `templateData` is the `props`
+  scope, and page information is available under `cms.page`.
+- `onError` defaults to `fallback`; set it to `fail-page` when a backend failure
+  should fail the whole page request.
+- If the incoming page request contains a valid `Authorization: Bearer ...`
+  header, the shell forwards that exact header to every server-render source.
+  The browser auth runtime also mirrors its active access token into a secure,
+  HttpOnly, same-origin SSR cookie so subsequent document requests can use it
+  server-side. Logout clears that cookie. Without either token source, the shell
+  removes/omits `Authorization`.
+- Authenticated page responses are always `no-store` and vary on
+  `Authorization`; the token is never included in template context or POST
+  envelopes.
+- Backend HTML is trusted server output. Only configure renderers that are
+  authorized to supply page markup.
+
 ## Server-side browser log ingress
 
 - Browser logger calls in the shell send structured payloads to `POST /api/log/events`.

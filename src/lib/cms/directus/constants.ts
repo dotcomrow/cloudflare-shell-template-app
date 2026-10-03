@@ -128,6 +128,7 @@ export const CONTENT_REF_BLOCK_COLLECTION = "cms_block_content_ref";
 export const CONTENT_ITEMS_COLLECTION = "cms_content_items";
 export const CONTENT_TEMPLATES_COLLECTION = "cms_content_templates";
 export const TEMPLATE_FUNCTIONS_COLLECTION = "cms_template_functions";
+export const MODULES_COLLECTION = "cms_modules";
 
 export const identifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const templateSlotPattern = /\{\{\s*slot:([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;

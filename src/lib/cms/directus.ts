@@ -69,6 +69,7 @@ import {
   DEFAULT_TOKEN_REQUEST_TIMEOUT_MS,
   HERO_BLOCK_COLLECTION,
   MODULE_BLOCK_COLLECTION,
+  MODULES_COLLECTION,
   PAGE_BLOCKS_COLLECTION,
   RETRYABLE_GRAPHQL_STATUS_CODES,
   RETRYABLE_TOKEN_STATUS_CODES,
@@ -3418,6 +3419,20 @@ function renderContentTemplateHtml(
   });
 }
 
+export function renderCmsHandlebarsTemplate(
+  templateHtml: string,
+  content: Record<string, unknown>,
+  props: Record<string, unknown> = {},
+  cms: Record<string, unknown> = {},
+): string {
+  return renderContentTemplateString(templateHtml, {
+    content,
+    props,
+    system: buildFallbackContentTemplateSystemContext(),
+    cms,
+  });
+}
+
 function renderLayoutTemplateHtmlWithContext(
   templateHtml: string,
   hero: AppShellSection | null,
@@ -4126,6 +4141,42 @@ async function fetchSectionsFromBlockCollections(
     });
   }
 
+  const serverRenderSources = new Map<string, Record<string, unknown>>();
+  const hasServerRenderedSections = Array.from(moduleMap.values()).some(
+    (record) => asOptionalString(record.module_key)?.trim() === "server-rendered-section",
+  );
+  if (hasServerRenderedSections) {
+    const registryRecords = await fetchCollectionRecordsPaged(
+      MODULES_COLLECTION,
+      ["id", "module_key", "status", "site_key", "default_props"],
+      {
+        _and: [
+          { status: { _eq: "published" } },
+          { module_key: { _eq: "server-rendered-section" } },
+          ...buildGlobalOrSiteScopeFilter(queryConfig.siteKey),
+        ],
+      },
+      { pageSize: 10, maxPages: 2 },
+    );
+    registryRecords
+      .sort((left, right) => {
+        const leftSite = asOptionalString(left.site_key)?.trim() ?? "";
+        const rightSite = asOptionalString(right.site_key)?.trim() ?? "";
+        return Number(Boolean(leftSite)) - Number(Boolean(rightSite));
+      })
+      .forEach((record) => {
+        const defaultProps = parseJsonIfString(record.default_props);
+        const sources = isRecord(defaultProps) && isRecord(defaultProps.sources)
+          ? defaultProps.sources
+          : {};
+        Object.entries(sources).forEach(([sourceKey, sourceConfig]) => {
+          if (sourceKey.trim() && isRecord(sourceConfig)) {
+            serverRenderSources.set(sourceKey.trim(), sourceConfig);
+          }
+        });
+      });
+  }
+
   const templateRefMap = new Map<string, Record<string, unknown>>();
   if (templateRefIds.length > 0) {
     const templateRefRecords = await fetchCollectionRecordsPaged(
@@ -4433,6 +4484,13 @@ async function fetchSectionsFromBlockCollections(
 
       const parsedProps = parseJsonIfString(record.props_json);
       const moduleProps = isRecord(parsedProps) ? parsedProps : {};
+      const sourceKey = asOptionalString(moduleProps.source)?.trim();
+      const resolvedModuleProps = moduleKey === "server-rendered-section" && sourceKey
+        ? {
+            ...moduleProps,
+            __serverRenderSource: serverRenderSources.get(sourceKey),
+          }
+        : moduleProps;
       return {
         hero: null,
         sections: [
@@ -4440,7 +4498,7 @@ async function fetchSectionsFromBlockCollections(
             ...record,
             id: asOptionalString(record.id) ?? block.item,
             module_key: moduleKey,
-            props_json: moduleProps,
+            props_json: resolvedModuleProps,
             slot: configuredSlot,
           },
         ],

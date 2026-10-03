@@ -856,6 +856,7 @@ export default function ShellBrowserNotifications({
   const publicKeyPromiseRef = useRef<Promise<string> | null>(null);
   const registrationPromiseRef = useRef<{ promise: Promise<BrowserNotificationState>; requestPermission: boolean } | null>(null);
   const keepAliveInFlightRef = useRef(false);
+  const refreshRecoveryAttemptedRef = useRef(false);
   const uiText = useMemo(
     () => getShellUiText(languageTag, uiTextOverrides),
     [languageTag, uiTextOverrides],
@@ -887,9 +888,9 @@ export default function ShellBrowserNotifications({
   const hydrateNotificationLinkSettings = useCallback(async (
     browserPush: BrowserPushState,
     user: NotificationUserHint,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     if (!browserPush.subscription_id || !browserPush.browser_installation_id) {
-      return;
+      return false;
     }
     const response = await requestJson<unknown>(browserSubscriptionDetailsEndpoint(
       browserPush.subscription_id,
@@ -901,9 +902,11 @@ export default function ShellBrowserNotifications({
     if (
       asString(body.browser_subscription_id) !== browserPush.subscription_id ||
       asString(body.browser_installation_id) !== browserPush.browser_installation_id ||
+      asString(body.status) !== "active" ||
+      asString(body.permission) !== "granted" ||
       !notificationLink
     ) {
-      return;
+      return false;
     }
     publishNotificationLinkSettings(normalizeNotificationLinkSettings(
       notificationLink,
@@ -911,7 +914,63 @@ export default function ShellBrowserNotifications({
       browserPush.browser_installation_id,
       authState.isAuthenticated,
     ));
+    return true;
   }, [authState.isAuthenticated, publishNotificationLinkSettings]);
+
+  const recoverBrowserSubscriptionAfterRefresh = useCallback(async (
+    browserPush: BrowserPushState,
+  ): Promise<void> => {
+    if (
+      browserPush.disabled_by_user ||
+      !browserPush.subscription_id ||
+      !browserPush.browser_installation_id ||
+      !browserPushPlatformSupported(browserPush) ||
+      browserPush.permission !== "granted"
+    ) {
+      return;
+    }
+
+    try {
+      const registration = await registerServiceWorker();
+      const subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        throw new Error("The saved browser push subscription is no longer available in this browser.");
+      }
+
+      const user = readUserHint(authState);
+      const resolved = await hydrateNotificationLinkSettings({
+        ...browserPush,
+        service_worker_ready: true,
+      }, user);
+      if (!resolved) {
+        throw new Error("The saved browser push subscription could not be verified as active.");
+      }
+
+      publishState(createState(withFallbackState({
+        ...browserPush,
+        supported: true,
+        available: true,
+        reason: "browser_push_restored",
+        permission: "granted",
+        service_worker_ready: true,
+        registration_status: "registered",
+        registration_error: null,
+        disabled_by_user: false,
+      }), authState));
+    } catch (error) {
+      publishState(createState(withFallbackState({
+        ...browserPush,
+        supported: browserPushPlatformSupported(browserPush),
+        available: false,
+        reason: "browser_subscription_refresh_recovery_failed",
+        registration_status: "failed",
+        registration_error: error instanceof Error
+          ? error.message
+          : "Unable to restore the saved browser push subscription.",
+        disabled_by_user: false,
+      }), authState));
+    }
+  }, [authState, hydrateNotificationLinkSettings, publishState]);
 
   const loadPublicKey = useCallback(async (): Promise<string> => {
     if (!publicKeyPromiseRef.current) {
@@ -1428,11 +1487,16 @@ export default function ShellBrowserNotifications({
       return;
     }
     const browserPush = createBaseBrowserPushState();
-    publishState(createState({
+    const initializedBrowserPush = withFallbackState({
       ...browserPush,
       supported: browserPushPlatformSupported(browserPush),
-    }, authState));
-  }, [authState, publishState]);
+    });
+    publishState(createState(initializedBrowserPush, authState));
+    if (!refreshRecoveryAttemptedRef.current && initializedBrowserPush.subscription_id) {
+      refreshRecoveryAttemptedRef.current = true;
+      void recoverBrowserSubscriptionAfterRefresh(initializedBrowserPush);
+    }
+  }, [authState, publishState, recoverBrowserSubscriptionAfterRefresh]);
 
   useEffect(() => {
     const user = readUserHint(authState);

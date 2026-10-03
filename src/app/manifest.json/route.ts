@@ -29,6 +29,7 @@ type WebAppManifestScreenshot = {
 };
 
 type WebAppManifest = {
+  id: string;
   name: string;
   short_name: string;
   description?: string;
@@ -140,14 +141,6 @@ function resolveManifestShortName(content: AppShellContent, name: string): strin
     : DEFAULT_SHORT_NAME;
 }
 
-function resolveStartUrl(content: AppShellContent): string {
-  const slug = normalizeCmsContentSlug(content.slug);
-  if (!slug || slug === "home") {
-    return "/";
-  }
-  return `/${slug}`;
-}
-
 export async function GET(request: NextRequest): Promise<Response> {
   const slug = normalizeCmsContentSlug(request.nextUrl.searchParams.get("slug"));
   const languageCode = resolveCmsLanguageFromAcceptLanguage(
@@ -156,6 +149,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const content = await fetchAppShellContent({ slug, languageCode });
   const name = resolveManifestName(content);
   const manifest: WebAppManifest = {
+    id: "/",
     name,
     short_name: resolveManifestShortName(content, name),
     ...(content.headDescription ? { description: content.headDescription } : {}),
@@ -165,7 +159,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     orientation: "portrait",
     display_override: ["standalone"],
     scope: "/",
-    start_url: resolveStartUrl(content),
+    start_url: "/",
     lang: content.resolvedLanguageCode ?? content.languageCode,
     icons: buildManifestIcons(content),
     screenshots: buildManifestScreenshots(content),

@@ -2210,6 +2210,9 @@ type ContentTemplatePageContext = {
 const CONTENT_TEMPLATE_TOKEN_PATTERN =
   /\{\{\s*(?:(content|props|system|cms|this)\.)?((?:\.\.\/)*@?[A-Za-z_][A-Za-z0-9_.-]*|(?:\.\.\/)*this|\.)\s*\}\}/g;
 const CONTENT_TEMPLATE_LOOKUP_PATTERN = /\{\{\s*lookup\s+([^{}]+?)\s*\}\}/g;
+const REQUEST_CONTEXT_TEMPLATE_PATTERN = /\{\{[\s\S]*?@root\.(?:page|request)(?:\.|\s|\})/;
+const REQUEST_TEMPLATE_PLACEHOLDER_PATTERN =
+  /<div\b[^>]*\bdata-cms-request-template="([^"]*)"[^>]*>\s*<\/div>/g;
 const CONTENT_TEMPLATE_EACH_START_PATTERN = new RegExp(
   String.raw`\{\{\s*#each\s+([^{}]+?)\s*\}\}`,
   "g",
@@ -3565,6 +3568,54 @@ function renderContentTemplateHtml(
   });
 }
 
+function renderRequestTemplatePlaceholder(
+  templateHtml: string,
+  content: Record<string, unknown>,
+  props: Record<string, unknown>,
+  system: Record<string, unknown>,
+  cms: Record<string, unknown>,
+): string {
+  const encoded = encodeURIComponent(JSON.stringify({
+    templateHtml,
+    content,
+    props,
+    system,
+    cms,
+  }));
+  return `<div class="cms-request-template" data-cms-request-template="${encoded}"></div>`;
+}
+
+export function renderRequestContextTemplates(
+  html: string,
+  page: Record<string, unknown>,
+): string {
+  if (!html.includes("data-cms-request-template=")) {
+    return html;
+  }
+  return html.replace(REQUEST_TEMPLATE_PLACEHOLDER_PATTERN, (_match, encoded: string) => {
+    try {
+      const payload = JSON.parse(decodeURIComponent(encoded)) as unknown;
+      if (!isRecord(payload) || typeof payload.templateHtml !== "string") {
+        return "";
+      }
+      const content = isRecord(payload.content) ? payload.content : {};
+      return renderContentTemplateString(payload.templateHtml, {
+        content,
+        props: isRecord(payload.props) ? payload.props : {},
+        system: isRecord(payload.system) ? payload.system : {},
+        cms: {
+          ...(isRecord(payload.cms) ? payload.cms : {}),
+          page,
+        },
+        current: content,
+      });
+    } catch (error) {
+      logError("request_context_template_render_failed", error);
+      return "";
+    }
+  });
+}
+
 export function renderCmsHandlebarsTemplate(
   templateHtml: string,
   content: Record<string, unknown>,
@@ -4581,13 +4632,24 @@ async function fetchSectionsFromBlockCollections(
         asOptionalString(record.template_key)?.trim()
         || asOptionalString(templateRecord?.template_key)?.trim()
         || "rich-text-body-v1";
-      const renderedHtml = renderContentTemplateHtml(
-        templateHtml,
-        contentJson,
-        propsJson,
-        contentTemplateSystemContext,
-        pageContext,
-      );
+      const renderedHtml = REQUEST_CONTEXT_TEMPLATE_PATTERN.test(templateHtml)
+        ? renderRequestTemplatePlaceholder(
+            templateHtml,
+            {
+              ...contentJson,
+              ...(pageContext.content ?? {}),
+            },
+            propsJson,
+            contentTemplateSystemContext,
+            pageContext.cms,
+          )
+        : renderContentTemplateHtml(
+            templateHtml,
+            contentJson,
+            propsJson,
+            contentTemplateSystemContext,
+            pageContext,
+          );
 
       return {
         hero: null,

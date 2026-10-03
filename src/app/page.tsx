@@ -3,6 +3,7 @@ import {
   fetchAppShellOriginContent,
   normalizeCmsContentSlug,
   resolveCmsLanguageFromAcceptLanguage,
+  renderRequestContextTemplates,
   type AppShellContent,
 } from "@lib/cms/directus";
 import packageJson from "../../package.json";
@@ -2073,15 +2074,20 @@ export default async function HomePage(props: PageProps) {
     }
     throw new Error(content.error ?? "No CMS HTML content is configured for this page.");
   }
-  const serverRenderedHtml = await renderServerRenderedSections(content.renderedHtml, {
+  const pagePath = content.slug === "home" ? "/" : `/${content.slug}`;
+  const pageUrl = resolvePageUrl(requestHeaders, pagePath, pageQuery);
+  const requestRenderedHtml = renderRequestContextTemplates(content.renderedHtml, {
     slug: content.slug,
     languageCode: content.resolvedLanguageCode ?? content.languageCode,
-    path: content.slug === "home" ? "/" : `/${content.slug}`,
-    url: resolvePageUrl(
-      requestHeaders,
-      content.slug === "home" ? "/" : `/${content.slug}`,
-      pageQuery,
-    ),
+    path: pagePath,
+    url: pageUrl,
+    query: pageQuery,
+  });
+  const serverRenderedHtml = await renderServerRenderedSections(requestRenderedHtml, {
+    slug: content.slug,
+    languageCode: content.resolvedLanguageCode ?? content.languageCode,
+    path: pagePath,
+    url: pageUrl,
     query: pageQuery,
     authorization:
       resolveBearerAuthorization(requestHeaders.get("authorization"))

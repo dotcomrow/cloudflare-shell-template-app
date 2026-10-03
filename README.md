@@ -96,6 +96,11 @@ uses `module_key: server-rendered-section` and supports these props:
   The guaranteed page values include `{{@root.page.path}}`,
   `{{@root.page.url}}`, `{{@root.page.query.category}}`, and
   `{{@root.page.query.q}}`.
+- Directus content templates that reference `@root.page` or `@root.request` are
+  stored in the D1 page cache as deferred template placeholders and evaluated
+  for each page request. After adding request-context expressions to an existing
+  template, run a purge-and-refresh so the old pre-rendered HTML is replaced by
+  the deferred form.
 - `onError` defaults to `fallback`; set it to `fail-page` when a backend failure
   should fail the whole page request.
 - If the incoming page request contains a valid `Authorization: Bearer ...`

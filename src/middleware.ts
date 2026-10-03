@@ -21,6 +21,7 @@ const DEFAULT_REFERRER_POLICY = "strict-origin-when-cross-origin";
 const DEFAULT_X_CONTENT_TYPE_OPTIONS = "nosniff";
 const DEFAULT_HSTS = "max-age=31536000; includeSubDomains; preload";
 const NONCE_REQUEST_HEADER = "x-nonce";
+const ORIGINAL_REQUEST_URL_HEADER = "x-suncoast-original-request-url";
 const ASSET_FILE_PATTERN =
   /\.(?:js|mjs|css|map|txt|xml|json|webmanifest|ico|png|jpg|jpeg|gif|webp|svg|avif|woff|woff2|ttf|otf|wasm)$/i;
 
@@ -346,6 +347,7 @@ export async function middleware(request: NextRequest) {
   const isDev = process.env.NODE_ENV === "development";
   const shouldApplyPageCsp = shouldApplyCsp(pathname);
   const requestHeaders = new Headers(request.headers);
+  requestHeaders.set(ORIGINAL_REQUEST_URL_HEADER, request.nextUrl.toString());
   const nonce = shouldApplyPageCsp ? crypto.randomUUID().replaceAll("-", "") : "";
   const cspHeader = shouldApplyPageCsp ? buildCspHeaderValue(nonce, isDev) : "";
 

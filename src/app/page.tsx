@@ -53,6 +53,7 @@ const GRAPHQL_AUTH_TOKEN_STORAGE_KEYS = [
   "access_token",
 ] as const;
 const AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY = "suncoast.auth.access_token";
+const ORIGINAL_REQUEST_URL_HEADER = "x-suncoast-original-request-url";
 
 function hasRenderableContent(content: AppShellContent): boolean {
   return content.renderedHtml.trim().length > 0;
@@ -75,9 +76,35 @@ function resolveCookieBearerAuthorization(value: string | undefined): string | u
   }
 }
 
+function queryRecordFromSearchParams(
+  searchParams: URLSearchParams,
+): Record<string, string | string[]> {
+  const query: Record<string, string | string[]> = {};
+  searchParams.forEach((value, key) => {
+    const existing = query[key];
+    if (existing === undefined) {
+      query[key] = value;
+    } else if (Array.isArray(existing)) {
+      existing.push(value);
+    } else {
+      query[key] = [existing, value];
+    }
+  });
+  return query;
+}
+
 async function resolvePageQuery(
   props: PageProps,
+  requestHeaders: Headers,
 ): Promise<Record<string, string | string[]>> {
+  const originalRequestUrl = requestHeaders.get(ORIGINAL_REQUEST_URL_HEADER)?.trim();
+  if (originalRequestUrl) {
+    try {
+      return queryRecordFromSearchParams(new URL(originalRequestUrl).searchParams);
+    } catch {
+      // Fall through to Next's searchParams representation.
+    }
+  }
   const searchParams = await props.searchParams;
   if (!searchParams) {
     return {};
@@ -87,6 +114,18 @@ async function resolvePageQuery(
       (entry): entry is [string, string | string[]] => entry[1] !== undefined,
     ),
   );
+}
+
+function resolveOriginalRequestUrl(requestHeaders: Headers): string | undefined {
+  const value = requestHeaders.get(ORIGINAL_REQUEST_URL_HEADER)?.trim();
+  if (!value) {
+    return undefined;
+  }
+  try {
+    return new URL(value).toString();
+  } catch {
+    return undefined;
+  }
 }
 
 function resolvePageUrl(
@@ -2065,7 +2104,7 @@ export default async function HomePage(props: PageProps) {
     requestHeaders.get("accept-language"),
   );
   const slug = await resolveRouteSlug(props);
-  const pageQuery = await resolvePageQuery(props);
+  const pageQuery = await resolvePageQuery(props, requestHeaders);
   const content = await resolvePageContent(slug, languageCode);
 
   if (content.renderedHtml.trim().length === 0) {
@@ -2075,7 +2114,8 @@ export default async function HomePage(props: PageProps) {
     throw new Error(content.error ?? "No CMS HTML content is configured for this page.");
   }
   const pagePath = content.slug === "home" ? "/" : `/${content.slug}`;
-  const pageUrl = resolvePageUrl(requestHeaders, pagePath, pageQuery);
+  const pageUrl = resolveOriginalRequestUrl(requestHeaders)
+    ?? resolvePageUrl(requestHeaders, pagePath, pageQuery);
   const requestRenderedHtml = renderRequestContextTemplates(content.renderedHtml, {
     slug: content.slug,
     languageCode: content.resolvedLanguageCode ?? content.languageCode,

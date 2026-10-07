@@ -115,6 +115,66 @@ uses `module_key: server-rendered-section` and supports these props:
 - Backend HTML is trusted server output. Only configure renderers that are
   authorized to supply page markup.
 
+### Request-time CMS update template function
+
+An approved `cms_template_functions` record can populate `system.*` with CMS
+updates at page-request time. This mode does not give CMS JavaScript access to
+`fetch`. It uses a server-owned allowlist; the only currently allowed service is
+`cms_updates`, which always calls the existing `GRAPHQL` service binding and the
+fixed `gravitee_cms_content_resolver_api_list_cms_updates_updates_get` action.
+
+Configure the Directus record as follows:
+
+- `status`: `published`
+- `review_status`: `approved`
+- `function_kind`: `outbound`
+- `token_key`: for example, `system.updates`
+- `function_config`:
+
+```json
+{
+  "outbound": {
+    "service": "cms_updates",
+    "query": {
+      "category": "{{@root.page.query.category}}",
+      "q": "{{@root.page.query.q}}",
+      "limit": 20,
+      "offset": 0
+    }
+  }
+}
+```
+
+Only `service` and `query` are accepted under `outbound`; only `category`, `q`,
+`limit`, and `offset` are accepted under `query`. `limit` must be an integer from
+1 through 100, and `offset` must be an integer from 0 through 100000. Missing or
+empty `category` and `q` values are omitted. Exact request-context expressions
+preserve repeated query-string values as arrays.
+
+The cached page contains only a deferred descriptor. The `GRAPHQL` request and
+request-dependent substitutions happen while serving the page. If the current
+request has an SSR bearer token, it is forwarded only in the service-binding
+request's `Authorization` header. It is not added to Directus data, function
+configuration, template context, generated HTML, POST variables, or logs.
+
+The action result is assigned directly to the configured token:
+
+```handlebars
+{{#each system.updates.items}}
+  <article>
+    <h2><a href="{{href}}">{{title}}</a></h2>
+    <p>{{summary}}</p>
+  </article>
+{{/each}}
+
+<p>Total: {{system.updates.pagination.total}}</p>
+```
+
+Failures are logged with only the token key, fixed service name, sanitized error
+code, and optional HTTP status. Rendering continues with an empty `items` array
+and zero-total pagination. The outbound request has a five-second timeout, a
+one-MiB response limit, rejects redirects, and accepts JSON responses only.
+
 ## Server-side browser log ingress
 
 - Browser logger calls in the shell send structured payloads to `POST /api/log/events`.

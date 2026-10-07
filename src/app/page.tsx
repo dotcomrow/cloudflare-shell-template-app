@@ -2116,24 +2116,29 @@ export default async function HomePage(props: PageProps) {
   const pagePath = content.slug === "home" ? "/" : `/${content.slug}`;
   const pageUrl = resolveOriginalRequestUrl(requestHeaders)
     ?? resolvePageUrl(requestHeaders, pagePath, pageQuery);
-  const requestRenderedHtml = renderRequestContextTemplates(content.renderedHtml, {
-    slug: content.slug,
-    languageCode: content.resolvedLanguageCode ?? content.languageCode,
-    path: pagePath,
-    url: pageUrl,
-    query: pageQuery,
-  });
+  const authorization =
+    resolveBearerAuthorization(requestHeaders.get("authorization"))
+    ?? resolveCookieBearerAuthorization(
+      requestCookies.get(SSR_ACCESS_TOKEN_COOKIE_NAME)?.value,
+    );
+  const requestRenderedHtml = await renderRequestContextTemplates(
+    content.renderedHtml,
+    {
+      slug: content.slug,
+      languageCode: content.resolvedLanguageCode ?? content.languageCode,
+      path: pagePath,
+      url: pageUrl,
+      query: pageQuery,
+    },
+    authorization,
+  );
   const serverRenderedHtml = await renderServerRenderedSections(requestRenderedHtml, {
     slug: content.slug,
     languageCode: content.resolvedLanguageCode ?? content.languageCode,
     path: pagePath,
     url: pageUrl,
     query: pageQuery,
-    authorization:
-      resolveBearerAuthorization(requestHeaders.get("authorization"))
-      ?? resolveCookieBearerAuthorization(
-        requestCookies.get(SSR_ACCESS_TOKEN_COOKIE_NAME)?.value,
-      ),
+    authorization,
   });
   const renderedHtml = ensureRenderedScriptNonces(serverRenderedHtml, nonce);
   if (!content.themeMode || !content.themeSwitcherPosition || !content.themeSwitcherDockDirection) {

@@ -102,6 +102,11 @@ import {
   extractHomepageSections,
   renderLayoutTemplateHtml,
 } from "./directus/render";
+import {
+  createTemplateFunctionOutboundDescriptor,
+  resolveTemplateFunctionOutboundValues,
+  templateReferencesTemplateFunctionOutbound,
+} from "./template-function-outbound";
 import type {
   AppShellCacheVersion,
   AppShellCachePurgeOptions,
@@ -3272,6 +3277,23 @@ async function resolveTemplateFunctionValue(
   const parsedConfig = parseJsonIfString(record.function_config);
   const functionConfig = isRecord(parsedConfig) ? parsedConfig : {};
 
+  if (functionKind === "outbound") {
+    if (reviewStatus !== "approved") {
+      logDebug("template_function_outbound_not_approved", {
+        tokenKey,
+        reviewStatus,
+      });
+      return undefined;
+    }
+    const descriptor = createTemplateFunctionOutboundDescriptor(functionConfig);
+    if (!descriptor) {
+      logDebug("template_function_outbound_invalid_config", {
+        tokenKey,
+      });
+    }
+    return descriptor;
+  }
+
   if (functionKind === "builtin") {
     const value = evaluateBuiltinTemplateFunction(handlerKey, functionConfig, queryConfig);
     if (value === undefined) {
@@ -3585,24 +3607,41 @@ function renderRequestTemplatePlaceholder(
   return `<div class="cms-request-template" data-cms-request-template="${encoded}"></div>`;
 }
 
-export function renderRequestContextTemplates(
+export async function renderRequestContextTemplates(
   html: string,
   page: Record<string, unknown>,
-): string {
+  authorization?: string,
+): Promise<string> {
   if (!html.includes("data-cms-request-template=")) {
     return html;
   }
-  return html.replace(REQUEST_TEMPLATE_PLACEHOLDER_PATTERN, (_match, encoded: string) => {
+  const matches = [...html.matchAll(new RegExp(REQUEST_TEMPLATE_PLACEHOLDER_PATTERN.source, "g"))];
+  if (matches.length === 0) {
+    return html;
+  }
+  const memo = new Map<string, Promise<unknown>>();
+  const replacements = await Promise.all(matches.map(async (match) => {
+    const encoded = match[1] ?? "";
     try {
       const payload = JSON.parse(decodeURIComponent(encoded)) as unknown;
       if (!isRecord(payload) || typeof payload.templateHtml !== "string") {
         return "";
       }
       const content = isRecord(payload.content) ? payload.content : {};
+      const system = await resolveTemplateFunctionOutboundValues(
+        isRecord(payload.system) ? payload.system : {},
+        { page, authorization },
+        {
+          graphql: getGraphQLServiceBinding(),
+          logError: ({ event, ...details }) => logError(event, new Error(details.code ?? "failed"), details),
+        },
+        memo,
+        "system",
+      );
       return renderContentTemplateString(payload.templateHtml, {
         content,
         props: isRecord(payload.props) ? payload.props : {},
-        system: isRecord(payload.system) ? payload.system : {},
+        system: isRecord(system) ? system : {},
         cms: {
           ...(isRecord(payload.cms) ? payload.cms : {}),
           page,
@@ -3613,7 +3652,15 @@ export function renderRequestContextTemplates(
       logError("request_context_template_render_failed", error);
       return "";
     }
+  }));
+  let rendered = "";
+  let cursor = 0;
+  matches.forEach((match, index) => {
+    const matchIndex = match.index ?? cursor;
+    rendered += html.slice(cursor, matchIndex) + replacements[index];
+    cursor = matchIndex + match[0].length;
   });
+  return rendered + html.slice(cursor);
 }
 
 export function renderCmsHandlebarsTemplate(
@@ -4632,7 +4679,13 @@ async function fetchSectionsFromBlockCollections(
         asOptionalString(record.template_key)?.trim()
         || asOptionalString(templateRecord?.template_key)?.trim()
         || "rich-text-body-v1";
-      const renderedHtml = REQUEST_CONTEXT_TEMPLATE_PATTERN.test(templateHtml)
+      const renderedHtml = (
+        REQUEST_CONTEXT_TEMPLATE_PATTERN.test(templateHtml)
+        || templateReferencesTemplateFunctionOutbound(
+          templateHtml,
+          contentTemplateSystemContext,
+        )
+      )
         ? renderRequestTemplatePlaceholder(
             templateHtml,
             {

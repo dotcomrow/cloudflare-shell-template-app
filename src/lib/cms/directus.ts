@@ -107,6 +107,7 @@ import {
   resolveTemplateFunctionOutboundValues,
   templateReferencesTemplateFunctionOutbound,
 } from "./template-function-outbound";
+import { readGraphQLResponseBody } from "./graphql-response";
 import type {
   AppShellCacheVersion,
   AppShellCachePurgeOptions,
@@ -1794,9 +1795,19 @@ function buildGraphQLRequestTarget(baseTarget: string, attempt: number): string 
   }
 }
 
+export type ExecuteGraphQLOptions = {
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  requireJson?: boolean;
+  rejectRedirects?: boolean;
+  sanitizeErrors?: boolean;
+  authorization?: string;
+};
+
 export async function executeGraphQL<TData>(
   query: string,
   variables: Record<string, unknown>,
+  options: ExecuteGraphQLOptions = {},
 ): Promise<TData> {
   const configuredEndpoint = (process.env.DIRECTUS_GRAPHQL_ENDPOINT ?? "").trim();
   const serviceBindingTarget =
@@ -1819,7 +1830,20 @@ export async function executeGraphQL<TData>(
   let lastError: Error | null = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const authHeaders = await buildHeaders();
+    const requestAuthorization = typeof options.authorization === "string"
+      && /^Bearer\s+\S+$/i.test(options.authorization.trim())
+      ? options.authorization.trim()
+      : undefined;
+    const authHeaders = requestAuthorization
+      ? {
+          headers: {
+            "content-type": "application/json",
+            authorization: requestAuthorization,
+          },
+          authMode: "bearer" as const,
+          hasClientHeaders: false,
+        }
+      : await buildHeaders();
     const requestTarget = buildGraphQLRequestTarget(target, attempt);
     const requestInit: RequestInit = {
       method: "POST",
@@ -1831,6 +1855,10 @@ export async function executeGraphQL<TData>(
       },
       body: JSON.stringify({ query, variables }),
       cache: "no-store",
+      ...(options.rejectRedirects ? { redirect: "error" as const } : {}),
+      ...(options.timeoutMs
+        ? { signal: AbortSignal.timeout(Math.max(100, Math.min(30_000, options.timeoutMs))) }
+        : {}),
     };
 
     logDebug("graphql_request_start", {
@@ -1850,7 +1878,10 @@ export async function executeGraphQL<TData>(
         : await fetch(requestTarget, requestInit);
     } catch (error) {
       const retryable = attempt < maxAttempts;
-      logError("graphql_request_transport_failed", error, {
+      const loggedError = options.sanitizeErrors
+        ? new Error("GraphQL request transport failed.")
+        : error;
+      logError("graphql_request_transport_failed", loggedError, {
         attempt,
         maxAttempts,
         target: requestTarget,
@@ -1860,24 +1891,33 @@ export async function executeGraphQL<TData>(
         await wait(retryBaseMs * 2 ** (attempt - 1));
         continue;
       }
-      throw error instanceof Error ? error : new Error(stringifyError(error));
+      throw options.sanitizeErrors
+        ? new Error("GraphQL request transport failed.")
+        : error instanceof Error ? error : new Error(stringifyError(error));
     }
 
     logDebug("graphql_response_received", { status: response.status, attempt, maxAttempts });
 
     if (!response.ok) {
-      const body = await response.text();
-      const retryableStatus = RETRYABLE_GRAPHQL_STATUS_CODES.has(response.status);
+      let body = "";
+      if (options.sanitizeErrors) {
+        await response.body?.cancel();
+      } else {
+        body = await response.text();
+      }
+      const retryableStatus =
+        (response.status === 401 && !requestAuthorization)
+        || RETRYABLE_GRAPHQL_STATUS_CODES.has(response.status);
       const retryable = retryableStatus && attempt < maxAttempts;
 
-      if (response.status === 401) {
+      if (response.status === 401 && !requestAuthorization) {
         // Force next attempt to mint a fresh token.
         cachedAccessToken = null;
       }
 
-      const error = new Error(
-        `GraphQL request failed with HTTP ${response.status}: ${body.slice(0, 400)}`,
-      );
+      const error = new Error(options.sanitizeErrors
+        ? `GraphQL request failed with HTTP ${response.status}.`
+        : `GraphQL request failed with HTTP ${response.status}: ${body.slice(0, 400)}`);
       lastError = error;
       logError("graphql_request_failed", error, {
         status: response.status,
@@ -1895,24 +1935,34 @@ export async function executeGraphQL<TData>(
 
     let payload: GraphQLPayload<TData>;
     try {
-      payload = (await response.json()) as GraphQLPayload<TData>;
+      payload = JSON.parse(
+        await readGraphQLResponseBody(response, options),
+      ) as GraphQLPayload<TData>;
     } catch (error) {
       const retryable = attempt < maxAttempts;
-      logError("graphql_response_parse_failed", error, {
-        attempt,
-        maxAttempts,
-        target: requestTarget,
-        retryable,
-      });
+      logError(
+        "graphql_response_parse_failed",
+        options.sanitizeErrors ? new Error("GraphQL response validation failed.") : error,
+        {
+          attempt,
+          maxAttempts,
+          target: requestTarget,
+          retryable,
+        },
+      );
       if (retryable) {
         await wait(retryBaseMs * 2 ** (attempt - 1));
         continue;
       }
-      throw error instanceof Error ? error : new Error("GraphQL response JSON parse failed.");
+      throw options.sanitizeErrors
+        ? new Error("GraphQL response validation failed.")
+        : error instanceof Error ? error : new Error("GraphQL response JSON parse failed.");
     }
 
     if (payload.errors?.length) {
-      const message = payload.errors.map((entry) => entry.message).join("; ");
+      const message = options.sanitizeErrors
+        ? "GraphQL response contained errors."
+        : payload.errors.map((entry) => entry.message).join("; ");
       const retryableError = payload.errors.some((entry) =>
         isTransientGraphQLErrorMessage(entry.message),
       );
@@ -3632,7 +3682,7 @@ export async function renderRequestContextTemplates(
         isRecord(payload.system) ? payload.system : {},
         { page, authorization },
         {
-          graphql: getGraphQLServiceBinding(),
+          executeGraphQL,
           logError: ({ event, ...details }) => logError(event, new Error(details.code ?? "failed"), details),
         },
         memo,

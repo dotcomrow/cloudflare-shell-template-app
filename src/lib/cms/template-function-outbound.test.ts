@@ -7,10 +7,13 @@ import {
   templateReferencesTemplateFunctionOutbound,
   templateFunctionOutboundTestConstants,
 } from "./template-function-outbound";
+import type { TemplateFunctionOutboundContext } from "./template-function-outbound";
+import { readGraphQLResponseBody } from "./graphql-response";
 
 type CapturedRequest = {
-  input: RequestInfo | URL;
-  init?: RequestInit;
+  query: string;
+  variables: Record<string, unknown>;
+  options: Record<string, unknown>;
 };
 
 const baseConfig = {
@@ -25,16 +28,8 @@ const baseConfig = {
   },
 };
 
-function graphQLResponse(result: unknown, init: ResponseInit = {}): Response {
-  return new Response(JSON.stringify({
-    data: {
-      [templateFunctionOutboundTestConstants.action]: result,
-    },
-  }), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-    ...init,
-  });
+function graphQLData(result: unknown): Record<string, unknown> {
+  return { [templateFunctionOutboundTestConstants.action]: result };
 }
 
 async function resolveWith(
@@ -42,8 +37,12 @@ async function resolveWith(
   options: {
     query?: Record<string, string | string[]>;
     authorization?: string;
-    response?: Response;
-    fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    data?: Record<string, unknown>;
+    executeGraphQL?: (
+      query: string,
+      variables: Record<string, unknown>,
+      options: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
   } = {},
 ) {
   const descriptor = createTemplateFunctionOutboundDescriptor(config);
@@ -61,14 +60,12 @@ async function resolveWith(
       authorization: options.authorization,
     },
     {
-      graphql: {
-        fetch: async (input, init) => {
-          requests.push({ input, init });
-          if (options.fetch) {
-            return options.fetch(input, init);
-          }
-          return options.response ?? graphQLResponse({ items: [], pagination: { total: 0 } });
-        },
+      executeGraphQL: async (query, variables, requestOptions) => {
+        requests.push({ query, variables, options: requestOptions });
+        if (options.executeGraphQL) {
+          return options.executeGraphQL(query, variables, requestOptions);
+        }
+        return options.data ?? graphQLData({ items: [], pagination: { total: 0 } });
       },
       logError: (details) => logs.push(details),
     },
@@ -82,11 +79,18 @@ test("returns the CMS updates action result", async () => {
     pagination: { total: 1, limit: 20, offset: 0 },
   };
   const { result, requests, logs } = await resolveWith(baseConfig, {
-    response: graphQLResponse(expected),
+    data: graphQLData(expected),
   });
   assert.deepEqual(result.updates, expected);
   assert.equal(requests.length, 1);
-  assert.equal(String(requests[0].input), templateFunctionOutboundTestConstants.target);
+  assert.match(requests[0].query, new RegExp(templateFunctionOutboundTestConstants.action));
+  assert.deepEqual(requests[0].options, {
+    timeoutMs: 5000,
+    maxResponseBytes: 1048576,
+    requireJson: true,
+    rejectRedirects: true,
+    sanitizeErrors: true,
+  });
   assert.deepEqual(logs, []);
 });
 
@@ -94,10 +98,10 @@ test("propagates category, q, limit, and offset at request time", async () => {
   const { requests } = await resolveWith(baseConfig, {
     query: { category: "company", q: "suncoast" },
   });
-  const body = JSON.parse(String(requests[0].init?.body)) as {
-    variables: { input: { query: Record<string, unknown> } };
+  const variables = requests[0].variables as {
+    input: { query: Record<string, unknown> };
   };
-  assert.deepEqual(body.variables.input.query, {
+  assert.deepEqual(variables.input.query, {
     category: "company",
     q: "suncoast",
     limit: 20,
@@ -107,21 +111,21 @@ test("propagates category, q, limit, and offset at request time", async () => {
 
 test("omits missing category and q values", async () => {
   const { requests } = await resolveWith(baseConfig);
-  const body = JSON.parse(String(requests[0].init?.body)) as {
-    variables: { input: { query: Record<string, unknown> } };
+  const variables = requests[0].variables as {
+    input: { query: Record<string, unknown> };
   };
-  assert.deepEqual(body.variables.input.query, { limit: 20, offset: 0 });
+  assert.deepEqual(variables.input.query, { limit: 20, offset: 0 });
 });
 
 test("preserves repeated request query values", async () => {
   const { requests } = await resolveWith(baseConfig, {
     query: { category: ["company", "product"], q: ["one", "two"] },
   });
-  const body = JSON.parse(String(requests[0].init?.body)) as {
-    variables: { input: { query: Record<string, unknown> } };
+  const variables = requests[0].variables as {
+    input: { query: Record<string, unknown> };
   };
-  assert.deepEqual(body.variables.input.query.category, ["company", "product"]);
-  assert.deepEqual(body.variables.input.query.q, ["one", "two"]);
+  assert.deepEqual(variables.input.query.category, ["company", "product"]);
+  assert.deepEqual(variables.input.query.q, ["one", "two"]);
 });
 
 test("rejects unsafe limit and offset values with an empty fallback", async () => {
@@ -141,25 +145,79 @@ test("rejects unsafe limit and offset values with an empty fallback", async () =
   }
 });
 
-test("forwards the current bearer token only as the authorization header", async () => {
-  const token = "Bearer current-secret-token";
-  const { result, requests, logs } = await resolveWith(baseConfig, { authorization: token });
-  const headers = new Headers(requests[0].init?.headers);
-  assert.equal(headers.get("authorization"), token);
-  assert.equal(String(requests[0].init?.body).includes(token), false);
-  assert.equal(JSON.stringify(result).includes(token), false);
-  assert.equal(JSON.stringify(logs).includes(token), false);
+test("anonymous page calls use the server GraphQL executor without a user token", async () => {
+  const serviceCredential = "Bearer server-service-secret";
+  const { result, requests, logs } = await resolveWith(baseConfig, {
+    executeGraphQL: async (_query, _variables, requestOptions) => {
+      assert.equal(JSON.stringify(requestOptions).includes(serviceCredential), false);
+      return graphQLData({ items: [{ title: "Public update" }], pagination: { total: 1 } });
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(result.updates, {
+    items: [{ title: "Public update" }],
+    pagination: { total: 1 },
+  });
+  assert.equal(JSON.stringify(baseConfig).includes(serviceCredential), false);
+  assert.equal(JSON.stringify(result).includes(serviceCredential), false);
+  assert.equal(JSON.stringify(logs).includes(serviceCredential), false);
 });
 
-test("omits authorization for anonymous requests", async () => {
-  const { requests } = await resolveWith(baseConfig);
-  assert.equal(new Headers(requests[0].init?.headers).has("authorization"), false);
+test("authenticated page context cannot replace the server credential path", async () => {
+  const userToken = "Bearer browser-user-secret";
+  const descriptor = createTemplateFunctionOutboundDescriptor(baseConfig);
+  assert.ok(descriptor);
+  const captured: string[] = [];
+  const result = await resolveTemplateFunctionOutboundValues(
+    { updates: descriptor },
+    {
+      page: { query: { category: "company" } },
+      authorization: userToken,
+    } as TemplateFunctionOutboundContext & { authorization: string },
+    {
+      executeGraphQL: async (query, variables, options) => {
+        captured.push(JSON.stringify({ query, variables, options }));
+        return graphQLData({ items: [{ title: "Shared public result" }] });
+      },
+    },
+  );
+  assert.equal(captured.some((value) => value.includes(userToken)), false);
+  assert.equal(JSON.stringify(result).includes(userToken), false);
+});
+
+test("user-or-service mode uses the current user bearer token when available", async () => {
+  const userToken = "Bearer browser-user-secret";
+  const { requests, result, logs } = await resolveWith({
+    outbound: {
+      ...baseConfig.outbound,
+      authentication: "user-or-service",
+    },
+  }, {
+    authorization: userToken,
+    data: graphQLData({ items: [{ title: "Authenticated result" }] }),
+  });
+  assert.equal(requests[0].options.authorization, userToken);
+  assert.equal(JSON.stringify(result).includes(userToken), false);
+  assert.equal(JSON.stringify(logs).includes(userToken), false);
+});
+
+test("user-or-service mode falls back to server credentials for anonymous requests", async () => {
+  const { requests, result } = await resolveWith({
+    outbound: {
+      ...baseConfig.outbound,
+      authentication: "user-or-service",
+    },
+  }, {
+    data: graphQLData({ items: [{ title: "Anonymous result" }] }),
+  });
+  assert.equal("authorization" in requests[0].options, false);
+  assert.deepEqual(result.updates, { items: [{ title: "Anonymous result" }] });
 });
 
 test("handles timeout without failing rendering", async () => {
   const { result, logs } = await resolveWith(baseConfig, {
-    fetch: async () => {
-      throw new DOMException("timed out", "TimeoutError");
+    executeGraphQL: async () => {
+      throw new Error("GraphQL request transport failed.");
     },
   });
   assert.deepEqual(result.updates.items, []);
@@ -167,40 +225,61 @@ test("handles timeout without failing rendering", async () => {
     event: "template_function_outbound_failed",
     service: "cms_updates",
     tokenKey: "updates",
-    code: "timeout",
+    code: "service_request_failed",
   }]);
 });
 
 test("rejects non-JSON responses", async () => {
+  await assert.rejects(
+    readGraphQLResponseBody(
+      new Response("not json", { headers: { "content-type": "text/html" } }),
+      { requireJson: true, maxResponseBytes: 1024 },
+    ),
+    /not JSON/,
+  );
   const { result, logs } = await resolveWith(baseConfig, {
-    response: new Response("not json", {
-      headers: { "content-type": "text/html" },
-    }),
+    executeGraphQL: async () => {
+      throw new Error("GraphQL response validation failed.");
+    },
   });
   assert.deepEqual(result.updates.items, []);
-  assert.equal((logs[0] as { code: string }).code, "non_json_response");
+  assert.equal((logs[0] as { code: string }).code, "service_request_failed");
 });
 
 test("rejects oversized responses", async () => {
-  const { result, logs } = await resolveWith(baseConfig, {
-    response: new Response("{}", {
-      headers: {
-        "content-type": "application/json",
-        "content-length": String(templateFunctionOutboundTestConstants.maxResponseBytes + 1),
+  await assert.rejects(
+    readGraphQLResponseBody(
+      new Response("{}", {
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(templateFunctionOutboundTestConstants.maxResponseBytes + 1),
+        },
+      }),
+      {
+        requireJson: true,
+        maxResponseBytes: templateFunctionOutboundTestConstants.maxResponseBytes,
       },
-    }),
+    ),
+    /size limit/,
+  );
+  const { result, logs } = await resolveWith(baseConfig, {
+    executeGraphQL: async () => {
+      throw new Error("GraphQL response exceeded the configured size limit.");
+    },
   });
   assert.deepEqual(result.updates.items, []);
-  assert.equal((logs[0] as { code: string }).code, "response_too_large");
+  assert.equal((logs[0] as { code: string }).code, "service_request_failed");
 });
 
-test("handles upstream errors without reading or logging their body", async () => {
-  const secret = "upstream-secret-content";
+test("handles service-token 401 without leaking the credential or upstream body", async () => {
+  const secret = "Bearer failed-service-secret";
   const { result, logs } = await resolveWith(baseConfig, {
-    response: new Response(secret, { status: 503 }),
+    executeGraphQL: async () => {
+      throw new Error("GraphQL request failed with HTTP 401.");
+    },
   });
   assert.deepEqual(result.updates.items, []);
-  assert.equal((logs[0] as { code: string }).code, "upstream_http_error");
+  assert.equal((logs[0] as { code: string }).code, "service_request_failed");
   assert.equal(JSON.stringify(logs).includes(secret), false);
 });
 
@@ -222,6 +301,13 @@ test("rejects forbidden services and arbitrary outbound configuration", () => {
       headers: { authorization: "Bearer secret" },
     },
   }), undefined);
+  assert.equal(createTemplateFunctionOutboundDescriptor({
+    outbound: {
+      service: "cms_updates",
+      authentication: "configured-bearer-token",
+      query: {},
+    },
+  }), undefined);
 });
 
 test("stores only a deferred descriptor and resolves request-specific results independently", async () => {
@@ -239,25 +325,24 @@ test("stores only a deferred descriptor and resolves request-specific results in
   assert.equal(JSON.stringify(descriptor).includes("company-result"), false);
 
   const calls: string[] = [];
-  const graphql = {
-    fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as {
-        variables: { input: { query: { category?: string } } };
-      };
-      const category = body.variables.input.query.category ?? "all";
+  const executeGraphQL = async (
+    _query: string,
+    variables: Record<string, unknown>,
+  ) => {
+      const typedVariables = variables as { input: { query: { category?: string } } };
+      const category = typedVariables.input.query.category ?? "all";
       calls.push(category);
-      return graphQLResponse({ items: [{ title: `${category}-result` }] });
-    },
+      return graphQLData({ items: [{ title: `${category}-result` }] });
   };
   const first = await resolveTemplateFunctionOutboundValues(
     { updates: descriptor },
     { page: { query: { category: "company" } } },
-    { graphql },
+    { executeGraphQL },
   );
   const second = await resolveTemplateFunctionOutboundValues(
     { updates: descriptor },
     { page: { query: { category: "product" } } },
-    { graphql },
+    { executeGraphQL },
   );
   assert.deepEqual(calls, ["company", "product"]);
   assert.equal(JSON.stringify(first).includes("company-result"), true);

@@ -1,14 +1,17 @@
-import type { ServiceBindingFetcher } from "./directus/types";
-
 const OUTBOUND_DESCRIPTOR_KEY = "__suncoastCmsTemplateFunctionOutbound";
 const CMS_UPDATES_SERVICE = "cms_updates";
-const CMS_UPDATES_GRAPHQL_TARGET = "https://graphql.internal/graphql";
 const CMS_UPDATES_ACTION = "gravitee_cms_content_resolver_api_list_cms_updates_updates_get";
 const CMS_UPDATES_TIMEOUT_MS = 5_000;
 const CMS_UPDATES_MAX_RESPONSE_BYTES = 1_048_576;
 const CMS_UPDATES_DEFAULT_LIMIT = 20;
 const CMS_UPDATES_MAX_LIMIT = 100;
 const CMS_UPDATES_MAX_OFFSET = 100_000;
+const SERVICE_AUTHENTICATION = "service";
+const USER_OR_SERVICE_AUTHENTICATION = "user-or-service";
+
+export type TemplateFunctionOutboundAuthentication =
+  | typeof SERVICE_AUTHENTICATION
+  | typeof USER_OR_SERVICE_AUTHENTICATION;
 
 const CMS_UPDATES_MUTATION = `
   mutation SearchCmsUpdates($input: json) {
@@ -38,7 +41,18 @@ export type TemplateFunctionOutboundContext = {
 };
 
 export type TemplateFunctionOutboundDependencies = {
-  graphql?: ServiceBindingFetcher;
+  executeGraphQL?: (
+    query: string,
+    variables: Record<string, unknown>,
+    options: {
+      timeoutMs: number;
+      maxResponseBytes: number;
+      requireJson: true;
+      rejectRedirects: true;
+      sanitizeErrors: true;
+      authorization?: string;
+    },
+  ) => Promise<Record<string, unknown>>;
   logError?: (details: OutboundLogDetails) => void;
 };
 
@@ -60,8 +74,51 @@ function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-function isBearerAuthorization(value: unknown): value is string {
-  return typeof value === "string" && /^Bearer\s+\S+$/i.test(value.trim());
+function asBearerAuthorization(value: unknown): string | undefined {
+  const candidate = asNonEmptyString(value);
+  return candidate && /^Bearer\s+\S+$/i.test(candidate) ? candidate : undefined;
+}
+
+function normalizeAuthenticationMode(
+  value: unknown,
+): TemplateFunctionOutboundAuthentication | undefined {
+  if (value === undefined || value === null || value === "") {
+    return SERVICE_AUTHENTICATION;
+  }
+  return value === SERVICE_AUTHENTICATION || value === USER_OR_SERVICE_AUTHENTICATION
+    ? value
+    : undefined;
+}
+
+function buildOutboundExecutionOptions(
+  authentication: TemplateFunctionOutboundAuthentication,
+  context: TemplateFunctionOutboundContext,
+): Parameters<NonNullable<TemplateFunctionOutboundDependencies["executeGraphQL"]>>[2] {
+  const userAuthorization = authentication === USER_OR_SERVICE_AUTHENTICATION
+    ? asBearerAuthorization(context.authorization)
+    : undefined;
+  return {
+    timeoutMs: CMS_UPDATES_TIMEOUT_MS,
+    maxResponseBytes: CMS_UPDATES_MAX_RESPONSE_BYTES,
+    requireJson: true,
+    rejectRedirects: true,
+    sanitizeErrors: true,
+    ...(userAuthorization ? { authorization: userAuthorization } : {}),
+  };
+}
+
+async function executeOutboundGraphQL(
+  query: string,
+  variables: Record<string, unknown>,
+  authentication: TemplateFunctionOutboundAuthentication,
+  context: TemplateFunctionOutboundContext,
+  executeGraphQL: NonNullable<TemplateFunctionOutboundDependencies["executeGraphQL"]>,
+): Promise<Record<string, unknown>> {
+  return executeGraphQL(
+    query,
+    variables,
+    buildOutboundExecutionOptions(authentication, context),
+  );
 }
 
 function readPath(value: unknown, path: string): unknown {
@@ -213,56 +270,11 @@ function emptyCmsUpdatesResult(query: Record<string, unknown> = {}): Record<stri
   };
 }
 
-async function readBoundedJson(response: Response): Promise<unknown> {
-  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
-  if (!contentType.includes("application/json") && !contentType.includes("+json")) {
-    throw new OutboundRequestError("non_json_response", response.status);
-  }
-  const declaredLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > CMS_UPDATES_MAX_RESPONSE_BYTES) {
-    throw new OutboundRequestError("response_too_large", response.status);
-  }
-
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new OutboundRequestError("missing_response_body", response.status);
-  }
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    size += value.byteLength;
-    if (size > CMS_UPDATES_MAX_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new OutboundRequestError("response_too_large", response.status);
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(body)) as unknown;
-  } catch {
-    throw new OutboundRequestError("invalid_json_response", response.status);
-  }
-}
-
-function extractCmsUpdatesResult(payload: unknown): unknown {
-  if (!isRecord(payload)) {
+function extractCmsUpdatesResult(data: unknown): unknown {
+  if (!isRecord(data)) {
     throw new OutboundRequestError("invalid_graphql_response");
   }
-  if (Array.isArray(payload.errors) && payload.errors.length > 0) {
-    throw new OutboundRequestError("graphql_errors");
-  }
-  const data = isRecord(payload.data) ? payload.data : undefined;
-  let result = data?.[CMS_UPDATES_ACTION];
+  let result = data[CMS_UPDATES_ACTION];
   if (typeof result === "string") {
     try {
       result = JSON.parse(result) as unknown;
@@ -278,42 +290,23 @@ function extractCmsUpdatesResult(payload: unknown): unknown {
 
 async function callCmsUpdates(
   configuredQuery: Record<string, unknown>,
+  authentication: TemplateFunctionOutboundAuthentication,
   context: TemplateFunctionOutboundContext,
-  graphql: ServiceBindingFetcher,
+  executeGraphQL: NonNullable<TemplateFunctionOutboundDependencies["executeGraphQL"]>,
 ): Promise<{ result: unknown; query: Record<string, unknown> }> {
   const query = buildCmsUpdatesQuery(configuredQuery, context.page);
-  const headers = new Headers({
-    accept: "application/json",
-    "content-type": "application/json",
-  });
-  if (isBearerAuthorization(context.authorization)) {
-    headers.set("authorization", context.authorization.trim());
-  }
-
-  let response: Response;
   try {
-    response = await graphql.fetch(CMS_UPDATES_GRAPHQL_TARGET, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        query: CMS_UPDATES_MUTATION,
-        variables: { input: { query } },
-      }),
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(CMS_UPDATES_TIMEOUT_MS),
-    });
-  } catch (error) {
-    throw new OutboundRequestError(
-      error instanceof DOMException && error.name === "TimeoutError"
-        ? "timeout"
-        : "transport_error",
+    const data = await executeOutboundGraphQL(
+      CMS_UPDATES_MUTATION,
+      { input: { query } },
+      authentication,
+      context,
+      executeGraphQL,
     );
+    return { result: extractCmsUpdatesResult(data), query };
+  } catch {
+    throw new OutboundRequestError("service_request_failed");
   }
-  if (!response.ok) {
-    throw new OutboundRequestError("upstream_http_error", response.status);
-  }
-  return { result: extractCmsUpdatesResult(await readBoundedJson(response)), query };
 }
 
 export function createTemplateFunctionOutboundDescriptor(
@@ -323,17 +316,19 @@ export function createTemplateFunctionOutboundDescriptor(
   if (!outbound) {
     return undefined;
   }
-  const allowedKeys = new Set(["service", "query"]);
+  const allowedKeys = new Set(["service", "authentication", "query"]);
   if (Object.keys(outbound).some((key) => !allowedKeys.has(key))) {
     return undefined;
   }
   const service = asNonEmptyString(outbound.service);
-  if (service !== CMS_UPDATES_SERVICE || !isRecord(outbound.query)) {
+  const authentication = normalizeAuthenticationMode(outbound.authentication);
+  if (service !== CMS_UPDATES_SERVICE || !authentication || !isRecord(outbound.query)) {
     return undefined;
   }
   return {
     [OUTBOUND_DESCRIPTOR_KEY]: {
       service,
+      authentication,
       query: outbound.query,
     },
   };
@@ -406,20 +401,29 @@ export async function resolveTemplateFunctionOutboundValues(
   const descriptor = value[OUTBOUND_DESCRIPTOR_KEY];
   if (isRecord(descriptor)) {
     const service = asNonEmptyString(descriptor.service) ?? "forbidden";
+    const authentication = normalizeAuthenticationMode(descriptor.authentication);
     const configuredQuery = isRecord(descriptor.query) ? descriptor.query : {};
     let resolvedQuery: Record<string, unknown> = {};
     try {
       if (service !== CMS_UPDATES_SERVICE) {
         throw new OutboundRequestError("forbidden_service");
       }
-      if (!dependencies.graphql) {
-        throw new OutboundRequestError("service_binding_unavailable");
+      if (!authentication) {
+        throw new OutboundRequestError("forbidden_authentication_mode");
+      }
+      if (!dependencies.executeGraphQL) {
+        throw new OutboundRequestError("service_executor_unavailable");
       }
       resolvedQuery = buildCmsUpdatesQuery(configuredQuery, context.page);
-      const memoKey = JSON.stringify({ service, query: resolvedQuery });
+      const memoKey = JSON.stringify({ service, authentication, query: resolvedQuery });
       let pending = memo.get(memoKey);
       if (!pending) {
-        pending = callCmsUpdates(configuredQuery, context, dependencies.graphql)
+        pending = callCmsUpdates(
+          configuredQuery,
+          authentication,
+          context,
+          dependencies.executeGraphQL,
+        )
           .then(({ result }) => result);
         memo.set(memoKey, pending);
       }
@@ -454,7 +458,6 @@ export async function resolveTemplateFunctionOutboundValues(
 
 export const templateFunctionOutboundTestConstants = {
   action: CMS_UPDATES_ACTION,
-  target: CMS_UPDATES_GRAPHQL_TARGET,
   timeoutMs: CMS_UPDATES_TIMEOUT_MS,
   maxResponseBytes: CMS_UPDATES_MAX_RESPONSE_BYTES,
 };

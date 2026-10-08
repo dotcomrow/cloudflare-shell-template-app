@@ -135,6 +135,7 @@ Configure the Directus record as follows:
 {
   "outbound": {
     "service": "cms_updates",
+    "authentication": "service",
     "query": {
       "category": "{{@root.page.query.category}}",
       "q": "{{@root.page.query.q}}",
@@ -145,17 +146,28 @@ Configure the Directus record as follows:
 }
 ```
 
-Only `service` and `query` are accepted under `outbound`; only `category`, `q`,
-`limit`, and `offset` are accepted under `query`. `limit` must be an integer from
-1 through 100, and `offset` must be an integer from 0 through 100000. Missing or
-empty `category` and `q` values are omitted. Exact request-context expressions
-preserve repeated query-string values as arrays.
+Only `service`, `authentication`, and `query` are accepted under `outbound`.
+`authentication` supports `service` (the default) and `user-or-service`.
+`service` always uses the shell's client-credentials token. `user-or-service`
+uses the current SSR user bearer token when present and otherwise falls back to
+the shell client-credentials token. Token values are never stored in Directus.
+This authentication policy is shared by every allowlisted outbound template
+function, not only `cms_updates`; future services automatically use the same
+per-record setting and credential-selection path.
+Only `category`, `q`, `limit`, and `offset` are accepted under `query`. `limit`
+must be an integer from 1 through 100, and `offset` must be an integer from 0
+through 100000. Missing or empty `category` and `q` values are omitted. Exact
+request-context expressions preserve repeated query-string values as arrays.
 
 The cached page contains only a deferred descriptor. The `GRAPHQL` request and
-request-dependent substitutions happen while serving the page. If the current
-request has an SSR bearer token, it is forwarded only in the service-binding
-request's `Authorization` header. It is not added to Directus data, function
-configuration, template context, generated HTML, POST variables, or logs.
+request-dependent substitutions happen while serving the page. In the default
+`service` mode, `cms_updates` always uses the shell's server-to-server GraphQL
+client-credentials flow, including its token cache and retry behavior, so
+anonymous and authenticated page requests receive the same public result. The
+optional `user-or-service` mode supports user-specific results while retaining
+anonymous access through the service-credential fallback. Neither token is
+added to Directus data, function configuration, template context, generated
+HTML, POST variables, or logs.
 
 The action result is assigned directly to the configured token:
 

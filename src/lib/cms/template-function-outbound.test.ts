@@ -9,6 +9,10 @@ import {
 } from "./template-function-outbound";
 import type { TemplateFunctionOutboundContext } from "./template-function-outbound";
 import { readGraphQLResponseBody } from "./graphql-response";
+import {
+  fetchGraphQLResponse,
+  GraphQLTransportError,
+} from "./graphql-transport";
 
 type CapturedRequest = {
   query: string;
@@ -31,6 +35,82 @@ const baseConfig = {
 function graphQLData(result: unknown): Record<string, unknown> {
   return { [templateFunctionOutboundTestConstants.action]: result };
 }
+
+test("uses manual redirect handling with a Cloudflare service binding", async () => {
+  let capturedInit: RequestInit | undefined;
+  const response = await fetchGraphQLResponse({
+    fetcher: {
+      fetch: async (_input, init) => {
+        capturedInit = init;
+        return Response.json({ data: { ok: true } });
+      },
+    },
+    target: "https://graphql.internal/graphql",
+    init: { method: "POST" },
+    timeoutMs: 5000,
+    rejectRedirects: true,
+  });
+
+  assert.equal(capturedInit?.redirect, "manual");
+  assert.ok(capturedInit?.signal);
+  assert.deepEqual(await response.json(), { data: { ok: true } });
+});
+
+test("rejects manual redirects before reading their response body", async () => {
+  let bodyCancelled = false;
+  const redirectBody = new ReadableStream({
+    cancel: () => {
+      bodyCancelled = true;
+    },
+  });
+
+  await assert.rejects(
+    fetchGraphQLResponse({
+      fetcher: {
+        fetch: async (_input, init) => {
+          assert.equal(init?.redirect, "manual");
+          return new Response(redirectBody, {
+            status: 302,
+            headers: { location: "https://unexpected.example/graphql" },
+          });
+        },
+      },
+      target: "https://graphql.internal/graphql",
+      init: { method: "POST" },
+      rejectRedirects: true,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof GraphQLTransportError);
+      assert.equal(error.failureClass, "redirect");
+      assert.equal(error.status, 302);
+      return true;
+    },
+  );
+  assert.equal(bodyCancelled, true);
+});
+
+test("classifies a service-binding timeout without exposing transport details", async () => {
+  await assert.rejects(
+    fetchGraphQLResponse({
+      fetcher: {
+        fetch: async (_input, init) => {
+          assert.ok(init?.signal);
+          throw new DOMException("sensitive upstream detail", "TimeoutError");
+        },
+      },
+      target: "https://graphql.internal/graphql",
+      init: { method: "POST" },
+      timeoutMs: 5000,
+      rejectRedirects: true,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof GraphQLTransportError);
+      assert.equal(error.failureClass, "timeout");
+      assert.equal(error.message.includes("sensitive upstream detail"), false);
+      return true;
+    },
+  );
+});
 
 async function resolveWith(
   config: Record<string, unknown>,

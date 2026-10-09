@@ -108,6 +108,10 @@ import {
   templateReferencesTemplateFunctionOutbound,
 } from "./template-function-outbound";
 import { readGraphQLResponseBody } from "./graphql-response";
+import {
+  fetchGraphQLResponse,
+  GraphQLTransportError,
+} from "./graphql-transport";
 import type {
   AppShellCacheVersion,
   AppShellCachePurgeOptions,
@@ -1859,10 +1863,6 @@ export async function executeGraphQL<TData>(
       },
       body: JSON.stringify({ query, variables }),
       cache: "no-store",
-      ...(options.rejectRedirects ? { redirect: "error" as const } : {}),
-      ...(options.timeoutMs
-        ? { signal: AbortSignal.timeout(Math.max(100, Math.min(30_000, options.timeoutMs))) }
-        : {}),
     };
 
     logDebug("graphql_request_start", {
@@ -1878,26 +1878,38 @@ export async function executeGraphQL<TData>(
 
     let response: Response;
     try {
-      response = serviceBinding
-        ? await serviceBinding.fetch(requestTarget, requestInit)
-        : await fetch(requestTarget, requestInit);
+      response = await fetchGraphQLResponse({
+        fetcher: serviceBinding ?? { fetch },
+        target: requestTarget,
+        init: requestInit,
+        timeoutMs: options.timeoutMs,
+        rejectRedirects: options.rejectRedirects,
+      });
     } catch (error) {
-      const retryable = attempt < maxAttempts;
+      const transportClass = error instanceof GraphQLTransportError
+        ? error.failureClass
+        : "transport";
+      const redirectStatus = error instanceof GraphQLTransportError
+        ? error.status
+        : undefined;
+      const retryable = transportClass !== "redirect" && attempt < maxAttempts;
       const loggedError = options.sanitizeErrors
-        ? new Error("GraphQL request transport failed.")
+        ? new Error(`GraphQL ${transportClass} failure.`)
         : error;
       logError("graphql_request_transport_failed", loggedError, {
         attempt,
         maxAttempts,
         target: requestTarget,
         retryable,
+        transportClass,
+        ...(redirectStatus === undefined ? {} : { status: redirectStatus }),
       });
       if (retryable) {
         await wait(retryBaseMs * 2 ** (attempt - 1));
         continue;
       }
       throw options.sanitizeErrors
-        ? new Error("GraphQL request transport failed.")
+        ? new Error(`GraphQL ${transportClass} failure.`)
         : error instanceof Error ? error : new Error(stringifyError(error));
     }
 

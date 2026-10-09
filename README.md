@@ -187,6 +187,15 @@ code, and optional HTTP status. Rendering continues with an empty `items` array
 and zero-total pagination. The outbound request has a five-second timeout, a
 one-MiB response limit, rejects redirects, and accepts JSON responses only.
 
+Outbound calls emit sanitized server logs with the prefix `[directus-cache]` and
+events `template_function_outbound_start`, `template_function_outbound_success`,
+or `template_function_outbound_failed`. The records include the service, token
+key, authentication mode, selected credential source, duration, cache reuse,
+limit/offset, filter presence/counts, and returned item/total counts. Query
+values, bearer tokens, credentials, response bodies, and rendered HTML are not
+logged. Lower-level retry and HTTP-status events remain available when
+`DIRECTUS_DEBUG_LOGS=true`.
+
 ## Server-side browser log ingress
 
 - Browser logger calls in the shell send structured payloads to `POST /api/log/events`.

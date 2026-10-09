@@ -408,6 +408,10 @@ function logDebug(event: string, details?: Record<string, unknown>): void {
   console.log(`[directus-cache] ${event}`);
 }
 
+function logInfo(event: string, details?: Record<string, unknown>): void {
+  console.info(`[directus-cache] ${event}`, details ?? {});
+}
+
 function logError(event: string, error: unknown, details?: Record<string, unknown>): void {
   console.error(`[directus-cache] ${event}: ${stringifyError(error)}`, details ?? {});
 }
@@ -1867,6 +1871,7 @@ export async function executeGraphQL<TData>(
       hasServiceBinding: Boolean(serviceBinding),
       target: requestTarget,
       authMode: authHeaders.authMode,
+      credentialSource: requestAuthorization ? "user" : "service",
       hasAuthorizationHeader: authHeaders.authMode === "bearer",
       hasClientHeaders: authHeaders.hasClientHeaders,
     });
@@ -1896,7 +1901,12 @@ export async function executeGraphQL<TData>(
         : error instanceof Error ? error : new Error(stringifyError(error));
     }
 
-    logDebug("graphql_response_received", { status: response.status, attempt, maxAttempts });
+    logDebug("graphql_response_received", {
+      status: response.status,
+      attempt,
+      maxAttempts,
+      credentialSource: requestAuthorization ? "user" : "service",
+    });
 
     if (!response.ok) {
       let body = "";
@@ -3683,6 +3693,7 @@ export async function renderRequestContextTemplates(
         { page, authorization },
         {
           executeGraphQL,
+          logInfo: ({ event, ...details }) => logInfo(event, details),
           logError: ({ event, ...details }) => logError(event, new Error(details.code ?? "failed"), details),
         },
         memo,

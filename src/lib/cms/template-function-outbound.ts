@@ -31,6 +31,18 @@ type OutboundLogDetails = {
   event: string;
   service: string;
   tokenKey?: string;
+  authentication?: string;
+  credentialSource?: "user" | "service";
+  durationMs?: number;
+  cacheHit?: boolean;
+  hasCategory?: boolean;
+  hasSearch?: boolean;
+  categoryValueCount?: number;
+  searchValueCount?: number;
+  limit?: number;
+  offset?: number;
+  itemCount?: number;
+  total?: number;
   code?: string;
   status?: number;
 };
@@ -53,6 +65,7 @@ export type TemplateFunctionOutboundDependencies = {
       authorization?: string;
     },
   ) => Promise<Record<string, unknown>>;
+  logInfo?: (details: OutboundLogDetails) => void;
   logError?: (details: OutboundLogDetails) => void;
 };
 
@@ -104,6 +117,38 @@ function buildOutboundExecutionOptions(
     rejectRedirects: true,
     sanitizeErrors: true,
     ...(userAuthorization ? { authorization: userAuthorization } : {}),
+  };
+}
+
+function valueCount(value: unknown): number {
+  if (Array.isArray(value)) {
+    return value.length;
+  }
+  return value === undefined ? 0 : 1;
+}
+
+function describeOutboundQuery(query: Record<string, unknown>): Pick<
+  OutboundLogDetails,
+  "hasCategory" | "hasSearch" | "categoryValueCount" | "searchValueCount" | "limit" | "offset"
+> {
+  return {
+    hasCategory: query.category !== undefined,
+    hasSearch: query.q !== undefined,
+    categoryValueCount: valueCount(query.category),
+    searchValueCount: valueCount(query.q),
+    ...(typeof query.limit === "number" ? { limit: query.limit } : {}),
+    ...(typeof query.offset === "number" ? { offset: query.offset } : {}),
+  };
+}
+
+function describeOutboundResult(result: unknown): Pick<OutboundLogDetails, "itemCount" | "total"> {
+  if (!isRecord(result)) {
+    return {};
+  }
+  const pagination = isRecord(result.pagination) ? result.pagination : {};
+  return {
+    ...(Array.isArray(result.items) ? { itemCount: result.items.length } : {}),
+    ...(typeof pagination.total === "number" ? { total: pagination.total } : {}),
   };
 }
 
@@ -404,6 +449,7 @@ export async function resolveTemplateFunctionOutboundValues(
     const authentication = normalizeAuthenticationMode(descriptor.authentication);
     const configuredQuery = isRecord(descriptor.query) ? descriptor.query : {};
     let resolvedQuery: Record<string, unknown> = {};
+    const startedAt = Date.now();
     try {
       if (service !== CMS_UPDATES_SERVICE) {
         throw new OutboundRequestError("forbidden_service");
@@ -415,8 +461,22 @@ export async function resolveTemplateFunctionOutboundValues(
         throw new OutboundRequestError("service_executor_unavailable");
       }
       resolvedQuery = buildCmsUpdatesQuery(configuredQuery, context.page);
+      const credentialSource = authentication === USER_OR_SERVICE_AUTHENTICATION
+        && asBearerAuthorization(context.authorization)
+        ? "user"
+        : "service";
       const memoKey = JSON.stringify({ service, authentication, query: resolvedQuery });
       let pending = memo.get(memoKey);
+      const cacheHit = Boolean(pending);
+      dependencies.logInfo?.({
+        event: "template_function_outbound_start",
+        service,
+        tokenKey,
+        authentication,
+        credentialSource,
+        cacheHit,
+        ...describeOutboundQuery(resolvedQuery),
+      });
       if (!pending) {
         pending = callCmsUpdates(
           configuredQuery,
@@ -427,7 +487,18 @@ export async function resolveTemplateFunctionOutboundValues(
           .then(({ result }) => result);
         memo.set(memoKey, pending);
       }
-      return await pending;
+      const result = await pending;
+      dependencies.logInfo?.({
+        event: "template_function_outbound_success",
+        service,
+        tokenKey,
+        authentication,
+        credentialSource,
+        cacheHit,
+        durationMs: Date.now() - startedAt,
+        ...describeOutboundResult(result),
+      });
+      return result;
     } catch (error) {
       const outboundError = error instanceof OutboundRequestError
         ? error
@@ -436,6 +507,12 @@ export async function resolveTemplateFunctionOutboundValues(
         event: "template_function_outbound_failed",
         service,
         tokenKey,
+        ...(authentication ? { authentication } : {}),
+        credentialSource: authentication === USER_OR_SERVICE_AUTHENTICATION
+          && asBearerAuthorization(context.authorization)
+          ? "user"
+          : "service",
+        durationMs: Date.now() - startedAt,
         code: outboundError.code,
         ...(outboundError.status ? { status: outboundError.status } : {}),
       });

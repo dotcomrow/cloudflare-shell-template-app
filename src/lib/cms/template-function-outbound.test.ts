@@ -48,6 +48,7 @@ async function resolveWith(
   const descriptor = createTemplateFunctionOutboundDescriptor(config);
   assert.ok(descriptor);
   const requests: CapturedRequest[] = [];
+  const infos: unknown[] = [];
   const logs: unknown[] = [];
   const result = await resolveTemplateFunctionOutboundValues(
     { updates: descriptor },
@@ -67,10 +68,11 @@ async function resolveWith(
         }
         return options.data ?? graphQLData({ items: [], pagination: { total: 0 } });
       },
+      logInfo: (details) => infos.push(details),
       logError: (details) => logs.push(details),
     },
   ) as { updates: Record<string, unknown> };
-  return { result, requests, logs };
+  return { result, requests, infos, logs };
 }
 
 test("returns the CMS updates action result", async () => {
@@ -78,7 +80,7 @@ test("returns the CMS updates action result", async () => {
     items: [{ title: "Suncoast update", href: "/updates/suncoast", summary: "Ready" }],
     pagination: { total: 1, limit: 20, offset: 0 },
   };
-  const { result, requests, logs } = await resolveWith(baseConfig, {
+  const { result, requests, infos, logs } = await resolveWith(baseConfig, {
     data: graphQLData(expected),
   });
   assert.deepEqual(result.updates, expected);
@@ -92,6 +94,24 @@ test("returns the CMS updates action result", async () => {
     sanitizeErrors: true,
   });
   assert.deepEqual(logs, []);
+  assert.equal((infos[0] as { event: string }).event, "template_function_outbound_start");
+  assert.deepEqual(infos[0], {
+    event: "template_function_outbound_start",
+    service: "cms_updates",
+    tokenKey: "updates",
+    authentication: "service",
+    credentialSource: "service",
+    cacheHit: false,
+    hasCategory: false,
+    hasSearch: false,
+    categoryValueCount: 0,
+    searchValueCount: 0,
+    limit: 20,
+    offset: 0,
+  });
+  assert.equal((infos[1] as { event: string }).event, "template_function_outbound_success");
+  assert.equal((infos[1] as { itemCount: number }).itemCount, 1);
+  assert.equal((infos[1] as { total: number }).total, 1);
 });
 
 test("propagates category, q, limit, and offset at request time", async () => {
@@ -147,7 +167,7 @@ test("rejects unsafe limit and offset values with an empty fallback", async () =
 
 test("anonymous page calls use the server GraphQL executor without a user token", async () => {
   const serviceCredential = "Bearer server-service-secret";
-  const { result, requests, logs } = await resolveWith(baseConfig, {
+  const { result, requests, infos, logs } = await resolveWith(baseConfig, {
     executeGraphQL: async (_query, _variables, requestOptions) => {
       assert.equal(JSON.stringify(requestOptions).includes(serviceCredential), false);
       return graphQLData({ items: [{ title: "Public update" }], pagination: { total: 1 } });
@@ -160,6 +180,7 @@ test("anonymous page calls use the server GraphQL executor without a user token"
   });
   assert.equal(JSON.stringify(baseConfig).includes(serviceCredential), false);
   assert.equal(JSON.stringify(result).includes(serviceCredential), false);
+  assert.equal(JSON.stringify(infos).includes(serviceCredential), false);
   assert.equal(JSON.stringify(logs).includes(serviceCredential), false);
 });
 
@@ -187,7 +208,7 @@ test("authenticated page context cannot replace the server credential path", asy
 
 test("user-or-service mode uses the current user bearer token when available", async () => {
   const userToken = "Bearer browser-user-secret";
-  const { requests, result, logs } = await resolveWith({
+  const { requests, result, infos, logs } = await resolveWith({
     outbound: {
       ...baseConfig.outbound,
       authentication: "user-or-service",
@@ -198,7 +219,9 @@ test("user-or-service mode uses the current user bearer token when available", a
   });
   assert.equal(requests[0].options.authorization, userToken);
   assert.equal(JSON.stringify(result).includes(userToken), false);
+  assert.equal(JSON.stringify(infos).includes(userToken), false);
   assert.equal(JSON.stringify(logs).includes(userToken), false);
+  assert.equal((infos[0] as { credentialSource: string }).credentialSource, "user");
 });
 
 test("user-or-service mode falls back to server credentials for anonymous requests", async () => {
@@ -221,12 +244,15 @@ test("handles timeout without failing rendering", async () => {
     },
   });
   assert.deepEqual(result.updates.items, []);
-  assert.deepEqual(logs, [{
+  assert.deepEqual(logs[0], {
     event: "template_function_outbound_failed",
     service: "cms_updates",
     tokenKey: "updates",
+    authentication: "service",
+    credentialSource: "service",
+    durationMs: (logs[0] as { durationMs: number }).durationMs,
     code: "service_request_failed",
-  }]);
+  });
 });
 
 test("rejects non-JSON responses", async () => {

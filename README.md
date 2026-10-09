@@ -190,6 +190,19 @@ five-item page limit is applied. `pagination.count` is the number of items in
 the current response; `pagination.limit` is `5`, and `pagination.offset` is the
 requested page offset.
 
+Pagination templates can use the approved numeric helpers `gt`, `gte`, `add`,
+`divide`, and `ceil`, including nested subexpressions:
+
+```handlebars
+{{#if (gt system.updates.pagination.total system.updates.pagination.limit)}}
+  <p>Page count: {{ceil (divide system.updates.pagination.total system.updates.pagination.limit)}}</p>
+{{/if}}
+
+{{#if (gte (add system.updates.pagination.offset system.updates.pagination.count) system.updates.pagination.total)}}
+  <span>Last page</span>
+{{/if}}
+```
+
 Failures are logged with only the token key, fixed service name, sanitized error
 code, and optional HTTP status. Rendering continues with an empty `items` array
 and zero-total pagination. The outbound request has a five-second timeout, a

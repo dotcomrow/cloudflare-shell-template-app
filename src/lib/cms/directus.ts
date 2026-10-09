@@ -2287,6 +2287,8 @@ type ContentTemplatePageContext = {
 const CONTENT_TEMPLATE_TOKEN_PATTERN =
   /\{\{\s*(?:(content|props|system|cms|this)\.)?((?:\.\.\/)*@?[A-Za-z_][A-Za-z0-9_.-]*|(?:\.\.\/)*this|\.)\s*\}\}/g;
 const CONTENT_TEMPLATE_LOOKUP_PATTERN = /\{\{\s*lookup\s+([^{}]+?)\s*\}\}/g;
+const CONTENT_TEMPLATE_HELPER_PATTERN =
+  /\{\{\s*(gt|gte|add|divide|ceil)\s+([^{}]+?)\s*\}\}/gi;
 const REQUEST_CONTEXT_TEMPLATE_PATTERN = /\{\{[\s\S]*?@root\.(?:page|request)(?:\.|\s|\})/;
 const REQUEST_TEMPLATE_PLACEHOLDER_PATTERN =
   /<div\b[^>]*\bdata-cms-request-template="([^"]*)"[^>]*>\s*<\/div>/g;
@@ -2660,19 +2662,24 @@ function areContentTemplateValuesEqual(left: unknown, right: unknown): boolean {
   return false;
 }
 
-function evaluateContentTemplateConditionHelper(
+function evaluateContentTemplateHelper(
   expression: string,
   context: ContentTemplateContext,
-): boolean {
-  const helperMatch = expression.match(/^\(\s*([A-Za-z_][A-Za-z0-9_-]*)\s+([\s\S]*?)\s*\)$/);
+): unknown {
+  const normalizedExpression = expression.trim();
+  const helperMatch = normalizedExpression.match(
+    /^\(\s*([A-Za-z_][A-Za-z0-9_-]*)\s+([\s\S]*?)\s*\)$/,
+  ) ?? normalizedExpression.match(
+    /^([A-Za-z_][A-Za-z0-9_-]*)\s+([\s\S]*?)$/,
+  );
   if (!helperMatch) {
-    return false;
+    return undefined;
   }
 
   const helperName = helperMatch[1]?.toLowerCase();
   const args = splitContentTemplateHelperArgs(helperMatch[2] ?? "");
   const values = args.map((argument) => argument.trim().startsWith("(")
-    ? evaluateContentTemplateConditionHelper(argument, context)
+    ? evaluateContentTemplateHelper(argument, context)
     : resolveContentTemplateConditionOperand(
         context,
         parseContentTemplateConditionOperand(argument),
@@ -2703,6 +2710,23 @@ function evaluateContentTemplateConditionHelper(
     if (helperName === "lt") return left < right;
     return left <= right;
   }
+  if (helperName === "add" && values.length >= 2) {
+    const numbers = values.map(Number);
+    return numbers.every(Number.isFinite)
+      ? numbers.reduce((total, value) => total + value, 0)
+      : undefined;
+  }
+  if (helperName === "divide" && values.length === 2) {
+    const numerator = Number(values[0]);
+    const denominator = Number(values[1]);
+    return Number.isFinite(numerator) && Number.isFinite(denominator) && denominator !== 0
+      ? numerator / denominator
+      : undefined;
+  }
+  if (helperName === "ceil" && values.length === 1) {
+    const value = Number(values[0]);
+    return Number.isFinite(value) ? Math.ceil(value) : undefined;
+  }
   if (helperName === "includes" && values.length === 2) {
     const collection = parseJsonIfString(values[0]);
     if (Array.isArray(collection)) {
@@ -2711,7 +2735,7 @@ function evaluateContentTemplateConditionHelper(
     return typeof collection === "string" && collection.includes(String(values[1] ?? ""));
   }
 
-  return false;
+  return undefined;
 }
 
 function evaluateContentTemplateConditionExpression(
@@ -2726,7 +2750,7 @@ function evaluateContentTemplateConditionExpression(
   }
 
   const conditionMatches = normalized.startsWith("(")
-    ? evaluateContentTemplateConditionHelper(normalized, context)
+    ? isTruthyContentTemplateValue(evaluateContentTemplateHelper(normalized, context))
     : (() => {
         const { scope, path } = parseContentTemplatePathExpression(normalized);
         return isTruthyContentTemplateValue(resolveContentTemplateValue(context, scope, path));
@@ -3608,6 +3632,18 @@ function renderContentTemplateLookupHelpers(
   });
 }
 
+function renderContentTemplateHelpers(
+  templateValue: string,
+  context: ContentTemplateContext,
+): string {
+  return templateValue.replace(
+    CONTENT_TEMPLATE_HELPER_PATTERN,
+    (_match, helperName: string, rawArgs: string) => stringifyTemplateValue(
+      evaluateContentTemplateHelper(`${helperName} ${rawArgs}`, context),
+    ),
+  );
+}
+
 function renderContentTemplateString(
   templateValue: string,
   context: ContentTemplateContext,
@@ -3625,7 +3661,10 @@ function renderContentTemplateString(
       context,
       depth,
     );
-    const withHelpers = renderContentTemplateLookupHelpers(next, context);
+    const withHelpers = renderContentTemplateHelpers(
+      renderContentTemplateLookupHelpers(next, context),
+      context,
+    );
     const replaced = withHelpers.replace(
       CONTENT_TEMPLATE_TOKEN_PATTERN,
       (_match, scope: string | undefined, path: string) => {

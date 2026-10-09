@@ -196,6 +196,42 @@ values, bearer tokens, credentials, response bodies, and rendered HTML are not
 logged. Lower-level retry and HTTP-status events remain available when
 `DIRECTUS_DEBUG_LOGS=true`.
 
+### Anonymous public CMS functions
+
+Browser code can call approved public CMS functions through the same-origin
+backend-for-frontend route without receiving a GraphQL credential:
+
+```text
+GET /api/cms/functions/{functionName}
+```
+
+The initial allowlisted function is `cms_updates`:
+
+```js
+const query = new URLSearchParams({
+  category: "company",
+  q: "",
+  limit: "20",
+  offset: "0",
+});
+const response = await fetch(`/api/cms/functions/cms_updates?${query}`, {
+  headers: { accept: "application/json" },
+  cache: "no-store",
+});
+const updates = await response.json();
+```
+
+The route uses the shell's server-side service credential and returns
+`Cache-Control: no-store`. It accepts only `category`, `q`, `limit`, and
+`offset`, with the same bounds as the server-rendered function. Unknown
+functions and query fields are rejected.
+
+The registry in `src/lib/cms/public-cms-functions.ts` is the security boundary
+for future anonymous functions. Each new function must provide a fixed
+server-owned GraphQL action, strict query parser, bounded upstream request, and
+response parser. The public request must never choose an action name, URL,
+headers, credentials, or arbitrary GraphQL document.
+
 ## Server-side browser log ingress
 
 - Browser logger calls in the shell send structured payloads to `POST /api/log/events`.

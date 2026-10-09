@@ -1,0 +1,71 @@
+import {
+  parsePublicCmsUpdatesQuery,
+  PublicCmsUpdatesRequestError,
+  requestPublicCmsUpdates,
+} from "./public-cms-updates";
+import type { PublicCmsGraphQLExecutor } from "./public-cms-updates";
+
+type PublicCmsFunctionDefinition = {
+  parse: (searchParams: URLSearchParams) => Record<string, unknown>;
+  execute: (
+    input: Record<string, unknown>,
+    graphql?: PublicCmsGraphQLExecutor,
+  ) => Promise<Record<string, unknown>>;
+  isClientError: (error: unknown) => error is Error & { code: string };
+};
+
+// This registry is the security boundary. Adding a public function requires a
+// code-reviewed fixed GraphQL action, strict input parser, and response parser.
+// The request never supplies an action name, URL, headers, or credentials.
+const PUBLIC_CMS_FUNCTIONS: Readonly<Record<string, PublicCmsFunctionDefinition>> = {
+  cms_updates: {
+    parse: parsePublicCmsUpdatesQuery,
+    execute: requestPublicCmsUpdates,
+    isClientError: (error): error is PublicCmsUpdatesRequestError =>
+      error instanceof PublicCmsUpdatesRequestError,
+  },
+};
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return Response.json(payload, {
+    status,
+    headers: {
+      "cache-control": "no-store, no-cache, must-revalidate",
+      "content-type": "application/json",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+export async function handlePublicCmsFunctionRequest(
+  request: Request,
+  functionName: string,
+  graphql?: PublicCmsGraphQLExecutor,
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+
+  const definition = PUBLIC_CMS_FUNCTIONS[functionName];
+  if (!definition) {
+    return jsonResponse({ ok: false, error: "function_not_found" }, 404);
+  }
+
+  try {
+    const input = definition.parse(new URL(request.url).searchParams);
+    return jsonResponse(await definition.execute(input, graphql));
+  } catch (error) {
+    if (definition.isClientError(error)) {
+      return jsonResponse({ ok: false, error: error.code }, 400);
+    }
+    console.error("[public-cms-function] request_failed", {
+      functionName,
+      code: "service_request_failed",
+    });
+    return jsonResponse({ ok: false, error: "service_unavailable" }, 502);
+  }
+}
+
+export function listPublicCmsFunctions(): string[] {
+  return Object.keys(PUBLIC_CMS_FUNCTIONS);
+}

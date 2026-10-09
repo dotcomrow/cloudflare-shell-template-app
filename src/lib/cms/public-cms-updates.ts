@@ -1,0 +1,131 @@
+import { executeGraphQL } from "./directus";
+
+const CMS_UPDATES_ACTION = "gravitee_cms_content_resolver_api_list_cms_updates_updates_get";
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 100;
+const MAX_OFFSET = 100_000;
+const MAX_REPEATED_FILTERS = 20;
+
+const CMS_UPDATES_MUTATION = `
+  mutation PublicCmsUpdates($input: json) {
+    ${CMS_UPDATES_ACTION}(input: $input)
+  }
+`;
+
+export type PublicCmsGraphQLExecutor = (
+  query: string,
+  variables: Record<string, unknown>,
+  options: {
+    timeoutMs: number;
+    maxResponseBytes: number;
+    requireJson: true;
+    rejectRedirects: true;
+    sanitizeErrors: true;
+  },
+) => Promise<Record<string, unknown>>;
+
+export class PublicCmsUpdatesRequestError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "PublicCmsUpdatesRequestError";
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readTextFilters(
+  searchParams: URLSearchParams,
+  field: "category" | "q",
+  maxLength: number,
+): string | string[] | undefined {
+  const values = searchParams.getAll(field).map((value) => value.trim()).filter(Boolean);
+  if (values.length === 0) {
+    return undefined;
+  }
+  if (values.length > MAX_REPEATED_FILTERS || values.some((value) => value.length > maxLength)) {
+    throw new PublicCmsUpdatesRequestError(`invalid_${field}`);
+  }
+  return values.length === 1 ? values[0] : values;
+}
+
+function readInteger(
+  searchParams: URLSearchParams,
+  field: "limit" | "offset",
+  fallback: number,
+  minimum: number,
+  maximum: number,
+): number {
+  const values = searchParams.getAll(field);
+  if (values.length === 0) {
+    return fallback;
+  }
+  if (values.length !== 1 || !/^\d+$/.test(values[0]?.trim() ?? "")) {
+    throw new PublicCmsUpdatesRequestError(`invalid_${field}`);
+  }
+  const value = Number(values[0]);
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw new PublicCmsUpdatesRequestError(`invalid_${field}`);
+  }
+  return value;
+}
+
+export function parsePublicCmsUpdatesQuery(searchParams: URLSearchParams): Record<string, unknown> {
+  const allowedFields = new Set(["category", "q", "limit", "offset"]);
+  for (const field of searchParams.keys()) {
+    if (!allowedFields.has(field)) {
+      throw new PublicCmsUpdatesRequestError("unsupported_query_field");
+    }
+  }
+
+  const category = readTextFilters(searchParams, "category", 100);
+  const q = readTextFilters(searchParams, "q", 200);
+  const limit = readInteger(searchParams, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT);
+  const offset = readInteger(searchParams, "offset", 0, 0, MAX_OFFSET);
+
+  return {
+    ...(category === undefined ? {} : { category }),
+    ...(q === undefined ? {} : { q }),
+    limit,
+    offset,
+  };
+}
+
+function parseActionResult(value: unknown): Record<string, unknown> {
+  let result = value;
+  if (typeof result === "string") {
+    try {
+      result = JSON.parse(result) as unknown;
+    } catch {
+      throw new Error("invalid_action_json");
+    }
+  }
+  if (!isRecord(result) || !Array.isArray(result.items) || !isRecord(result.pagination)) {
+    throw new Error("invalid_action_result");
+  }
+  return result;
+}
+
+export async function requestPublicCmsUpdates(
+  query: Record<string, unknown>,
+  graphql: PublicCmsGraphQLExecutor = (operation, variables, options) =>
+    executeGraphQL<Record<string, unknown>>(operation, variables, options),
+): Promise<Record<string, unknown>> {
+  const data = await graphql(
+    CMS_UPDATES_MUTATION,
+    { input: { query } },
+    {
+      timeoutMs: 5_000,
+      maxResponseBytes: 1_048_576,
+      requireJson: true,
+      rejectRedirects: true,
+      sanitizeErrors: true,
+    },
+  );
+  return parseActionResult(data[CMS_UPDATES_ACTION]);
+}
+
+export const publicCmsUpdatesTestConstants = {
+  action: CMS_UPDATES_ACTION,
+};

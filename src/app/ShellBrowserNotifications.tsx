@@ -4,6 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
+import {
+  BrowserNotificationRequestError,
+  browserSubscriptionRetryDelayMs,
+  parseRetryAfterMs,
+  shouldAttemptBrowserSubscriptionKeepAlive,
+} from "./browserNotificationRetry";
 import { formatShellUiText, getShellUiText, type ShellUiTextOverrides } from "./shellUiText";
 
 type NotificationPermissionValue = NotificationPermission | "unsupported";
@@ -111,7 +117,6 @@ const SERVICE_WORKER_PATH = "/sw.js";
 const SERVICE_WORKER_UPDATE_TIMEOUT_MS = 8000;
 const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INITIAL_DELAY_MS = 5000;
 const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INTERVAL_MS = 60000;
-const BROWSER_SUBSCRIPTION_KEEP_ALIVE_RETRY_MS = 15000;
 const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
 const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
@@ -660,13 +665,21 @@ async function requestJson<TResponse>(url: string, init?: RequestInit): Promise<
       payload = JSON.parse(responseText) as GraphQlEnvelope<TResponse> & { error?: string };
     } catch (error) {
       if (!response.ok) {
-        throw new Error(`Request failed with HTTP ${response.status}.`);
+        throw new BrowserNotificationRequestError(
+          `Request failed with HTTP ${response.status}.`,
+          response.status,
+          parseRetryAfterMs(response.headers.get("retry-after")),
+        );
       }
       throw error;
     }
   }
   if (!response.ok) {
-    throw new Error(payload.error || `Request failed with HTTP ${response.status}.`);
+    throw new BrowserNotificationRequestError(
+      payload.error || `Request failed with HTTP ${response.status}.`,
+      response.status,
+      parseRetryAfterMs(response.headers.get("retry-after")),
+    );
   }
   if (payload.errors?.length) {
     throw new Error(payload.errors.map((entry) => entry.message).filter(Boolean).join("; "));
@@ -723,18 +736,21 @@ function pushSubscriptionPayload(subscription: PushSubscription): BrowserPushSub
   };
 }
 
-function shouldKeepBrowserSubscriptionAlive(state: BrowserNotificationState): boolean {
+function shouldKeepBrowserSubscriptionAlive(
+  state: BrowserNotificationState,
+  previouslyVerified: boolean,
+): boolean {
   const browserPush = state.browser_push;
-  if (browserPush.disabled_by_user || browserPush.registration_status === "disabled") {
-    return false;
-  }
-  if (!browserPushPlatformSupported(browserPush)) {
-    return false;
-  }
-  return state.status === "ready" &&
-    browserPush.available &&
-    browserPush.registration_status === "registered" &&
-    Boolean(browserPush.subscription_id);
+  return shouldAttemptBrowserSubscriptionKeepAlive({
+    disabled: browserPush.disabled_by_user || browserPush.registration_status === "disabled",
+    platformSupported: browserPushPlatformSupported(browserPush),
+    hasSubscriptionId: Boolean(browserPush.subscription_id),
+    permissionGranted: browserPush.permission === "granted",
+    previouslyVerified,
+    ready: state.status === "ready",
+    available: browserPush.available,
+    registered: browserPush.registration_status === "registered",
+  });
 }
 
 function waitForWorkerActivation(worker: ServiceWorker): Promise<void> {
@@ -856,6 +872,9 @@ export default function ShellBrowserNotifications({
   const publicKeyPromiseRef = useRef<Promise<string> | null>(null);
   const registrationPromiseRef = useRef<{ promise: Promise<BrowserNotificationState>; requestPermission: boolean } | null>(null);
   const keepAliveInFlightRef = useRef(false);
+  const keepAliveEstablishedRef = useRef(false);
+  const keepAliveFailureCountRef = useRef(0);
+  const keepAliveRetryAtRef = useRef(0);
   const refreshRecoveryAttemptedRef = useRef(false);
   const uiText = useMemo(
     () => getShellUiText(languageTag, uiTextOverrides),
@@ -863,6 +882,16 @@ export default function ShellBrowserNotifications({
   );
 
   const publishState = useCallback((nextState: BrowserNotificationState) => {
+    if (
+      nextState.status === "ready"
+      && nextState.browser_push.available
+      && nextState.browser_push.registration_status === "registered"
+      && Boolean(nextState.browser_push.subscription_id)
+    ) {
+      keepAliveEstablishedRef.current = true;
+      keepAliveFailureCountRef.current = 0;
+      keepAliveRetryAtRef.current = 0;
+    }
     stateRef.current = nextState;
     setState(nextState);
     writeStorageValue(STATE_STORAGE_KEY, JSON.stringify(nextState));
@@ -1264,13 +1293,13 @@ export default function ShellBrowserNotifications({
     }
   }, [runRegistration]);
 
-  const runKeepAlive = useCallback(async (): Promise<boolean> => {
+  const runKeepAlive = useCallback(async (): Promise<{ ok: boolean; retryDelayMs?: number }> => {
     const currentState = stateRef.current;
-    if (!shouldKeepBrowserSubscriptionAlive(currentState)) {
-      return true;
+    if (!shouldKeepBrowserSubscriptionAlive(currentState, keepAliveEstablishedRef.current)) {
+      return { ok: true };
     }
     if (keepAliveInFlightRef.current) {
-      return true;
+      return { ok: true };
     }
 
     keepAliveInFlightRef.current = true;
@@ -1281,7 +1310,9 @@ export default function ShellBrowserNotifications({
       } catch {
         const recovered = await ensureRegistered(false);
         if (recovered.status === "ready") {
-          return true;
+          keepAliveFailureCountRef.current = 0;
+          keepAliveRetryAtRef.current = 0;
+          return { ok: true };
         }
         throw new Error(recovered.browser_push.registration_error || "Browser service worker is not ready.");
       }
@@ -1290,7 +1321,9 @@ export default function ShellBrowserNotifications({
       if (!subscription) {
         const recovered = await ensureRegistered(false);
         if (recovered.status === "ready") {
-          return true;
+          keepAliveFailureCountRef.current = 0;
+          keepAliveRetryAtRef.current = 0;
+          return { ok: true };
         }
         throw new Error(recovered.browser_push.registration_error || "Browser push subscription was not found.");
       }
@@ -1340,7 +1373,9 @@ export default function ShellBrowserNotifications({
         ...heartbeatBrowserPush,
         subscription_id: subscriptionId,
       }, authState));
-      return true;
+      keepAliveFailureCountRef.current = 0;
+      keepAliveRetryAtRef.current = 0;
+      return { ok: true };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Browser subscription keep-alive failed.";
       const failedBrowserPush = withFallbackState({
@@ -1352,8 +1387,22 @@ export default function ShellBrowserNotifications({
         disabled_by_user: false,
       });
       publishState(createState(failedBrowserPush, authState));
-      console.warn("[suncoast-shell] browser subscription keep-alive failed", message);
-      return false;
+      keepAliveFailureCountRef.current += 1;
+      const retryAfterMs = error instanceof BrowserNotificationRequestError
+        ? error.retryAfterMs
+        : undefined;
+      const retryDelayMs = browserSubscriptionRetryDelayMs(
+        keepAliveFailureCountRef.current,
+        retryAfterMs,
+      );
+      keepAliveRetryAtRef.current = Date.now() + retryDelayMs;
+      console.warn("[suncoast-shell] browser subscription keep-alive failed", {
+        message,
+        status: error instanceof BrowserNotificationRequestError ? error.status : undefined,
+        retryDelayMs,
+        consecutiveFailures: keepAliveFailureCountRef.current,
+      });
+      return { ok: false, retryDelayMs };
     } finally {
       keepAliveInFlightRef.current = false;
     }
@@ -1572,17 +1621,19 @@ export default function ShellBrowserNotifications({
     const scheduleTick = (delayMs: number) => {
       clearScheduledTick();
       timerId = window.setTimeout(() => {
-        void runKeepAlive().then((ok) => {
+        void runKeepAlive().then((result) => {
           if (cancelled) {
             return;
           }
-          scheduleTick(ok ? BROWSER_SUBSCRIPTION_KEEP_ALIVE_INTERVAL_MS : BROWSER_SUBSCRIPTION_KEEP_ALIVE_RETRY_MS);
+          scheduleTick(result.ok
+            ? BROWSER_SUBSCRIPTION_KEEP_ALIVE_INTERVAL_MS
+            : result.retryDelayMs ?? browserSubscriptionRetryDelayMs(1));
         });
       }, delayMs);
     };
     const scheduleImmediateTick = () => {
       if (!cancelled) {
-        scheduleTick(0);
+        scheduleTick(Math.max(0, keepAliveRetryAtRef.current - Date.now()));
       }
     };
     const handleVisibilityChange = () => {

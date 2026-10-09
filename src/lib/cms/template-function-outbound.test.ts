@@ -158,7 +158,7 @@ async function resolveWith(
 test("returns the CMS updates action result", async () => {
   const expected = {
     items: [{ title: "Suncoast update", href: "/updates/suncoast", summary: "Ready" }],
-    pagination: { total: 1, limit: 20, offset: 0 },
+    pagination: { count: 1, total: 1, limit: 5, offset: 0 },
   };
   const { result, requests, infos, logs } = await resolveWith(baseConfig, {
     data: graphQLData(expected),
@@ -186,7 +186,7 @@ test("returns the CMS updates action result", async () => {
     hasSearch: false,
     categoryValueCount: 0,
     searchValueCount: 0,
-    limit: 20,
+    limit: 5,
     offset: 0,
   });
   assert.equal((infos[1] as { event: string }).event, "template_function_outbound_success");
@@ -194,7 +194,7 @@ test("returns the CMS updates action result", async () => {
   assert.equal((infos[1] as { total: number }).total, 1);
 });
 
-test("propagates category, q, limit, and offset at request time", async () => {
+test("caps configured CMS updates page size at five", async () => {
   const { requests } = await resolveWith(baseConfig, {
     query: { category: "company", q: "suncoast" },
   });
@@ -204,7 +204,7 @@ test("propagates category, q, limit, and offset at request time", async () => {
   assert.deepEqual(variables.input.query, {
     category: "company",
     q: "suncoast",
-    limit: 20,
+    limit: 5,
     offset: 0,
   });
 });
@@ -214,7 +214,24 @@ test("omits missing category and q values", async () => {
   const variables = requests[0].variables as {
     input: { query: Record<string, unknown> };
   };
-  assert.deepEqual(variables.input.query, { limit: 20, offset: 0 });
+  assert.deepEqual(variables.input.query, { limit: 5, offset: 0 });
+});
+
+test("returns current-page count and overall total for pagination controls", async () => {
+  const items = Array.from({ length: 7 }, (_, index) => ({ title: `Update ${index + 1}` }));
+  const { result } = await resolveWith(baseConfig, {
+    data: graphQLData({
+      items,
+      pagination: { total: 23 },
+    }),
+  });
+  assert.equal((result.updates.items as unknown[]).length, 5);
+  assert.deepEqual(result.updates.pagination, {
+    count: 5,
+    total: 23,
+    limit: 5,
+    offset: 0,
+  });
 });
 
 test("preserves repeated request query values", async () => {
@@ -256,7 +273,7 @@ test("anonymous page calls use the server GraphQL executor without a user token"
   assert.equal(requests.length, 1);
   assert.deepEqual(result.updates, {
     items: [{ title: "Public update" }],
-    pagination: { total: 1 },
+    pagination: { count: 1, total: 1, limit: 5, offset: 0 },
   });
   assert.equal(JSON.stringify(baseConfig).includes(serviceCredential), false);
   assert.equal(JSON.stringify(result).includes(serviceCredential), false);
@@ -278,7 +295,10 @@ test("authenticated page context cannot replace the server credential path", asy
     {
       executeGraphQL: async (query, variables, options) => {
         captured.push(JSON.stringify({ query, variables, options }));
-        return graphQLData({ items: [{ title: "Shared public result" }] });
+        return graphQLData({
+          items: [{ title: "Shared public result" }],
+          pagination: { total: 1 },
+        });
       },
     },
   );
@@ -295,7 +315,10 @@ test("user-or-service mode uses the current user bearer token when available", a
     },
   }, {
     authorization: userToken,
-    data: graphQLData({ items: [{ title: "Authenticated result" }] }),
+    data: graphQLData({
+      items: [{ title: "Authenticated result" }],
+      pagination: { total: 1 },
+    }),
   });
   assert.equal(requests[0].options.authorization, userToken);
   assert.equal(JSON.stringify(result).includes(userToken), false);
@@ -311,10 +334,16 @@ test("user-or-service mode falls back to server credentials for anonymous reques
       authentication: "user-or-service",
     },
   }, {
-    data: graphQLData({ items: [{ title: "Anonymous result" }] }),
+    data: graphQLData({
+      items: [{ title: "Anonymous result" }],
+      pagination: { total: 1 },
+    }),
   });
   assert.equal("authorization" in requests[0].options, false);
-  assert.deepEqual(result.updates, { items: [{ title: "Anonymous result" }] });
+  assert.deepEqual(result.updates, {
+    items: [{ title: "Anonymous result" }],
+    pagination: { count: 1, total: 1, limit: 5, offset: 0 },
+  });
 });
 
 test("handles timeout without failing rendering", async () => {
@@ -438,7 +467,10 @@ test("stores only a deferred descriptor and resolves request-specific results in
       const typedVariables = variables as { input: { query: { category?: string } } };
       const category = typedVariables.input.query.category ?? "all";
       calls.push(category);
-      return graphQLData({ items: [{ title: `${category}-result` }] });
+      return graphQLData({
+        items: [{ title: `${category}-result` }],
+        pagination: { total: 1 },
+      });
   };
   const first = await resolveTemplateFunctionOutboundValues(
     { updates: descriptor },

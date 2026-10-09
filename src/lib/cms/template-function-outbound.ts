@@ -3,8 +3,9 @@ const CMS_UPDATES_SERVICE = "cms_updates";
 const CMS_UPDATES_ACTION = "gravitee_cms_content_resolver_api_list_cms_updates_updates_get";
 const CMS_UPDATES_TIMEOUT_MS = 5_000;
 const CMS_UPDATES_MAX_RESPONSE_BYTES = 1_048_576;
-const CMS_UPDATES_DEFAULT_LIMIT = 20;
-const CMS_UPDATES_MAX_LIMIT = 100;
+const CMS_UPDATES_PAGE_SIZE = 5;
+const CMS_UPDATES_DEFAULT_LIMIT = CMS_UPDATES_PAGE_SIZE;
+const CMS_UPDATES_MAX_CONFIGURED_LIMIT = 100;
 const CMS_UPDATES_MAX_OFFSET = 100_000;
 const SERVICE_AUTHENTICATION = "service";
 const USER_OR_SERVICE_AUTHENTICATION = "user-or-service";
@@ -286,7 +287,7 @@ function buildCmsUpdatesQuery(
     "limit",
     CMS_UPDATES_DEFAULT_LIMIT,
     1,
-    CMS_UPDATES_MAX_LIMIT,
+    CMS_UPDATES_MAX_CONFIGURED_LIMIT,
   );
   const offset = normalizeSafeInteger(
     resolveRequestTemplateValue(configuredQuery.offset, page),
@@ -299,7 +300,7 @@ function buildCmsUpdatesQuery(
   return {
     ...(category !== undefined ? { category } : {}),
     ...(q !== undefined ? { q } : {}),
-    limit,
+    limit: Math.min(limit, CMS_UPDATES_PAGE_SIZE),
     offset,
   };
 }
@@ -308,6 +309,7 @@ function emptyCmsUpdatesResult(query: Record<string, unknown> = {}): Record<stri
   return {
     items: [],
     pagination: {
+      count: 0,
       total: 0,
       limit: typeof query.limit === "number" ? query.limit : CMS_UPDATES_DEFAULT_LIMIT,
       offset: typeof query.offset === "number" ? query.offset : 0,
@@ -315,7 +317,10 @@ function emptyCmsUpdatesResult(query: Record<string, unknown> = {}): Record<stri
   };
 }
 
-function extractCmsUpdatesResult(data: unknown): unknown {
+function extractCmsUpdatesResult(
+  data: unknown,
+  query: Record<string, unknown>,
+): Record<string, unknown> {
   if (!isRecord(data)) {
     throw new OutboundRequestError("invalid_graphql_response");
   }
@@ -330,7 +335,33 @@ function extractCmsUpdatesResult(data: unknown): unknown {
   if (!isRecord(result)) {
     throw new OutboundRequestError("missing_action_result");
   }
-  return result;
+  if (!Array.isArray(result.items) || !isRecord(result.pagination)) {
+    throw new OutboundRequestError("invalid_action_result");
+  }
+
+  const limit = typeof query.limit === "number" ? query.limit : CMS_UPDATES_DEFAULT_LIMIT;
+  const offset = typeof query.offset === "number" ? query.offset : 0;
+  const items = result.items.slice(0, limit);
+  const total = result.pagination.total;
+  if (
+    !Number.isSafeInteger(total)
+    || (total as number) < 0
+    || (items.length > 0 && (total as number) < offset + items.length)
+  ) {
+    throw new OutboundRequestError("invalid_action_pagination");
+  }
+
+  return {
+    ...result,
+    items,
+    pagination: {
+      ...result.pagination,
+      count: items.length,
+      total,
+      limit,
+      offset,
+    },
+  };
 }
 
 async function callCmsUpdates(
@@ -348,7 +379,7 @@ async function callCmsUpdates(
       context,
       executeGraphQL,
     );
-    return { result: extractCmsUpdatesResult(data), query };
+    return { result: extractCmsUpdatesResult(data, query), query };
   } catch {
     throw new OutboundRequestError("service_request_failed");
   }
@@ -537,4 +568,5 @@ export const templateFunctionOutboundTestConstants = {
   action: CMS_UPDATES_ACTION,
   timeoutMs: CMS_UPDATES_TIMEOUT_MS,
   maxResponseBytes: CMS_UPDATES_MAX_RESPONSE_BYTES,
+  pageSize: CMS_UPDATES_PAGE_SIZE,
 };

@@ -139,7 +139,7 @@ Configure the Directus record as follows:
     "query": {
       "category": "{{@root.page.query.category}}",
       "q": "{{@root.page.query.q}}",
-      "limit": 20,
+      "limit": 5,
       "offset": 0
     }
   }
@@ -154,10 +154,12 @@ the shell client-credentials token. Token values are never stored in Directus.
 This authentication policy is shared by every allowlisted outbound template
 function, not only `cms_updates`; future services automatically use the same
 per-record setting and credential-selection path.
-Only `category`, `q`, `limit`, and `offset` are accepted under `query`. `limit`
-must be an integer from 1 through 100, and `offset` must be an integer from 0
-through 100000. Missing or empty `category` and `q` values are omitted. Exact
-request-context expressions preserve repeated query-string values as arrays.
+Only `category`, `q`, `limit`, and `offset` are accepted under `query`. The SSR
+result is capped at five items per request; configured limits from 1 through 100
+remain accepted for compatibility but values above five are reduced to five.
+`offset` must be an integer from 0 through 100000. Missing or empty `category`
+and `q` values are omitted. Exact request-context expressions preserve repeated
+query-string values as arrays.
 
 The cached page contains only a deferred descriptor. The `GRAPHQL` request and
 request-dependent substitutions happen while serving the page. In the default
@@ -180,7 +182,13 @@ The action result is assigned directly to the configured token:
 {{/each}}
 
 <p>Total: {{system.updates.pagination.total}}</p>
+<p>Showing: {{system.updates.pagination.count}}</p>
 ```
+
+`pagination.total` is the total number of matching update records before the
+five-item page limit is applied. `pagination.count` is the number of items in
+the current response; `pagination.limit` is `5`, and `pagination.offset` is the
+requested page offset.
 
 Failures are logged with only the token key, fixed service name, sanitized error
 code, and optional HTTP status. Rendering continues with an empty `items` array
@@ -221,10 +229,31 @@ const response = await fetch(`/api/cms/functions/cms_updates?${query}`, {
 const updates = await response.json();
 ```
 
+Every successful response includes pagination for the filtered result set:
+
+```json
+{
+  "ok": true,
+  "items": [],
+  "pagination": {
+    "count": 0,
+    "total": 0,
+    "limit": 20,
+    "offset": 0
+  }
+}
+```
+
+`total` is the total number of records matching the supplied category/search,
+before `limit` and `offset` are applied. `count` is the number of records in the
+current response. A client can calculate the number of pages as
+`Math.ceil(pagination.total / pagination.limit)` and request the next page by
+increasing `offset` by `limit`.
+
 The route uses the shell's server-side service credential and returns
 `Cache-Control: no-store`. It accepts only `category`, `q`, `limit`, and
-`offset`, with the same bounds as the server-rendered function. Unknown
-functions and query fields are rejected.
+`offset`. Unlike the five-item SSR function, this public API accepts limits from
+1 through 100. Unknown functions and query fields are rejected.
 
 The registry in `src/lib/cms/public-cms-functions.ts` is the security boundary
 for future anonymous functions. Each new function must provide a fixed

@@ -92,6 +92,17 @@ export function parsePublicCmsUpdatesQuery(searchParams: URLSearchParams): Recor
   };
 }
 
+function readPaginationInteger(
+  pagination: Record<string, unknown>,
+  field: "count" | "total" | "limit" | "offset",
+): number {
+  const value = pagination[field];
+  if (!Number.isSafeInteger(value) || Number(value) < 0) {
+    throw new Error("invalid_action_pagination");
+  }
+  return Number(value);
+}
+
 function parseActionResult(value: unknown): Record<string, unknown> {
   let result = value;
   if (typeof result === "string") {
@@ -104,7 +115,20 @@ function parseActionResult(value: unknown): Record<string, unknown> {
   if (!isRecord(result) || !Array.isArray(result.items) || !isRecord(result.pagination)) {
     throw new Error("invalid_action_result");
   }
-  return result;
+  const pagination = {
+    count: readPaginationInteger(result.pagination, "count"),
+    total: readPaginationInteger(result.pagination, "total"),
+    limit: readPaginationInteger(result.pagination, "limit"),
+    offset: readPaginationInteger(result.pagination, "offset"),
+  };
+  if (pagination.count !== result.items.length || pagination.count > pagination.total) {
+    throw new Error("invalid_action_pagination");
+  }
+  return {
+    ok: result.ok === true,
+    items: result.items,
+    pagination,
+  };
 }
 
 export async function requestPublicCmsUpdates(

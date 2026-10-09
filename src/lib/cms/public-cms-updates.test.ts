@@ -30,14 +30,14 @@ test("rejects unknown, duplicate numeric, and out-of-range fields", () => {
   assert.throws(() => parsePublicCmsUpdatesQuery(new URLSearchParams("offset=100001")));
 });
 
-test("calls only the fixed CMS updates action with server authentication", async () => {
+test("returns filtered totals independently of limit and offset", async () => {
   const calls: Array<{
     query: string;
     variables: Record<string, unknown>;
     options: Record<string, unknown>;
   }> = [];
   const response = await handlePublicCmsFunctionRequest(
-    new Request("https://www-preview.suncoast.systems/api/cms/functions/cms_updates?category=company&limit=5"),
+    new Request("https://www-preview.suncoast.systems/api/cms/functions/cms_updates?category=company&q=launch&limit=1&offset=2"),
     "cms_updates",
     async (query, variables, options) => {
       calls.push({ query, variables, options });
@@ -45,7 +45,7 @@ test("calls only the fixed CMS updates action with server authentication", async
         [publicCmsUpdatesTestConstants.action]: {
           ok: true,
           items: [{ id: "update-1", title: "Update" }],
-          pagination: { count: 1, total: 1, limit: 5, offset: 0 },
+          pagination: { count: 1, total: 17, limit: 1, offset: 2 },
         },
       };
     },
@@ -56,16 +56,32 @@ test("calls only the fixed CMS updates action with server authentication", async
   assert.deepEqual(await response.json(), {
     ok: true,
     items: [{ id: "update-1", title: "Update" }],
-    pagination: { count: 1, total: 1, limit: 5, offset: 0 },
+    pagination: { count: 1, total: 17, limit: 1, offset: 2 },
   });
   assert.equal(calls.length, 1);
   assert.match(calls[0]?.query ?? "", new RegExp(publicCmsUpdatesTestConstants.action));
   assert.deepEqual(calls[0]?.variables, {
-    input: { query: { category: "company", limit: 5, offset: 0 } },
+    input: { query: { category: "company", q: "launch", limit: 1, offset: 2 } },
   });
   assert.equal(calls[0]?.options.authorization, undefined);
   assert.equal(calls[0]?.options.sanitizeErrors, true);
   assert.equal(calls[0]?.options.rejectRedirects, true);
+});
+
+test("rejects malformed upstream pagination", async () => {
+  const response = await handlePublicCmsFunctionRequest(
+    new Request("https://www-preview.suncoast.systems/api/cms/functions/cms_updates?limit=2"),
+    "cms_updates",
+    async () => ({
+      [publicCmsUpdatesTestConstants.action]: {
+        ok: true,
+        items: [{ id: "update-1" }],
+        pagination: { count: 2, total: 1, limit: 2, offset: 0 },
+      },
+    }),
+  );
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { ok: false, error: "service_unavailable" });
 });
 
 test("returns sanitized client and upstream failures", async () => {

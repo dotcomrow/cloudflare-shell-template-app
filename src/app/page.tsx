@@ -1,6 +1,8 @@
 import {
+  buildCmsContentRouteCandidates,
   fetchAppShellContent,
   fetchAppShellOriginContent,
+  matchCmsContentRoutePattern,
   normalizeCmsContentSlug,
   resolveCmsLanguageFromAcceptLanguage,
   renderRequestContextTemplates,
@@ -2042,13 +2044,48 @@ const resolvePageContent = cache(async (
   return cachedContent;
 });
 
+type ResolvedPageRoute = {
+  content: AppShellContent;
+  requestedSlug?: string;
+  params: Record<string, string>;
+};
+
+const resolvePageRoute = cache(async (
+  slug?: string,
+  languageCode?: string,
+): Promise<ResolvedPageRoute> => {
+  if (!slug) {
+    return { content: await resolvePageContent(undefined, languageCode), params: {} };
+  }
+  const candidates = buildCmsContentRouteCandidates(slug);
+  let exactContent: AppShellContent | undefined;
+  for (const candidate of candidates) {
+    const content = await resolvePageContent(candidate, languageCode);
+    if (candidate === slug) {
+      exactContent = content;
+    }
+    if (hasRenderableContent(content)) {
+      return {
+        content,
+        requestedSlug: slug,
+        params: matchCmsContentRoutePattern(candidate, slug) ?? {},
+      };
+    }
+  }
+  return {
+    content: exactContent ?? await resolvePageContent(slug, languageCode),
+    requestedSlug: slug,
+    params: {},
+  };
+});
+
 export async function generateMetadata(props: PageProps): Promise<Metadata> {
   const requestHeaders = await headers();
   const slug = await resolveRouteSlug(props);
   const languageCode = resolveCmsLanguageFromAcceptLanguage(
     requestHeaders.get("accept-language"),
   );
-  const content = await resolvePageContent(slug, languageCode);
+  const { content } = await resolvePageRoute(slug, languageCode);
 
   const metadata: Metadata = {};
   if (content.headTitle) {
@@ -2084,7 +2121,7 @@ export async function generateViewport(props: PageProps): Promise<Viewport> {
   const languageCode = resolveCmsLanguageFromAcceptLanguage(
     requestHeaders.get("accept-language"),
   );
-  const content = await resolvePageContent(slug, languageCode);
+  const { content } = await resolvePageRoute(slug, languageCode);
   const viewport: Viewport = {
     width: "device-width",
     initialScale: 1,
@@ -2105,7 +2142,7 @@ export default async function HomePage(props: PageProps) {
   );
   const slug = await resolveRouteSlug(props);
   const pageQuery = await resolvePageQuery(props, requestHeaders);
-  const content = await resolvePageContent(slug, languageCode);
+  const { content, params: routeParams } = await resolvePageRoute(slug, languageCode);
 
   if (content.renderedHtml.trim().length === 0) {
     if (isMissingCmsPageContent(content)) {
@@ -2113,7 +2150,7 @@ export default async function HomePage(props: PageProps) {
     }
     throw new Error(content.error ?? "No CMS HTML content is configured for this page.");
   }
-  const pagePath = content.slug === "home" ? "/" : `/${content.slug}`;
+  const pagePath = slug ? `/${slug}` : "/";
   const pageUrl = resolveOriginalRequestUrl(requestHeaders)
     ?? resolvePageUrl(requestHeaders, pagePath, pageQuery);
   const authorization =
@@ -2125,6 +2162,7 @@ export default async function HomePage(props: PageProps) {
     content.renderedHtml,
     {
       slug: content.slug,
+      params: routeParams,
       languageCode: content.resolvedLanguageCode ?? content.languageCode,
       path: pagePath,
       url: pageUrl,
@@ -2134,6 +2172,7 @@ export default async function HomePage(props: PageProps) {
   );
   const serverRenderedHtml = await renderServerRenderedSections(requestRenderedHtml, {
     slug: content.slug,
+    params: routeParams,
     languageCode: content.resolvedLanguageCode ?? content.languageCode,
     path: pagePath,
     url: pageUrl,

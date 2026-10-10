@@ -194,6 +194,81 @@ test("returns the CMS updates action result", async () => {
   assert.equal((infos[1] as { total: number }).total, 1);
 });
 
+test("preserves complete CMS update records and related collections during SSR", async () => {
+  const update = {
+    id: "update-1",
+    status: "published",
+    sort: 10,
+    title: "Complete update",
+    slug: "complete-update",
+    summary: "Summary",
+    intro: ["Introduction"],
+    published_at: "2026-10-10",
+    category_key: "company",
+    category_label: "Company",
+    href: "/updates/complete-update",
+    featured: true,
+    image_alt: "Primary image",
+    image_caption: "Image caption",
+    seo_title: "SEO title",
+    seo_description: "SEO description",
+    image: {
+      id: "image-1",
+      title: "Primary image",
+      filename_download: "primary.png",
+      type: "image/png",
+      width: 1600,
+      height: 900,
+      asset_path: "/assets/image-1",
+    },
+    social_image: {
+      id: "image-2",
+      title: "Social image",
+      filename_download: "social.png",
+      asset_path: "/assets/image-2",
+    },
+    sections: [{
+      id: "section-1",
+      sort: 10,
+      anchor: "details",
+      heading: "Details",
+      paragraphs: ["Paragraph"],
+      list_style: "unordered",
+      list_items: [{ title: "Item", text: "Text" }],
+      quote_text: "Quote",
+      quote_source: "Source",
+      callout_title: "Callout",
+      callout_text: "Callout text",
+    }],
+    tags: [{
+      id: "tag-1",
+      name: "Product Strategy",
+      slug: "product-strategy",
+      junction: { id: "update-tag-1", sort: 1 },
+    }],
+    related_updates: [{
+      id: "update-2",
+      title: "Related update",
+      slug: "related-update",
+      summary: "Related summary",
+      published_at: "2026-10-09",
+      category_key: "product",
+      category_label: "Product",
+      image_alt: "Related image",
+      image: { id: "image-3", filename_download: "related.png" },
+      junction: { id: "related-1", sort: 1, title: "Related" },
+    }],
+  };
+  const { result } = await resolveWith(baseConfig, {
+    data: graphQLData({
+      items: [update],
+      pagination: { count: 1, total: 1, limit: 5, offset: 0 },
+    }),
+  });
+
+  assert.deepEqual(result.updates.items, [update]);
+});
+
 test("caps configured CMS updates page size at five", async () => {
   const { requests } = await resolveWith(baseConfig, {
     query: { category: "company", q: "suncoast" },
@@ -243,6 +318,32 @@ test("preserves repeated request query values", async () => {
   };
   assert.deepEqual(variables.input.query.category, ["company", "product"]);
   assert.deepEqual(variables.input.query.q, ["one", "two"]);
+});
+
+test("resolves request route parameters in outbound configuration", async () => {
+  const descriptor = createTemplateFunctionOutboundDescriptor({
+    outbound: {
+      service: "cms_updates",
+      query: { q: "{{@root.page.params.slug}}", limit: 5, offset: 0 },
+    },
+  });
+  assert.ok(descriptor);
+  const captured: Record<string, unknown>[] = [];
+  await resolveTemplateFunctionOutboundValues(
+    { updates: descriptor },
+    { page: { params: { slug: "my-first-post" }, query: {} } },
+    {
+      executeGraphQL: async (_query, variables) => {
+        captured.push(variables);
+        return graphQLData({ items: [], pagination: { total: 0 } });
+      },
+    },
+  );
+  assert.deepEqual((captured[0] as { input: { query: unknown } }).input.query, {
+    q: "my-first-post",
+    limit: 5,
+    offset: 0,
+  });
 });
 
 test("rejects unsafe limit and offset values with an empty fallback", async () => {

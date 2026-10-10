@@ -33,6 +33,7 @@ export type ServerRenderedSectionContext = {
   path?: string;
   url?: string;
   query?: Record<string, string | string[]>;
+  params?: Record<string, string>;
   authorization?: string;
 };
 
@@ -42,6 +43,63 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function readContextPath(value: unknown, path: string): unknown {
+  let current = value;
+  for (const segment of path.split(".").filter(Boolean)) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    current = current[segment];
+  }
+  return current;
+}
+
+function requestTemplateRoot(context: ServerRenderedSectionContext): Record<string, unknown> {
+  const page = {
+    slug: context.slug,
+    languageCode: context.languageCode,
+    path: context.path,
+    url: context.url,
+    query: context.query ?? {},
+    params: context.params ?? {},
+  };
+  return { page, request: page };
+}
+
+export function resolveServerRenderedSectionRequestValue(
+  value: unknown,
+  context: ServerRenderedSectionContext,
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => resolveServerRenderedSectionRequestValue(item, context));
+  }
+  if (isRecord(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+      key,
+      resolveServerRenderedSectionRequestValue(child, context),
+    ]));
+  }
+  if (typeof value !== "string") {
+    return value;
+  }
+  const root = requestTemplateRoot(context);
+  const exact = value.match(
+    /^\s*\{\{\s*@root\.(page|request)\.([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}\s*$/,
+  );
+  if (exact) {
+    return readContextPath(root, `${exact[1]}.${exact[2]}`);
+  }
+  return value.replace(
+    /\{\{\s*@root\.(page|request)\.([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g,
+    (_match, scope: string, path: string) => {
+      const resolved = readContextPath(root, `${scope}.${path}`);
+      return typeof resolved === "string" || typeof resolved === "number" || typeof resolved === "boolean"
+        ? String(resolved)
+        : "";
+    },
+  );
 }
 
 function escapeHtml(value: string): string {
@@ -158,7 +216,8 @@ async function fetchSectionHtml(
   context: ServerRenderedSectionContext,
 ): Promise<string> {
   const url = new URL(props.url);
-  addQuery(url, props.query);
+  const resolvedQuery = resolveServerRenderedSectionRequestValue(props.query, context);
+  addQuery(url, isRecord(resolvedQuery) ? resolvedQuery : undefined);
   const headers = new Headers(props.headers);
   headers.delete("authorization");
   if (context.authorization) {
@@ -181,16 +240,17 @@ async function fetchSectionHtml(
     request.body = JSON.stringify(
       props.bodyMode === "envelope"
         ? {
-            input: props.body ?? {},
+            input: resolveServerRenderedSectionRequestValue(props.body ?? {}, context),
             context: {
               slug: context.slug,
               languageCode: context.languageCode,
               path: context.path,
               url: context.url,
               query: context.query ?? {},
+              params: context.params ?? {},
             },
           }
-        : props.body ?? {},
+        : resolveServerRenderedSectionRequestValue(props.body ?? {}, context),
     );
   }
 
@@ -234,6 +294,7 @@ async function fetchSectionHtml(
         path: context.path,
         url: context.url,
         query: context.query ?? {},
+        params: context.params ?? {},
       },
       response: responseValue,
     },

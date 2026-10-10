@@ -22,6 +22,39 @@ Homepage origin query uses GraphQL read-items mutations generated from:
 The shell fetches the page row, resolves `layout_template_key`, fetches the template HTML/CSS,
 renders slot placeholders (`{{ slot:main }}`, etc.), and serves CMS HTML directly.
 
+### Dynamic CMS page routes
+
+CMS page slugs may use a final named parameter. For an update article page, set
+the published `cms_pages.slug` value to `updates/:slug`. A request such as
+`/updates/my-first-post` first checks for a literal `updates/my-first-post` CMS
+page and then falls back to `updates/:slug`. This keeps explicitly configured
+pages higher priority than the dynamic route.
+
+The matched request keeps its real path and exposes the parameter during
+request-time rendering:
+
+```handlebars
+{{@root.page.path}}
+{{@root.page.params.slug}}
+```
+
+For the example request these values are `/updates/my-first-post` and
+`my-first-post`. Server-rendered section envelope requests also include
+`context.params`, and Handlebars processing of their responses exposes the same
+value under `@root.page.params.slug`. Server-rendered section `query` and `body`
+values are resolved recursively, so a backend request can be configured with:
+
+```json
+{
+  "query": {
+    "slug": "{{@root.page.params.slug}}"
+  }
+}
+```
+
+Refresh the dynamic page cache using the pattern slug (`updates/:slug`), not a
+particular article URL.
+
 ### Server-rendered page sections
 
 Use the `server-rendered-section` CMS module when one section of a page must be

@@ -2,6 +2,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import {
+  buildCmsContentRouteCandidates,
   normalizeCmsContentSlug,
   resolveCmsContentCacheKey,
   resolveCmsLanguageFromAcceptLanguage,
@@ -332,8 +333,13 @@ async function resolvePageCacheHeaders(request: NextRequest): Promise<PageCacheH
     return undefined;
   }
 
-  const payload = await readCachedPagePayload(resolveRequestCacheKey(request, slug));
-  return payload ? resolveCachedPageCacheHeaders(payload) : undefined;
+  for (const candidate of buildCmsContentRouteCandidates(slug)) {
+    const payload = await readCachedPagePayload(resolveRequestCacheKey(request, candidate));
+    if (payload) {
+      return resolveCachedPageCacheHeaders(payload);
+    }
+  }
+  return undefined;
 }
 
 export async function middleware(request: NextRequest) {

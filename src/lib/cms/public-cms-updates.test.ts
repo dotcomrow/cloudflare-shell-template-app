@@ -68,6 +68,46 @@ test("returns filtered totals independently of limit and offset", async () => {
   assert.equal(calls[0]?.options.rejectRedirects, true);
 });
 
+test("preserves complete update records and related collections for XHR clients", async () => {
+  const update = {
+    id: "update-1",
+    title: "Complete update",
+    image: { id: "image-1", filename_download: "primary.png" },
+    social_image: { id: "image-2", filename_download: "social.png" },
+    sections: [{ id: "section-1", heading: "Details", paragraphs: ["Paragraph"] }],
+    tags: [{
+      id: "tag-1",
+      name: "Product Strategy",
+      slug: "product-strategy",
+      junction: { id: "update-tag-1", sort: 1 },
+    }],
+    related_updates: [{
+      id: "update-2",
+      title: "Related update",
+      image: { id: "image-3", filename_download: "related.png" },
+      junction: { id: "related-1", sort: 1, title: "Related" },
+    }],
+  };
+  const response = await handlePublicCmsFunctionRequest(
+    new Request("https://www-preview.suncoast.systems/api/cms/functions/cms_updates?limit=1"),
+    "cms_updates",
+    async () => ({
+      [publicCmsUpdatesTestConstants.action]: {
+        ok: true,
+        items: [update],
+        pagination: { count: 1, total: 1, limit: 1, offset: 0 },
+      },
+    }),
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    items: [update],
+    pagination: { count: 1, total: 1, limit: 1, offset: 0 },
+  });
+});
+
 test("rejects malformed upstream pagination", async () => {
   const response = await handlePublicCmsFunctionRequest(
     new Request("https://www-preview.suncoast.systems/api/cms/functions/cms_updates?limit=2"),

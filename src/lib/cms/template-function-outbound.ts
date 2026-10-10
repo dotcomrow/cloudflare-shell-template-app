@@ -26,6 +26,7 @@ type PageContext = {
   path?: unknown;
   url?: unknown;
   query?: unknown;
+  params?: unknown;
 };
 
 type OutboundLogDetails = {
@@ -186,6 +187,7 @@ function buildRequestRoot(page: Record<string, unknown>): Record<string, unknown
       path: normalizedPage.path,
       url: normalizedPage.url,
       query: isRecord(normalizedPage.query) ? normalizedPage.query : {},
+      params: isRecord(normalizedPage.params) ? normalizedPage.params : {},
       languageCode: normalizedPage.languageCode,
     },
   };

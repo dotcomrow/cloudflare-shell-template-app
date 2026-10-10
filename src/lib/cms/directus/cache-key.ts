@@ -73,6 +73,60 @@ export function normalizeCmsContentSlug(value: unknown): string | undefined {
   return valid ? segments.join("/") : undefined;
 }
 
+export function normalizeCmsContentRoutePattern(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const normalized = value.trim().replace(/^\/+/, "").replace(/\/+$/, "").toLowerCase();
+  if (!normalized || normalized === "undefined" || normalized === "null") {
+    return undefined;
+  }
+  const segments = normalized.split("/").filter(Boolean);
+  const valid = segments.length > 0 && segments.every((segment) =>
+    /^[a-z0-9][a-z0-9._-]{0,127}$/.test(segment)
+    || /^:[a-z_][a-z0-9_]{0,63}$/.test(segment));
+  return valid ? segments.join("/") : undefined;
+}
+
+export function matchCmsContentRoutePattern(
+  pattern: string,
+  slug: string,
+): Record<string, string> | undefined {
+  const normalizedPattern = normalizeCmsContentRoutePattern(pattern);
+  const normalizedSlug = normalizeCmsContentSlug(slug);
+  if (!normalizedPattern || !normalizedSlug) {
+    return undefined;
+  }
+  const patternSegments = normalizedPattern.split("/");
+  const slugSegments = normalizedSlug.split("/");
+  if (patternSegments.length !== slugSegments.length) {
+    return undefined;
+  }
+  const params: Record<string, string> = {};
+  for (let index = 0; index < patternSegments.length; index += 1) {
+    const patternSegment = patternSegments[index];
+    const slugSegment = slugSegments[index];
+    if (patternSegment.startsWith(":")) {
+      params[patternSegment.slice(1)] = slugSegment;
+    } else if (patternSegment !== slugSegment) {
+      return undefined;
+    }
+  }
+  return params;
+}
+
+export function buildCmsContentRouteCandidates(slug: string): string[] {
+  const normalized = normalizeCmsContentSlug(slug);
+  if (!normalized) {
+    return [];
+  }
+  const segments = normalized.split("/");
+  if (segments.length < 2) {
+    return [normalized];
+  }
+  return [normalized, [...segments.slice(0, -1), ":slug"].join("/")];
+}
+
 export function normalizeCmsLanguageCode(value: unknown): string {
   if (typeof value !== "string") {
     return DEFAULT_LANGUAGE_CODE;

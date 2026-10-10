@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  normalizeCmsContentSlug,
+  normalizeCmsContentRoutePattern,
   normalizeCmsLanguageCode,
   purgeAppShellCache,
   refreshAppShellCache,
@@ -176,10 +176,10 @@ function resolveRefreshMode(request: NextRequest, payload: RefreshPayload): Refr
 
 function resolveRefreshSlug(request: NextRequest, payload: RefreshPayload): string | undefined {
   return (
-    normalizeCmsContentSlug(request.nextUrl.searchParams.get("slug")) ??
-    normalizeCmsContentSlug(request.nextUrl.searchParams.get("page_slug")) ??
-    normalizeCmsContentSlug(readPayloadString(payload, "slug")) ??
-    normalizeCmsContentSlug(readPayloadString(payload, "page_slug"))
+    normalizeCmsContentRoutePattern(request.nextUrl.searchParams.get("slug")) ??
+    normalizeCmsContentRoutePattern(request.nextUrl.searchParams.get("page_slug")) ??
+    normalizeCmsContentRoutePattern(readPayloadString(payload, "slug")) ??
+    normalizeCmsContentRoutePattern(readPayloadString(payload, "page_slug"))
   );
 }
 

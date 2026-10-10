@@ -81,6 +81,7 @@ import {
 } from "./directus/constants";
 import {
   normalizeCmsContentSlug,
+  normalizeCmsContentRoutePattern,
   normalizeCmsLanguageCode,
   resolveCmsContentCacheKey,
   resolveCmsContentCacheKeyPrefix,
@@ -150,7 +151,10 @@ export type {
   AppShellSitemapEntry,
 } from "./directus/types";
 export {
+  buildCmsContentRouteCandidates,
+  matchCmsContentRoutePattern,
   normalizeCmsContentSlug,
+  normalizeCmsContentRoutePattern,
   normalizeCmsLanguageCode,
   resolveCmsLanguageFromAcceptLanguage,
 } from "./directus/cache-key";
@@ -1174,7 +1178,11 @@ function readQueryConfig(options: AppShellContentOptions = {}): CmsQueryConfig {
     process.env.DIRECTUS_CONTENT_SLUG_FIELD,
     DEFAULT_SLUG_FIELD,
   );
-  const slug = normalizeCmsContentSlug(options.slug) ?? requireNonEmptyEnv("DIRECTUS_CONTENT_SLUG");
+  const slug = normalizeCmsContentRoutePattern(options.slug)
+    ?? normalizeCmsContentRoutePattern(requireNonEmptyEnv("DIRECTUS_CONTENT_SLUG"));
+  if (!slug) {
+    throw new Error("DIRECTUS_CONTENT_SLUG must be a valid page slug or route pattern.");
+  }
   const languageCode = normalizeCmsLanguageCode(options.languageCode);
 
   return {

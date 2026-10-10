@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { buildCspNonceBootstrapScript } from "@lib/csp/nonce";
 import { resolveCmsLanguageFromAcceptLanguage } from "@lib/cms/directus";
 import ScrollPositionGuard from "./ScrollPositionGuard";
+import NavigationLoadingOverlay from "./NavigationLoadingOverlay";
 import "./globals.css";
 
 function asEnabled(value: string | undefined, fallback: boolean): boolean {
@@ -141,6 +142,7 @@ export default async function RootLayout({
           />
         ) : null}
         <ScrollPositionGuard />
+        <NavigationLoadingOverlay />
         {children}
         {contentVersionCheckScript ? (
           <Script

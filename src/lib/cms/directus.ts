@@ -2243,6 +2243,10 @@ function lookupTemplateValue(
 
   let current: unknown = source;
   for (const segment of segments) {
+    if (Array.isArray(current) && /^\d+$/.test(segment)) {
+      current = current[Number.parseInt(segment, 10)];
+      continue;
+    }
     if (!isRecord(current)) {
       return undefined;
     }
@@ -2296,7 +2300,7 @@ const CONTENT_TEMPLATE_TOKEN_PATTERN =
   /\{\{\s*(?:(content|props|system|cms|this)\.)?((?:\.\.\/)*@?[A-Za-z_][A-Za-z0-9_.-]*|(?:\.\.\/)*this|\.)\s*\}\}/g;
 const CONTENT_TEMPLATE_LOOKUP_PATTERN = /\{\{\s*lookup\s+([^{}]+?)\s*\}\}/g;
 const CONTENT_TEMPLATE_HELPER_PATTERN =
-  /\{\{\s*(gt|gte|add|divide|ceil)\s+([^{}]+?)\s*\}\}/gi;
+  /\{\{\s*(gt|gte|add|divide|ceil|formatDate)\s+([^{}]+?)\s*\}\}/gi;
 const REQUEST_CONTEXT_TEMPLATE_PATTERN = /\{\{[\s\S]*?@root\.(?:page|request)(?:\.|\s|\})/;
 const REQUEST_TEMPLATE_PLACEHOLDER_PATTERN =
   /<div\b[^>]*\bdata-cms-request-template="([^"]*)"[^>]*>\s*<\/div>/g;
@@ -2670,6 +2674,81 @@ function areContentTemplateValuesEqual(left: unknown, right: unknown): boolean {
   return false;
 }
 
+function parseContentTemplateDate(value: unknown): Date | undefined {
+  if (typeof value !== "string" && typeof value !== "number") {
+    return undefined;
+  }
+  if (typeof value === "string") {
+    const dateOnly = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) {
+      const year = Number(dateOnly[1]);
+      const month = Number(dateOnly[2]);
+      const day = Number(dateOnly[3]);
+      const parsed = new Date(Date.UTC(year, month - 1, day));
+      return parsed.getUTCFullYear() === year
+        && parsed.getUTCMonth() === month - 1
+        && parsed.getUTCDate() === day
+        ? parsed
+        : undefined;
+    }
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+}
+
+function formatContentTemplateDate(value: unknown, format: unknown): string | undefined {
+  const date = parseContentTemplateDate(value);
+  if (!date || typeof format !== "string" || !format || format.length > 100) {
+    return undefined;
+  }
+  const monthLong = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    timeZone: "UTC",
+  }).format(date);
+  const monthShort = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    timeZone: "UTC",
+  }).format(date);
+  const tokens: Record<string, string> = {
+    YYYY: String(date.getUTCFullYear()).padStart(4, "0"),
+    YY: String(date.getUTCFullYear() % 100).padStart(2, "0"),
+    MMMM: monthLong,
+    MMM: monthShort,
+    MM: String(date.getUTCMonth() + 1).padStart(2, "0"),
+    M: String(date.getUTCMonth() + 1),
+    DD: String(date.getUTCDate()).padStart(2, "0"),
+    D: String(date.getUTCDate()),
+  };
+  return format.replace(/YYYY|MMMM|MMM|MM|YY|M|DD|D/g, (token) => tokens[token] ?? token);
+}
+
+function sortContentTemplateValues(collection: unknown, field: unknown): unknown[] | undefined {
+  const parsed = parseJsonIfString(collection);
+  if (!Array.isArray(parsed) || typeof field !== "string" || !field.trim()) {
+    return undefined;
+  }
+  const fieldPath = field.trim();
+  return parsed
+    .map((value, index) => ({ value, index }))
+    .sort((leftEntry, rightEntry) => {
+      const left = lookupTemplateValueFromUnknown(leftEntry.value, fieldPath);
+      const right = lookupTemplateValueFromUnknown(rightEntry.value, fieldPath);
+      if (left === null || left === undefined) return right === null || right === undefined ? leftEntry.index - rightEntry.index : 1;
+      if (right === null || right === undefined) return -1;
+      const leftNumber = typeof left === "number" ? left : Number.NaN;
+      const rightNumber = typeof right === "number" ? right : Number.NaN;
+      if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) {
+        return leftNumber === rightNumber ? leftEntry.index - rightEntry.index : leftNumber - rightNumber;
+      }
+      const comparison = String(left).localeCompare(String(right), "en", {
+        numeric: true,
+        sensitivity: "base",
+      });
+      return comparison === 0 ? leftEntry.index - rightEntry.index : comparison;
+    })
+    .map(({ value }) => value);
+}
+
 function evaluateContentTemplateHelper(
   expression: string,
   context: ContentTemplateContext,
@@ -2734,6 +2813,12 @@ function evaluateContentTemplateHelper(
   if (helperName === "ceil" && values.length === 1) {
     const value = Number(values[0]);
     return Number.isFinite(value) ? Math.ceil(value) : undefined;
+  }
+  if (helperName === "formatdate" && values.length === 2) {
+    return formatContentTemplateDate(values[0], values[1]);
+  }
+  if (helperName === "sort" && values.length === 2) {
+    return sortContentTemplateValues(values[0], values[1]);
   }
   if (helperName === "includes" && values.length === 2) {
     const collection = parseJsonIfString(values[0]);
@@ -2864,10 +2949,15 @@ function renderContentTemplateEachBlocks(
     }
 
     rendered += templateValue.slice(cursor, match.index);
-    const expression = match[1] ?? "";
-    const { scope, path } = parseContentTemplatePathExpression(expression);
+    const expression = (match[1] ?? "").trim();
+    const iterable = expression.startsWith("(")
+      ? evaluateContentTemplateHelper(expression, context)
+      : (() => {
+          const { scope, path } = parseContentTemplatePathExpression(expression);
+          return resolveContentTemplateValue(context, scope, path);
+        })();
     const rawItems = normalizeContentTemplateIterable(
-      resolveContentTemplateValue(context, scope, path),
+      iterable,
     );
     const { truthyTemplate, emptyTemplate } = splitTemplateBlockBody(
       templateValue.slice(startPattern.lastIndex, close.closeStart),
@@ -2966,8 +3056,13 @@ function renderContentTemplateWithBlocks(
       return rendered;
     }
     rendered += templateValue.slice(cursor, match.index);
-    const { scope, path } = parseContentTemplatePathExpression(match[1] ?? "");
-    const value = resolveContentTemplateValue(context, scope, path);
+    const expression = (match[1] ?? "").trim();
+    const value = expression.startsWith("(")
+      ? evaluateContentTemplateHelper(expression, context)
+      : (() => {
+          const { scope, path } = parseContentTemplatePathExpression(expression);
+          return resolveContentTemplateValue(context, scope, path);
+        })();
     const { truthyTemplate, emptyTemplate } = splitTemplateBlockBody(
       templateValue.slice(startPattern.lastIndex, close.closeStart),
     );
@@ -2985,6 +3080,92 @@ function renderContentTemplateWithBlocks(
     startPattern.lastIndex = close.closeEnd;
   }
   return rendered + templateValue.slice(cursor);
+}
+
+function renderContentTemplateBlocks(
+  templateValue: string,
+  context: ContentTemplateContext,
+  depth = 0,
+): string {
+  if (depth > 20) {
+    return templateValue;
+  }
+  const starts = [
+    { kind: "each", pattern: new RegExp(CONTENT_TEMPLATE_EACH_START_PATTERN.source, "g") },
+    { kind: "if", pattern: new RegExp(CONTENT_TEMPLATE_IF_START_PATTERN.source, "g") },
+    { kind: "with", pattern: new RegExp(CONTENT_TEMPLATE_WITH_START_PATTERN.source, "g") },
+  ].map((candidate) => ({ ...candidate, match: candidate.pattern.exec(templateValue) }))
+    .filter((candidate): candidate is typeof candidate & { match: RegExpExecArray } => Boolean(candidate.match))
+    .sort((left, right) => left.match.index - right.match.index);
+  const start = starts[0];
+  if (!start) {
+    return templateValue;
+  }
+  const close = findMatchingTemplateBlockClose(templateValue, start.pattern.lastIndex);
+  if (!close) {
+    return templateValue;
+  }
+  const before = templateValue.slice(0, start.match.index);
+  const after = templateValue.slice(close.closeEnd);
+  const { truthyTemplate, emptyTemplate } = splitTemplateBlockBody(
+    templateValue.slice(start.pattern.lastIndex, close.closeStart),
+  );
+  let replacement = "";
+
+  if (start.kind === "each") {
+    const expression = (start.match[1] ?? "").trim();
+    const iterable = expression.startsWith("(")
+      ? evaluateContentTemplateHelper(expression, context)
+      : (() => {
+          const { scope, path } = parseContentTemplatePathExpression(expression);
+          return resolveContentTemplateValue(context, scope, path);
+        })();
+    const items = normalizeContentTemplateIterable(iterable);
+    replacement = items.length > 0
+      ? items.map((item, index) => renderContentTemplateString(truthyTemplate, {
+          ...context,
+          current: item.value,
+          parents: [
+            { current: context.current, loop: context.loop },
+            ...(context.parents ?? []),
+          ],
+          loop: {
+            index,
+            key: item.key,
+            first: index === 0,
+            last: index === items.length - 1,
+          },
+        }, depth + 1)).join("")
+      : renderContentTemplateString(emptyTemplate, context, depth + 1);
+  } else if (start.kind === "with") {
+    const expression = (start.match[1] ?? "").trim();
+    const value = expression.startsWith("(")
+      ? evaluateContentTemplateHelper(expression, context)
+      : (() => {
+          const { scope, path } = parseContentTemplatePathExpression(expression);
+          return resolveContentTemplateValue(context, scope, path);
+        })();
+    replacement = isTruthyContentTemplateValue(value)
+      ? renderContentTemplateString(truthyTemplate, {
+          ...context,
+          current: value,
+          parents: [
+            { current: context.current, loop: context.loop },
+            ...(context.parents ?? []),
+          ],
+        }, depth + 1)
+      : renderContentTemplateString(emptyTemplate, context, depth + 1);
+  } else {
+    const blockKind = start.match[1] ?? "if";
+    const condition = evaluateContentTemplateConditionExpression(start.match[2] ?? "", context);
+    replacement = renderContentTemplateString(
+      (blockKind === "unless" ? !condition : condition) ? truthyTemplate : emptyTemplate,
+      context,
+      depth + 1,
+    );
+  }
+
+  return renderContentTemplateBlocks(before + replacement + after, context, depth);
 }
 
 function buildFallbackContentTemplateSystemContext(): Record<string, unknown> {
@@ -3660,15 +3841,7 @@ function renderContentTemplateString(
   let rendered = templateValue;
 
   for (let pass = 0; pass < 3; pass += 1) {
-    const next = renderContentTemplateIfBlocks(
-      renderContentTemplateWithBlocks(
-        renderContentTemplateEachBlocks(rendered, context, depth),
-        context,
-        depth,
-      ),
-      context,
-      depth,
-    );
+    const next = renderContentTemplateBlocks(rendered, context, depth);
     const withHelpers = renderContentTemplateHelpers(
       renderContentTemplateLookupHelpers(next, context),
       context,
@@ -3788,11 +3961,12 @@ export function renderCmsHandlebarsTemplate(
   content: Record<string, unknown>,
   props: Record<string, unknown> = {},
   cms: Record<string, unknown> = {},
+  system: Record<string, unknown> = buildFallbackContentTemplateSystemContext(),
 ): string {
   return renderContentTemplateString(templateHtml, {
     content,
     props,
-    system: buildFallbackContentTemplateSystemContext(),
+    system,
     cms,
     current: content,
   });

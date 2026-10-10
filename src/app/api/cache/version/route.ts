@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import {
-  fetchAppShellCacheVersion,
-  normalizeCmsContentSlug,
+  normalizeCmsContentRoutePattern,
   normalizeCmsLanguageCode,
 } from "@lib/cms/directus";
+import { fetchAppShellRouteCacheVersion } from "@lib/cms/cache-version-route";
 import type { NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -15,13 +15,13 @@ const NO_STORE_HEADERS = {
 };
 
 export async function GET(request: NextRequest) {
-  const slug = normalizeCmsContentSlug(request.nextUrl.searchParams.get("slug"));
+  const slug = normalizeCmsContentRoutePattern(request.nextUrl.searchParams.get("slug"));
   const languageCode = normalizeCmsLanguageCode(
     request.nextUrl.searchParams.get("language")
       ?? request.nextUrl.searchParams.get("language_code")
       ?? request.nextUrl.searchParams.get("locale"),
   );
-  const version = await fetchAppShellCacheVersion({ slug, languageCode });
+  const version = await fetchAppShellRouteCacheVersion(slug, languageCode);
   return NextResponse.json(version, {
     status: 200,
     headers: NO_STORE_HEADERS,

@@ -2440,7 +2440,7 @@ export default async function HomePage(props: PageProps) {
         data-source={content.source}
         data-cache-state={content.cacheState}
         data-cache-key={content.cacheKey}
-        data-cms-slug={content.slug}
+        data-cms-slug={slug ?? content.slug}
         data-cms-language={content.languageCode}
         data-cms-resolved-language={content.resolvedLanguageCode}
         data-cms-language-fallback-used={content.languageFallbackUsed ? "true" : "false"}

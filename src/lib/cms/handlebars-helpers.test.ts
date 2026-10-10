@@ -36,3 +36,95 @@ test("returns an empty value for invalid arithmetic", () => {
   assert.equal(render("{{divide pagination.total 0}}"), "");
   assert.equal(render("{{ceil missing.value}}"), "");
 });
+
+test("formats CMS date-only values without timezone day shifts", () => {
+  assert.equal(
+    renderCmsHandlebarsTemplate(
+      '{{formatDate published_at "MMMM D, YYYY"}}',
+      { published_at: "2026-10-09" },
+    ),
+    "October 9, 2026",
+  );
+  assert.equal(
+    renderCmsHandlebarsTemplate(
+      '{{formatDate published_at "MMM DD, YY"}}',
+      { published_at: "2026-01-02" },
+    ),
+    "Jan 02, 26",
+  );
+});
+
+test("returns an empty value for invalid dates and formats", () => {
+  assert.equal(
+    renderCmsHandlebarsTemplate('{{formatDate published_at "MMMM D, YYYY"}}', {
+      published_at: "2026-02-30",
+    }),
+    "",
+  );
+  assert.equal(
+    renderCmsHandlebarsTemplate("{{formatDate published_at missing.format}}", {
+      published_at: "2026-10-09",
+    }),
+    "",
+  );
+});
+
+test("supports article block helpers and nested subexpressions", () => {
+  const article = {
+    category_key: "product",
+    anchor: "details",
+    heading: "Details",
+    callout_title: "Important",
+    callout_text: "Read this",
+    sections: [
+      { sort: 30, heading: "Third" },
+      { sort: 10, heading: "First" },
+      { sort: 20, heading: "Second" },
+    ],
+  };
+  assert.equal(
+    renderCmsHandlebarsTemplate(
+      "{{#if (eq category_key \"product\")}}product{{/if}}|"
+        + "{{#if (and anchor heading)}}linked{{/if}}|"
+        + "{{#if (or callout_title callout_text)}}callout{{/if}}|"
+        + "{{#each (sort sections \"sort\")}}{{heading}};{{/each}}",
+      article,
+    ),
+    "product|linked|callout|First;Second;Third;",
+  );
+});
+
+test("supports with, if, each, and dotted numeric paths for generated system tokens", () => {
+  assert.equal(
+    renderCmsHandlebarsTemplate(
+      "{{#with system.article-detail-ssr-a2ace39afec4.items.0}}"
+        + "{{#if title}}{{title}}:{{#each sections}}{{heading}};{{/each}}{{/if}}"
+        + "{{else}}missing{{/with}}",
+      {},
+      {},
+      {},
+      {
+        "article-detail-ssr-a2ace39afec4": {
+          items: [{ title: "Article", sections: [{ heading: "Body" }] }],
+        },
+      },
+    ),
+    "Article:Body;",
+  );
+});
+
+test("sort does not mutate CMS response arrays and places missing keys last", () => {
+  const sections = [
+    { heading: "Unsorted" },
+    { sort: 2, heading: "Second" },
+    { sort: 1, heading: "First" },
+  ];
+  assert.equal(
+    renderCmsHandlebarsTemplate(
+      '{{#each (sort sections "sort")}}{{heading}};{{/each}}',
+      { sections },
+    ),
+    "First;Second;Unsorted;",
+  );
+  assert.deepEqual(sections.map((section) => section.heading), ["Unsorted", "Second", "First"]);
+});

@@ -118,7 +118,13 @@ uses `module_key: server-rendered-section` and supports these props:
 - `templateProcessing` defaults to `handlebars`. The supported constrained
   syntax includes variables, `#if`, `#unless`, `#each`, `#with`, `lookup`, and
   the `eq`, `ne`/`neq`, `and`, `or`, `not`, `gt`, `gte`, `lt`, `lte`, and
-  `includes` condition helpers.
+  `includes` condition helpers. Dates can be rendered with the inline
+  `formatDate` helper, for example
+  `{{formatDate published_at "MMMM D, YYYY"}}`. Arrays can be copied and sorted
+  ascending by a field with a subexpression such as
+  `{{#each (sort sections "sort")}}...{{/each}}`. `#if`, `#with`, and `#each`
+  accept supported helper subexpressions, including nested `eq`, `and`, `or`,
+  and `sort` expressions.
   Response data is the `content` scope, section `templateData` is the `props`
   scope, and page information is available under `cms.page`.
 - Common Handlebars context values are supported: `this`, `this.field`, `../`

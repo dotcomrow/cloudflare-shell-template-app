@@ -37,7 +37,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readTextFilters(
   searchParams: URLSearchParams,
-  field: "category" | "q",
+  field: "category" | "tag" | "q",
   maxLength: number,
 ): string | string[] | undefined {
   const values = searchParams.getAll(field).map((value) => value.trim()).filter(Boolean);
@@ -72,7 +72,7 @@ function readInteger(
 }
 
 export function parsePublicCmsUpdatesQuery(searchParams: URLSearchParams): Record<string, unknown> {
-  const allowedFields = new Set(["category", "q", "limit", "offset"]);
+  const allowedFields = new Set(["category", "tag", "q", "limit", "offset"]);
   for (const field of searchParams.keys()) {
     if (!allowedFields.has(field)) {
       throw new PublicCmsUpdatesRequestError("unsupported_query_field");
@@ -80,12 +80,14 @@ export function parsePublicCmsUpdatesQuery(searchParams: URLSearchParams): Recor
   }
 
   const category = readTextFilters(searchParams, "category", 100);
+  const tag = readTextFilters(searchParams, "tag", 100);
   const q = readTextFilters(searchParams, "q", 200);
   const limit = readInteger(searchParams, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT);
   const offset = readInteger(searchParams, "offset", 0, 0, MAX_OFFSET);
 
   return {
     ...(category === undefined ? {} : { category }),
+    ...(tag === undefined ? {} : { tag }),
     ...(q === undefined ? {} : { q }),
     limit,
     offset,

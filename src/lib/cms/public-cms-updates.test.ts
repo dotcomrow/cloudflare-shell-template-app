@@ -11,15 +11,21 @@ import {
 
 test("parses the supported public CMS updates query", () => {
   assert.deepEqual(
-    parsePublicCmsUpdatesQuery(new URLSearchParams("category=company&q=launch&limit=10&offset=2")),
-    { category: "company", q: "launch", limit: 10, offset: 2 },
+    parsePublicCmsUpdatesQuery(new URLSearchParams("category=company&tag=Product%20Strategy&q=launch&limit=10&offset=2")),
+    { category: "company", tag: "Product Strategy", q: "launch", limit: 10, offset: 2 },
   );
 });
 
-test("preserves repeated category and search filters", () => {
+test("preserves repeated category, tag, and search filters", () => {
   assert.deepEqual(
-    parsePublicCmsUpdatesQuery(new URLSearchParams("category=company&category=product&q=one&q=two")),
-    { category: ["company", "product"], q: ["one", "two"], limit: 20, offset: 0 },
+    parsePublicCmsUpdatesQuery(new URLSearchParams("category=company&category=product&tag=Cloud&tag=Strategy&q=one&q=two")),
+    {
+      category: ["company", "product"],
+      tag: ["Cloud", "Strategy"],
+      q: ["one", "two"],
+      limit: 20,
+      offset: 0,
+    },
   );
 });
 
@@ -28,6 +34,7 @@ test("rejects unknown, duplicate numeric, and out-of-range fields", () => {
   assert.throws(() => parsePublicCmsUpdatesQuery(new URLSearchParams("limit=1&limit=2")));
   assert.throws(() => parsePublicCmsUpdatesQuery(new URLSearchParams("limit=101")));
   assert.throws(() => parsePublicCmsUpdatesQuery(new URLSearchParams("offset=100001")));
+  assert.throws(() => parsePublicCmsUpdatesQuery(new URLSearchParams(`tag=${"x".repeat(101)}`)));
 });
 
 test("returns filtered totals independently of limit and offset", async () => {
@@ -37,7 +44,7 @@ test("returns filtered totals independently of limit and offset", async () => {
     options: Record<string, unknown>;
   }> = [];
   const response = await handlePublicCmsFunctionRequest(
-    new Request("https://www-preview.suncoast.systems/api/cms/functions/cms_updates?category=company&q=launch&limit=1&offset=2"),
+    new Request("https://www-preview.suncoast.systems/api/cms/functions/cms_updates?category=company&tag=Cloud&q=launch&limit=1&offset=2"),
     "cms_updates",
     async (query, variables, options) => {
       calls.push({ query, variables, options });
@@ -61,7 +68,7 @@ test("returns filtered totals independently of limit and offset", async () => {
   assert.equal(calls.length, 1);
   assert.match(calls[0]?.query ?? "", new RegExp(publicCmsUpdatesTestConstants.action));
   assert.deepEqual(calls[0]?.variables, {
-    input: { query: { category: "company", q: "launch", limit: 1, offset: 2 } },
+    input: { query: { category: "company", tag: "Cloud", q: "launch", limit: 1, offset: 2 } },
   });
   assert.equal(calls[0]?.options.authorization, undefined);
   assert.equal(calls[0]?.options.sanitizeErrors, true);

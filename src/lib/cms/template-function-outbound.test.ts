@@ -25,6 +25,7 @@ const baseConfig = {
     service: "cms_updates",
     query: {
       category: "{{@root.page.query.category}}",
+      tag: "{{@root.page.query.tag}}",
       q: "{{@root.page.query.q}}",
       limit: 20,
       offset: 0,
@@ -183,8 +184,10 @@ test("returns the CMS updates action result", async () => {
     credentialSource: "service",
     cacheHit: false,
     hasCategory: false,
+    hasTag: false,
     hasSearch: false,
     categoryValueCount: 0,
+    tagValueCount: 0,
     searchValueCount: 0,
     limit: 5,
     offset: 0,
@@ -271,20 +274,21 @@ test("preserves complete CMS update records and related collections during SSR",
 
 test("caps configured CMS updates page size at five", async () => {
   const { requests } = await resolveWith(baseConfig, {
-    query: { category: "company", q: "suncoast" },
+    query: { category: "company", tag: "Product Strategy", q: "suncoast" },
   });
   const variables = requests[0].variables as {
     input: { query: Record<string, unknown> };
   };
   assert.deepEqual(variables.input.query, {
     category: "company",
+    tag: "Product Strategy",
     q: "suncoast",
     limit: 5,
     offset: 0,
   });
 });
 
-test("omits missing category and q values", async () => {
+test("omits missing category, tag, and q values", async () => {
   const { requests } = await resolveWith(baseConfig);
   const variables = requests[0].variables as {
     input: { query: Record<string, unknown> };
@@ -311,12 +315,17 @@ test("returns current-page count and overall total for pagination controls", asy
 
 test("preserves repeated request query values", async () => {
   const { requests } = await resolveWith(baseConfig, {
-    query: { category: ["company", "product"], q: ["one", "two"] },
+    query: {
+      category: ["company", "product"],
+      tag: ["Product Strategy", "Cloud"],
+      q: ["one", "two"],
+    },
   });
   const variables = requests[0].variables as {
     input: { query: Record<string, unknown> };
   };
   assert.deepEqual(variables.input.query.category, ["company", "product"]);
+  assert.deepEqual(variables.input.query.tag, ["Product Strategy", "Cloud"]);
   assert.deepEqual(variables.input.query.q, ["one", "two"]);
 });
 
@@ -361,6 +370,18 @@ test("rejects unsafe limit and offset values with an empty fallback", async () =
     assert.equal(requests.length, 0);
     assert.equal(logs.length, 1);
   }
+});
+
+test("rejects an oversized tag without making an outbound request", async () => {
+  const { result, requests, logs } = await resolveWith({
+    outbound: {
+      service: "cms_updates",
+      query: { tag: "x".repeat(101) },
+    },
+  });
+  assert.deepEqual(result.updates.items, []);
+  assert.equal(requests.length, 0);
+  assert.equal((logs[0] as { code: string }).code, "invalid_tag");
 });
 
 test("anonymous page calls use the server GraphQL executor without a user token", async () => {

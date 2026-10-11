@@ -38,8 +38,10 @@ type OutboundLogDetails = {
   durationMs?: number;
   cacheHit?: boolean;
   hasCategory?: boolean;
+  hasTag?: boolean;
   hasSearch?: boolean;
   categoryValueCount?: number;
+  tagValueCount?: number;
   searchValueCount?: number;
   limit?: number;
   offset?: number;
@@ -131,12 +133,14 @@ function valueCount(value: unknown): number {
 
 function describeOutboundQuery(query: Record<string, unknown>): Pick<
   OutboundLogDetails,
-  "hasCategory" | "hasSearch" | "categoryValueCount" | "searchValueCount" | "limit" | "offset"
+  "hasCategory" | "hasTag" | "hasSearch" | "categoryValueCount" | "tagValueCount" | "searchValueCount" | "limit" | "offset"
 > {
   return {
     hasCategory: query.category !== undefined,
+    hasTag: query.tag !== undefined,
     hasSearch: query.q !== undefined,
     categoryValueCount: valueCount(query.category),
+    tagValueCount: valueCount(query.tag),
     searchValueCount: valueCount(query.q),
     ...(typeof query.limit === "number" ? { limit: query.limit } : {}),
     ...(typeof query.offset === "number" ? { offset: query.offset } : {}),
@@ -228,19 +232,31 @@ function resolveRequestTemplateValue(
   );
 }
 
-function normalizeTextFilter(value: unknown, field: "category" | "q"): string | string[] | undefined {
+function normalizeTextFilter(value: unknown, field: "category" | "tag" | "q"): string | string[] | undefined {
   if (value === undefined || value === null || value === "") {
     return undefined;
   }
+  const maximumLength = field === "q" ? 200 : 100;
   if (typeof value === "string") {
-    return value;
+    const normalized = value.trim();
+    if (!normalized) {
+      return undefined;
+    }
+    if (normalized.length > maximumLength) {
+      throw new OutboundRequestError(`invalid_${field}`);
+    }
+    return normalized;
   }
   if (
     Array.isArray(value)
     && value.length <= 20
-    && value.every((item) => typeof item === "string")
+    && value.every((item) => (
+      typeof item === "string"
+      && item.trim().length > 0
+      && item.trim().length <= maximumLength
+    ))
   ) {
-    return value;
+    return value.map((item) => (item as string).trim());
   }
   throw new OutboundRequestError(`invalid_${field}`);
 }
@@ -270,7 +286,7 @@ function buildCmsUpdatesQuery(
   configuredQuery: Record<string, unknown>,
   page: Record<string, unknown>,
 ): Record<string, unknown> {
-  const allowedKeys = new Set(["category", "q", "limit", "offset"]);
+  const allowedKeys = new Set(["category", "tag", "q", "limit", "offset"]);
   const forbiddenKey = Object.keys(configuredQuery).find((key) => !allowedKeys.has(key));
   if (forbiddenKey) {
     throw new OutboundRequestError("unsupported_query_field");
@@ -279,6 +295,10 @@ function buildCmsUpdatesQuery(
   const category = normalizeTextFilter(
     resolveRequestTemplateValue(configuredQuery.category, page),
     "category",
+  );
+  const tag = normalizeTextFilter(
+    resolveRequestTemplateValue(configuredQuery.tag, page),
+    "tag",
   );
   const q = normalizeTextFilter(
     resolveRequestTemplateValue(configuredQuery.q, page),
@@ -301,6 +321,7 @@ function buildCmsUpdatesQuery(
 
   return {
     ...(category !== undefined ? { category } : {}),
+    ...(tag !== undefined ? { tag } : {}),
     ...(q !== undefined ? { q } : {}),
     limit: Math.min(limit, CMS_UPDATES_PAGE_SIZE),
     offset,

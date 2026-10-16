@@ -201,10 +201,10 @@ export async function POST(request: NextRequest): Promise<Response> {
     return response;
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    if (/Upstream HTTP 409\b/i.test(message) || /email address is already subscribed/i.test(message)) {
+    if (/Upstream HTTP 409\b/i.test(message)) {
       return errorResponse(
-        new Error("This email address is already subscribed. Unsubscribe the existing browser before using it again."),
-        "This email address is already subscribed.",
+        new Error("This browser subscription conflicts with another active browser endpoint. Reset browser notifications and try again."),
+        "This browser subscription could not be registered.",
         409,
       );
     }

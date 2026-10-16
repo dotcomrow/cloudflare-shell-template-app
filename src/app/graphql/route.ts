@@ -9,6 +9,8 @@ const ALLOWED_METHODS = "GET,POST,OPTIONS";
 const GRAPHQL_ROUTE_PATH = "/graphql";
 const DEFAULT_PROXY_UPSTREAM_URL = "https://graphql.internal/graphql";
 const DEFAULT_PROXY_UPSTREAM_PATH = "/graphql";
+const BROWSER_ID_COOKIE_NAME = "suncoast_browser_id";
+const BROWSER_ID_HEADER_NAME = "X-Suncoast-Browser-Id";
 const FORWARDED_HEADERS = [
   "Accept",
   "Accept-Encoding",
@@ -150,6 +152,11 @@ function copyHeaders(request: NextRequest, isWebSocketUpgrade: boolean): Headers
   }
 
   headers.delete("host");
+
+  const browserId = asNonEmptyString(request.cookies.get(BROWSER_ID_COOKIE_NAME)?.value);
+  if (browserId && browserId.length <= 256) {
+    headers.set(BROWSER_ID_HEADER_NAME, browserId);
+  }
 
   const cfConnectingIp = request.headers.get("CF-Connecting-IP");
   if (cfConnectingIp) {

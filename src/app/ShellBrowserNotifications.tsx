@@ -120,6 +120,8 @@ const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INTERVAL_MS = 60000;
 const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
 const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
+const BROWSER_ID_COOKIE_NAME = "suncoast_browser_id";
+const BROWSER_ID_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 const SUBSCRIPTION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:subscription-id:v1";
 const STATE_STORAGE_KEY = "suncoast:shell:browser-notifications:state:v1";
 const DISABLED_BY_USER_STORAGE_KEY = "suncoast:shell:browser-notifications:disabled-by-user:v1";
@@ -262,10 +264,12 @@ function getOrCreateInstallationId(): string {
   }
   const existing = readStorageValue(INSTALLATION_ID_STORAGE_KEY);
   if (existing) {
+    document.cookie = `${BROWSER_ID_COOKIE_NAME}=${encodeURIComponent(existing)}; Path=/; Max-Age=${BROWSER_ID_COOKIE_MAX_AGE_SECONDS}; SameSite=Strict${window.isSecureContext ? "; Secure" : ""}`;
     return existing;
   }
   const next = createUuid();
   writeStorageValue(INSTALLATION_ID_STORAGE_KEY, next);
+  document.cookie = `${BROWSER_ID_COOKIE_NAME}=${encodeURIComponent(next)}; Path=/; Max-Age=${BROWSER_ID_COOKIE_MAX_AGE_SECONDS}; SameSite=Strict${window.isSecureContext ? "; Secure" : ""}`;
   return next;
 }
 
@@ -1762,7 +1766,7 @@ export default function ShellBrowserNotifications({
           <p className="shell-browser-notifications__meta">{uiText.notificationsPrivacyText}</p>
           <div className="shell-browser-notifications__section">
             <p className="shell-browser-notifications__text">
-              Subscribe for notifications by entering your email and pressing Subscribe. When browser notifications are available, messages are sent to this browser; otherwise they are sent by email.
+              Subscribe for notifications by entering your email and pressing Subscribe. You can register the same email address in more than one browser. Notifications use the browser where you made the request when it is registered, unless you choose a favorite device in Preferences; if neither is available, another active registered browser is used. When browser notifications are unavailable, messages are sent by email.
             </p>
             {notificationLinkSettings.persistent && isAuthenticatedLink ? (
               <p className="shell-browser-notifications__meta">

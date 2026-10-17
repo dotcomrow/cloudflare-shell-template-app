@@ -719,6 +719,10 @@ function isRecoverableBrowserSubscriptionRegistrationError(error: unknown, persi
     (persistentLink && message === "internal error");
 }
 
+function isMissingBrowserSubscriptionError(error: unknown): boolean {
+  return error instanceof BrowserNotificationRequestError && error.status === 404;
+}
+
 function browserSubscriptionDetailsEndpoint(subscriptionId: string, browserInstallationId: string): string {
   const query = new URLSearchParams({ browser_installation_id: browserInstallationId });
   return `${BROWSER_SUBSCRIPTION_ENDPOINT}/${encodeURIComponent(subscriptionId)}?${query.toString()}`;
@@ -920,6 +924,38 @@ export default function ShellBrowserNotifications({
     window.dispatchEvent(new CustomEvent(LINK_SETTINGS_EVENT_NAME, { detail: nextSettings }));
   }, []);
 
+  const clearMissingBrowserSubscription = useCallback((
+    browserPush: BrowserPushState,
+    user: NotificationUserHint,
+  ): BrowserNotificationState => {
+    removeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
+    const browserInstallationId = browserPush.browser_installation_id || getOrCreateInstallationId();
+    const savedLinkSettings = readNotificationLinkSettings(
+      user,
+      browserInstallationId,
+      authState.isAuthenticated,
+    );
+    publishNotificationLinkSettings({
+      ...savedLinkSettings,
+      persistent: false,
+      updated_at: new Date().toISOString(),
+    });
+    keepAliveEstablishedRef.current = false;
+    keepAliveFailureCountRef.current = 0;
+    keepAliveRetryAtRef.current = 0;
+    const nextState = createState(withFallbackState({
+      ...browserPush,
+      available: false,
+      reason: "browser_subscription_not_found",
+      subscription_id: null,
+      registration_status: "not_attempted",
+      registration_error: null,
+      disabled_by_user: false,
+    }), authState);
+    publishState(nextState);
+    return nextState;
+  }, [authState, publishNotificationLinkSettings, publishState]);
+
   const hydrateNotificationLinkSettings = useCallback(async (
     browserPush: BrowserPushState,
     user: NotificationUserHint,
@@ -993,6 +1029,10 @@ export default function ShellBrowserNotifications({
         disabled_by_user: false,
       }), authState));
     } catch (error) {
+      if (isMissingBrowserSubscriptionError(error)) {
+        clearMissingBrowserSubscription(browserPush, readUserHint(authState));
+        return;
+      }
       publishState(createState(withFallbackState({
         ...browserPush,
         supported: browserPushPlatformSupported(browserPush),
@@ -1005,7 +1045,7 @@ export default function ShellBrowserNotifications({
         disabled_by_user: false,
       }), authState));
     }
-  }, [authState, hydrateNotificationLinkSettings, publishState]);
+  }, [authState, clearMissingBrowserSubscription, hydrateNotificationLinkSettings, publishState]);
 
   const loadPublicKey = useCallback(async (): Promise<string> => {
     if (!publicKeyPromiseRef.current) {
@@ -1154,6 +1194,40 @@ export default function ShellBrowserNotifications({
       return nextState;
     }
 
+    if (!requestPermission && nextBrowserPush.subscription_id) {
+      const user = readUserHint(authState);
+      try {
+        const resolved = await hydrateNotificationLinkSettings(nextBrowserPush, user);
+        if (!resolved) {
+          return clearMissingBrowserSubscription(nextBrowserPush, user);
+        }
+        const verifiedState = createState(withFallbackState({
+          ...nextBrowserPush,
+          available: true,
+          reason: "browser_subscription_verified",
+          registration_status: "registered",
+          registration_error: null,
+        }), authState);
+        publishState(verifiedState);
+        return verifiedState;
+      } catch (error) {
+        if (isMissingBrowserSubscriptionError(error)) {
+          return clearMissingBrowserSubscription(nextBrowserPush, user);
+        }
+        const failedState = createState(withFallbackState({
+          ...nextBrowserPush,
+          available: false,
+          reason: "browser_subscription_verification_failed",
+          registration_status: "failed",
+          registration_error: error instanceof Error
+            ? error.message
+            : "Unable to verify the saved browser push subscription.",
+        }), authState);
+        publishState(failedState);
+        return failedState;
+      }
+    }
+
     let permission = Notification.permission;
     if (permission === "default" && requestPermission) {
       try {
@@ -1274,7 +1348,7 @@ export default function ShellBrowserNotifications({
     const nextState = createState(nextBrowserPush, authState);
     publishState(nextState);
     return nextState;
-  }, [authState, hydrateNotificationLinkSettings, loadPublicKey, publishState, reportBrowserCapabilityQuietly, upsertSubscription]);
+  }, [authState, clearMissingBrowserSubscription, hydrateNotificationLinkSettings, loadPublicKey, publishState, reportBrowserCapabilityQuietly, upsertSubscription]);
 
   const ensureRegistered = useCallback(async (
     requestPermission: boolean,
@@ -1336,6 +1410,19 @@ export default function ShellBrowserNotifications({
 
       const user = readUserHint(authState);
       const currentBrowserPush = stateRef.current.browser_push;
+      try {
+        const resolved = await hydrateNotificationLinkSettings(currentBrowserPush, user);
+        if (!resolved) {
+          clearMissingBrowserSubscription(currentBrowserPush, user);
+          return { ok: true };
+        }
+      } catch (error) {
+        if (isMissingBrowserSubscriptionError(error)) {
+          clearMissingBrowserSubscription(currentBrowserPush, user);
+          return { ok: true };
+        }
+        throw error;
+      }
       const heartbeatBrowserPush = withFallbackState({
         ...currentBrowserPush,
         available: true,
@@ -1412,7 +1499,7 @@ export default function ShellBrowserNotifications({
     } finally {
       keepAliveInFlightRef.current = false;
     }
-  }, [authState, ensureRegistered, publishState]);
+  }, [authState, clearMissingBrowserSubscription, ensureRegistered, hydrateNotificationLinkSettings, publishState]);
 
   const onSaveNotificationLink = useCallback(() => {
     const email = notificationLinkSettingsRef.current.display_name.trim().toLowerCase();

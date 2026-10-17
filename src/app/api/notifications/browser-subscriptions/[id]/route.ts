@@ -102,6 +102,10 @@ async function readJsonBody(request: NextRequest): Promise<Record<string, unknow
 }
 
 function requestStatus(error: unknown): number {
+  const message = error instanceof Error ? error.message : "";
+  if (/\b404\b|not found/i.test(message)) {
+    return 404;
+  }
   const maybeStatus = typeof error === "object" && error !== null
     ? Number((error as { status?: unknown }).status)
     : 0;
@@ -137,6 +141,14 @@ export async function GET(
     });
     const envelope = asRecord(payload) ?? {};
     const body = asRecord(envelope.body) ?? envelope;
+    if (body.ok === false) {
+      const message = asString(body.error) || "Browser subscription was not found.";
+      return errorResponse(
+        new Error(message),
+        "Browser subscription was not found.",
+        /\b404\b|not found/i.test(message) ? 404 : 502,
+      );
+    }
     if (
       asString(body.browser_subscription_id) !== subscriptionId ||
       asString(body.browser_installation_id) !== browserInstallationId
@@ -159,7 +171,7 @@ export async function GET(
     ));
     return response;
   } catch (error) {
-    return errorResponse(error, "Unable to load browser subscription.");
+    return errorResponse(error, "Unable to load browser subscription.", requestStatus(error));
   }
 }
 

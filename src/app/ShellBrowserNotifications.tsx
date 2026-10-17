@@ -409,10 +409,12 @@ function normalizeNotificationLinkSettings(
   const identityKey = linkIdentityKey(user, browserInstallationId, isAuthenticated);
   const persistent = record.persistent === true;
   const storedDisplayName = asString(record.display_name);
-  const displayName = persistent && storedDisplayName
+  const matchesCurrentIdentity = record.identity_type === identityType &&
+    asString(record.identity_key) === identityKey;
+  const displayName = (persistent || matchesCurrentIdentity) && storedDisplayName
     ? storedDisplayName
     : isAuthenticated
-      ? authenticatedLinkDisplayName(user)
+      ? user.email
       : record.identity_type === "browser_link"
         ? storedDisplayName
         : "";

@@ -14,6 +14,7 @@ import { formatShellUiText, getShellUiText, type ShellUiTextOverrides } from "./
 
 type NotificationPermissionValue = NotificationPermission | "unsupported";
 type RegistrationStatus = "not_attempted" | "registered" | "failed" | "disabled";
+type EmailValidationStatus = "pending" | "validated" | "failed" | "expired" | null;
 type NotificationChannel = "browser_push" | "email" | "sms";
 type FallbackChannel = "email" | "sms";
 type NotificationLinkIdentityType = "authenticated_user" | "browser_link";
@@ -47,6 +48,10 @@ type BrowserPushState = {
   registration_status: RegistrationStatus;
   registration_error: string | null;
   disabled_by_user: boolean;
+  email_validation_id: string | null;
+  email_validation_status: EmailValidationStatus;
+  email_validation_checked_at: string | null;
+  email_validation_error: string | null;
 };
 
 type NotificationUserHint = {
@@ -156,6 +161,10 @@ const initialBrowserPushState: BrowserPushState = withFallbackState({
   registration_status: "not_attempted",
   registration_error: null,
   disabled_by_user: false,
+  email_validation_id: null,
+  email_validation_status: null,
+  email_validation_checked_at: null,
+  email_validation_error: null,
 });
 
 const initialNotificationLinkSettings: NotificationLinkSettings = {
@@ -483,7 +492,27 @@ function createBaseBrowserPushState(): BrowserPushState {
     registration_status: disabledByUser ? "disabled" : subscriptionId ? "registered" : "not_attempted",
     registration_error: null,
     disabled_by_user: disabledByUser,
+    email_validation_id: null,
+    email_validation_status: null,
+    email_validation_checked_at: null,
+    email_validation_error: null,
   });
+}
+
+function emailValidationStateFromResponse(
+  body: Record<string, unknown>,
+  current: BrowserPushState,
+): Pick<BrowserPushState, "email_validation_id" | "email_validation_status" | "email_validation_checked_at" | "email_validation_error"> {
+  const rawStatus = asString(body.email_validation_status).toLowerCase();
+  const status: EmailValidationStatus = rawStatus === "pending" || rawStatus === "validated" || rawStatus === "failed" || rawStatus === "expired"
+    ? rawStatus
+    : current.email_validation_status;
+  return {
+    email_validation_id: asString(body.email_validation_id) || current.email_validation_id,
+    email_validation_status: status,
+    email_validation_checked_at: asString(body.email_validation_checked_at) || current.email_validation_checked_at,
+    email_validation_error: asString(body.email_validation_error) || null,
+  };
 }
 
 function statusForBrowserPushState(state: BrowserPushState): BrowserNotificationState["status"] {
@@ -959,9 +988,9 @@ export default function ShellBrowserNotifications({
   const hydrateNotificationLinkSettings = useCallback(async (
     browserPush: BrowserPushState,
     user: NotificationUserHint,
-  ): Promise<boolean> => {
+  ): Promise<BrowserPushState | null> => {
     if (!browserPush.subscription_id || !browserPush.browser_installation_id) {
-      return false;
+      return null;
     }
     const response = await requestJson<unknown>(browserSubscriptionDetailsEndpoint(
       browserPush.subscription_id,
@@ -977,7 +1006,7 @@ export default function ShellBrowserNotifications({
       asString(body.permission) !== "granted" ||
       !notificationLink
     ) {
-      return false;
+      return null;
     }
     publishNotificationLinkSettings(normalizeNotificationLinkSettings(
       notificationLink,
@@ -985,7 +1014,10 @@ export default function ShellBrowserNotifications({
       browserPush.browser_installation_id,
       authState.isAuthenticated,
     ));
-    return true;
+    return {
+      ...browserPush,
+      ...emailValidationStateFromResponse(body, browserPush),
+    };
   }, [authState.isAuthenticated, publishNotificationLinkSettings]);
 
   const recoverBrowserSubscriptionAfterRefresh = useCallback(async (
@@ -1018,7 +1050,7 @@ export default function ShellBrowserNotifications({
       }
 
       publishState(createState(withFallbackState({
-        ...browserPush,
+        ...resolved,
         supported: true,
         available: true,
         reason: "browser_push_restored",
@@ -1097,7 +1129,7 @@ export default function ShellBrowserNotifications({
     browserPush: BrowserPushState,
     user: NotificationUserHint,
     subscription: PushSubscription,
-  ): Promise<string> => {
+  ): Promise<{ subscriptionId: string; emailValidation: ReturnType<typeof emailValidationStateFromResponse> }> => {
     const subscriptionJson = subscription.toJSON() as BrowserPushSubscriptionJson;
     const endpoint = subscriptionJson.endpoint || subscription.endpoint;
     const keys = subscriptionJson.keys ?? {};
@@ -1156,7 +1188,10 @@ export default function ShellBrowserNotifications({
       throw new Error("The notification service did not confirm that the persistent browser link settings were saved.");
     }
     writeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY, subscriptionId);
-    return subscriptionId;
+    return {
+      subscriptionId,
+      emailValidation: emailValidationStateFromResponse(body, registeredBrowserPush),
+    };
   }, [authState.accessToken, authState.isAuthenticated]);
 
   const runRegistration = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
@@ -1202,7 +1237,7 @@ export default function ShellBrowserNotifications({
           return clearMissingBrowserSubscription(nextBrowserPush, user);
         }
         const verifiedState = createState(withFallbackState({
-          ...nextBrowserPush,
+          ...resolved,
           available: true,
           reason: "browser_subscription_verified",
           registration_status: "registered",
@@ -1299,9 +1334,9 @@ export default function ShellBrowserNotifications({
           error instanceof Error ? error.message : error,
         );
       });
-      let subscriptionId: string;
+      let subscriptionResult: Awaited<ReturnType<typeof upsertSubscription>>;
       try {
-        subscriptionId = await upsertSubscription(nextBrowserPush, user, subscription);
+        subscriptionResult = await upsertSubscription(nextBrowserPush, user, subscription);
       } catch (error) {
         if (!isRecoverableBrowserSubscriptionRegistrationError(error, notificationLinkSettingsRef.current.persistent)) {
           throw error;
@@ -1323,13 +1358,14 @@ export default function ShellBrowserNotifications({
           userVisibleOnly: true,
           applicationServerKey: base64UrlToArrayBuffer(publicKey),
         });
-        subscriptionId = await upsertSubscription(nextBrowserPush, user, subscription);
+        subscriptionResult = await upsertSubscription(nextBrowserPush, user, subscription);
       }
       nextBrowserPush = {
         ...nextBrowserPush,
         available: true,
         reason: "browser_push_registered",
-        subscription_id: subscriptionId,
+        subscription_id: subscriptionResult.subscriptionId,
+        ...subscriptionResult.emailValidation,
         registration_status: "registered",
         registration_error: null,
         disabled_by_user: false,
@@ -1465,6 +1501,7 @@ export default function ShellBrowserNotifications({
       publishState(createState({
         ...heartbeatBrowserPush,
         subscription_id: subscriptionId,
+        ...emailValidationStateFromResponse(body, heartbeatBrowserPush),
       }, authState));
       keepAliveFailureCountRef.current = 0;
       keepAliveRetryAtRef.current = 0;
@@ -1531,8 +1568,16 @@ export default function ShellBrowserNotifications({
           }
           return;
         }
-        setLastSuccess("Subscribed for notifications.");
-        setMenuOpen(false);
+        if (nextState.browser_push.email_validation_status === "pending") {
+          setLastSuccess("Browser notifications are active. Check your email to confirm email notifications.");
+          setMenuOpen(true);
+        } else if (nextState.browser_push.email_validation_status === "failed" || nextState.browser_push.email_validation_status === "expired") {
+          setLastError("Browser notifications are active, but email validation did not complete. Update the email address and try again.");
+          setMenuOpen(true);
+        } else {
+          setLastSuccess("Subscribed for notifications.");
+          setMenuOpen(false);
+        }
       })
       .catch((error) => {
         setLastError(error instanceof Error ? error.message : "Unable to save notification settings.");
@@ -1804,6 +1849,7 @@ export default function ShellBrowserNotifications({
     state.status !== "ready" &&
     state.status !== "unsupported";
   const busy = actionBusy !== null;
+  const emailValidationPending = state.browser_push.email_validation_status === "pending";
   const canDisableNotifications =
     state.status === "ready" &&
     Boolean(state.browser_push.subscription_id);
@@ -1855,7 +1901,7 @@ export default function ShellBrowserNotifications({
           <p className="shell-browser-notifications__meta">{uiText.notificationsPrivacyText}</p>
           <div className="shell-browser-notifications__section">
             <p className="shell-browser-notifications__text">
-              Subscribe for notifications by entering your email and pressing Subscribe. You can register the same email address in more than one browser. Notifications use the browser where you made the request when it is registered, unless you choose a favorite device in Preferences; if neither is available, another active registered browser is used. When browser notifications are unavailable, messages are sent by email.
+              Subscribe for notifications by entering your email and pressing Subscribe. Browser notifications can begin immediately. Email notifications remain disabled until you confirm the validation email, and these settings are locked while confirmation is pending. You can register the same email address in more than one browser. Notifications use the browser where you made the request when it is registered, unless you choose a favorite device in Preferences; if neither is available, another active registered browser is used.
             </p>
             {notificationLinkSettings.persistent && isAuthenticatedLink ? (
               <p className="shell-browser-notifications__meta">
@@ -1871,6 +1917,7 @@ export default function ShellBrowserNotifications({
                     value={notificationLinkSettings.display_name}
                     placeholder="you@example.com"
                     maxLength={80}
+                    disabled={emailValidationPending}
                     onChange={(event) => updateNotificationLinkSettings({ display_name: event.currentTarget.value })}
                   />
                 </label>
@@ -1892,6 +1939,9 @@ export default function ShellBrowserNotifications({
                       Registration status: {state.browser_push.registration_status}
                     </p>
                     <p className="shell-browser-notifications__meta">
+                      Email validation: {state.browser_push.email_validation_status || "Not requested"}
+                    </p>
+                    <p className="shell-browser-notifications__meta">
                       Last saved: {notificationLinkSettings.updated_at || "Not available"}
                     </p>
                   </>
@@ -1901,6 +1951,16 @@ export default function ShellBrowserNotifications({
           </div>
           {lastError ? <p className="shell-browser-notifications__error">{lastError}</p> : null}
           {lastSuccess ? <p className="shell-browser-notifications__meta" role="status">{lastSuccess}</p> : null}
+          {emailValidationPending ? (
+            <p className="shell-browser-notifications__meta" role="status">
+              Confirmation was sent to {notificationLinkDisplayName}. Browser notifications are active now. Email notifications remain disabled until confirmation finishes; notification settings cannot be changed while validation is pending.
+            </p>
+          ) : null}
+          {state.browser_push.email_validation_status === "failed" || state.browser_push.email_validation_status === "expired" ? (
+            <p className="shell-browser-notifications__error" role="status">
+              Email confirmation {state.browser_push.email_validation_status}. Browser notifications remain active; update the email address and press Subscribe to try again.
+            </p>
+          ) : null}
           <div className="shell-browser-notifications__actions">
             <button
               type="button"
@@ -1925,7 +1985,7 @@ export default function ShellBrowserNotifications({
             <button
               type="button"
               className="shell-browser-notifications__button shell-browser-notifications__button--primary"
-              disabled={!canRequestPermission && state.status !== "ready" || busy}
+              disabled={!canRequestPermission && state.status !== "ready" || busy || emailValidationPending}
               onClick={onSaveNotificationLink}
             >
               {actionBusy === "save" ? "Subscribing..." : "Subscribe"}

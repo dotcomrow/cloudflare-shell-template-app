@@ -843,11 +843,10 @@ variable "directus_content_site_key" {
 variable "directus_content_app_id" {
   description = "Logical cms_apps UUID used to filter Directus pages (app_id = value). Required for app-scoped page delivery."
   type        = string
-  default     = ""
   nullable    = false
 
   validation {
-    condition     = trimspace(var.directus_content_app_id) == "" || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$", trimspace(var.directus_content_app_id)))
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$", trimspace(var.directus_content_app_id)))
     error_message = "directus_content_app_id must be a valid UUID."
   }
 }

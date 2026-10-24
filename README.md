@@ -405,7 +405,8 @@ Set this at repository or organization scope:
 
 - `TFE_AGENT_POOL_ID` (required; Terraform Deploy and Initial Deploy enforce workspace `execution-mode=agent` and this pool id)
 - `KEYCLOAK_REALM` (required; must be `internal` or `external`; workflows fail fast if missing/invalid and propagate this into Terraform `keycloak_realm`)
-- `DIRECTUS_CONTENT_SITE_KEY` (optional; non-secret stable app/site slug used to select Directus content. Defaults to `KEYCLOAK_REALM` for backwards compatibility. Set this for every new app when multiple apps share the same realm.)
+- `DIRECTUS_CONTENT_APP_ID` (required; non-secret logical `cms_apps.id` UUID used to select pages owned by this application across internal/external deployments)
+- `DIRECTUS_CONTENT_SITE_KEY` (optional; internal/external site boundary used with the app id to select Directus content. Defaults to `KEYCLOAK_REALM` for backwards compatibility.)
 - `KEYCLOAK_AUTH_HOST` (optional; defaults to `auth-origin.suncoast.systems`; used by deploy workflows when seeding `directus_auth_token_url`, `cache_refresh_auth_issuer`, and `cache_refresh_auth_jwks_url`)
 - `APP_AUTH_GATEWAY_URL` (optional; defaults to `https://login.suncoast.systems`; browser login gateway URL injected into the Worker)
 - `APP_AUTH_GATEWAY_ADMIN_URL` (optional; defaults to `https://login.suncoast.systems`; passed to Terraform so the Terraform agent can register/update `/v1/apps`)
@@ -455,7 +456,8 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_auth_token_url` (optional override; leave empty to use `https://<keycloak_auth_dns_name>.<domain><keycloak_auth_token_path>`)
 - `keycloak_auth_token_path` (optional override; defaults to `/realms/<keycloak_realm>/protocol/openid-connect/token`)
 - `keycloak_auth_jwks_path` (optional override; defaults to `/realms/<keycloak_realm>/protocol/openid-connect/certs`)
-- `directus_content_site_key` (optional non-secret app/site slug used to filter Directus rows by `site_key`; defaults to `<keycloak_realm>` for backwards compatibility)
+- `directus_content_app_id` (required non-secret logical `cms_apps.id` UUID used to filter `cms_pages.app_id`)
+- `directus_content_site_key` (optional internal/external boundary used to filter rows by `site_key`; defaults to `<keycloak_realm>` for backwards compatibility)
 - when Vault lookup is enabled, default Directus client secret names use `{site_key}`; create per-app Vault entries or override `directus_client_id_vault_name_template` / `directus_client_secret_vault_name_template` if credentials are realm-scoped
 - `cache_refresh_auth_allowed_clients` (optional override; defaults to `cms-site-<keycloak_realm>`)
 - `manage_keycloak_auth_dns_record` (set `true` in the shared-owner workspace to manage auth DNS through tunnel)
@@ -685,9 +687,9 @@ Modes:
   - `POST /api/cache/refresh?mode=purge`
   - `POST /api/cache/refresh?mode=purge-and-refresh`
 - JSON body also supports `purge_all: true|false` when `mode` is omitted.
-- Cache rows are scoped by collection, site, release channel, slug, and language by default (`app-shell:<collection>:<site_key>:<release_channel>:<slug-or-all>:<language>`), so separate site keys and preview/prod pages do not collide.
+- Cache rows are scoped by collection, app, site, release channel, slug, and language by default (`app-shell:<collection>:<app_id>:<site_key>:<release_channel>:<slug-or-all>:<language>`), so apps sharing an internal/external site boundary do not collide.
 - Cache rows are persistent for user traffic. Directus edits should call this refresh endpoint to replace the cached render; empty caches can self-seed on first page hit when `DIRECTUS_CACHE_SEED_ON_MISS=true`.
-- Optional `DIRECTUS_CACHE_KEY` supports tokens: `{collection}`, `{site_key}` (or `{site}`), `{release_channel}` (or `{channel}`), `{slug}`, `{language}` (or `{language_code}`/`{locale}`), `{scope}`.
+- Optional `DIRECTUS_CACHE_KEY` supports tokens: `{collection}`, `{app_id}` (or `{app}`), `{site_key}` (or `{site}`), `{release_channel}` (or `{channel}`), `{slug}`, `{language}` (or `{language_code}`/`{locale}`), `{scope}`.
 - Language-aware CMS content resolution is routed through the configured GraphQL endpoint. The shell app does not call resolver services directly.
 
 ## Scheduled Refresh Worker (Optional)

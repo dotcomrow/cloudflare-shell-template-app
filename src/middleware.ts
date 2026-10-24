@@ -244,6 +244,7 @@ function resolveRequestCacheKey(request: NextRequest, slug: string): string {
   return resolveCmsContentCacheKey(
     {
       collection: sanitizeIdentifier(process.env.DIRECTUS_CONTENT_COLLECTION, DEFAULT_COLLECTION),
+      appId: readOptionalEnv("DIRECTUS_CONTENT_APP_ID"),
       siteKey: readOptionalEnv("DIRECTUS_CONTENT_SITE_KEY"),
       releaseChannel: readReleaseChannelEnv(
         "DIRECTUS_CONTENT_RELEASE_CHANNEL",

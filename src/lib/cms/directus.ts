@@ -369,6 +369,7 @@ function logAuthConfigSnapshotOnce(details: {
 
   const snapshot = {
     keycloakRealm: resolveKeycloakRealmFromEnv(),
+    directusContentAppId: (process.env.DIRECTUS_CONTENT_APP_ID ?? "").trim(),
     directusContentSiteKey: (process.env.DIRECTUS_CONTENT_SITE_KEY ?? "").trim(),
     directusAuthTokenUrl: summarizeUrlForLogs(tokenUrl),
     directusAuthTokenUrlHost: tokenUrlHost,
@@ -1191,6 +1192,7 @@ function readQueryConfig(options: AppShellContentOptions = {}): CmsQueryConfig {
     slug,
     languageCode,
     slugField,
+    appId: requireNonEmptyEnv("DIRECTUS_CONTENT_APP_ID"),
     siteKey: requireNonEmptyEnv("DIRECTUS_CONTENT_SITE_KEY"),
     releaseChannel: requireReleaseChannelEnv("DIRECTUS_CONTENT_RELEASE_CHANNEL"),
     useSlugFilter: requireBooleanEnv("DIRECTUS_CONTENT_USE_SLUG_FILTER"),
@@ -1741,6 +1743,7 @@ function buildHomepageFilter(config: CmsQueryConfig): Record<string, unknown> {
     filterClauses.push({ [config.slugField]: { _eq: config.slug } });
   }
   filterClauses.push({ status: { _eq: "published" } });
+  filterClauses.push({ app_id: { _eq: config.appId } });
   if (config.siteKey) {
     filterClauses.push({ site_key: { _eq: config.siteKey } });
   }
@@ -1751,6 +1754,7 @@ function buildHomepageFilter(config: CmsQueryConfig): Record<string, unknown> {
 function buildSitemapFilter(config: CmsQueryConfig): Record<string, unknown> {
   const filterClauses: Record<string, unknown>[] = [
     { status: { _eq: "published" } },
+    { app_id: { _eq: config.appId } },
     { release_channel: { _eq: config.releaseChannel } },
   ];
   if (config.siteKey) {

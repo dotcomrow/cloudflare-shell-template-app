@@ -1,6 +1,7 @@
 import {
   DEFAULT_CACHE_KEY_PREFIX,
   DEFAULT_CACHE_LANGUAGE_SCOPE,
+  DEFAULT_CACHE_APP_SCOPE,
   DEFAULT_CACHE_SITE_SCOPE,
   DEFAULT_CACHE_SLUG_SCOPE,
   DEFAULT_COLLECTION,
@@ -10,6 +11,7 @@ import {
 
 export type CmsContentCacheKeyScope = {
   collection?: string;
+  appId?: string;
   siteKey?: string;
   releaseChannel?: string;
   languageCode?: string;
@@ -184,6 +186,7 @@ export function resolveCmsContentCacheKey(
   explicitKey = "",
 ): string {
   const collectionScope = sanitizeCacheKeySegment(scope.collection, DEFAULT_COLLECTION);
+  const appScope = sanitizeCacheKeySegment(scope.appId, DEFAULT_CACHE_APP_SCOPE);
   const siteScope = sanitizeCacheKeySegment(scope.siteKey, DEFAULT_CACHE_SITE_SCOPE);
   const releaseChannelScope = sanitizeCacheKeySegment(
     scope.releaseChannel,
@@ -199,7 +202,7 @@ export function resolveCmsContentCacheKey(
       : sanitizeCacheKeySegment(scope.slug, DEFAULT_CACHE_SLUG_SCOPE);
 
   if (!explicitKey) {
-    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${releaseChannelScope}:${slugScope}:${languageScope}`;
+    return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${appScope}:${siteScope}:${releaseChannelScope}:${slugScope}:${languageScope}`;
   }
 
   const renderedExplicitKey = explicitKey
@@ -207,15 +210,20 @@ export function resolveCmsContentCacheKey(
     .replaceAll("{language}", languageScope)
     .replaceAll("{language_code}", languageScope)
     .replaceAll("{locale}", languageScope)
+    .replaceAll("{app_id}", appScope)
+    .replaceAll("{app}", appScope)
     .replaceAll("{site_key}", siteScope)
     .replaceAll("{site}", siteScope)
     .replaceAll("{release_channel}", releaseChannelScope)
     .replaceAll("{channel}", releaseChannelScope)
     .replaceAll("{slug}", slugScope)
-    .replaceAll("{scope}", `${siteScope}:${releaseChannelScope}:${slugScope}:${languageScope}`);
-  return /\{(?:language|language_code|locale|scope)\}/.test(explicitKey)
+    .replaceAll("{scope}", `${appScope}:${siteScope}:${releaseChannelScope}:${slugScope}:${languageScope}`);
+  const appScopedKey = /\{(?:app_id|app|scope)\}/.test(explicitKey)
     ? renderedExplicitKey
-    : `${renderedExplicitKey}:${languageScope}`;
+    : `${renderedExplicitKey}:${appScope}`;
+  return /\{(?:language|language_code|locale|scope)\}/.test(explicitKey)
+    ? appScopedKey
+    : `${appScopedKey}:${languageScope}`;
 }
 
 export function resolveCmsContentCacheKeyPrefix(
@@ -227,6 +235,7 @@ export function resolveCmsContentCacheKeyPrefix(
   }
 
   const collectionScope = sanitizeCacheKeySegment(scope.collection, DEFAULT_COLLECTION);
+  const appScope = sanitizeCacheKeySegment(scope.appId, DEFAULT_CACHE_APP_SCOPE);
   const siteScope = sanitizeCacheKeySegment(scope.siteKey, DEFAULT_CACHE_SITE_SCOPE);
   const releaseChannelScope = sanitizeCacheKeySegment(
     scope.releaseChannel,
@@ -237,5 +246,5 @@ export function resolveCmsContentCacheKeyPrefix(
       ? DEFAULT_CACHE_SLUG_SCOPE
       : sanitizeCacheKeySegment(scope.slug, DEFAULT_CACHE_SLUG_SCOPE);
 
-  return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${siteScope}:${releaseChannelScope}:${slugScope}:`;
+  return `${DEFAULT_CACHE_KEY_PREFIX}:${collectionScope}:${appScope}:${siteScope}:${releaseChannelScope}:${slugScope}:`;
 }

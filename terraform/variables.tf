@@ -677,7 +677,7 @@ variable "directus_content_collection" {
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,slug,title,status,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,theme_switcher_position,theme_switcher_dock_direction,analytics_google_measurement_id,analytics_openobserve_rum_script_url,analytics_openobserve_rum_config,blocks"
+  default     = "id,slug,title,status,app_id,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,theme_switcher_position,theme_switcher_dock_direction,analytics_google_measurement_id,analytics_openobserve_rum_script_url,analytics_openobserve_rum_config,blocks"
   nullable    = false
 }
 
@@ -829,7 +829,7 @@ variable "directus_content_slug_field" {
 }
 
 variable "directus_content_site_key" {
-  description = "Optional Directus site key used to filter content (site_key = value). Defaults to keycloak_realm for backwards compatibility; use a stable app/site slug for multiple apps in one realm."
+  description = "Directus site boundary used to filter content (site_key = value), normally internal or external. Defaults to keycloak_realm for backwards compatibility."
   type        = string
   default     = ""
   nullable    = false
@@ -837,6 +837,18 @@ variable "directus_content_site_key" {
   validation {
     condition     = trimspace(var.directus_content_site_key) == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$", trimspace(var.directus_content_site_key)))
     error_message = "directus_content_site_key must start with a letter or number and contain only letters, numbers, hyphens, or underscores."
+  }
+}
+
+variable "directus_content_app_id" {
+  description = "Logical cms_apps UUID used to filter Directus pages (app_id = value). Required for app-scoped page delivery."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.directus_content_app_id) == "" || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$", trimspace(var.directus_content_app_id)))
+    error_message = "directus_content_app_id must be a valid UUID."
   }
 }
 
@@ -848,7 +860,7 @@ variable "directus_content_use_slug_filter" {
 }
 
 variable "directus_cache_key" {
-  description = "Optional explicit key used for the Directus app-shell cache row. Supports tokens: {collection}, {site_key}, {site}, {release_channel}, {channel}, {slug}, {language}, {language_code}, {locale}, {scope}."
+  description = "Optional explicit key used for the Directus app-shell cache row. Supports tokens: {collection}, {app_id}, {app}, {site_key}, {site}, {release_channel}, {channel}, {slug}, {language}, {language_code}, {locale}, {scope}."
   type        = string
   default     = ""
   nullable    = false

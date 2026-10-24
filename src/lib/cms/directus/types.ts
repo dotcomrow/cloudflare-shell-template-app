@@ -42,6 +42,7 @@ export type CmsQueryConfig = {
   slug: string;
   languageCode: string;
   slugField: string;
+  appId: string;
   siteKey: string;
   releaseChannel: "preview" | "prod";
   useSlugFilter: boolean;

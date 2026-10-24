@@ -4,6 +4,7 @@ export const DEFAULT_FIELDS = [
   "slug",
   "title",
   "status",
+  "app_id",
   "site_key",
   "release_channel",
   "seo_title",
@@ -105,6 +106,7 @@ export const DEFAULT_SLUG_FIELD = "slug";
 export const DEFAULT_RELEASE_CHANNEL = "preview";
 export const DEFAULT_CACHE_KEY_PREFIX = "app-shell";
 export const DEFAULT_CACHE_SITE_SCOPE = "global";
+export const DEFAULT_CACHE_APP_SCOPE = "app";
 export const DEFAULT_CACHE_SLUG_SCOPE = "all";
 export const DEFAULT_LANGUAGE_CODE = "en";
 export const DEFAULT_CACHE_LANGUAGE_SCOPE = "en";

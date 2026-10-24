@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suncoast.systems/contracts/shell/v1/module-manifest.schema.json",
+  "title": "Suncoast Shell Module Manifest v1",
+  "description": "Declares the identity, executable entry point, host capabilities, typed I/O, security posture, offline semantics, lifecycle, and observability requirements of a shell-loadable module.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "manifestVersion", "contract", "identity", "execution", "capabilities", "io", "offline", "security", "lifecycle", "observability"],
+  "properties": {
+    "$schema": { "type": "string", "format": "uri-reference" },
+    "kind": { "const": "suncoast.module" },
+    "manifestVersion": { "const": "1.0" },
+    "contract": { "$ref": "#/$defs/contract" },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["moduleKey", "displayName", "description", "version", "buildId", "provider"],
+      "properties": {
+        "moduleKey": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{1,127}$", "description": "Stable registry key; never reuse it for an unrelated module." },
+        "displayName": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "version": { "$ref": "#/$defs/semver" },
+        "buildId": { "type": "string", "minLength": 1, "description": "Immutable artifact identity such as a source commit or content digest." },
+        "provider": { "type": "string", "minLength": 1 }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "entry", "exportName", "preload"],
+      "properties": {
+        "mode": { "enum": ["inline", "iframe", "worker"], "description": "Inline is trusted same-page code; iframe and worker modes require message-safe services." },
+        "entry": { "type": "string", "minLength": 1 },
+        "exportName": { "type": "string", "minLength": 1 },
+        "integrity": { "type": "string", "pattern": "^sha(256|384|512)-", "description": "Subresource-integrity value for immutable browser artifacts." },
+        "preload": { "enum": ["none", "intent", "visible", "eager"] }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/capability" },
+      "uniqueItems": true
+    },
+    "io": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["propsSchema", "eventsOut", "commandsIn"],
+      "properties": {
+        "propsSchema": { "$ref": "#/$defs/schemaReference" },
+        "eventsOut": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "version", "schema", "description"],
+            "properties": {
+              "type": { "type": "string", "minLength": 1 },
+              "version": { "$ref": "#/$defs/semver" },
+              "schema": { "$ref": "#/$defs/schemaReference" },
+              "description": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "commandsIn": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "version", "requestSchema", "description"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "version": { "$ref": "#/$defs/semver" },
+              "requestSchema": { "$ref": "#/$defs/schemaReference" },
+              "responseSchema": { "$ref": "#/$defs/schemaReference" },
+              "description": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "offline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["availableOffline", "fallback", "cache", "mutations"],
+      "properties": {
+        "availableOffline": { "type": "boolean" },
+        "fallback": { "enum": ["hide", "message", "read-only", "cached-view"] },
+        "cache": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["classification", "strategy"],
+          "properties": {
+            "classification": { "enum": ["public", "private", "sensitive"] },
+            "strategy": { "enum": ["network-only", "cache-first", "network-first", "stale-while-revalidate"] },
+            "maxAgeSeconds": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "mutations": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["allowed", "safety", "conflictPolicy", "requiresForeground", "requiresConfirmation"],
+          "properties": {
+            "allowed": { "type": "boolean" },
+            "safety": { "enum": ["read", "idempotent-write", "destructive"] },
+            "conflictPolicy": { "enum": ["server-wins", "client-wins", "manual", "reject"] },
+            "requiresForeground": { "type": "boolean" },
+            "requiresConfirmation": { "type": "boolean" }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "allowed": { "const": false } }, "required": ["allowed"] },
+              "then": { "properties": { "safety": { "const": "read" }, "requiresConfirmation": { "const": false } } }
+            },
+            {
+              "if": { "properties": { "safety": { "const": "destructive" } }, "required": ["safety"] },
+              "then": {
+                "properties": {
+                  "allowed": { "const": true },
+                  "conflictPolicy": { "enum": ["manual", "reject"] },
+                  "requiresForeground": { "const": true },
+                  "requiresConfirmation": { "const": true }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trust", "handlesSensitiveData"],
+      "properties": {
+        "trust": { "enum": ["first-party", "partner", "untrusted"] },
+        "requiredRoles": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "requiredPermissions": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "allowedOrigins": { "type": "array", "items": { "type": "string", "format": "uri" }, "uniqueItems": true },
+        "contentSecurityPolicy": { "type": "string" },
+        "handlesSensitiveData": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "trust": { "enum": ["partner", "untrusted"] } }, "required": ["trust"] },
+          "then": { "properties": { "allowedOrigins": { "minItems": 1 } }, "required": ["allowedOrigins"] }
+        }
+      ]
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["supportsUpdate", "supportsSuspend", "supportsHydration", "unmountTimeoutMs"],
+      "properties": {
+        "supportsUpdate": { "type": "boolean" },
+        "supportsSuspend": { "type": "boolean" },
+        "supportsHydration": { "type": "boolean" },
+        "unmountTimeoutMs": { "type": "integer", "minimum": 0, "maximum": 30000 }
+      }
+    },
+    "observability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace", "exposesHealth"],
+      "properties": {
+        "namespace": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+        "exposesHealth": { "type": "boolean" }
+      }
+    },
+    "metadata": { "type": "object" }
+  },
+  "$defs": {
+    "semver": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$" },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "supported"],
+      "properties": {
+        "name": { "const": "@dotcomrow/shell-contract" },
+        "supported": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["minimum"],
+          "properties": {
+            "minimum": { "$ref": "#/$defs/semver" },
+            "maximumExclusive": { "$ref": "#/$defs/semver" }
+          }
+        }
+      }
+    },
+    "schemaReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uri"],
+      "properties": {
+        "uri": { "type": "string", "minLength": 1 },
+        "integrity": { "type": "string", "pattern": "^sha(256|384|512)-" }
+      }
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "level", "reason"],
+      "properties": {
+        "name": { "enum": ["auth", "cache", "device", "events", "graphql", "http", "navigation", "network", "notifications", "realtime", "storage", "sync", "telemetry", "updates"] },
+        "level": { "enum": ["required", "optional"] },
+        "reason": { "type": "string", "minLength": 1 },
+        "configuration": { "type": "object" }
+      }
+    }
+  }
+}

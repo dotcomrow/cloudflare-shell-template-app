@@ -39,6 +39,7 @@ dist
 pages
 types
 *-manifest*
+!/packages/shell-contract/schemas/module-manifest.schema.json
 
 /public/*.js
 /public/openobserve/

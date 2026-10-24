@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suncoast.systems/contracts/examples/contract-module-props.schema.json",
+  "title": "Contract example props",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "heading": {
+      "type": "string",
+      "description": "Title displayed by the example module."
+    }
+  }
+}

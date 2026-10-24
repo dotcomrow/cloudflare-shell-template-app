@@ -1,0 +1,122 @@
+{
+  "catalogVersion": "1.0",
+  "name": "@dotcomrow/shell-contract",
+  "contractVersion": "1.0.0",
+  "packageVersion": "0.1.0",
+  "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
+  "principles": [
+    "The shell owns authentication lifecycle and credentials.",
+    "Modules request named capabilities and degrade explicitly when optional capabilities are unavailable.",
+    "All persisted state is scoped by application, site, module, instance, tenant, and user where applicable.",
+    "Sensitive and authenticated data is network-only unless a reviewed policy explicitly permits persistence.",
+    "Only idempotent writes may be replayed automatically; destructive work requires foreground execution and confirmation.",
+    "Every command, event, template, content document, and module manifest is versioned and schema-described.",
+    "Inline modules are trusted code, not a security sandbox."
+  ],
+  "schemas": {
+    "moduleManifest": "../schemas/module-manifest.schema.json",
+    "contentDocument": "../schemas/content-document.schema.json",
+    "htmlTemplate": "../schemas/html-template.schema.json",
+    "eventEnvelope": "../schemas/event-envelope.schema.json",
+    "commandEnvelope": "../schemas/command-envelope.schema.json"
+  },
+  "capabilities": {
+    "auth": {
+      "purpose": "Identity snapshots, authorization decisions, and shell-owned sign-in/sign-out flows without exposing raw tokens.",
+      "methods": ["getSnapshot", "subscribe", "authorize", "requestSignIn", "requestSignOut"],
+      "offlineBehavior": "The last in-memory identity may be displayed, but authorization-sensitive work must fail closed."
+    },
+    "http": {
+      "purpose": "Authenticated requests to named targets with shell-controlled credentials, timeout, cancellation, audience, scopes, and idempotency.",
+      "methods": ["request"],
+      "offlineBehavior": "Returns NETWORK_UNAVAILABLE unless a declared cache or sync policy applies."
+    },
+    "graphql": {
+      "purpose": "Shell-authorized GraphQL request/response communication.",
+      "methods": ["execute"],
+      "offlineBehavior": "Queries may use an explicitly declared cache; mutations are never inferred as replay-safe."
+    },
+    "realtime": {
+      "purpose": "Credential-brokered GraphQL WebSocket, WebSocket, and SSE subscriptions.",
+      "methods": ["subscribe"],
+      "offlineBehavior": "Transitions to reconnecting or closed and resumes only under the declared reconnect policy."
+    },
+    "storage": {
+      "purpose": "Namespaced, versioned, expiring module state with optimistic concurrency and migrations.",
+      "methods": ["get", "set", "delete", "list", "clear", "migrate"],
+      "offlineBehavior": "Available when browser persistence is available; quota and privacy failures are explicit."
+    },
+    "cache": {
+      "purpose": "Policy-controlled cached values classified as public, private, or sensitive.",
+      "methods": ["match", "put", "invalidate"],
+      "offlineBehavior": "Follows the declared strategy and never silently persists sensitive responses."
+    },
+    "sync": {
+      "purpose": "Observable queueing and reconciliation for explicitly classified operations.",
+      "methods": ["enqueue", "get", "cancel", "subscribe"],
+      "offlineBehavior": "Automatic replay is limited to idempotent writes; destructive operations require foreground confirmation."
+    },
+    "events": {
+      "purpose": "Versioned, schema-described, correlated communication between the shell and modules.",
+      "methods": ["publish", "subscribe"],
+      "offlineBehavior": "Ephemeral unless an event type explicitly defines durable delivery."
+    },
+    "navigation": {
+      "purpose": "Shell-owned routes, back navigation, titles, and dirty-state update blocking.",
+      "methods": ["current", "navigate", "back", "setTitle", "setDirtyState", "subscribe"],
+      "offlineBehavior": "Navigation remains available; target content determines offline rendering."
+    },
+    "notifications": {
+      "purpose": "One shell-owned service worker registration and browser-push identity per installed application.",
+      "methods": ["getContext", "requestPermission", "ensureRegistered", "setBadge", "clearBadge", "subscribe"],
+      "offlineBehavior": "Local badge state may change; server registration waits for connectivity."
+    },
+    "network": {
+      "purpose": "Connectivity hints and change observation.",
+      "methods": ["getSnapshot", "subscribe"],
+      "offlineBehavior": "Always available as a hint; request failures remain authoritative."
+    },
+    "updates": {
+      "purpose": "Discover, prepare, defer, and safely activate shell/service-worker updates.",
+      "methods": ["getSnapshot", "check", "prepare", "activate", "defer", "subscribe"],
+      "offlineBehavior": "Prepared updates may activate offline; update discovery requires connectivity."
+    },
+    "device": {
+      "purpose": "Stable form-factor, display-mode, orientation, input, locale, theme, and safe-area information.",
+      "methods": ["getSnapshot", "subscribe"],
+      "offlineBehavior": "Available locally."
+    },
+    "telemetry": {
+      "purpose": "Namespaced events, errors, and spans with host-controlled redaction and delivery.",
+      "methods": ["event", "error", "startSpan"],
+      "offlineBehavior": "Host policy determines bounded buffering; sensitive fields must be redacted before persistence."
+    }
+  },
+  "errorCodes": [
+    "ABORTED",
+    "AUTHENTICATION_REQUIRED",
+    "AUTHORIZATION_DENIED",
+    "CAPABILITY_UNAVAILABLE",
+    "CONFLICT",
+    "INCOMPATIBLE_CONTRACT",
+    "INVALID_INPUT",
+    "NETWORK_UNAVAILABLE",
+    "NOT_FOUND",
+    "OFFLINE_NOT_SUPPORTED",
+    "QUOTA_EXCEEDED",
+    "RATE_LIMITED",
+    "SCHEMA_MISMATCH",
+    "SERVICE_UNAVAILABLE",
+    "TIMEOUT",
+    "UPDATE_REQUIRED",
+    "UNKNOWN"
+  ],
+  "documentation": {
+    "readme": "../README.md",
+    "security": "../docs/SECURITY.md",
+    "offline": "../docs/OFFLINE.md",
+    "compatibility": "../docs/COMPATIBILITY.md",
+    "migration": "../docs/MIGRATION.md",
+    "tooling": "../docs/TOOLING.md"
+  }
+}

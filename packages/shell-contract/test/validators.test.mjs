@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import {
+  SUNCOAST_SHELL_CONTRACT_VERSION,
+  assertValidModuleManifest,
+  isContractVersionCompatible,
+  isJsonValue,
+  validateContentDocument,
+  validateModuleManifest,
+} from "../dist/index.js";
+
+const validManifest = {
+  kind: "suncoast.module",
+  manifestVersion: "1.0",
+  contract: {
+    name: "@dotcomrow/shell-contract",
+    supported: { minimum: "1.0.0", maximumExclusive: "2.0.0" },
+  },
+  identity: {
+    moduleKey: "test.module",
+    displayName: "Test module",
+    description: "Contract test module.",
+    version: "1.0.0",
+    buildId: "test-build",
+    provider: "suncoast",
+  },
+  execution: { mode: "inline", entry: "./module.js", exportName: "moduleDefinition", preload: "visible" },
+  capabilities: [],
+  io: { propsSchema: { uri: "./props.schema.json" }, eventsOut: [], commandsIn: [] },
+  offline: {
+    availableOffline: false,
+    fallback: "message",
+    cache: { classification: "sensitive", strategy: "network-only" },
+    mutations: {
+      allowed: false,
+      safety: "destructive",
+      conflictPolicy: "reject",
+      requiresForeground: true,
+      requiresConfirmation: true,
+    },
+  },
+  security: { trust: "first-party", handlesSensitiveData: true },
+  lifecycle: { supportsUpdate: true, supportsSuspend: false, supportsHydration: false, unmountTimeoutMs: 5000 },
+  observability: { namespace: "test.module", exposesHealth: true },
+};
+
+test("publishes the expected protocol version", () => {
+  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.0.0");
+});
+
+test("recognizes compatible protocol versions", () => {
+  assert.equal(isContractVersionCompatible("1.0.0", { minimum: "1.0.0", maximumExclusive: "2.0.0" }), true);
+  assert.equal(isContractVersionCompatible("2.0.0", { minimum: "1.0.0", maximumExclusive: "2.0.0" }), false);
+  assert.equal(isContractVersionCompatible("invalid", { minimum: "1.0.0" }), false);
+});
+
+test("validates and asserts a module manifest", () => {
+  const result = validateModuleManifest(validManifest);
+  assert.equal(result.valid, true);
+  assert.doesNotThrow(() => assertValidModuleManifest(validManifest));
+});
+
+test("validates the published module manifest example", async () => {
+  const example = JSON.parse(await readFile(new URL("../examples/module.manifest.json", import.meta.url), "utf8"));
+  const result = validateModuleManifest(example);
+  assert.equal(result.valid, true, JSON.stringify(result.issues));
+});
+
+test("reports actionable manifest paths", () => {
+  const result = validateModuleManifest({ kind: "wrong" });
+  assert.equal(result.valid, false);
+  assert.ok(result.issues.some((issue) => issue.path === "$.identity.moduleKey"));
+});
+
+test("validates content identity fields", () => {
+  const result = validateContentDocument({
+    kind: "suncoast.content-document",
+    documentVersion: "1.0",
+    contract: { name: "@dotcomrow/shell-contract", supported: { minimum: "1.0.0" } },
+    identity: {
+      appId: "app-id",
+      siteKey: "internal",
+      releaseChannel: "production",
+      slug: "home",
+      locale: "en-US",
+      revision: "42",
+      contentHash: "sha256-example",
+    },
+    title: "Home",
+    cache: { classification: "public", strategy: "network-first" },
+    blocks: [],
+  });
+  assert.equal(result.valid, true);
+});
+
+test("rejects non-JSON boundary values", () => {
+  assert.equal(isJsonValue({ ok: [1, true, null, "value"] }), true);
+  assert.equal(isJsonValue({ callback: () => undefined }), false);
+  assert.equal(isJsonValue(Number.NaN), false);
+});

@@ -1,0 +1,58 @@
+{
+  "name": "@dotcomrow/shell-contract",
+  "version": "0.1.0",
+  "description": "Versioned host, module, content, storage, caching, authentication, synchronization, notification, and update contracts for Suncoast shell applications.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schemas/*": "./schemas/*",
+    "./catalog": "./catalog/contract.catalog.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "schemas",
+    "catalog",
+    "docs",
+    "examples",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "clean": "node ./scripts/clean.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:examples": "tsc -p tsconfig.examples.json --noEmit",
+    "build:types": "tsc -p tsconfig.build.json",
+    "build:assets": "node ./scripts/copy-assets.mjs",
+    "build": "npm run clean && npm run build:types && npm run build:assets",
+    "test": "node --test ./test/*.test.mjs",
+    "validate:assets": "node ./scripts/validate-assets.mjs",
+    "pack:check": "npm pack --dry-run --json",
+    "check": "npm run typecheck && npm run build && npm run typecheck:examples && npm run validate:assets && npm test && npm run pack:check",
+    "prepack": "npm run build"
+  },
+  "publishConfig": {
+    "access": "restricted",
+    "registry": "https://npm.pkg.github.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dotcomrow/cloudflare-shell-template-app.git",
+    "directory": "packages/shell-contract"
+  },
+  "bugs": {
+    "url": "https://github.com/dotcomrow/cloudflare-shell-template-app/issues"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

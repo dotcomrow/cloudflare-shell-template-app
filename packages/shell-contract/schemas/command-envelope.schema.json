@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suncoast.systems/contracts/shell/v1/command-envelope.schema.json",
+  "title": "Suncoast Module Command Envelope v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "version", "payload"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+" },
+    "payload": {},
+    "correlationId": { "type": "string" }
+  }
+}

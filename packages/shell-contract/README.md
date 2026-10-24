@@ -1,0 +1,93 @@
+# `@dotcomrow/shell-contract`
+
+The Suncoast shell contract is the stable integration boundary shared by the PWA shell, Directus content/templates, and independently released micro-frontends.
+
+The package contains:
+
+- TypeScript interfaces for the host runtime, modules, content documents, templates, commands, events, errors, and every reusable shell service.
+- JSON Schemas for data that crosses repository or runtime boundaries.
+- Runtime validators for compatibility checks and safe failure before mounting.
+- A machine-readable service catalog intended for code generators, conformance tools, and AI-assisted application development.
+- Examples and explicit security, offline, compatibility, and migration guidance.
+
+The package defines behavior; it does not implement browser storage, authentication, caching, synchronization, or service workers. Those implementations remain shell-owned.
+
+## Install
+
+GitHub Packages requires the package scope to be mapped to its registry:
+
+```ini
+@dotcomrow:registry=https://npm.pkg.github.com
+```
+
+Then install a pinned compatible version:
+
+```bash
+npm install @dotcomrow/shell-contract@0.1.0
+```
+
+Private-package consumers need a GitHub token with `read:packages`. Do not commit that token to `.npmrc` or source control.
+
+## Use from an MFE
+
+```ts
+import type {
+  JsonObject,
+  ModuleDefinitionV1,
+  ModuleInstance,
+} from "@dotcomrow/shell-contract";
+
+type Props = JsonObject;
+
+export const moduleDefinition: ModuleDefinitionV1<Props> = {
+  manifest,
+  create({ runtime, props }): ModuleInstance<Props> {
+    let host: HTMLElement | null = null;
+    return {
+      mount({ element }) {
+        host = element;
+        const heading = typeof props.heading === "string" ? props.heading : "Application";
+        runtime.services.navigation.setTitle(heading);
+      },
+      unmount() {
+        if (host) host.replaceChildren();
+        host = null;
+      },
+    };
+  },
+};
+```
+
+See [the complete example](./examples/module.ts) and the JSON Schemas under `schemas/`.
+
+## Versioning
+
+The npm package version and protocol version are distinct:
+
+- Package version tracks releases of types, validators, schemas, and documentation.
+- `SUNCOAST_SHELL_CONTRACT_VERSION` identifies the runtime protocol implemented by a host.
+- Each manifest declares a minimum and optional exclusive maximum protocol version.
+- Breaking runtime behavior requires a new protocol major version and a package major release.
+
+See [compatibility rules](./docs/COMPATIBILITY.md).
+
+## Build and test
+
+```bash
+npm ci
+npm run check
+```
+
+`npm run check` type-checks, builds declarations and JavaScript, validates every JSON artifact, runs runtime-validator tests, and verifies the publish tarball contents.
+
+## Publishing
+
+Create a tag that exactly matches the package version:
+
+```text
+shell-contract-v0.1.0
+```
+
+The `Shell Contract` GitHub Actions workflow validates the package on pull requests and pushes, then publishes matching tags to GitHub Packages using the repository's built-in `GITHUB_TOKEN`.
+
+Publishing the package does not update the shell, an MFE, Directus, the module registry, or any live site. Those remain separate release steps.

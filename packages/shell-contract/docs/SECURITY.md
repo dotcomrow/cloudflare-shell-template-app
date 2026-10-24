@@ -1,0 +1,26 @@
+# Security model
+
+## Trust boundaries
+
+An inline MFE executes in the shell's JavaScript realm and is trusted first-party code. Capability declarations document and constrain host services but cannot prevent inline code from reading the DOM or calling browser APIs. Partner or untrusted modules must use `iframe` or `worker` execution on an isolated origin with a structured-clone-safe message bridge.
+
+## Credentials
+
+The public runtime never exposes access, ID, refresh, exchanged, or service tokens. Modules use named HTTP, GraphQL, and realtime targets; the shell attaches or exchanges credentials according to host policy. Identity snapshots contain only identity and authorization facts.
+
+Authentication and authorization are different checks. A module must request an authorization decision for protected work, and the backend remains authoritative.
+
+## Storage and caches
+
+- `public` data may use an explicitly declared cache strategy.
+- `private` data must vary by tenant/user as applicable and be purged on sign-out.
+- `sensitive` data is network-only by default and may not be persisted merely because a response is cacheable at the HTTP layer.
+- Browser encryption does not protect data from same-origin script execution; it is not a substitute for avoiding persistence.
+
+## Remote artifacts
+
+Production manifests should identify immutable bundle URLs and SHA-384 integrity values. A publisher must compute integrity from the exact artifact, and a host must fail closed when required integrity or compatibility checks fail.
+
+## Events and telemetry
+
+Events, errors, and telemetry are data-exfiltration boundaries. Payload schemas should minimize personal data, and the shell must redact configured sensitive fields before buffering or sending telemetry.

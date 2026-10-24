@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suncoast.systems/contracts/shell/v1/content-document.schema.json",
+  "title": "Suncoast Content Document v1",
+  "description": "Application-scoped Directus content envelope with explicit identity, revision, cache classification, and typed blocks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "documentVersion", "contract", "identity", "title", "cache", "blocks"],
+  "properties": {
+    "$schema": { "type": "string", "format": "uri-reference" },
+    "kind": { "const": "suncoast.content-document" },
+    "documentVersion": { "const": "1.0" },
+    "contract": { "$ref": "#/$defs/contract" },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["appId", "siteKey", "releaseChannel", "slug", "locale", "revision", "contentHash"],
+      "properties": {
+        "appId": { "type": "string", "minLength": 1 },
+        "siteKey": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$" },
+        "releaseChannel": { "enum": ["development", "preview", "production"] },
+        "slug": { "type": "string", "minLength": 1 },
+        "locale": { "type": "string", "minLength": 2 },
+        "revision": { "type": "string", "minLength": 1 },
+        "contentHash": { "type": "string", "minLength": 1 }
+      }
+    },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "cache": { "$ref": "#/$defs/cachePolicy" },
+    "blocks": {
+      "type": "array",
+      "items": { "oneOf": [{ "$ref": "#/$defs/htmlBlock" }, { "$ref": "#/$defs/moduleBlock" }] }
+    },
+    "publishedAt": { "type": "string", "format": "date-time" },
+    "expiresAt": { "type": "string", "format": "date-time" },
+    "metadata": { "type": "object" }
+  },
+  "$defs": {
+    "semver": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$" },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "supported"],
+      "properties": {
+        "name": { "const": "@dotcomrow/shell-contract" },
+        "supported": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["minimum"],
+          "properties": {
+            "minimum": { "$ref": "#/$defs/semver" },
+            "maximumExclusive": { "$ref": "#/$defs/semver" }
+          }
+        }
+      }
+    },
+    "cachePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classification", "strategy"],
+      "properties": {
+        "classification": { "enum": ["public", "private", "sensitive"] },
+        "strategy": { "enum": ["network-only", "cache-first", "network-first", "stale-while-revalidate"] },
+        "maxAgeSeconds": { "type": "integer", "minimum": 0 },
+        "staleWhileRevalidateSeconds": { "type": "integer", "minimum": 0 },
+        "maxEntries": { "type": "integer", "minimum": 1 },
+        "varyBy": { "type": "array", "items": { "enum": ["app", "site", "channel", "locale", "tenant", "user"] }, "uniqueItems": true },
+        "purgeOnSignOut": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "classification": { "const": "sensitive" } }, "required": ["classification"] },
+          "then": { "properties": { "strategy": { "const": "network-only" }, "purgeOnSignOut": { "const": true } } }
+        }
+      ]
+    },
+    "htmlBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "templateKey", "templateVersion", "props"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "const": "html-template" },
+        "templateKey": { "type": "string", "minLength": 1 },
+        "templateVersion": { "$ref": "#/$defs/semver" },
+        "props": { "type": "object" },
+        "cacheOverride": { "$ref": "#/$defs/cachePolicy" }
+      }
+    },
+    "moduleBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "moduleKey", "version", "props"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "const": "module" },
+        "moduleKey": { "type": "string", "minLength": 1 },
+        "version": { "$ref": "#/$defs/semver" },
+        "props": { "type": "object" },
+        "slot": { "type": "string" }
+      }
+    }
+  }
+}

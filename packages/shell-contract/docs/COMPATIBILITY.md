@@ -1,0 +1,22 @@
+# Compatibility policy
+
+## Protocol negotiation
+
+The host exposes its protocol version through `ShellRuntimeV1.contract.version`. A module manifest declares:
+
+- `minimum`: oldest protocol it supports.
+- `maximumExclusive`: optional first unsupported protocol version.
+
+The host validates that range before downloading or mounting the module. Required unavailable capabilities prevent mounting; optional unavailable capabilities must produce a documented degraded mode.
+
+## Semantic versioning
+
+- Patch: documentation, validation, or type corrections that do not alter valid runtime behavior.
+- Minor: additive services, optional fields, capabilities, event versions, or helpers.
+- Major: removed/renamed fields, changed behavior, narrower accepted values, or incompatible lifecycle/security semantics.
+
+Commands and events have their own semantic versions. Changing an existing payload incompatibly requires a new major event/command version.
+
+## Enforcement rollout
+
+New rules begin in audit mode. Hosts record warnings but continue through an explicit legacy adapter. Enforcement starts only after current manifests pass conformance tests and production telemetry shows no legacy dependency. Removal of an adapter requires a separate major-version decision.

@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "contract:build": "npm --prefix packages/shell-contract run build",
+    "contract:check": "npm --prefix packages/shell-contract run check",
+    "contract:test": "npm --prefix packages/shell-contract test",
     "dev": "next dev --webpack",
     "start": "npm run cf:preview",
     "prebuild": "node scripts/vendor-openobserve-browser-sdk.mjs",

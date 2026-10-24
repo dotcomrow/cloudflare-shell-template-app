@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suncoast.systems/contracts/shell/v1/event-envelope.schema.json",
+  "title": "Suncoast Module Event Envelope v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "type", "version", "source", "timestamp", "payload"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+" },
+    "source": { "type": "string", "minLength": 1 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "payload": {},
+    "correlationId": { "type": "string" },
+    "causationId": { "type": "string" }
+  }
+}

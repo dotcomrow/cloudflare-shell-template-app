@@ -1,0 +1,75 @@
+{
+  "$schema": "../schemas/module-manifest.schema.json",
+  "kind": "suncoast.module",
+  "manifestVersion": "1.0",
+  "contract": {
+    "name": "@dotcomrow/shell-contract",
+    "supported": {
+      "minimum": "1.0.0",
+      "maximumExclusive": "2.0.0"
+    }
+  },
+  "identity": {
+    "moduleKey": "example.contract-module",
+    "displayName": "Contract example",
+    "description": "Minimal module demonstrating the version-one lifecycle.",
+    "version": "1.0.0",
+    "buildId": "replace-with-immutable-build-id",
+    "provider": "suncoast"
+  },
+  "execution": {
+    "mode": "inline",
+    "entry": "./index.js",
+    "exportName": "moduleDefinition",
+    "preload": "visible"
+  },
+  "capabilities": [
+    {
+      "name": "navigation",
+      "level": "required",
+      "reason": "Sets the installed application's title."
+    },
+    {
+      "name": "telemetry",
+      "level": "optional",
+      "reason": "Records lifecycle diagnostics."
+    }
+  ],
+  "io": {
+    "propsSchema": {
+      "uri": "./props.schema.json"
+    },
+    "eventsOut": [],
+    "commandsIn": []
+  },
+  "offline": {
+    "availableOffline": true,
+    "fallback": "cached-view",
+    "cache": {
+      "classification": "public",
+      "strategy": "cache-first",
+      "maxAgeSeconds": 86400
+    },
+    "mutations": {
+      "allowed": false,
+      "safety": "read",
+      "conflictPolicy": "reject",
+      "requiresForeground": false,
+      "requiresConfirmation": false
+    }
+  },
+  "security": {
+    "trust": "first-party",
+    "handlesSensitiveData": false
+  },
+  "lifecycle": {
+    "supportsUpdate": true,
+    "supportsSuspend": false,
+    "supportsHydration": false,
+    "unmountTimeoutMs": 5000
+  },
+  "observability": {
+    "namespace": "example.contract-module",
+    "exposesHealth": true
+  }
+}

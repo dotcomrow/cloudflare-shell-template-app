@@ -14,6 +14,27 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 8. Browser clients call `GET /api/cache/version` and reload only when `contentHash` changes.
 9. Directus media is served from `/assets/<file-id>` by the shell Worker, backed by R2 (`MEDIA`) and fetched through a Hasura GraphQL action over the GraphQL proxy service binding.
 
+### ShellRuntimeV1 compatibility facade
+
+Every browser-mounted CMS module now receives an additive `contractRuntime` field implementing `ShellRuntimeV1` from `@dotcomrow/shell-contract`. Existing globals, raw legacy mount environment fields, module definitions, and registry exports remain available during the migration window.
+
+The facade currently provides:
+
+- sanitized authentication snapshots and sign-in/sign-out requests
+- named-target authorized HTTP and GraphQL calls
+- app/site/channel/module/user-scoped compatibility storage
+- public-only Cache Storage access
+- typed events, navigation, device, network, notifications, updates, and telemetry
+- stable contract result and error envelopes
+
+Realtime transport ownership and durable background synchronization deliberately report `CAPABILITY_UNAVAILABLE`/`OFFLINE_NOT_SUPPORTED`. Administrative mutations are not queued or replayed. Private and sensitive data are rejected by the compatibility cache service; those classifications remain network-only until their dedicated storage and logout-purge migration is implemented.
+
+The compatibility storage backend uses `localStorage`, rejects `sensitive` records, applies optimistic record versions and TTLs, and purges private records from the prior user scope on logout or user change. IndexedDB-backed transactional storage remains a later migration step.
+
+Remote MFEs receive a child runtime whose module identity matches the registry module, rather than the generic remote-loader module. The current legacy mount contract receives the same runtime through `context.contractRuntime`, allowing MFEs to migrate service by service without changing their existing entry export.
+
+The contract package is built before local development, root type-checking, Next production builds, and Cloudflare builds so the shell consumes the same built ESM entrypoint that is published to GitHub Packages.
+
 Homepage origin query uses GraphQL read-items mutations generated from:
 
 - `DIRECTUS_CONTENT_COLLECTION` (default `cms_pages`)

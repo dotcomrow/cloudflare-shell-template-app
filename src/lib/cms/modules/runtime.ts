@@ -5,6 +5,7 @@ import type { CmsModuleDefinition, CmsModuleStyleSpec } from "./contract";
 import { getCmsModuleDefinition } from "./registry";
 import { readClientCspNonce } from "@lib/csp/nonce";
 import { createClientLogger, summarizeAuthStateForLog } from "@lib/cms/logging";
+import { createShellRuntimeV1 } from "./shell-runtime-v1";
 
 type MountedModule = {
   abortController: AbortController;
@@ -370,6 +371,18 @@ function asString(value: unknown): string {
   return value.trim();
 }
 
+function getOrCreateModuleInstanceId(element: HTMLElement, moduleKey: string): string {
+  const existing = asString(element.dataset.shellModuleInstanceId);
+  if (existing) {
+    return existing;
+  }
+  const generated = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${moduleKey}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+  element.dataset.shellModuleInstanceId = generated;
+  return generated;
+}
+
 function firstStringProp(source: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = asString(source[key]);
@@ -651,6 +664,14 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
   );
 
   const abortController = new AbortController();
+  const environment = readEnvironment();
+  const contractRuntime = createShellRuntimeV1({
+    moduleKey,
+    moduleVersion: definition.version,
+    instanceId: getOrCreateModuleInstanceId(element, moduleKey),
+    signal: abortController.signal,
+    environment,
+  });
   const styleKeys = ensureModuleStyles(element, definition);
   log.info("mount_start", {
     moduleKey,
@@ -663,7 +684,8 @@ async function mountModuleElement(element: HTMLElement): Promise<void> {
       moduleKey,
       props,
       signal: abortController.signal,
-      environment: readEnvironment(),
+      environment,
+      contractRuntime,
     });
 
     if (abortController.signal.aborted) {

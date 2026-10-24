@@ -27,6 +27,9 @@
       }
     ],
     "paths": {
+      "@dotcomrow/shell-contract": [
+        "./packages/shell-contract/dist/index.d.ts"
+      ],
       "@app/*": [
         "./src/app/*"
       ],

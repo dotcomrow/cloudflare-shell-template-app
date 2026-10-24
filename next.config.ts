@@ -1,6 +1,7 @@
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import withPWAInit from "next-pwa";
 import type { NextConfig } from "next";
+import path from "node:path";
 
 initOpenNextCloudflareForDev();
 
@@ -8,6 +9,13 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: process.env.OPENOBSERVE_SOURCEMAPS_ENABLED === "true",
   reactStrictMode: true,
   webpack(config) {
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      "@dotcomrow/shell-contract": path.resolve(
+        process.cwd(),
+        "packages/shell-contract/dist/index.js",
+      ),
+    };
     config.module.rules.push({
       test: /@resvg[/\\]resvg-wasm[/\\]index_bg\.wasm$/,
       type: "asset",

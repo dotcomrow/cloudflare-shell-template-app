@@ -1,4 +1,5 @@
 import { normalizeImageSource } from "../directus/assets";
+import type { ShellRuntimeV1 } from "@dotcomrow/shell-contract";
 
 export type CmsModuleProps = Record<string, unknown>;
 
@@ -7,6 +8,8 @@ export type CmsModuleMountContext = {
   moduleKey: string;
   props: CmsModuleProps;
   signal: AbortSignal;
+  /** Additive contract-v1 facade. Legacy fields remain available during migration. */
+  contractRuntime?: ShellRuntimeV1;
   environment: {
     cacheKey?: string;
     contentHash?: string;

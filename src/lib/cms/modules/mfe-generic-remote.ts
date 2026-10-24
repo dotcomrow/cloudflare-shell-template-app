@@ -2,6 +2,7 @@
 
 import { hasRequiredRole } from "../../auth/roles";
 import type { CmsModuleDefinition, CmsModuleMountContext, CmsModuleProps } from "./contract";
+import { createShellRuntimeV1 } from "./shell-runtime-v1";
 import { normalizeModuleProps } from "./contract";
 import {
   createClientLogger,
@@ -1095,10 +1096,20 @@ async function mountGenericRemoteModule(
 
   let cleanup: unknown;
   try {
+    const contractRuntime = createShellRuntimeV1({
+      moduleKey: registryKey,
+      moduleVersion: remoteDefinition.version,
+      instanceId: context.contractRuntime?.module.instanceId
+        ? `${context.contractRuntime.module.instanceId}:${registryKey}`
+        : `${registryKey}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
+      signal: context.signal,
+      environment: context.environment,
+    });
     cleanup = await remoteDefinition.mount({
       ...context,
       moduleKey: registryKey,
       props: resolvedRemoteProps,
+      contractRuntime,
     });
   } catch (error) {
     releaseModuleStyles(remoteStyles);

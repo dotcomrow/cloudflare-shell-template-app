@@ -33,6 +33,8 @@ The compatibility storage backend uses `localStorage`, rejects `sensitive` recor
 
 Remote MFEs receive a child runtime whose module identity matches the registry module, rather than the generic remote-loader module. The current legacy mount contract receives the same runtime through `context.contractRuntime`, allowing MFEs to migrate service by service without changing their existing entry export.
 
+The generic remote loader also supplies the resolved registry origin as the child runtime's `module-registry` HTTP target. Remote modules can therefore call the registry through `runtime.services.http` without receiving or attaching bearer tokens themselves.
+
 The contract package is built before local development, root type-checking, Next production builds, and Cloudflare builds so the shell consumes the same built ESM entrypoint that is published to GitHub Packages.
 
 Homepage origin query uses GraphQL read-items mutations generated from:

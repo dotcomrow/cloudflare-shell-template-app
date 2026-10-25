@@ -1104,6 +1104,9 @@ async function mountGenericRemoteModule(
         : `${registryKey}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
       signal: context.signal,
       environment: context.environment,
+      targets: {
+        "module-registry": resolveRegistryBaseUrl(moduleProps),
+      },
     });
     cleanup = await remoteDefinition.mount({
       ...context,

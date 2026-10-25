@@ -58,6 +58,8 @@ export type CreateShellRuntimeV1Input = {
   instanceId: string;
   signal: AbortSignal;
   environment: LegacyEnvironment;
+  /** Host-resolved service targets available only to this module instance. */
+  targets?: Record<string, string>;
 };
 
 type StoredEnvelope = {
@@ -268,8 +270,14 @@ function currentNavigationTarget(): NavigationTarget {
   return { route: window.location.pathname, query, state: toJsonValue(history.state) as JsonObject };
 }
 
-function targetBaseUrl(target: string, environment: LegacyEnvironment): string {
+function targetBaseUrl(
+  target: string,
+  environment: LegacyEnvironment,
+  targets?: Record<string, string>,
+): string {
   if (typeof window === "undefined") return "";
+  const moduleTarget = asString(targets?.[target]);
+  if (moduleTarget) return moduleTarget;
   const runtime = (window as WindowWithRuntimeServices).__SUNCOAST_RUNTIME__ ?? {};
   const configuredTargets = asRecord(runtime.contractTargets);
   const configured = asString(configuredTargets[target]);
@@ -355,10 +363,11 @@ async function parseResponseBody(response: Response): Promise<unknown> {
 function createHttpService(
   runtimeSignal: AbortSignal,
   environment: LegacyEnvironment,
+  targets?: Record<string, string>,
 ): ShellServices["http"] {
   return {
     async request<T = JsonValue>(request: HttpRequest): Promise<ContractResult<HttpResponse<T>>> {
-      const baseUrl = targetBaseUrl(request.target, environment);
+      const baseUrl = targetBaseUrl(request.target, environment, targets);
       if (!baseUrl) {
         return failure("NOT_FOUND", `Unknown or unconfigured HTTP target: ${request.target}`);
       }
@@ -844,7 +853,7 @@ function createNavigationService(runtimeSignal: AbortSignal): ShellServices["nav
 }
 
 function createServices(input: CreateShellRuntimeV1Input): ShellServices {
-  const http = createHttpService(input.signal, input.environment);
+  const http = createHttpService(input.signal, input.environment, input.targets);
   const telemetry: ShellServices["telemetry"] = {
     event(name, attributes) {
       log.info(name, attributes);

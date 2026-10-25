@@ -1,5 +1,5 @@
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-import withPWAInit from "next-pwa";
+import withPWAInit from "@ducanh2912/next-pwa";
 import type { NextConfig } from "next";
 import path from "node:path";
 

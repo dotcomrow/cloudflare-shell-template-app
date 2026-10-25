@@ -364,8 +364,8 @@ headers, credentials, or arbitrary GraphQL document.
 
 ## Browser Push Notifications
 
-The shell includes a `next-pwa` custom worker at [`worker/index.js`](worker/index.js).
-During a normal shell build, `next-pwa` imports that worker into the generated
+The shell includes an `@ducanh2912/next-pwa` custom worker at [`worker/index.js`](worker/index.js).
+During a normal shell build, the PWA plugin imports that worker into the generated
 `/sw.js` so platform notification events can display browser push notifications
 and focus an existing app window when the user clicks them. The same worker
 handles shell synchronization tags. It can replay declared, non-destructive,

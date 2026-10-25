@@ -89,7 +89,7 @@ for (const name of publicAssetNames) {
 
 const openNextSwPath = join(openNextAssetsDir, "sw.js");
 const openNextSwSource = readText(openNextSwPath);
-const workerImport = openNextSwSource.match(/importScripts\(["'](worker-[^"']+\.js)["']\)/);
+const workerImport = openNextSwSource.match(/importScripts\(["']\/?(worker-[^"']+\.js)["']\)/);
 
 if (!workerImport) {
   fail(".open-next/assets/sw.js does not import the custom worker asset.");

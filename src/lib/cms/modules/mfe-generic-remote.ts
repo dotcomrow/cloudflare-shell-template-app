@@ -1004,6 +1004,27 @@ function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {
   });
 }
 
+function resolveVmStatisticsTarget(props: CmsModuleProps): string {
+  const source = asRecord(props);
+  const properties = asRecord(source.properties);
+  const configKeys = [
+    "vmStats",
+    "vm_stats",
+    "vmStatsConfig",
+    "vm_stats_config",
+    "vmStatsService",
+    "vm_stats_service",
+  ];
+  for (const parent of [source, properties]) {
+    for (const key of configKeys) {
+      const config = asRecord(parent[key]);
+      const baseUrl = asString(config.baseUrl) || asString(config.base_url);
+      if (baseUrl) return baseUrl;
+    }
+  }
+  return "/vm-stats";
+}
+
 async function mountGenericRemoteModule(
   context: CmsModuleMountContext,
   moduleProps: GenericRemoteProps,
@@ -1106,6 +1127,7 @@ async function mountGenericRemoteModule(
       environment: context.environment,
       targets: {
         "module-registry": resolveRegistryBaseUrl(moduleProps),
+        "vm-statistics": resolveVmStatisticsTarget(resolvedRemoteProps),
       },
     });
     cleanup = await remoteDefinition.mount({

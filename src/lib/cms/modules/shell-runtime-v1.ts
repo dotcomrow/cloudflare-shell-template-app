@@ -428,6 +428,24 @@ async function parseResponseBody(response: Response): Promise<unknown> {
   return text;
 }
 
+function isGraviteeUpstreamAuthenticationFailure(payload: unknown): boolean {
+  const errors = asRecord(payload).errors;
+  if (!Array.isArray(errors)) return false;
+  return errors.some((rawError) => {
+    const error = asRecord(rawError);
+    const message = asString(error.message).toLowerCase();
+    if (message.includes("upstream http 401") || message.includes("request is terminated")) {
+      return true;
+    }
+    const extensions = asRecord(error.extensions);
+    if (asString(extensions.code) !== "upstream_http_error") return false;
+    const upstream = asRecord(extensions.upstream);
+    return upstream.status === 401
+      || asString(upstream.status) === "401"
+      || asString(upstream.http_status_code) === "401";
+  });
+}
+
 function gatewayTokenExchangeUrl(gatewayUrl: string, configuredPath?: string): string {
   const baseUrl = gatewayUrl.trim();
   if (!baseUrl) return "";
@@ -577,23 +595,42 @@ function createHttpService(
       const url = requestUrl(baseUrl, request.path, request.query);
       const linked = linkedSignal(runtimeSignal, request);
       try {
-        const headers = new Headers(request.headers);
-        if (request.target === "platform-graphql") headers.delete("authorization");
-        const accessToken = await targetAccessToken(request.target, environment, linked.signal);
-        if (accessToken && !headers.has("authorization")) headers.set("authorization", `Bearer ${accessToken}`);
-        if (request.idempotencyKey) headers.set("idempotency-key", request.idempotencyKey);
-        if (request.cacheMode === "bypass" || request.cacheMode === "refresh") {
-          headers.set("cache-control", "no-store");
+        const baseHeaders = new Headers(request.headers);
+        if (request.target === "platform-graphql" || request.target === "vm-statistics") {
+          baseHeaders.delete("authorization");
         }
-        const response = await fetch(url, {
-          method: request.method ?? "GET",
-          headers,
-          body: requestBody(request.body, headers),
-          credentials: "omit",
-          cache: request.cacheMode === "default" || !request.cacheMode ? "default" : "no-store",
-          signal: linked.signal,
-        });
-        const data = await parseResponseBody(response);
+        if (request.idempotencyKey) baseHeaders.set("idempotency-key", request.idempotencyKey);
+        if (request.cacheMode === "bypass" || request.cacheMode === "refresh") {
+          baseHeaders.set("cache-control", "no-store");
+        }
+        const execute = async (accessToken: string) => {
+          const headers = new Headers(baseHeaders);
+          if (accessToken) headers.set("authorization", `Bearer ${accessToken}`);
+          const response = await fetch(url, {
+            method: request.method ?? "GET",
+            headers,
+            body: requestBody(request.body, headers),
+            credentials: "omit",
+            cache: request.cacheMode === "default" || !request.cacheMode ? "default" : "no-store",
+            signal: linked.signal,
+          });
+          return { response, data: await parseResponseBody(response) };
+        };
+
+        const accessToken = await targetAccessToken(request.target, environment, linked.signal);
+        let attempt = await execute(accessToken);
+        if (
+          request.target === "vm-statistics"
+          && attempt.response.status === 401
+          && isGraviteeUpstreamAuthenticationFailure(attempt.data)
+        ) {
+          const exchangedToken = await platformGraphqlAccessToken(environment, linked.signal);
+          if (exchangedToken && exchangedToken !== accessToken) {
+            log.info("http_credential_exchange_retry", { target: request.target });
+            attempt = await execute(exchangedToken);
+          }
+        }
+        const { response, data } = attempt;
         if (!response.ok) {
           return failure(
             response.status === 401 ? "AUTHENTICATION_REQUIRED" : response.status === 403 ? "AUTHORIZATION_DENIED" : "SERVICE_UNAVAILABLE",
@@ -1283,8 +1320,15 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
   };
 }
 
-function capabilities(): CapabilityGrant[] {
+function capabilities(targets?: Record<string, string>): CapabilityGrant[] {
   const browser = typeof window !== "undefined";
+  const httpTargets = Array.from(new Set([
+    "shell",
+    "platform-graphql",
+    "module-registry",
+    "auth-gateway",
+    ...Object.keys(targets ?? {}),
+  ])).sort();
   return [
     { name: "auth", available: browser, version: "1.0.0" },
     { name: "cache", available: browser && "caches" in window, version: "1.0.0", limits: { classifications: ["public"] } },
@@ -1300,7 +1344,12 @@ function capabilities(): CapabilityGrant[] {
         platformGraphqlHasuraExchange: true,
       },
     },
-    { name: "http", available: browser, version: "1.0.0" },
+    {
+      name: "http",
+      available: browser,
+      version: "1.0.0",
+      limits: { targets: httpTargets, credentialOwner: "shell" },
+    },
     { name: "navigation", available: browser, version: "1.0.0" },
     { name: "network", available: browser, version: "1.0.0" },
     { name: "notifications", available: browser && "Notification" in window, version: "1.0.0" },
@@ -1338,7 +1387,7 @@ export function createShellRuntimeV1(input: CreateShellRuntimeV1Input): ShellRun
       moduleVersion: input.moduleVersion,
       instanceId: input.instanceId,
     },
-    capabilities: capabilities(),
+    capabilities: capabilities(input.targets),
     services: createServices(input),
     signal: input.signal,
   };

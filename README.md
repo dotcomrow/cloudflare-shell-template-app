@@ -37,6 +37,8 @@ The generic remote loader also supplies the resolved registry origin as the chil
 
 The `platform-graphql` target is credentialed entirely by the shell. Before a contract GraphQL request, the shell refreshes the login session, reuses a current Hasura-capable token when available, or exchanges the login token through the configured auth gateway for a short-lived token containing Hasura claims. Exchanged credentials remain inside the shell runtime and are never returned to the MFE. Exchange configuration failures are reported as an unavailable capability before the GraphQL request begins so dual-stack modules can use their temporary compatibility path; authentication, authorization, exchange-service, and GraphQL failures are not replayed.
 
+Remote internal-operation modules also receive a host-resolved `vm-statistics` HTTP target. VM snapshot/system requests use shell-owned credential attachment, including the existing bounded Hasura exchange retry for the specific Gravitee upstream-401 response. VM-statistics and runtime-status Hasura actions use the same `platform-graphql` service boundary. The shell never returns either source or exchanged credentials to the MFE.
+
 The v1 auth service exposes token-free identity snapshots assembled from realm, resource, Suncoast, Hasura, and profile claims. Authorization matching is case-insensitive and supports direct actions, resource-qualified permissions, and explicit `role:<name>` or `permission:<name>` requests; backend authorization remains mandatory.
 
 The contract package is built before local development, root type-checking, Next production builds, and Cloudflare builds so the shell consumes the same built ESM entrypoint that is published to GitHub Packages.

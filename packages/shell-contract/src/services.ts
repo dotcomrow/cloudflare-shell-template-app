@@ -1,4 +1,4 @@
-import type { ContractResult } from "./errors.js";
+import type { ContractError, ContractErrorCode, ContractResult } from "./errors.js";
 import type { JsonObject, JsonValue } from "./json.js";
 
 export type Unsubscribe = () => void;
@@ -166,12 +166,88 @@ export interface CacheService {
 
 export type SyncSafety = "read" | "idempotent-write" | "destructive";
 export type ConflictPolicy = "server-wins" | "client-wins" | "manual" | "reject";
+export type SyncExecutionKind = "http" | "graphql";
+export type SyncState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "conflict";
+
+/** Serializable HTTP request executed later through the shell-owned HTTP service. */
+export interface SyncHttpExecution {
+  kind: "http";
+  request: {
+    target: string;
+    path: string;
+    method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+    headers?: Record<string, string>;
+    query?: Record<string, string | number | boolean | null>;
+    body?: JsonValue | string;
+    audience?: string;
+    scopes?: string[];
+    cacheMode?: "default" | "bypass" | "refresh";
+  };
+}
+
+/** Serializable GraphQL request executed later through the shell-owned GraphQL service. */
+export interface SyncGraphqlExecution {
+  kind: "graphql";
+  request: {
+    target: string;
+    document: string;
+    operationName?: string;
+    variables?: JsonObject;
+    cacheMode?: "default" | "bypass" | "refresh";
+  };
+}
+
+export type SyncExecution = SyncHttpExecution | SyncGraphqlExecution;
+
+export interface SyncRetryPolicy {
+  /** Total execution attempts, including the first attempt. */
+  maxAttempts: number;
+  initialDelayMs: number;
+  maxDelayMs: number;
+  backoffMultiplier: number;
+  /** Only these stable contract errors may be replayed automatically. */
+  retryableCodes?: ContractErrorCode[];
+}
+
+/** Manifest declaration consumed by hosts and application-building tools. */
+export type SyncOperationDeclaration = JsonObject & {
+  type: string;
+  version: string;
+  description: string;
+  safety: SyncSafety;
+  executionKinds: SyncExecutionKind[];
+  /** Named shell-owned HTTP or GraphQL targets this operation may execute against. */
+  targets: string[];
+  /** Required when `http` is allowed; exact methods and paths accepted for this operation type. */
+  httpMethods?: Array<"GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE">;
+  httpPaths?: string[];
+  /** Required when `graphql` is allowed; anonymous queued GraphQL operations are not permitted. */
+  graphqlOperationNames?: string[];
+  automaticReplay: boolean;
+  requiresForeground: boolean;
+  requiresConfirmation: boolean;
+};
+
+export type SyncCapabilityConfiguration = JsonObject & {
+  operations: SyncOperationDeclaration[];
+  maxQueuedOperations?: number;
+  maxPayloadBytes?: number;
+  maxResultBytes?: number;
+  purgePendingOnIdentityChange?: boolean;
+};
 
 interface SyncOperationBase<TPayload extends JsonObject> {
   type: string;
+  version: string;
   payload: TPayload;
+  execution: SyncExecution;
   conflictPolicy: ConflictPolicy;
+  /** Optional stable key used to collapse duplicate queued operations in the same scope. */
+  deduplicationKey?: string;
+  /** Do not attempt the operation before this ISO timestamp. */
+  notBefore?: string;
   expiresAt?: string;
+  retry?: SyncRetryPolicy;
 }
 
 /**
@@ -203,14 +279,58 @@ export type SyncOperation<TPayload extends JsonObject = JsonObject> = SyncOperat
 
 export interface SyncReceipt {
   operationId: string;
-  state: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "conflict";
+  operationType: string;
+  operationVersion: string;
+  operationSafety: SyncSafety;
+  requiresForeground: boolean;
+  requiresConfirmation: boolean;
+  state: SyncState;
   submittedAt: string;
+  updatedAt: string;
+  attemptCount: number;
+  nextAttemptAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  result?: JsonValue;
+  error?: ContractError;
+  owner: {
+    appId: string;
+    siteKey: string;
+    releaseChannel: string;
+    moduleKey: string;
+    subject: string;
+  };
+}
+
+export interface SyncListOptions extends ContractCallOptions {
+  states?: SyncState[];
+  operationTypes?: string[];
+  limit?: number;
+}
+
+export interface SyncEnqueueOptions extends ContractCallOptions {
+  /** Required when the operation declares requiresConfirmation. */
+  confirmed?: boolean;
+}
+
+export interface SyncRetryOptions extends ContractCallOptions {
+  /** Required again when retrying an operation that declares requiresConfirmation. */
+  confirmed?: boolean;
+}
+
+export interface SyncFlushOptions extends ContractCallOptions {
+  /** Foreground-only and destructive operations are never executed unless this is true. */
+  foreground?: boolean;
+  operationIds?: string[];
 }
 
 export interface SyncService {
-  enqueue(operation: SyncOperation, options?: ContractCallOptions): Promise<ContractResult<SyncReceipt>>;
+  enqueue(operation: SyncOperation, options?: SyncEnqueueOptions): Promise<ContractResult<SyncReceipt>>;
   get(operationId: string, options?: ContractCallOptions): Promise<ContractResult<SyncReceipt | null>>;
+  list(options?: SyncListOptions): Promise<ContractResult<SyncReceipt[]>>;
   cancel(operationId: string, options?: ContractCallOptions): Promise<ContractResult<boolean>>;
+  retry(operationId: string, options?: SyncRetryOptions): Promise<ContractResult<SyncReceipt>>;
+  flush(options?: SyncFlushOptions): Promise<ContractResult<SyncReceipt[]>>;
   subscribe(listener: (receipt: SyncReceipt) => void): Unsubscribe;
 }
 

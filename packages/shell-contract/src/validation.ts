@@ -26,6 +26,99 @@ function requiredString(record: Record<string, unknown>, key: string, path: stri
   }
 }
 
+function validateSyncCapability(configuration: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isJsonObject(configuration)) {
+    issues.push(error(path, "object_required", "sync configuration must be an object."));
+    return;
+  }
+  if (!Array.isArray(configuration.operations)) {
+    if (Array.isArray(configuration.queuedOperationTypes)
+      && configuration.queuedOperationTypes.every((entry) => typeof entry === "string" && Boolean(entry.trim()))) {
+      return;
+    }
+    issues.push(error(`${path}.operations`, "array_required", "sync operations or legacy queuedOperationTypes must be an array."));
+    return;
+  }
+  const seen = new Set<string>();
+  configuration.operations.forEach((candidate, index) => {
+    const operationPath = `${path}.operations[${index}]`;
+    if (!isJsonObject(candidate)) {
+      issues.push(error(operationPath, "object_required", "sync operation declaration must be an object."));
+      return;
+    }
+    for (const key of ["type", "version", "description", "safety"]) {
+      requiredString(candidate, key, operationPath, issues);
+    }
+    const type = typeof candidate.type === "string" ? candidate.type.trim() : "";
+    if (type && !/^[a-z0-9][a-z0-9._-]+$/.test(type)) {
+      issues.push(error(`${operationPath}.type`, "invalid_value", "Sync operation type must use lowercase contract-key characters."));
+    }
+    if (typeof candidate.version === "string" && !parseVersion(candidate.version)) {
+      issues.push(error(`${operationPath}.version`, "invalid_value", "Sync operation version must be semantic versioning."));
+    }
+    if (type && seen.has(type)) issues.push(error(`${operationPath}.type`, "duplicate", `Duplicate sync operation type: ${type}.`));
+    if (type) seen.add(type);
+    if (!Array.isArray(candidate.executionKinds)
+      || candidate.executionKinds.length === 0
+      || candidate.executionKinds.some((kind) => kind !== "http" && kind !== "graphql")) {
+      issues.push(error(`${operationPath}.executionKinds`, "array_required", "At least one sync execution kind is required."));
+    }
+    if (!Array.isArray(candidate.targets)
+      || candidate.targets.length === 0
+      || candidate.targets.some((target) => typeof target !== "string" || !/^[a-z0-9][a-z0-9._-]+$/.test(target))) {
+      issues.push(error(`${operationPath}.targets`, "array_required", "At least one named sync execution target is required."));
+    }
+    if (Array.isArray(candidate.executionKinds) && candidate.executionKinds.includes("http")) {
+      const allowedMethods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+      if (!Array.isArray(candidate.httpMethods)
+        || candidate.httpMethods.length === 0
+        || candidate.httpMethods.some((method) => !allowedMethods.includes(String(method)))) {
+        issues.push(error(`${operationPath}.httpMethods`, "array_required", "HTTP sync operations require at least one allowed method."));
+      }
+      if (!Array.isArray(candidate.httpPaths)
+        || candidate.httpPaths.length === 0
+        || candidate.httpPaths.some((pathValue) => typeof pathValue !== "string" || !pathValue.startsWith("/"))) {
+        issues.push(error(`${operationPath}.httpPaths`, "array_required", "HTTP sync operations require at least one absolute-path reference."));
+      }
+      if (Array.isArray(candidate.httpMethods)) {
+        const hasUnsafeMethod = candidate.httpMethods.some((method) => method !== "GET" && method !== "HEAD");
+        const hasReadMethod = candidate.httpMethods.some((method) => method === "GET" || method === "HEAD");
+        if (candidate.safety === "read" && hasUnsafeMethod) {
+          issues.push(error(`${operationPath}.httpMethods`, "unsafe_method", "Read sync operations may declare only GET or HEAD."));
+        }
+        if (candidate.safety !== "read" && hasReadMethod) {
+          issues.push(error(`${operationPath}.httpMethods`, "unsafe_method", "Write sync operations may not declare GET or HEAD."));
+        }
+      }
+    }
+    if (Array.isArray(candidate.executionKinds)
+      && candidate.executionKinds.includes("graphql")
+      && (!Array.isArray(candidate.graphqlOperationNames)
+        || candidate.graphqlOperationNames.length === 0
+        || candidate.graphqlOperationNames.some((name) => typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)))) {
+      issues.push(error(`${operationPath}.graphqlOperationNames`, "array_required", "GraphQL sync operations require at least one named operation."));
+    }
+    if (!["read", "idempotent-write", "destructive"].includes(String(candidate.safety))) {
+      issues.push(error(`${operationPath}.safety`, "invalid_value", "Unknown sync safety classification."));
+    }
+    for (const key of ["automaticReplay", "requiresForeground", "requiresConfirmation"]) {
+      if (typeof candidate[key] !== "boolean") {
+        issues.push(error(`${operationPath}.${key}`, "boolean_required", `${key} must be a boolean.`));
+      }
+    }
+    if (candidate.automaticReplay === false && candidate.requiresForeground !== true) {
+      issues.push(error(operationPath, "unsafe_replay_policy", "Operations that disable automatic replay must require foreground execution."));
+    }
+    if (candidate.safety === "destructive" && (
+      candidate.automaticReplay !== false
+      || candidate.requiresForeground !== true
+      || candidate.requiresConfirmation !== true
+    )) {
+      issues.push(error(operationPath, "unsafe_replay_policy", "Destructive sync operations must disable automatic replay and require foreground confirmation."));
+    }
+  });
+}
+
 function parseVersion(value: string): [number, number, number] | null {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(value.trim());
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
@@ -66,7 +159,14 @@ export function validateModuleManifest(value: unknown): ValidationResult<ModuleM
 
   const execution = isJsonObject(value.execution) ? value.execution : {};
   for (const key of ["mode", "entry", "exportName", "preload"]) requiredString(execution, key, "$.execution", issues);
-  if (!Array.isArray(value.capabilities)) issues.push(error("$.capabilities", "array_required", "capabilities must be an array."));
+  if (!Array.isArray(value.capabilities)) {
+    issues.push(error("$.capabilities", "array_required", "capabilities must be an array."));
+  } else {
+    value.capabilities.forEach((candidate, index) => {
+      if (!isJsonObject(candidate)) return;
+      if (candidate.name === "sync") validateSyncCapability(candidate.configuration, `$.capabilities[${index}].configuration`, issues);
+    });
+  }
   if (!isJsonObject(value.io)) issues.push(error("$.io", "object_required", "io must be an object."));
   if (!isJsonObject(value.offline)) issues.push(error("$.offline", "object_required", "offline must be an object."));
   if (!isJsonObject(value.security)) issues.push(error("$.security", "object_required", "security must be an object."));

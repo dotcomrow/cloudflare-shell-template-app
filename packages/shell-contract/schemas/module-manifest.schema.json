@@ -204,7 +204,124 @@
         "level": { "enum": ["required", "optional"] },
         "reason": { "type": "string", "minLength": 1 },
         "configuration": { "type": "object" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["name"],
+            "properties": { "name": { "const": "sync" } }
+          },
+          "then": {
+            "required": ["configuration"],
+            "properties": {
+              "configuration": { "$ref": "#/$defs/syncCapabilityConfiguration" }
+            }
+          }
+        }
+      ]
+    },
+    "syncCapabilityConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["operations"] },
+        { "required": ["queuedOperationTypes"] }
+      ],
+      "properties": {
+        "operations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/syncOperationDeclaration" }
+        },
+        "maxQueuedOperations": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "maxPayloadBytes": { "type": "integer", "minimum": 1024, "maximum": 2097152 },
+        "maxResultBytes": { "type": "integer", "minimum": 1024, "maximum": 524288 },
+        "purgePendingOnIdentityChange": { "type": "boolean" },
+        "queuedOperationTypes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" }
+        },
+        "automaticReplay": { "type": "boolean" },
+        "destructiveOperations": { "type": "string" }
       }
+    },
+    "syncOperationDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "version",
+        "description",
+        "safety",
+        "executionKinds",
+        "targets",
+        "automaticReplay",
+        "requiresForeground",
+        "requiresConfirmation"
+      ],
+      "properties": {
+        "type": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+        "version": { "$ref": "#/$defs/semver" },
+        "description": { "type": "string", "minLength": 1 },
+        "safety": { "enum": ["read", "idempotent-write", "destructive"] },
+        "executionKinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["http", "graphql"] }
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" }
+        },
+        "httpMethods": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] }
+        },
+        "httpPaths": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^/" }
+        },
+        "graphqlOperationNames": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+        },
+        "automaticReplay": { "type": "boolean" },
+        "requiresForeground": { "type": "boolean" },
+        "requiresConfirmation": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "executionKinds": { "contains": { "const": "http" } } } },
+          "then": { "required": ["httpMethods", "httpPaths"] }
+        },
+        {
+          "if": { "properties": { "executionKinds": { "contains": { "const": "graphql" } } } },
+          "then": { "required": ["graphqlOperationNames"] }
+        },
+        {
+          "if": { "properties": { "automaticReplay": { "const": false } } },
+          "then": { "properties": { "requiresForeground": { "const": true } } }
+        },
+        {
+          "if": { "properties": { "safety": { "const": "destructive" } } },
+          "then": {
+            "properties": {
+              "automaticReplay": { "const": false },
+              "requiresForeground": { "const": true },
+              "requiresConfirmation": { "const": true }
+            }
+          }
+        }
+      ]
     }
   }
 }

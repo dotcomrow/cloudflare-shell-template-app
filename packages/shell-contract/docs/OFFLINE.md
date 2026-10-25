@@ -19,3 +19,22 @@ Cache keys for CMS documents must include application ID, site key, release chan
 Connectivity APIs are hints. A failed request is the authoritative signal, and modules must render a deliberate offline/degraded state rather than treating `navigator.onLine` as proof.
 
 Conflict policies are part of the operation contract. `manual` or `reject` is the safe default when merging could change business state.
+
+## Synchronization operation declarations
+
+An MFE that requires `sync` must declare each allowed operation under its capability configuration. A declaration contains a stable type and version, description, safety classification, allowed execution kinds, allowed named targets, exact HTTP methods/paths or GraphQL operation names, and whether foreground execution or confirmation is required. Undeclared operation types and request substitutions fail closed.
+
+Queue records contain only JSON payloads and named-target request descriptors. They must never contain bearer tokens, refresh tokens, cookies, API keys, or credential headers. The shell reacquires the current identity and credentials at execution time and scopes records by application, site, release channel, module, and authenticated subject.
+
+Operations that declare `requiresConfirmation` must be enqueued with `{ confirmed: true }` only after the application has obtained an explicit user confirmation. Retrying one requires a new confirmation through `retry(id, { confirmed: true })`. The host also verifies that foreground-required work is submitted, retried, and flushed from a visible document. The confirmation flag is not authorization; the receiving service remains authoritative.
+
+The browser implementation must use durable storage, recover interrupted `running` records through an expiring lease, coordinate across tabs, and publish every state change through `subscribe()`. Background Sync is an optimization rather than the only trigger: implementations also flush on startup and when connectivity returns.
+
+Retry requires all of the following:
+
+1. The operation safety is `read` or `idempotent-write`.
+2. Idempotent writes include a stable idempotency key honored by the receiving API.
+3. The returned contract error is explicitly retryable and its code is allowed by the operation retry policy.
+4. The operation has not expired and has attempts remaining.
+
+Identity changes purge pending queue records from the prior scope. Applications must not use synchronization as a substitute for server-side authorization or transactional business workflows.

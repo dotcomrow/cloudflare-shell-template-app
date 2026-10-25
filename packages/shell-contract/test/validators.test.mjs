@@ -46,7 +46,7 @@ const validManifest = {
 };
 
 test("publishes the expected protocol version", () => {
-  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.0.0");
+  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.1.0");
 });
 
 test("recognizes compatible protocol versions", () => {
@@ -71,6 +71,84 @@ test("reports actionable manifest paths", () => {
   const result = validateModuleManifest({ kind: "wrong" });
   assert.equal(result.valid, false);
   assert.ok(result.issues.some((issue) => issue.path === "$.identity.moduleKey"));
+});
+
+test("validates declared synchronization operations", () => {
+  const manifest = structuredClone(validManifest);
+  manifest.capabilities = [{
+    name: "sync",
+    level: "required",
+    reason: "Queues safe content refreshes.",
+    configuration: {
+      operations: [{
+        type: "test.content.refresh",
+        version: "1.0.0",
+        description: "Refreshes public content.",
+        safety: "read",
+        executionKinds: ["http"],
+        targets: ["shell"],
+        httpMethods: ["GET"],
+        httpPaths: ["/api/cache/version"],
+        automaticReplay: true,
+        requiresForeground: false,
+        requiresConfirmation: false,
+      }],
+    },
+  }];
+  assert.equal(validateModuleManifest(manifest).valid, true);
+});
+
+test("rejects unsafe destructive synchronization declarations", () => {
+  const manifest = structuredClone(validManifest);
+  manifest.capabilities = [{
+    name: "sync",
+    level: "required",
+    reason: "Incorrect destructive replay policy.",
+    configuration: {
+      operations: [{
+        type: "test.delete",
+        version: "1.0.0",
+        description: "Deletes a record.",
+        safety: "destructive",
+        executionKinds: ["http"],
+        targets: ["shell"],
+        httpMethods: ["DELETE"],
+        httpPaths: ["/api/example"],
+        automaticReplay: true,
+        requiresForeground: false,
+        requiresConfirmation: false,
+      }],
+    },
+  }];
+  const result = validateModuleManifest(manifest);
+  assert.equal(result.valid, false);
+  assert.ok(result.issues.some((issue) => issue.code === "unsafe_replay_policy"));
+});
+
+test("rejects synchronization declarations without an exact request allowlist", () => {
+  const manifest = structuredClone(validManifest);
+  manifest.capabilities = [{
+    name: "sync",
+    level: "required",
+    reason: "Missing an exact HTTP request policy.",
+    configuration: {
+      operations: [{
+        type: "test.content.refresh",
+        version: "1.0.0",
+        description: "Refreshes public content.",
+        safety: "read",
+        executionKinds: ["http"],
+        targets: ["shell"],
+        automaticReplay: true,
+        requiresForeground: false,
+        requiresConfirmation: false,
+      }],
+    },
+  }];
+  const result = validateModuleManifest(manifest);
+  assert.equal(result.valid, false);
+  assert.ok(result.issues.some((issue) => issue.path.endsWith(".httpMethods")));
+  assert.ok(result.issues.some((issue) => issue.path.endsWith(".httpPaths")));
 });
 
 test("validates content identity fields", () => {

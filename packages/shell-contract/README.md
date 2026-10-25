@@ -23,10 +23,10 @@ GitHub Packages requires the package scope to be mapped to its registry:
 Then install a pinned compatible version:
 
 ```bash
-npm install @dotcomrow/shell-contract@0.1.0
+npm install @dotcomrow/shell-contract@0.2.0
 ```
 
-Private-package consumers need a GitHub token with `read:packages`. Do not commit that token to `.npmrc` or source control.
+GitHub Packages requires authenticated package reads even when the package visibility is public. Consumers need a GitHub token with `read:packages`; never commit that token to `.npmrc` or source control.
 
 ## Use from an MFE
 
@@ -71,6 +71,19 @@ The npm package version and protocol version are distinct:
 
 See [compatibility rules](./docs/COMPATIBILITY.md).
 
+## Durable synchronization
+
+Contract 1.1 adds a complete, observable synchronization queue boundary:
+
+- Every queued operation declares a stable type and version, serializable HTTP or GraphQL execution descriptor, safety classification, conflict policy, replay timing, and retry policy.
+- Modules must declare every allowed operation type and named execution target in the `sync` capability configuration. The host rejects undeclared work or target substitution.
+- Idempotent writes require an idempotency key. Credential-bearing headers are never valid persisted input.
+- Receipts expose operation policy, ownership scope, attempts, retry timing, terminal results, and stable contract errors.
+- Destructive work always requires a visible foreground, `enqueue(..., { confirmed: true })`, and confirmation in the application UI; it is never selected by automatic background replay.
+- Hosts reacquire credentials when executing named targets. Tokens are not part of operation payloads or receipts.
+
+See [offline and synchronization rules](./docs/OFFLINE.md) for the host and module requirements.
+
 ## Build and test
 
 ```bash
@@ -85,7 +98,7 @@ npm run check
 Create a tag that exactly matches the package version:
 
 ```text
-shell-contract-v0.1.0
+shell-contract-v0.2.0
 ```
 
 The `Shell Contract` GitHub Actions workflow validates the package on pull requests and pushes, then publishes matching tags to GitHub Packages using the repository's built-in `GITHUB_TOKEN`.

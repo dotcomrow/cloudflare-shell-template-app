@@ -28,6 +28,20 @@ All asynchronous shell services return `ContractResult<T>`. Generated code must 
 
 Retries require both `error.retryable === true` and an operation-specific policy. Retrying a destructive or non-idempotent operation without an idempotency key is forbidden.
 
+## Generating synchronization code
+
+When a module uses `runtime.services.sync`, tools must generate all of the following as one coherent unit:
+
+1. A manifest `sync.configuration.operations` declaration for each stable operation type, including exact named targets and HTTP method/path or GraphQL operation-name allowlists.
+2. A `SyncOperation` whose type, version, safety, execution kind, named target, foreground rule, and confirmation rule exactly match that declaration.
+3. A JSON-only payload and HTTP or GraphQL execution descriptor using a named target.
+4. An operation-specific retry policy. Idempotent writes also require a stable idempotency key that the receiving API actually honors.
+5. UI for queued, running, succeeded, failed, cancelled, and conflict receipts where those states affect the user.
+6. Explicit confirmation before calling `enqueue(operation, { confirmed: true })` for confirmation-required work.
+7. Cancellation and manual retry controls when the product workflow permits them. A retry of confirmation-required work must obtain confirmation again.
+
+Do not place authorization, cookie, token, or API-key headers in an execution descriptor. Do not relabel a mutation as `read`, or change the runtime operation policy without publishing a corresponding manifest revision. A module should use `list()` to restore queue state after mount and `subscribe()` for subsequent changes.
+
 ## Definition of conformance
 
 A module is conformant only when:

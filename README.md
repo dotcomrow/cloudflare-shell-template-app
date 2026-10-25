@@ -27,7 +27,7 @@ The facade currently provides:
 - typed events, navigation, device, network, notifications, updates, and telemetry
 - stable contract result and error envelopes
 
-Realtime transport ownership and durable background synchronization deliberately report `CAPABILITY_UNAVAILABLE`/`OFFLINE_NOT_SUPPORTED`. Administrative mutations are not queued or replayed. Private and sensitive data are rejected by the compatibility cache service; those classifications remain network-only until their dedicated storage and logout-purge migration is implemented.
+Realtime transport ownership still reports `CAPABILITY_UNAVAILABLE`. Durable synchronization uses an IndexedDB queue scoped by app, site, release channel, module, and authenticated subject. Modules may queue only operation types declared by their published manifest; credentials are reacquired at execution time and never persisted. Read and idempotent operations can replay through service-worker, startup, and connectivity triggers, while destructive administrative mutations remain foreground-only and require confirmation. Private and sensitive data are rejected by the compatibility cache service; those classifications remain network-only until their dedicated storage and logout-purge migration is implemented.
 
 The compatibility storage backend uses `localStorage`, rejects `sensitive` records, applies optimistic record versions and TTLs, and purges private records from the prior user scope on logout or user change. IndexedDB-backed transactional storage remains a later migration step.
 
@@ -367,7 +367,10 @@ headers, credentials, or arbitrary GraphQL document.
 The shell includes a `next-pwa` custom worker at [`worker/index.js`](worker/index.js).
 During a normal shell build, `next-pwa` imports that worker into the generated
 `/sw.js` so platform notification events can display browser push notifications
-and focus an existing app window when the user clicks them.
+and focus an existing app window when the user clicks them. The same worker
+handles shell synchronization tags. It can replay declared, non-destructive,
+same-origin shell HTTP operations directly and wakes open clients for named-target
+HTTP or GraphQL work that must reacquire the active shell credential.
 
 The Cloudflare build runs `cf:patch-service-worker` after OpenNext finishes. That
 patch copies the final `public/sw.js`, `public/workbox-*.js`, and

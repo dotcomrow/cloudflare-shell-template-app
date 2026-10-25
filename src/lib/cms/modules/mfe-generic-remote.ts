@@ -1087,7 +1087,9 @@ function createRemoteContractRuntime(
   moduleProps: GenericRemoteProps,
   resolvedProps: CmsModuleProps,
   moduleVersion: string,
+  manifest?: ModuleManifestV1,
 ): ShellRuntimeV1 {
+  const syncPolicy = manifest?.capabilities.find((capability) => capability.name === "sync")?.configuration;
   return createShellRuntimeV1({
     moduleKey: moduleProps.registryKey,
     moduleVersion,
@@ -1100,6 +1102,7 @@ function createRemoteContractRuntime(
       "module-registry": resolveRegistryBaseUrl(moduleProps),
       "vm-statistics": resolveVmStatisticsTarget(resolvedProps),
     },
+    ...(syncPolicy ? { syncPolicy } : {}),
   });
 }
 
@@ -1195,6 +1198,7 @@ async function mountContractRemoteModule(
     moduleProps,
     remoteProps,
     publishedManifest.identity.version,
+    publishedManifest,
   );
   assertContractRuntimeRequirements(publishedManifest, runtime);
   const instance = definition.create({

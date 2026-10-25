@@ -29,7 +29,6 @@ import type {
   ShellServices,
   StorageRecord,
   StorageWriteOptions,
-  SyncReceipt,
   UpdateSnapshot,
 } from "@dotcomrow/shell-contract";
 import {
@@ -40,6 +39,11 @@ import {
 } from "@lib/auth/runtime";
 import type { AuthState } from "@lib/auth/types";
 import { createClientLogger } from "@lib/cms/logging";
+import {
+  createShellSyncService,
+  parseShellSyncCapabilityPolicy,
+  shellSyncSupported,
+} from "./shell-sync-service";
 
 type LegacyEnvironment = {
   cacheKey?: string;
@@ -60,6 +64,8 @@ export type CreateShellRuntimeV1Input = {
   environment: LegacyEnvironment;
   /** Host-resolved service targets available only to this module instance. */
   targets?: Record<string, string>;
+  /** Manifest-declared synchronization limits and operation allowlist. */
+  syncPolicy?: JsonObject;
 };
 
 type StoredEnvelope = {
@@ -102,7 +108,6 @@ type WindowWithRuntimeServices = Window & {
 
 const log = createClientLogger("shell-runtime-v1");
 const eventLatest = new Map<string, EventEnvelope>();
-const syncListeners = new Set<(receipt: SyncReceipt) => void>();
 const updateListeners = new Set<(snapshot: UpdateSnapshot) => void>();
 const navigationListeners = new Set<(target: NavigationTarget) => void>();
 const notifyNavigationListeners = () => {
@@ -633,7 +638,17 @@ function createHttpService(
         const { response, data } = attempt;
         if (!response.ok) {
           return failure(
-            response.status === 401 ? "AUTHENTICATION_REQUIRED" : response.status === 403 ? "AUTHORIZATION_DENIED" : "SERVICE_UNAVAILABLE",
+            response.status === 401
+              ? "AUTHENTICATION_REQUIRED"
+              : response.status === 403
+                ? "AUTHORIZATION_DENIED"
+                : response.status === 409
+                  ? "CONFLICT"
+                  : response.status === 429
+                    ? "RATE_LIMITED"
+                    : response.status === 408
+                      ? "TIMEOUT"
+                      : "SERVICE_UNAVAILABLE",
             `HTTP target ${request.target} returned ${response.status}.`,
             response.status === 408 || response.status === 429 || response.status >= 500,
             { status: response.status, target: request.target, response: toJsonValue(data) },
@@ -1127,80 +1142,78 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       };
     },
   };
-  return {
-    auth: {
-      getSnapshot: () => toAuthSnapshot(),
-      subscribe(listener) {
-        const unsubscribe = subscribeToAuthState((state) => listener(toAuthSnapshot(state)));
-        input.signal.addEventListener("abort", unsubscribe, { once: true });
-        return unsubscribe;
-      },
-      async authorize(request) {
-        const snapshot = toAuthSnapshot();
-        if (snapshot.status !== "authenticated") {
-          return contractSuccess({
-            allowed: false,
-            reason: snapshot.status === "expired" ? "The authenticated session has expired." : "Authentication is required.",
-            obligations: { serverAuthorizationRequired: true },
-          });
-        }
-
-        const action = request.action.trim().toLowerCase();
-        if (!action) {
-          return failure("INVALID_INPUT", "Authorization action is required.");
-        }
-
-        const roles = new Set(snapshot.roles.map((role) => role.toLowerCase()));
-        const permissions = new Set(snapshot.permissions.map((permission) => permission.toLowerCase()));
-        const resource = request.resource?.trim().toLowerCase();
-        const resourceAction = resource ? `${resource}:${action}` : "";
-        let allowed = false;
-        let matchedBy = "none";
-
-        if (action.startsWith("role:")) {
-          allowed = roles.has(action.slice("role:".length));
-          matchedBy = allowed ? "role" : matchedBy;
-        } else if (action.startsWith("permission:")) {
-          allowed = permissions.has(action.slice("permission:".length)) || permissions.has("*");
-          matchedBy = allowed ? "permission" : matchedBy;
-        } else if (permissions.has("*") || permissions.has(action) || Boolean(resourceAction && permissions.has(resourceAction))) {
-          allowed = true;
-          matchedBy = "permission";
-        } else if (roles.has(action)) {
-          allowed = true;
-          matchedBy = "role";
-        }
-
-        return contractSuccess({
-          allowed,
-          reason: allowed
-            ? `Matched a client-visible ${matchedBy}.`
-            : "No matching client-visible role or permission.",
-          obligations: {
-            serverAuthorizationRequired: true,
-            evaluatedBy: "shell-client-claims",
-          },
-        });
-      },
-      async requestSignIn(options) {
-        try {
-          await getSuncoastAuth().login({ returnTo: options?.returnTo });
-          return contractSuccess(undefined);
-        } catch (error) {
-          return failure("SERVICE_UNAVAILABLE", errorMessage(error));
-        }
-      },
-      async requestSignOut(options) {
-        try {
-          await getSuncoastAuth().logout(options);
-          return contractSuccess(undefined);
-        } catch (error) {
-          return failure("SERVICE_UNAVAILABLE", errorMessage(error));
-        }
-      },
+  const auth: ShellServices["auth"] = {
+    getSnapshot: () => toAuthSnapshot(),
+    subscribe(listener) {
+      const unsubscribe = subscribeToAuthState((state) => listener(toAuthSnapshot(state)));
+      input.signal.addEventListener("abort", unsubscribe, { once: true });
+      return unsubscribe;
     },
-    http,
-    graphql: {
+    async authorize(request) {
+      const snapshot = toAuthSnapshot();
+      if (snapshot.status !== "authenticated") {
+        return contractSuccess({
+          allowed: false,
+          reason: snapshot.status === "expired" ? "The authenticated session has expired." : "Authentication is required.",
+          obligations: { serverAuthorizationRequired: true },
+        });
+      }
+
+      const action = request.action.trim().toLowerCase();
+      if (!action) {
+        return failure("INVALID_INPUT", "Authorization action is required.");
+      }
+
+      const roles = new Set(snapshot.roles.map((role) => role.toLowerCase()));
+      const permissions = new Set(snapshot.permissions.map((permission) => permission.toLowerCase()));
+      const resource = request.resource?.trim().toLowerCase();
+      const resourceAction = resource ? `${resource}:${action}` : "";
+      let allowed = false;
+      let matchedBy = "none";
+
+      if (action.startsWith("role:")) {
+        allowed = roles.has(action.slice("role:".length));
+        matchedBy = allowed ? "role" : matchedBy;
+      } else if (action.startsWith("permission:")) {
+        allowed = permissions.has(action.slice("permission:".length)) || permissions.has("*");
+        matchedBy = allowed ? "permission" : matchedBy;
+      } else if (permissions.has("*") || permissions.has(action) || Boolean(resourceAction && permissions.has(resourceAction))) {
+        allowed = true;
+        matchedBy = "permission";
+      } else if (roles.has(action)) {
+        allowed = true;
+        matchedBy = "role";
+      }
+
+      return contractSuccess({
+        allowed,
+        reason: allowed
+          ? `Matched a client-visible ${matchedBy}.`
+          : "No matching client-visible role or permission.",
+        obligations: {
+          serverAuthorizationRequired: true,
+          evaluatedBy: "shell-client-claims",
+        },
+      });
+    },
+    async requestSignIn(options) {
+      try {
+        await getSuncoastAuth().login({ returnTo: options?.returnTo });
+        return contractSuccess(undefined);
+      } catch (error) {
+        return failure("SERVICE_UNAVAILABLE", errorMessage(error));
+      }
+    },
+    async requestSignOut(options) {
+      try {
+        await getSuncoastAuth().logout(options);
+        return contractSuccess(undefined);
+      } catch (error) {
+        return failure("SERVICE_UNAVAILABLE", errorMessage(error));
+      }
+    },
+  };
+  const graphql: ShellServices["graphql"] = {
       async execute<TData extends JsonValue = JsonValue, TVariables extends JsonObject = JsonObject>(request: {
         target: string;
         document: string;
@@ -1231,7 +1244,26 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
         if (!result.ok) return result;
         return contractSuccess({ ...result.value.data, fromCache: result.value.fromCache }, result.correlationId);
       },
+  };
+  const identity = parseCacheIdentity(asString(rootElement()?.dataset.cacheKey, input.environment.cacheKey));
+  const sync = createShellSyncService({
+    signal: input.signal,
+    app: {
+      appId: asString(rootElement()?.dataset.appId, identity.appId),
+      siteKey: asString(rootElement()?.dataset.siteKey, identity.siteKey),
+      releaseChannel: releaseChannel(asString(rootElement()?.dataset.releaseChannel, identity.channel)),
     },
+    moduleKey: input.moduleKey,
+    policy: parseShellSyncCapabilityPolicy(input.syncPolicy),
+    auth,
+    http,
+    graphql,
+    telemetry,
+  });
+  return {
+    auth,
+    http,
+    graphql,
     realtime: {
       async subscribe<TPayload extends JsonValue = JsonValue>(): Promise<ContractResult<RealtimeSubscription<TPayload>>> {
         return failure("CAPABILITY_UNAVAILABLE", "Realtime is not enabled in the ShellRuntimeV1 compatibility facade.");
@@ -1239,23 +1271,7 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     },
     storage: createStorageService(input),
     cache: createCacheService(input),
-    sync: {
-      async enqueue() {
-        return failure("OFFLINE_NOT_SUPPORTED", "Background synchronization is not enabled during compatibility migration.");
-      },
-      async get() {
-        return contractSuccess(null);
-      },
-      async cancel() {
-        return contractSuccess(false);
-      },
-      subscribe(listener) {
-        syncListeners.add(listener);
-        const unsubscribe = () => syncListeners.delete(listener);
-        input.signal.addEventListener("abort", unsubscribe, { once: true });
-        return unsubscribe;
-      },
-    },
+    sync,
     events: {
       async publish<TPayload extends JsonValue>(event: EventEnvelope<TPayload>) {
         eventLatest.set(event.type, event);
@@ -1320,8 +1336,9 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
   };
 }
 
-function capabilities(targets?: Record<string, string>): CapabilityGrant[] {
+function capabilities(targets?: Record<string, string>, syncPolicySource?: JsonObject): CapabilityGrant[] {
   const browser = typeof window !== "undefined";
+  const syncPolicy = parseShellSyncCapabilityPolicy(syncPolicySource);
   const httpTargets = Array.from(new Set([
     "shell",
     "platform-graphql",
@@ -1355,7 +1372,23 @@ function capabilities(targets?: Record<string, string>): CapabilityGrant[] {
     { name: "notifications", available: browser && "Notification" in window, version: "1.0.0" },
     { name: "realtime", available: false, version: "1.0.0", reason: "Compatibility facade does not own existing module sockets yet." },
     { name: "storage", available: browser, version: "1.0.0", limits: { backend: "localStorage", migrationPhase: "compatibility" } },
-    { name: "sync", available: false, version: "1.0.0", reason: "Durable replay is intentionally disabled during compatibility migration." },
+    {
+      name: "sync",
+      available: shellSyncSupported(),
+      version: "1.1.0",
+      ...(!shellSyncSupported() ? { reason: "IndexedDB is unavailable in this browser." } : {}),
+      limits: {
+        allowedOperationTypes: syncPolicy.allowedOperationTypes,
+        operationPolicies: syncPolicy.operations,
+        maxQueuedOperations: syncPolicy.maxQueuedOperations,
+        maxPayloadBytes: syncPolicy.maxPayloadBytes,
+        maxResultBytes: syncPolicy.maxResultBytes,
+        automaticReplaySafety: ["read", "idempotent-write"],
+        destructiveOperations: "foreground-confirmation-only",
+        identityChangePolicy: "purge-pending",
+        serviceWorkerWakeup: "background-sync-with-online-and-startup-fallback",
+      },
+    },
     { name: "telemetry", available: browser, version: "1.0.0" },
     { name: "updates", available: browser && "serviceWorker" in navigator, version: "1.0.0" },
   ];
@@ -1387,7 +1420,7 @@ export function createShellRuntimeV1(input: CreateShellRuntimeV1Input): ShellRun
       moduleVersion: input.moduleVersion,
       instanceId: input.instanceId,
     },
-    capabilities: capabilities(input.targets),
+    capabilities: capabilities(input.targets, input.syncPolicy),
     services: createServices(input),
     signal: input.signal,
   };

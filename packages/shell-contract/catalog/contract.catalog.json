@@ -1,8 +1,8 @@
 {
   "catalogVersion": "1.0",
   "name": "@dotcomrow/shell-contract",
-  "contractVersion": "1.0.0",
-  "packageVersion": "0.1.0",
+  "contractVersion": "1.1.0",
+  "packageVersion": "0.2.0",
   "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
   "principles": [
     "The shell owns authentication lifecycle and credentials.",
@@ -65,8 +65,56 @@
     },
     "sync": {
       "purpose": "Observable queueing and reconciliation for explicitly classified operations.",
-      "methods": ["enqueue", "get", "cancel", "subscribe"],
-      "offlineBehavior": "Automatic replay is limited to idempotent writes; destructive operations require foreground confirmation."
+      "methods": ["enqueue", "get", "list", "cancel", "retry", "flush", "subscribe"],
+      "operationFields": [
+        "type",
+        "version",
+        "payload",
+        "execution",
+        "safety",
+        "conflictPolicy",
+        "deduplicationKey",
+        "notBefore",
+        "expiresAt",
+        "retry",
+        "requiresForeground",
+        "requiresConfirmation"
+      ],
+      "executionKinds": ["http", "graphql"],
+      "declarationFields": [
+        "type",
+        "version",
+        "description",
+        "safety",
+        "executionKinds",
+        "targets",
+        "httpMethods",
+        "httpPaths",
+        "graphqlOperationNames",
+        "automaticReplay",
+        "requiresForeground",
+        "requiresConfirmation"
+      ],
+      "receiptFields": [
+        "operationId",
+        "operationType",
+        "operationVersion",
+        "operationSafety",
+        "requiresForeground",
+        "requiresConfirmation",
+        "state",
+        "submittedAt",
+        "updatedAt",
+        "attemptCount",
+        "nextAttemptAt",
+        "startedAt",
+        "completedAt",
+        "result",
+        "error",
+        "owner"
+      ],
+      "offlineBehavior": "Read operations and idempotent writes explicitly declared by the module may replay automatically. Destructive operations require foreground confirmation and are never selected by background replay.",
+      "security": "Credentials are never persisted in queue records. The shell reacquires credentials when executing named HTTP or GraphQL targets, purges pending records on identity changes, and rejects credential headers in queued requests."
     },
     "events": {
       "purpose": "Versioned, schema-described, correlated communication between the shell and modules.",

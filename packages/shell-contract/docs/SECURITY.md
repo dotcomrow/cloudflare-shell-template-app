@@ -21,6 +21,15 @@ Authorization actions use normalized, case-insensitive names. Hosts may match an
 - `sensitive` data is network-only by default and may not be persisted merely because a response is cacheable at the HTTP layer.
 - Browser encryption does not protect data from same-origin script execution; it is not a substitute for avoiding persistence.
 
+## Synchronization queues
+
+- The shell persists only JSON operation payloads and execution descriptors. Access tokens, refresh tokens, cookies, API keys, and authorization headers are forbidden queue content.
+- Every operation must match the module manifest's declared type, version, safety class, execution kind, named target, foreground rule, and confirmation rule before it is accepted.
+- Idempotent writes require a stable idempotency key and a receiving API that enforces it. Destructive work is never replayed automatically and requires an explicit foreground confirmation at enqueue time.
+- Queue records are scoped by application, site, release channel, module, and authenticated subject. Pending records from a previous identity are purged when the host identity changes.
+- Background workers may replay only operations they can execute without exposing credentials to module code. Authenticated named-target requests resume in a controlled shell client when one is available.
+- Servers remain authoritative for authorization and conflicts. A client-side `succeeded` receipt records transport completion; it does not weaken server validation or business invariants.
+
 ## Remote artifacts
 
 Production manifests should identify immutable bundle URLs and SHA-384 integrity values. A publisher must compute integrity from the exact artifact, and a host must fail closed when required integrity or compatibility checks fail.

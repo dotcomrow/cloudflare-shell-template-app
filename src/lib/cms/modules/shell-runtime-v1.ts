@@ -27,8 +27,6 @@ import type {
   RealtimeSubscription,
   ShellRuntimeV1,
   ShellServices,
-  StorageRecord,
-  StorageWriteOptions,
   UpdateSnapshot,
 } from "@dotcomrow/shell-contract";
 import {
@@ -44,6 +42,10 @@ import {
   parseShellSyncCapabilityPolicy,
   shellSyncSupported,
 } from "./shell-sync-service";
+import {
+  createShellStorageService,
+  shellStorageSupported,
+} from "./shell-storage-service";
 
 type LegacyEnvironment = {
   cacheKey?: string;
@@ -66,16 +68,6 @@ export type CreateShellRuntimeV1Input = {
   targets?: Record<string, string>;
   /** Manifest-declared synchronization limits and operation allowlist. */
   syncPolicy?: JsonObject;
-};
-
-type StoredEnvelope = {
-  key: string;
-  value: JsonValue;
-  version: number;
-  createdAt: string;
-  updatedAt: string;
-  expiresAt?: string;
-  sensitivity?: "public" | "private";
 };
 
 type BrowserNotificationState = {
@@ -678,157 +670,6 @@ function createHttpService(
   };
 }
 
-function storagePrefix(input: CreateShellRuntimeV1Input, subject = toAuthSnapshot().subject ?? "anonymous"): string {
-  const root = rootElement();
-  const identity = parseCacheIdentity(asString(root?.dataset.cacheKey, input.environment.cacheKey));
-  return [
-    "suncoast.contract.v1",
-    identity.appId,
-    identity.siteKey,
-    releaseChannel(identity.channel),
-    input.moduleKey,
-    input.instanceId,
-    subject,
-  ].map(encodeURIComponent).join(":");
-}
-
-function createStorageService(input: CreateShellRuntimeV1Input): ShellServices["storage"] {
-  let activeSubject = toAuthSnapshot().subject ?? "anonymous";
-  const prefix = () => storagePrefix(input, activeSubject);
-  const fullKey = (key: string) => `${prefix()}:${encodeURIComponent(key)}`;
-  const purgePrivateSubjectRecords = (subject: string) => {
-    const subjectPrefix = `${storagePrefix(input, subject)}:`;
-    const keysToDelete: string[] = [];
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const storedKey = localStorage.key(index);
-      if (!storedKey?.startsWith(subjectPrefix)) continue;
-      try {
-        const envelope = JSON.parse(localStorage.getItem(storedKey) ?? "null") as StoredEnvelope | null;
-        if (envelope?.sensitivity !== "public") keysToDelete.push(storedKey);
-      } catch {
-        keysToDelete.push(storedKey);
-      }
-    }
-    keysToDelete.forEach((key) => localStorage.removeItem(key));
-  };
-  const unsubscribeAuth = subscribeToAuthState((state) => {
-    const nextSubject = toAuthSnapshot(state).subject ?? "anonymous";
-    if (nextSubject === activeSubject) return;
-    if (activeSubject !== "anonymous") purgePrivateSubjectRecords(activeSubject);
-    activeSubject = nextSubject;
-  });
-  input.signal.addEventListener("abort", unsubscribeAuth, { once: true });
-  const read = <T extends JsonValue>(key: string): StorageRecord<T> | null => {
-    const raw = localStorage.getItem(fullKey(key));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredEnvelope;
-    if (parsed.expiresAt && Date.parse(parsed.expiresAt) <= Date.now()) {
-      localStorage.removeItem(fullKey(key));
-      return null;
-    }
-    return parsed as StorageRecord<T>;
-  };
-  return {
-    async get<T extends JsonValue>(key: string) {
-      try {
-        return contractSuccess(read<T>(key));
-      } catch (error) {
-        return failure("UNKNOWN", errorMessage(error));
-      }
-    },
-    async set<T extends JsonValue>(key: string, value: T, options?: StorageWriteOptions) {
-      try {
-        if (options?.sensitivity === "sensitive") {
-          return failure(
-            "AUTHORIZATION_DENIED",
-            "Sensitive records cannot be stored by the localStorage compatibility backend.",
-          );
-        }
-        const previous = read<T>(key);
-        if (options?.expectedVersion !== undefined && previous?.version !== options.expectedVersion) {
-          return failure("CONFLICT", `Storage version conflict for ${key}.`);
-        }
-        const now = new Date().toISOString();
-        const record: StorageRecord<T> = {
-          key,
-          value,
-          version: (previous?.version ?? 0) + 1,
-          createdAt: previous?.createdAt ?? now,
-          updatedAt: now,
-          ...(options?.ttlSeconds ? { expiresAt: new Date(Date.now() + options.ttlSeconds * 1000).toISOString() } : {}),
-        };
-        localStorage.setItem(fullKey(key), JSON.stringify({
-          ...record,
-          sensitivity: options?.sensitivity ?? "private",
-        } satisfies StoredEnvelope));
-        return contractSuccess(record);
-      } catch (error) {
-        return failure("QUOTA_EXCEEDED", errorMessage(error));
-      }
-    },
-    async delete(key: string, options?: StorageWriteOptions) {
-      try {
-        const current = read(key);
-        if (options?.expectedVersion !== undefined && current?.version !== options.expectedVersion) {
-          return failure("CONFLICT", `Storage version conflict for ${key}.`);
-        }
-        localStorage.removeItem(fullKey(key));
-        return contractSuccess(Boolean(current));
-      } catch (error) {
-        return failure("UNKNOWN", errorMessage(error));
-      }
-    },
-    async list(keyPrefix = "") {
-      try {
-        const records: StorageRecord[] = [];
-        for (let index = 0; index < localStorage.length; index += 1) {
-          const storedKey = localStorage.key(index);
-          const activePrefix = prefix();
-          if (!storedKey?.startsWith(`${activePrefix}:`)) continue;
-          const logicalKey = decodeURIComponent(storedKey.slice(activePrefix.length + 1));
-          if (!logicalKey.startsWith(keyPrefix)) continue;
-          const record = read(logicalKey);
-          if (record) records.push(record);
-        }
-        return contractSuccess(records);
-      } catch (error) {
-        return failure("UNKNOWN", errorMessage(error));
-      }
-    },
-    async clear(keyPrefix = "") {
-      const result = await this.list(keyPrefix);
-      if (!result.ok) return result;
-      result.value.forEach((record) => localStorage.removeItem(fullKey(record.key)));
-      return contractSuccess(result.value.length);
-    },
-    async migrate({ schema, fromVersion, toVersion, migrate }) {
-      if (toVersion <= fromVersion) return failure("INVALID_INPUT", "Storage migration must increase its version.");
-      const listed = await this.list();
-      if (!listed.ok) return listed;
-      try {
-        const migrated = await migrate(listed.value);
-        for (const record of migrated) {
-          localStorage.setItem(fullKey(record.key), JSON.stringify({
-            ...record,
-            sensitivity: "private",
-          } satisfies StoredEnvelope));
-        }
-        localStorage.setItem(fullKey(`__schema__:${schema}`), JSON.stringify({
-          key: `__schema__:${schema}`,
-          value: toVersion,
-          version: toVersion,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          sensitivity: "private",
-        } satisfies StoredEnvelope));
-        return contractSuccess(undefined);
-      } catch (error) {
-        return failure("SCHEMA_MISMATCH", errorMessage(error));
-      }
-    },
-  };
-}
-
 function createCacheService(input: CreateShellRuntimeV1Input): ShellServices["cache"] {
   const identity = parseCacheIdentity(asString(rootElement()?.dataset.cacheKey, input.environment.cacheKey));
   const cacheName = `suncoast-contract-v1:${identity.appId}:${identity.siteKey}:${releaseChannel(identity.channel)}:${input.moduleKey}`;
@@ -1269,7 +1110,20 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
         return failure("CAPABILITY_UNAVAILABLE", "Realtime is not enabled in the ShellRuntimeV1 compatibility facade.");
       },
     },
-    storage: createStorageService(input),
+    storage: createShellStorageService({
+      signal: input.signal,
+      scope: {
+        appId: identity.appId,
+        siteKey: identity.siteKey,
+        releaseChannel: releaseChannel(identity.channel),
+        moduleKey: input.moduleKey,
+        instanceId: input.instanceId,
+      },
+      getSubject: () => toAuthSnapshot().subject ?? "anonymous",
+      subscribeSubject: (listener) => subscribeToAuthState((state) => {
+        listener(toAuthSnapshot(state).subject ?? "anonymous");
+      }),
+    }),
     cache: createCacheService(input),
     sync,
     events: {
@@ -1371,7 +1225,18 @@ function capabilities(targets?: Record<string, string>, syncPolicySource?: JsonO
     { name: "network", available: browser, version: "1.0.0" },
     { name: "notifications", available: browser && "Notification" in window, version: "1.0.0" },
     { name: "realtime", available: false, version: "1.0.0", reason: "Compatibility facade does not own existing module sockets yet." },
-    { name: "storage", available: browser, version: "1.0.0", limits: { backend: "localStorage", migrationPhase: "compatibility" } },
+    {
+      name: "storage",
+      available: shellStorageSupported(),
+      version: "1.0.0",
+      ...(!shellStorageSupported() ? { reason: "IndexedDB is unavailable in this browser." } : {}),
+      limits: {
+        backend: "indexedDB",
+        transactional: true,
+        legacyImport: "localStorage-one-way",
+        sensitivePersistence: false,
+      },
+    },
     {
       name: "sync",
       available: shellSyncSupported(),

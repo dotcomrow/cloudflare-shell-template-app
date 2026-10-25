@@ -1,5 +1,15 @@
 "use client";
 
+import {
+  isContractVersionCompatible,
+  validateModuleManifest,
+} from "@dotcomrow/shell-contract";
+import type {
+  JsonObject,
+  ModuleDefinitionV1,
+  ModuleManifestV1,
+  ShellRuntimeV1,
+} from "@dotcomrow/shell-contract";
 import { hasRequiredRole } from "../../auth/roles";
 import type { CmsModuleDefinition, CmsModuleMountContext, CmsModuleProps } from "./contract";
 import { createShellRuntimeV1 } from "./shell-runtime-v1";
@@ -41,6 +51,12 @@ type RemoteVersionRecord = {
   channel?: string;
   bundle_url?: string;
   manifest_url?: string;
+};
+
+type ResolvedRemoteAssets = {
+  bundleUrl: string;
+  manifestUrl: string;
+  contractManifest: ModuleManifestV1 | null;
 };
 
 type RemoteModuleDetailsResponse = {
@@ -651,24 +667,65 @@ async function resolveVersionRecordFromRegistry(
   return pickLatestVersionRecord(details, channel);
 }
 
-async function resolveBundleUrl(
+function contractManifestFromPublishedManifest(
+  publishedManifest: Record<string, unknown>,
+  manifestUrl: string,
+): ModuleManifestV1 | null {
+  const nested = asRecord(publishedManifest.contract_manifest ?? publishedManifest.contractManifest);
+  const candidate = Object.keys(nested).length > 0
+    ? nested
+    : publishedManifest.kind === "suncoast.module"
+      ? publishedManifest
+      : null;
+  if (!candidate) return null;
+
+  const validation = validateModuleManifest(candidate);
+  if (!validation.valid || !validation.value) {
+    log.warn("contract_manifest_invalid", {
+      manifestUrl: summarizeUrlForLog(manifestUrl),
+      issues: validation.issues.map((issue) => `${issue.path}:${issue.code}`),
+    });
+    return null;
+  }
+  return validation.value;
+}
+
+async function resolveRemoteAssets(
   props: GenericRemoteProps,
   context: CmsModuleMountContext,
-): Promise<string> {
+): Promise<ResolvedRemoteAssets> {
   const versionRecord = await resolveVersionRecordFromRegistry(props, context.signal);
-  if (versionRecord?.bundle_url) {
-    return versionRecord.bundle_url;
-  }
+  const manifestUrl = versionRecord?.manifest_url || props.manifestUrl;
+  let publishedManifest: Record<string, unknown> | null = null;
 
-  if (props.manifestUrl) {
-    const manifest = await fetchJson<Record<string, unknown>>(props.manifestUrl, context.signal);
-    const manifestBundleUrl = extractBundleUrlFromManifest(manifest, props.manifestUrl);
-    if (manifestBundleUrl) {
-      return manifestBundleUrl;
+  if (manifestUrl) {
+    try {
+      publishedManifest = await fetchJson<Record<string, unknown>>(manifestUrl, context.signal);
+    } catch (error) {
+      if (!versionRecord?.bundle_url) throw error;
+      log.warn("module_manifest_unavailable", {
+        registryKey: props.registryKey,
+        manifestUrl: summarizeUrlForLog(manifestUrl),
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
-  throw new Error("Unable to resolve remote bundle URL for this module.");
+  const contractManifest = publishedManifest
+    ? contractManifestFromPublishedManifest(publishedManifest, manifestUrl)
+    : null;
+  const manifestBundleUrl = publishedManifest && manifestUrl
+    ? extractBundleUrlFromManifest(publishedManifest, manifestUrl)
+    : "";
+  const contractEntryUrl = contractManifest && manifestUrl
+    ? safeJoinUrl(manifestUrl, contractManifest.execution.entry)
+    : "";
+  const bundleUrl = versionRecord?.bundle_url || manifestBundleUrl || contractEntryUrl;
+  if (!bundleUrl) {
+    throw new Error("Unable to resolve remote bundle URL for this module.");
+  }
+
+  return { bundleUrl, manifestUrl, contractManifest };
 }
 
 function isModuleDefinition(value: unknown): value is CmsModuleDefinition {
@@ -1025,6 +1082,153 @@ function resolveVmStatisticsTarget(props: CmsModuleProps): string {
   return "/vm-stats";
 }
 
+function createRemoteContractRuntime(
+  context: CmsModuleMountContext,
+  moduleProps: GenericRemoteProps,
+  resolvedProps: CmsModuleProps,
+  moduleVersion: string,
+): ShellRuntimeV1 {
+  return createShellRuntimeV1({
+    moduleKey: moduleProps.registryKey,
+    moduleVersion,
+    instanceId: context.contractRuntime?.module.instanceId
+      ? `${context.contractRuntime.module.instanceId}:${moduleProps.registryKey}`
+      : `${moduleProps.registryKey}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
+    signal: context.signal,
+    environment: context.environment,
+    targets: {
+      "module-registry": resolveRegistryBaseUrl(moduleProps),
+      "vm-statistics": resolveVmStatisticsTarget(resolvedProps),
+    },
+  });
+}
+
+function isContractOnlyManifest(manifest: ModuleManifestV1): boolean {
+  return asString(asRecord(manifest.metadata).migrationMode).toLowerCase() === "contract-only";
+}
+
+function prefersContractNativeIntegration(manifest: ModuleManifestV1): boolean {
+  return isContractOnlyManifest(manifest)
+    || asString(asRecord(manifest.metadata).preferredIntegration) === "contractModuleDefinition";
+}
+
+function resolveContractDefinition(
+  manifest: ModuleManifestV1,
+): ModuleDefinitionV1 | null {
+  const bundleGlobal = asString(asRecord(manifest.metadata).bundleGlobal);
+  if (!bundleGlobal) {
+    log.warn("contract_bundle_global_missing", {
+      moduleKey: manifest.identity.moduleKey,
+      exportName: manifest.execution.exportName,
+    });
+    return null;
+  }
+
+  const globals = globalThis as typeof globalThis & Record<string, unknown>;
+  const bundleExports = asRecord(globals[bundleGlobal]);
+  const candidate = bundleExports[manifest.execution.exportName];
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    log.warn("contract_definition_export_missing", {
+      moduleKey: manifest.identity.moduleKey,
+      bundleGlobal,
+      exportName: manifest.execution.exportName,
+    });
+    return null;
+  }
+
+  const definition = candidate as Partial<ModuleDefinitionV1>;
+  if (typeof definition.create !== "function" || !definition.manifest) {
+    log.warn("contract_definition_invalid", {
+      moduleKey: manifest.identity.moduleKey,
+      bundleGlobal,
+      exportName: manifest.execution.exportName,
+    });
+    return null;
+  }
+  return definition as ModuleDefinitionV1;
+}
+
+function assertContractRuntimeRequirements(
+  manifest: ModuleManifestV1,
+  runtime: ShellRuntimeV1,
+): void {
+  if (!isContractVersionCompatible(runtime.contract.version, manifest.contract.supported)) {
+    throw new Error(
+      `Module '${manifest.identity.moduleKey}' does not support shell contract ${runtime.contract.version}.`,
+    );
+  }
+
+  const unavailable = manifest.capabilities
+    .filter((requirement) => requirement.level === "required")
+    .filter((requirement) => {
+      const grant = runtime.capabilities.find((candidate) => candidate.name === requirement.name);
+      return !grant || grant.available === false;
+    })
+    .map((requirement) => requirement.name);
+  if (unavailable.length > 0) {
+    throw new Error(
+      `Module '${manifest.identity.moduleKey}' is missing required shell capabilities: ${unavailable.join(", ")}.`,
+    );
+  }
+}
+
+async function mountContractRemoteModule(
+  context: CmsModuleMountContext,
+  moduleProps: GenericRemoteProps,
+  remoteProps: CmsModuleProps,
+  publishedManifest: ModuleManifestV1,
+): Promise<() => void> {
+  const definition = resolveContractDefinition(publishedManifest);
+  if (!definition) {
+    throw new Error(
+      `Remote module '${publishedManifest.identity.moduleKey}' did not expose its contract definition.`,
+    );
+  }
+  if (definition.manifest.identity.moduleKey !== publishedManifest.identity.moduleKey) {
+    throw new Error(
+      `Contract definition module key '${definition.manifest.identity.moduleKey}' does not match published module '${publishedManifest.identity.moduleKey}'.`,
+    );
+  }
+
+  const runtime = createRemoteContractRuntime(
+    context,
+    moduleProps,
+    remoteProps,
+    publishedManifest.identity.version,
+  );
+  assertContractRuntimeRequirements(publishedManifest, runtime);
+  const instance = definition.create({
+    runtime,
+    props: remoteProps as JsonObject,
+  });
+  let unmounted = false;
+  const unmount = async (): Promise<void> => {
+    if (unmounted) return;
+    unmounted = true;
+    context.signal.removeEventListener("abort", onAbort);
+    await instance.unmount();
+  };
+  const onAbort = () => void unmount();
+
+  try {
+    await instance.init?.();
+    await instance.mount({ element: context.element });
+    context.signal.addEventListener("abort", onAbort, { once: true });
+    const health = await instance.health?.();
+    log.info("contract_native_mount_success", {
+      registryKey: moduleProps.registryKey,
+      moduleVersion: publishedManifest.identity.version,
+      contractVersion: runtime.contract.version,
+      health: health?.status ?? "not_reported",
+    });
+  } catch (error) {
+    await unmount();
+    throw error;
+  }
+
+  return () => void unmount();
+}
+
 async function mountGenericRemoteModule(
   context: CmsModuleMountContext,
   moduleProps: GenericRemoteProps,
@@ -1058,10 +1262,16 @@ async function mountGenericRemoteModule(
   delete context.element.dataset.cmsModuleAccess;
   context.element.hidden = false;
 
-  const bundleUrl = await resolveBundleUrl(moduleProps, context);
+  const remoteAssets = await resolveRemoteAssets(moduleProps, context);
+  const { bundleUrl, contractManifest } = remoteAssets;
   log.info("module_bundle_resolved", {
     registryKey,
     bundleUrl: summarizeUrlForLog(bundleUrl),
+    manifestUrl: summarizeUrlForLog(remoteAssets.manifestUrl),
+    hasContractManifest: Boolean(contractManifest),
+    contractNativeEligible: contractManifest
+      ? prefersContractNativeIntegration(contractManifest)
+      : false,
   });
   if (moduleProps.preload) {
     void ensureRemoteScriptLoaded(bundleUrl);
@@ -1073,6 +1283,29 @@ async function mountGenericRemoteModule(
   if (context.signal.aborted) {
     log.warn("module_mount_aborted", { registryKey });
     return;
+  }
+
+  const remoteProps = buildRemoteModuleProps(moduleProps);
+  if (contractManifest && prefersContractNativeIntegration(contractManifest)) {
+    try {
+      return await mountContractRemoteModule(context, moduleProps, remoteProps, contractManifest);
+    } catch (error) {
+      if (isContractOnlyManifest(contractManifest)) {
+        log.error("contract_native_mount_failed", {
+          registryKey,
+          moduleVersion: contractManifest.identity.version,
+          fallbackAllowed: false,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+      log.warn("contract_native_mount_fallback", {
+        registryKey,
+        moduleVersion: contractManifest.identity.version,
+        fallbackAllowed: true,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   const registryEntry = getRemoteRegistryEntry(registryKey);
@@ -1092,7 +1325,6 @@ async function mountGenericRemoteModule(
     );
   }
 
-  const remoteProps = buildRemoteModuleProps(moduleProps);
   const resolvedRemoteProps = remoteDefinition.resolveProps
     ? normalizeModuleProps(remoteDefinition.resolveProps(remoteProps))
     : remoteProps;
@@ -1117,19 +1349,12 @@ async function mountGenericRemoteModule(
 
   let cleanup: unknown;
   try {
-    const contractRuntime = createShellRuntimeV1({
-      moduleKey: registryKey,
-      moduleVersion: remoteDefinition.version,
-      instanceId: context.contractRuntime?.module.instanceId
-        ? `${context.contractRuntime.module.instanceId}:${registryKey}`
-        : `${registryKey}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
-      signal: context.signal,
-      environment: context.environment,
-      targets: {
-        "module-registry": resolveRegistryBaseUrl(moduleProps),
-        "vm-statistics": resolveVmStatisticsTarget(resolvedRemoteProps),
-      },
-    });
+    const contractRuntime = createRemoteContractRuntime(
+      context,
+      moduleProps,
+      resolvedRemoteProps,
+      remoteDefinition.version,
+    );
     cleanup = await remoteDefinition.mount({
       ...context,
       moduleKey: registryKey,

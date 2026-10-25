@@ -135,6 +135,17 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function asJsonRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "string" && value.trim()) {
+    try {
+      return asRecord(JSON.parse(value));
+    } catch {
+      return {};
+    }
+  }
+  return asRecord(value);
+}
+
 function asString(value: unknown, fallback = ""): string {
   if (typeof value === "string" && value.trim()) return value.trim();
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
@@ -186,20 +197,35 @@ function rolesAndPermissions(state: AuthState): { roles: string[]; permissions: 
     const roles = asRecord(entry).roles;
     return Array.isArray(roles) ? roles : [];
   });
-  const hasuraClaims = asRecord(claims["https://hasura.io/jwt/claims"]);
+  const hasuraClaims = asJsonRecord(claims["https://hasura.io/jwt/claims"]);
+  const suncoastClaims = asRecord(claims.suncoast);
   const profile = asRecord(state.profile);
+  const profileSuncoast = asRecord(profile.suncoast);
   return {
     roles: uniqueStrings([
       realmAccess.roles,
       resourceRoles,
+      claims.suncoast_roles,
+      claims.suncoastRoles,
+      suncoastClaims.roles,
       claims.roles,
       claims.role,
       hasuraClaims["x-hasura-allowed-roles"],
       hasuraClaims["x-hasura-default-role"],
+      profile.suncoast_roles,
+      profile.suncoastRoles,
+      profileSuncoast.roles,
       profile.roles,
       profile.role,
     ]),
-    permissions: uniqueStrings([claims.permissions, claims.permission, profile.permissions]),
+    permissions: uniqueStrings([
+      claims.permissions,
+      claims.permission,
+      suncoastClaims.permissions,
+      profile.permissions,
+      profile.permission,
+      profileSuncoast.permissions,
+    ]),
   };
 }
 
@@ -890,15 +916,48 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       async authorize(request) {
         const snapshot = toAuthSnapshot();
         if (snapshot.status !== "authenticated") {
-          return contractSuccess({ allowed: false, reason: "Authentication is required." });
+          return contractSuccess({
+            allowed: false,
+            reason: snapshot.status === "expired" ? "The authenticated session has expired." : "Authentication is required.",
+            obligations: { serverAuthorizationRequired: true },
+          });
         }
-        const allowed = snapshot.permissions.includes("*")
-          || snapshot.permissions.includes(request.action)
-          || snapshot.roles.includes(request.action);
+
+        const action = request.action.trim().toLowerCase();
+        if (!action) {
+          return failure("INVALID_INPUT", "Authorization action is required.");
+        }
+
+        const roles = new Set(snapshot.roles.map((role) => role.toLowerCase()));
+        const permissions = new Set(snapshot.permissions.map((permission) => permission.toLowerCase()));
+        const resource = request.resource?.trim().toLowerCase();
+        const resourceAction = resource ? `${resource}:${action}` : "";
+        let allowed = false;
+        let matchedBy = "none";
+
+        if (action.startsWith("role:")) {
+          allowed = roles.has(action.slice("role:".length));
+          matchedBy = allowed ? "role" : matchedBy;
+        } else if (action.startsWith("permission:")) {
+          allowed = permissions.has(action.slice("permission:".length)) || permissions.has("*");
+          matchedBy = allowed ? "permission" : matchedBy;
+        } else if (permissions.has("*") || permissions.has(action) || Boolean(resourceAction && permissions.has(resourceAction))) {
+          allowed = true;
+          matchedBy = "permission";
+        } else if (roles.has(action)) {
+          allowed = true;
+          matchedBy = "role";
+        }
+
         return contractSuccess({
           allowed,
-          reason: allowed ? "Matched a client-visible role or permission." : "No matching client-visible role or permission.",
-          obligations: { serverAuthorizationRequired: true },
+          reason: allowed
+            ? `Matched a client-visible ${matchedBy}.`
+            : "No matching client-visible role or permission.",
+          obligations: {
+            serverAuthorizationRequired: true,
+            evaluatedBy: "shell-client-claims",
+          },
         });
       },
       async requestSignIn(options) {

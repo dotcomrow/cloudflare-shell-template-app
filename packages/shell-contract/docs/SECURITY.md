@@ -10,6 +10,8 @@ The public runtime never exposes access, ID, refresh, exchanged, or service toke
 
 Authentication and authorization are different checks. A module must request an authorization decision for protected work, and the backend remains authoritative.
 
+Authorization actions use normalized, case-insensitive names. Hosts may match an action directly against a client-visible role or permission, match `<resource>:<action>` against a permission when `resource` is supplied, or accept the explicit `role:<name>` and `permission:<name>` forms. A positive browser decision only controls presentation and early failure; the target service must repeat the authorization check.
+
 ## Storage and caches
 
 - `public` data may use an explicitly declared cache strategy.

@@ -24,6 +24,11 @@
     "auth": {
       "purpose": "Identity snapshots, authorization decisions, and shell-owned sign-in/sign-out flows without exposing raw tokens.",
       "methods": ["getSnapshot", "subscribe", "authorize", "requestSignIn", "requestSignOut"],
+      "authorization": {
+        "caseSensitive": false,
+        "acceptedActionForms": ["action", "resource:action", "role:<name>", "permission:<name>"],
+        "backendAuthoritative": true
+      },
       "offlineBehavior": "The last in-memory identity may be displayed, but authorization-sensitive work must fail closed."
     },
     "http": {

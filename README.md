@@ -35,6 +35,8 @@ Remote MFEs receive a child runtime whose module identity matches the registry m
 
 The generic remote loader also supplies the resolved registry origin as the child runtime's `module-registry` HTTP target. Remote modules can therefore call the registry through `runtime.services.http` without receiving or attaching bearer tokens themselves.
 
+The `platform-graphql` target is credentialed entirely by the shell. Before a contract GraphQL request, the shell refreshes the login session, reuses a current Hasura-capable token when available, or exchanges the login token through the configured auth gateway for a short-lived token containing Hasura claims. Exchanged credentials remain inside the shell runtime and are never returned to the MFE. Exchange configuration failures are reported as an unavailable capability before the GraphQL request begins so dual-stack modules can use their temporary compatibility path; authentication, authorization, exchange-service, and GraphQL failures are not replayed.
+
 The v1 auth service exposes token-free identity snapshots assembled from realm, resource, Suncoast, Hasura, and profile claims. Authorization matching is case-insensitive and supports direct actions, resource-qualified permissions, and explicit `role:<name>` or `permission:<name>` requests; backend authorization remains mandatory.
 
 The contract package is built before local development, root type-checking, Next production builds, and Cloudflare builds so the shell consumes the same built ESM entrypoint that is published to GitHub Packages.

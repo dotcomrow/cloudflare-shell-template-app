@@ -39,6 +39,13 @@
     "graphql": {
       "purpose": "Shell-authorized GraphQL request/response communication.",
       "methods": ["execute"],
+      "credentialPolicy": {
+        "owner": "shell",
+        "tokensExposedToModules": false,
+        "namedTargets": true,
+        "exchangeAndCaching": "Host policy may refresh or exchange credentials and cache them only until their declared or token expiry. Authentication changes purge derived credentials.",
+        "fallback": "Compatibility fallback is permitted only before a target request begins when the capability, target, or credential policy is unavailable. Authentication, authorization, exchange-service, and GraphQL failures must not be replayed."
+      },
       "offlineBehavior": "Queries may use an explicitly declared cache; mutations are never inferred as replay-safe."
     },
     "realtime": {

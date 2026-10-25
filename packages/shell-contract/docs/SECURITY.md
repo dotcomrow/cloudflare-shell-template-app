@@ -8,6 +8,8 @@ An inline MFE executes in the shell's JavaScript realm and is trusted first-part
 
 The public runtime never exposes access, ID, refresh, exchanged, or service tokens. Modules use named HTTP, GraphQL, and realtime targets; the shell attaches or exchanges credentials according to host policy. Identity snapshots contain only identity and authorization facts.
 
+Credential exchange and caching belong to the host implementation. Derived credentials must be scoped to the named target and current login token, bounded by the exchanged token or response expiry, and purged when authentication changes. A module may use a temporary legacy path only when the host reports that the capability, named target, or credential policy is unavailable before sending the target request. It must not replay authentication, authorization, exchange-service, or target-service failures through a second credential path.
+
 Authentication and authorization are different checks. A module must request an authorization decision for protected work, and the backend remains authoritative.
 
 Authorization actions use normalized, case-insensitive names. Hosts may match an action directly against a client-visible role or permission, match `<resource>:<action>` against a permission when `resource` is supplied, or accept the explicit `role:<name>` and `permission:<name>` forms. A positive browser decision only controls presentation and early failure; the target service must repeat the authorization check.

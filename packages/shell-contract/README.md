@@ -23,7 +23,7 @@ GitHub Packages requires the package scope to be mapped to its registry:
 Then install a pinned compatible version:
 
 ```bash
-npm install @dotcomrow/shell-contract@0.2.0
+npm install @dotcomrow/shell-contract@0.2.1
 ```
 
 GitHub Packages requires authenticated package reads even when the package visibility is public. Consumers need a GitHub token with `read:packages`; never commit that token to `.npmrc` or source control.
@@ -98,7 +98,7 @@ npm run check
 Create a tag that exactly matches the package version:
 
 ```text
-shell-contract-v0.2.0
+shell-contract-v0.2.1
 ```
 
 The `Shell Contract` GitHub Actions workflow validates the package on pull requests and pushes, then publishes matching tags to GitHub Packages using the repository's built-in `GITHUB_TOKEN`.

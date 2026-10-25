@@ -116,9 +116,7 @@
   },
   "overrides": {
     "serialize-javascript": "7.1.4",
-    "miniflare": {
-      "undici": "7.30.1"
-    },
+    "undici": "7.30.1",
     "@node-minify/core": {
       "glob": "10.5.0"
     }

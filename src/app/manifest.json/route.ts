@@ -154,7 +154,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     short_name: resolveManifestShortName(content, name),
     ...(content.headDescription ? { description: content.headDescription } : {}),
     theme_color: content.headThemeColor ?? DEFAULT_THEME_COLOR,
-    background_color: DEFAULT_BACKGROUND_COLOR,
+    background_color: content.headThemeColor ?? DEFAULT_BACKGROUND_COLOR,
     display: "standalone",
     orientation: "portrait",
     display_override: ["standalone"],

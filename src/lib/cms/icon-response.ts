@@ -562,6 +562,22 @@ async function renderSvgAsPng(svg: string, size: number): Promise<Uint8Array> {
   return renderSvgToPng(setSvgRootDimensions(svg, size), size);
 }
 
+async function renderSplashSvgAsPng(
+  svg: string,
+  width: number,
+  height: number,
+  backgroundColor: string | undefined,
+): Promise<Uint8Array> {
+  const { renderSvgToPng } = await import("./svg-rasterizer");
+  const background = normalizeSvgColor(backgroundColor, "#091a2f");
+  const source = `data:image/svg+xml;charset=utf-8,${encodeDataUrlPayload(svg)}`;
+  const canvas = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
+    + `<rect width="${width}" height="${height}" fill="${background}"/>`
+    + `<image href="${source}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet"/>`
+    + `</svg>`;
+  return renderSvgToPng(canvas, width);
+}
+
 async function renderSvgAsPngOrGeneratedFallback(
   svg: string,
   size: number,
@@ -786,4 +802,57 @@ export async function respondWithCmsIcon(
     notConfiguredMessage: "CMS icon is not configured.",
     svgSize: manifestIconSvgSize(kind),
   });
+}
+
+export async function respondWithCmsSplashImage(
+  request: Request,
+  content: AppShellContent,
+  dimensions: { width: number; height: number },
+): Promise<Response> {
+  const loaded = await loadCmsImageSource(request, content.headSplashImageUrl);
+  if (!loaded) {
+    return new Response("CMS splash image is not configured.", {
+      status: 404,
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/plain; charset=utf-8",
+      },
+    });
+  }
+
+  const svg = decodeSvgBody(loaded.body, loaded.contentType);
+  if (!svg) {
+    return new Response("CMS splash image must be an SVG.", {
+      status: 422,
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/plain; charset=utf-8",
+      },
+    });
+  }
+
+  try {
+    return imageResponse(
+      await renderSplashSvgAsPng(
+        svg,
+        dimensions.width,
+        dimensions.height,
+        content.headThemeColor,
+      ),
+      "image/png",
+    );
+  } catch (error) {
+    console.error("[cms-splash] svg_png_rasterize_failed", {
+      height: dimensions.height,
+      message: error instanceof Error ? error.message : "Unknown rasterization error",
+      width: dimensions.width,
+    });
+    return new Response("CMS splash image could not be rendered.", {
+      status: 502,
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/plain; charset=utf-8",
+      },
+    });
+  }
 }

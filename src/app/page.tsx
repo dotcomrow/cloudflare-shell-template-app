@@ -35,6 +35,7 @@ import ShellAuthProfileButton from "./ShellAuthProfileButton";
 import ThemeModeSelector from "./ThemeModeSelector";
 import { renderServerRenderedSections } from "@lib/cms/server-rendered-section";
 import { SSR_ACCESS_TOKEN_COOKIE_NAME } from "@lib/auth/ssr-token-cookie";
+import { buildAppleSplashBootstrapScript } from "@lib/cms/splash-screen";
 
 export const dynamic = "force-dynamic";
 
@@ -2111,6 +2112,12 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
   if (content.headRobots) {
     metadata.robots = content.headRobots;
   }
+  if (content.headSplashImageUrl) {
+    metadata.appleWebApp = {
+      capable: true,
+      title: content.headManifestShortName ?? content.headTitle,
+    };
+  }
 
   return metadata;
 }
@@ -2399,9 +2406,17 @@ export default async function HomePage(props: PageProps) {
         redirectUri: authConfig.redirectUri,
       })
     : "";
+  const appleSplashBootstrapScript = buildAppleSplashBootstrapScript(content);
 
   return (
     <>
+      {appleSplashBootstrapScript ? (
+        <script
+          id="cms-apple-splash-bootstrap"
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: appleSplashBootstrapScript }}
+        />
+      ) : null}
       {forceLoginBootstrapScript ? (
         <Script
           id="cms-force-login-bootstrap"
@@ -2451,6 +2466,7 @@ export default async function HomePage(props: PageProps) {
         data-shell-widget-text-fallback-used={content.shellWidgetText?.languageFallbackUsed ? "true" : "false"}
         data-release-channel={content.releaseChannel}
         data-content-hash={content.contentHash}
+        data-splash-image-url={content.headSplashImageUrl}
         data-shell-build-version={shellBuildInfo.version}
         data-shell-build-commit={shellBuildInfo.commit || undefined}
         data-shell-build-timestamp={shellBuildInfo.timestamp || undefined}

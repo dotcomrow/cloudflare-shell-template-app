@@ -46,6 +46,7 @@ function navigableAnchorFromEvent(event: MouseEvent): HTMLAnchorElement | null {
 
 export default function NavigationLoadingOverlay() {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const splashImageRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
     const overlay = overlayRef.current;
@@ -53,6 +54,21 @@ export default function NavigationLoadingOverlay() {
       return undefined;
     }
     let pending = false;
+
+    const syncSplashImage = () => {
+      const splashImage = splashImageRef.current;
+      if (!splashImage) {
+        return;
+      }
+      const splashImageUrl = document.getElementById("cms-root")?.dataset.splashImageUrl?.trim();
+      if (splashImageUrl) {
+        splashImage.src = splashImageUrl;
+        splashImage.hidden = false;
+      } else {
+        splashImage.removeAttribute("src");
+        splashImage.hidden = true;
+      }
+    };
 
     const setLoading = (loading: boolean) => {
       pending = loading;
@@ -63,6 +79,7 @@ export default function NavigationLoadingOverlay() {
     };
     const beginLoading = () => {
       if (!pending) {
+        syncSplashImage();
         setLoading(true);
       }
     };
@@ -128,6 +145,15 @@ export default function NavigationLoadingOverlay() {
       role="status"
     >
       <div className="shell-navigation-overlay__content">
+        {/* The URL is page-specific CMS data and is synchronized when navigation begins. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          ref={splashImageRef}
+          className="shell-navigation-overlay__splash-image"
+          alt=""
+          aria-hidden="true"
+          hidden
+        />
         <svg
           className="shell-navigation-overlay__spinner"
           viewBox="0 0 64 64"

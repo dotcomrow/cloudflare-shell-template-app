@@ -30,6 +30,7 @@ export const DEFAULT_FIELDS = [
   "head_manifest_short_name",
   "head_manifest_screenshot_wide_url",
   "head_manifest_screenshot_narrow_url",
+  "head_splash_image_url",
   "head_icon_url",
   "head_apple_touch_icon_url",
   "head_icon_shortcut_url",
@@ -84,6 +85,7 @@ export const DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_WIDE_URL_FIELD =
   "head_manifest_screenshot_wide_url";
 export const DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_NARROW_URL_FIELD =
   "head_manifest_screenshot_narrow_url";
+export const DEFAULT_PAGE_HEAD_SPLASH_IMAGE_URL_FIELD = "head_splash_image_url";
 export const DEFAULT_PAGE_HEAD_ICON_URL_FIELD = "head_icon_url";
 export const DEFAULT_PAGE_HEAD_APPLE_TOUCH_ICON_URL_FIELD = "head_apple_touch_icon_url";
 export const DEFAULT_PAGE_HEAD_SHORTCUT_ICON_URL_FIELD = "head_icon_shortcut_url";

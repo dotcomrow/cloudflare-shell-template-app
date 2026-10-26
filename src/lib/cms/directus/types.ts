@@ -103,6 +103,7 @@ export type CmsHeadConfig = {
   pageHeadManifestShortNameField: string;
   pageHeadManifestScreenshotWideUrlField: string;
   pageHeadManifestScreenshotNarrowUrlField: string;
+  pageHeadSplashImageUrlField: string;
   pageHeadIconUrlField: string;
   pageHeadAppleTouchIconUrlField: string;
   pageHeadShortcutIconUrlField: string;
@@ -189,6 +190,7 @@ export type AppShellContent = {
   headManifestShortName?: string;
   headManifestScreenshotWideUrl?: string;
   headManifestScreenshotNarrowUrl?: string;
+  headSplashImageUrl?: string;
   headIconUrl?: string;
   headAppleTouchIconUrl?: string;
   headShortcutIconUrl?: string;

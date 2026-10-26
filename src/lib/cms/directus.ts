@@ -35,6 +35,7 @@ import {
   DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_NARROW_URL_FIELD,
   DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_WIDE_URL_FIELD,
   DEFAULT_PAGE_HEAD_MANIFEST_URL_FIELD,
+  DEFAULT_PAGE_HEAD_SPLASH_IMAGE_URL_FIELD,
   DEFAULT_PAGE_HEAD_MASK_ICON_COLOR_FIELD,
   DEFAULT_PAGE_HEAD_MASK_ICON_URL_FIELD,
   DEFAULT_PAGE_HEAD_ROBOTS_FIELD,
@@ -524,6 +525,7 @@ function buildContentHash(
     | "headGenerator"
     | "headManifestScreenshotWideUrl"
     | "headManifestScreenshotNarrowUrl"
+    | "headSplashImageUrl"
   >,
 ): string {
   const stablePayload = JSON.stringify({
@@ -574,6 +576,7 @@ function buildContentHash(
     headManifestShortName: content.headManifestShortName ?? "",
     headManifestScreenshotWideUrl: content.headManifestScreenshotWideUrl ?? "",
     headManifestScreenshotNarrowUrl: content.headManifestScreenshotNarrowUrl ?? "",
+    headSplashImageUrl: content.headSplashImageUrl ?? "",
     headIconUrl: content.headIconUrl ?? "",
     headAppleTouchIconUrl: content.headAppleTouchIconUrl ?? "",
     headShortcutIconUrl: content.headShortcutIconUrl ?? "",
@@ -831,6 +834,7 @@ function collectCacheWarmAssetUrls(content: AppShellContent): string[] {
     content.headManifestUrl,
     content.headManifestScreenshotWideUrl,
     content.headManifestScreenshotNarrowUrl,
+    content.headSplashImageUrl,
   ]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .forEach((value) => {
@@ -1352,6 +1356,10 @@ function readHeadConfig(): CmsHeadConfig {
     pageHeadManifestScreenshotNarrowUrlField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_HEAD_MANIFEST_SCREENSHOT_NARROW_URL_FIELD,
       DEFAULT_PAGE_HEAD_MANIFEST_SCREENSHOT_NARROW_URL_FIELD,
+    ),
+    pageHeadSplashImageUrlField: sanitizeIdentifier(
+      process.env.DIRECTUS_PAGE_HEAD_SPLASH_IMAGE_URL_FIELD,
+      DEFAULT_PAGE_HEAD_SPLASH_IMAGE_URL_FIELD,
     ),
     pageHeadIconUrlField: sanitizeIdentifier(
       process.env.DIRECTUS_PAGE_HEAD_ICON_URL_FIELD,
@@ -5233,6 +5241,7 @@ async function fetchOriginContent(
     headConfig.pageHeadManifestShortNameField,
     headConfig.pageHeadManifestScreenshotWideUrlField,
     headConfig.pageHeadManifestScreenshotNarrowUrlField,
+    headConfig.pageHeadSplashImageUrlField,
     headConfig.pageHeadIconUrlField,
     headConfig.pageHeadAppleTouchIconUrlField,
     headConfig.pageHeadShortcutIconUrlField,
@@ -5258,6 +5267,7 @@ async function fetchOriginContent(
     headConfig.pageHeadManifestShortNameField,
     headConfig.pageHeadManifestScreenshotWideUrlField,
     headConfig.pageHeadManifestScreenshotNarrowUrlField,
+    headConfig.pageHeadSplashImageUrlField,
   ]);
   const optionalCompatibilityFields = new Set([
     ...optionalPageCacheFields,
@@ -5500,6 +5510,9 @@ async function fetchOriginContent(
   const headManifestScreenshotNarrowUrl = normalizeHeadIconUrl(
     record[headConfig.pageHeadManifestScreenshotNarrowUrlField],
   );
+  const headSplashImageUrl = normalizeHeadIconUrl(
+    record[headConfig.pageHeadSplashImageUrlField],
+  );
   const headIconUrl = normalizeHeadIconUrl(record[headConfig.pageHeadIconUrlField]);
   const headAppleTouchIconUrl = normalizeHeadIconUrl(
     record[headConfig.pageHeadAppleTouchIconUrlField],
@@ -5607,6 +5620,7 @@ async function fetchOriginContent(
     headManifestShortName,
     headManifestScreenshotWideUrl,
     headManifestScreenshotNarrowUrl,
+    headSplashImageUrl,
     headIconUrl,
     headAppleTouchIconUrl,
     headShortcutIconUrl,
@@ -5661,6 +5675,7 @@ async function fetchOriginContent(
     headManifestShortName,
     headManifestScreenshotWideUrl,
     headManifestScreenshotNarrowUrl,
+    headSplashImageUrl,
     headIconUrl,
     headAppleTouchIconUrl,
     headShortcutIconUrl,
@@ -5834,6 +5849,7 @@ function sanitizeCachedContent(
   const headManifestScreenshotNarrowUrl = normalizeHeadIconUrl(
     raw.headManifestScreenshotNarrowUrl,
   );
+  const headSplashImageUrl = normalizeHeadIconUrl(raw.headSplashImageUrl);
   const headIconUrl = normalizeHeadIconUrl(raw.headIconUrl);
   const headAppleTouchIconUrl = normalizeHeadIconUrl(raw.headAppleTouchIconUrl);
   const headShortcutIconUrl = normalizeHeadIconUrl(raw.headShortcutIconUrl);
@@ -5885,6 +5901,7 @@ function sanitizeCachedContent(
           headManifestShortName,
           headManifestScreenshotWideUrl,
           headManifestScreenshotNarrowUrl,
+          headSplashImageUrl,
           headIconUrl,
           headAppleTouchIconUrl,
           headShortcutIconUrl,
@@ -5939,6 +5956,7 @@ function sanitizeCachedContent(
     headManifestShortName,
     headManifestScreenshotWideUrl,
     headManifestScreenshotNarrowUrl,
+    headSplashImageUrl,
     headIconUrl,
     headAppleTouchIconUrl,
     headShortcutIconUrl,

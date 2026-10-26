@@ -60,6 +60,16 @@ html.shell-navigation-loading body {
   box-shadow: 0 18px 50px rgb(15 23 42 / 22%);
 }
 
+.shell-navigation-overlay__splash-image {
+  width: min(20rem, 72vw);
+  max-height: min(50svh, 28rem);
+  object-fit: contain;
+}
+
+.shell-navigation-overlay__splash-image[hidden] {
+  display: none;
+}
+
 .shell-navigation-overlay__spinner {
   width: 3.5rem;
   height: 3.5rem;

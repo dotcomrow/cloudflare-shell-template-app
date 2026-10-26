@@ -91,12 +91,12 @@ function ownershipCookie(request: NextRequest): {
 async function readJsonBody(request: NextRequest): Promise<Record<string, unknown>> {
   const rawBody = await request.text();
   if (rawBody.length > MAX_BODY_BYTES) {
-    throw Object.assign(new Error("Browser subscription delete payload is too large."), { status: 413 });
+    throw Object.assign(new Error("Browser subscription preference payload is too large."), { status: 413 });
   }
   const parsed = JSON.parse(rawBody || "{}") as unknown;
   const record = asRecord(parsed);
   if (!record) {
-    throw Object.assign(new Error("Browser subscription delete payload must be an object."), { status: 400 });
+    throw Object.assign(new Error("Browser subscription preference payload must be an object."), { status: 400 });
   }
   return record;
 }
@@ -162,6 +162,7 @@ export async function GET(
       browser_installation_id: browserInstallationId,
       status: asString(body.status),
       permission: asString(body.permission),
+      routine_notifications_enabled: body.routine_notifications_enabled !== false,
       notification_link: asRecord(body.notification_link),
       last_seen_at: asString(body.last_seen_at),
       date_updated: asString(body.date_updated),
@@ -199,20 +200,24 @@ export async function DELETE(
         browser_subscription_id: subscriptionId,
         browser_installation_id: browserInstallationId,
         browser_subscription_client_secret: proof.secret,
+        routine_notifications_enabled: body.routine_notifications_enabled === true,
       },
     });
     const envelope = asRecord(payload) ?? {};
     const payloadBody = asRecord(envelope.body) ?? envelope;
     if (payloadBody.ok === false) {
-      return errorResponse(new Error(asString(payloadBody.error) || "Unable to delete browser subscription."), "Unable to delete browser subscription.", 502);
+      return errorResponse(new Error(asString(payloadBody.error) || "Unable to update communication preferences."), "Unable to update communication preferences.", 502);
     }
     const response = jsonResponse(payload);
-    response.headers.append(
-      "set-cookie",
-      `${OWNERSHIP_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`,
-    );
+    response.headers.append("set-cookie", ownershipCookieHeader(
+      ownershipCookieValue(subscriptionId, browserInstallationId, proof.secret),
+    ));
     return response;
   } catch (error) {
-    return errorResponse(error, "Unable to delete browser subscription.", requestStatus(error));
+    return errorResponse(error, "Unable to update communication preferences.", requestStatus(error));
   }
 }
+
+// PATCH is the non-destructive preference API used by current shells. DELETE is
+// retained as a compatibility alias for already-deployed clients.
+export const PATCH = DELETE;

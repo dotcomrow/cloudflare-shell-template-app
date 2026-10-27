@@ -8,7 +8,6 @@ import {
 } from "@dotcomrow/shell-contract";
 import type {
   AuthSnapshot,
-  CachePolicy,
   CapabilityGrant,
   ContractCallOptions,
   ContractErrorCode,
@@ -42,6 +41,10 @@ import {
   parseShellSyncCapabilityPolicy,
   shellSyncSupported,
 } from "./shell-sync-service";
+import {
+  createShellCacheService,
+  shellCacheSupported,
+} from "./shell-cache-service";
 import {
   createShellStorageService,
   shellStorageSupported,
@@ -670,68 +673,6 @@ function createHttpService(
   };
 }
 
-function createCacheService(input: CreateShellRuntimeV1Input): ShellServices["cache"] {
-  const identity = parseCacheIdentity(asString(rootElement()?.dataset.cacheKey, input.environment.cacheKey));
-  const cacheName = `suncoast-contract-v1:${identity.appId}:${identity.siteKey}:${releaseChannel(identity.channel)}:${input.moduleKey}`;
-  const requestFor = (namespace: string, key: string) => new Request(
-    `${window.location.origin}/__shell-contract-cache__/${encodeURIComponent(namespace)}/${encodeURIComponent(key)}`,
-  );
-  return {
-    async match<T extends JsonValue>(namespace: string, key: string) {
-      if (!("caches" in window)) return failure("CAPABILITY_UNAVAILABLE", "Cache Storage is unavailable.");
-      try {
-        const cache = await caches.open(cacheName);
-        const response = await cache.match(requestFor(namespace, key));
-        if (!response) return contractSuccess(null);
-        const expiresAt = Number(response.headers.get("x-shell-expires-at") || "0");
-        if (expiresAt && expiresAt <= Date.now()) {
-          await cache.delete(requestFor(namespace, key));
-          return contractSuccess(null);
-        }
-        return contractSuccess(await response.json() as T);
-      } catch (error) {
-        return failure("UNKNOWN", errorMessage(error));
-      }
-    },
-    async put(namespace: string, key: string, value: JsonValue, policy: CachePolicy) {
-      if (policy.strategy === "network-only") return failure("INVALID_INPUT", "Network-only data cannot be put in Cache Storage.");
-      if (policy.classification !== "public") {
-        return failure("AUTHORIZATION_DENIED", "The compatibility facade only caches explicitly public data.");
-      }
-      if (!("caches" in window)) return failure("CAPABILITY_UNAVAILABLE", "Cache Storage is unavailable.");
-      try {
-        const cache = await caches.open(cacheName);
-        const expiresAt = policy.maxAgeSeconds ? Date.now() + policy.maxAgeSeconds * 1000 : 0;
-        await cache.put(requestFor(namespace, key), new Response(JSON.stringify(value), {
-          headers: {
-            "content-type": "application/json",
-            "x-shell-cache-classification": policy.classification,
-            "x-shell-expires-at": String(expiresAt),
-          },
-        }));
-        return contractSuccess(undefined);
-      } catch (error) {
-        return failure("QUOTA_EXCEEDED", errorMessage(error));
-      }
-    },
-    async invalidate(namespace: string, selector) {
-      if (!("caches" in window)) return failure("CAPABILITY_UNAVAILABLE", "Cache Storage is unavailable.");
-      try {
-        const cache = await caches.open(cacheName);
-        if (selector?.tags?.length) return failure("CAPABILITY_UNAVAILABLE", "Tag invalidation is not available in the compatibility facade.");
-        if (selector?.key) return contractSuccess(await cache.delete(requestFor(namespace, selector.key)) ? 1 : 0);
-        const keys = await cache.keys();
-        const namespacePath = `/__shell-contract-cache__/${encodeURIComponent(namespace)}/`;
-        const matches = keys.filter((request) => new URL(request.url).pathname.startsWith(namespacePath));
-        await Promise.all(matches.map((request) => cache.delete(request)));
-        return contractSuccess(matches.length);
-      } catch (error) {
-        return failure("UNKNOWN", errorMessage(error));
-      }
-    },
-  };
-}
-
 function notificationContext(state: BrowserNotificationState): NotificationContext {
   const push = state.browser_push ?? {};
   return {
@@ -1086,13 +1027,18 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
         return contractSuccess({ ...result.value.data, fromCache: result.value.fromCache }, result.correlationId);
       },
   };
-  const identity = parseCacheIdentity(asString(rootElement()?.dataset.cacheKey, input.environment.cacheKey));
+  const root = rootElement();
+  const identity = parseCacheIdentity(asString(root?.dataset.cacheKey, input.environment.cacheKey));
+  const appId = asString(root?.dataset.appId, identity.appId);
+  const siteKey = asString(root?.dataset.siteKey, identity.siteKey);
+  const channel = releaseChannel(asString(root?.dataset.releaseChannel, identity.channel));
+  const locale = asString(root?.dataset.cmsResolvedLanguage, asString(root?.dataset.cmsLanguage, identity.locale));
   const sync = createShellSyncService({
     signal: input.signal,
     app: {
-      appId: asString(rootElement()?.dataset.appId, identity.appId),
-      siteKey: asString(rootElement()?.dataset.siteKey, identity.siteKey),
-      releaseChannel: releaseChannel(asString(rootElement()?.dataset.releaseChannel, identity.channel)),
+      appId,
+      siteKey,
+      releaseChannel: channel,
     },
     moduleKey: input.moduleKey,
     policy: parseShellSyncCapabilityPolicy(input.syncPolicy),
@@ -1113,9 +1059,9 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     storage: createShellStorageService({
       signal: input.signal,
       scope: {
-        appId: identity.appId,
-        siteKey: identity.siteKey,
-        releaseChannel: releaseChannel(identity.channel),
+        appId,
+        siteKey,
+        releaseChannel: channel,
         moduleKey: input.moduleKey,
         instanceId: input.instanceId,
       },
@@ -1124,7 +1070,18 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
         listener(toAuthSnapshot(state).subject ?? "anonymous");
       }),
     }),
-    cache: createCacheService(input),
+    cache: createShellCacheService({
+      signal: input.signal,
+      scope: {
+        appId,
+        siteKey,
+        releaseChannel: channel,
+        locale,
+        moduleKey: input.moduleKey,
+      },
+      getAuthSnapshot: () => toAuthSnapshot(),
+      subscribeAuth: (listener) => subscribeToAuthState((state) => listener(toAuthSnapshot(state))),
+    }),
     sync,
     events: {
       async publish<TPayload extends JsonValue>(event: EventEnvelope<TPayload>) {
@@ -1202,7 +1159,22 @@ function capabilities(targets?: Record<string, string>, syncPolicySource?: JsonO
   ])).sort();
   return [
     { name: "auth", available: browser, version: "1.0.0" },
-    { name: "cache", available: browser && "caches" in window, version: "1.0.0", limits: { classifications: ["public"] } },
+    {
+      name: "cache",
+      available: shellCacheSupported(),
+      version: "1.1.0",
+      ...(!shellCacheSupported() ? { reason: "Cache Storage is unavailable in this browser." } : {}),
+      limits: {
+        classifications: ["public", "private"],
+        sensitiveData: "network-only",
+        privateScope: ["app", "site", "channel", "locale", "module", "tenant", "user", "session"],
+        identityChangePolicy: "purge-private",
+        eviction: "least-recently-used",
+        defaultMaxEntriesPerNamespace: 250,
+        maxEntriesPerNamespace: 1000,
+        tagInvalidation: true,
+      },
+    },
     { name: "device", available: browser, version: "1.0.0" },
     { name: "events", available: browser, version: "1.0.0" },
     {

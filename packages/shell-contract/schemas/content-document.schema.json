@@ -65,6 +65,7 @@
         "maxAgeSeconds": { "type": "integer", "minimum": 0 },
         "staleWhileRevalidateSeconds": { "type": "integer", "minimum": 0 },
         "maxEntries": { "type": "integer", "minimum": 1 },
+        "tags": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 128 }, "uniqueItems": true },
         "varyBy": { "type": "array", "items": { "enum": ["app", "site", "channel", "locale", "tenant", "user"] }, "uniqueItems": true },
         "purgeOnSignOut": { "type": "boolean" }
       },
@@ -72,6 +73,10 @@
         {
           "if": { "properties": { "classification": { "const": "sensitive" } }, "required": ["classification"] },
           "then": { "properties": { "strategy": { "const": "network-only" }, "purgeOnSignOut": { "const": true } } }
+        },
+        {
+          "if": { "properties": { "classification": { "const": "private" } }, "required": ["classification"] },
+          "then": { "properties": { "purgeOnSignOut": { "const": true } } }
         }
       ]
     },

@@ -1,8 +1,7 @@
 import type { ContractResult } from "./errors.js";
 import type { JsonObject, JsonValue } from "./json.js";
 import type {
-  CacheClassification,
-  CacheStrategy,
+  CachePolicy,
   ConflictPolicy,
   EventEnvelope,
 } from "./services.js";
@@ -30,11 +29,7 @@ export interface ModuleIoDefinition {
 export interface ModuleOfflinePolicy {
   availableOffline: boolean;
   fallback: "hide" | "message" | "read-only" | "cached-view";
-  cache: {
-    classification: CacheClassification;
-    strategy: CacheStrategy;
-    maxAgeSeconds?: number;
-  };
+  cache: CachePolicy;
   mutations: ModuleMutationPolicy;
 }
 

@@ -16,6 +16,10 @@ PWA capability does not mean every operation is safe offline. Every content docu
 
 Cache keys for CMS documents must include application ID, site key, release channel, slug, locale, and revision/content hash. Private caches must also include tenant/user identity where applicable.
 
+Cache implementations enforce classification independently of application code. Public entries may persist according to their declared strategy. Private entries require an authenticated subject, receive tenant/user/session scope automatically, and are purged when that identity changes. Sensitive entries and `network-only` policies cannot be passed to persistent cache storage.
+
+`maxAgeSeconds` defines the fresh window. `staleWhileRevalidateSeconds` extends only a `stale-while-revalidate` entry's readable window; it does not initiate a network refresh by itself. `maxEntries` applies least-recently-used eviction within the namespace and active security scope. The current host defaults it to 250 and caps the effective limit at 1,000; modules should inspect the cache capability limits rather than assume a host-wide ceiling. Tags allow explicit invalidation and do not weaken key or identity isolation.
+
 Connectivity APIs are hints. A failed request is the authoritative signal, and modules must render a deliberate offline/degraded state rather than treating `navigator.onLine` as proof.
 
 Conflict policies are part of the operation contract. `manual` or `reject` is the safe default when merging could change business state.

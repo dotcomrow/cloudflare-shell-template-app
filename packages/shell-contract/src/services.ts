@@ -154,6 +154,8 @@ export interface CachePolicy {
   maxAgeSeconds?: number;
   staleWhileRevalidateSeconds?: number;
   maxEntries?: number;
+  /** Tags support explicit invalidation without exposing application cache keys. */
+  tags?: string[];
   varyBy?: Array<"app" | "site" | "channel" | "locale" | "tenant" | "user">;
   purgeOnSignOut?: boolean;
 }

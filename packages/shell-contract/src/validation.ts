@@ -26,6 +26,56 @@ function requiredString(record: Record<string, unknown>, key: string, path: stri
   }
 }
 
+function validateCachePolicy(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isJsonObject(value)) {
+    issues.push(error(path, "object_required", "cache policy must be an object."));
+    return;
+  }
+  const classifications = ["public", "private", "sensitive"];
+  const strategies = ["network-only", "cache-first", "network-first", "stale-while-revalidate"];
+  if (!classifications.includes(String(value.classification))) {
+    issues.push(error(`${path}.classification`, "invalid_value", "Unknown cache classification."));
+  }
+  if (!strategies.includes(String(value.strategy))) {
+    issues.push(error(`${path}.strategy`, "invalid_value", "Unknown cache strategy."));
+  }
+  if (value.classification === "sensitive" && value.strategy !== "network-only") {
+    issues.push(error(path, "unsafe_cache_policy", "Sensitive cache policies must be network-only."));
+  }
+  if (value.classification === "private" && value.purgeOnSignOut === false) {
+    issues.push(error(path, "unsafe_cache_policy", "Private cache policies cannot disable identity-change purging."));
+  }
+  if (value.purgeOnSignOut !== undefined && typeof value.purgeOnSignOut !== "boolean") {
+    issues.push(error(`${path}.purgeOnSignOut`, "invalid_value", "purgeOnSignOut must be a boolean."));
+  }
+  for (const key of ["maxAgeSeconds", "staleWhileRevalidateSeconds"]) {
+    const candidate = value[key];
+    if (candidate !== undefined && (typeof candidate !== "number" || !Number.isInteger(candidate) || candidate < 0)) {
+      issues.push(error(`${path}.${key}`, "invalid_value", `${key} must be a non-negative integer.`));
+    }
+  }
+  if (value.maxEntries !== undefined
+    && (typeof value.maxEntries !== "number" || !Number.isInteger(value.maxEntries) || value.maxEntries < 1)) {
+    issues.push(error(`${path}.maxEntries`, "invalid_value", "maxEntries must be a positive integer."));
+  }
+  if (value.tags !== undefined) {
+    if (!Array.isArray(value.tags)
+      || value.tags.length > 32
+      || value.tags.some((tag) => typeof tag !== "string" || !tag.trim() || tag.length > 128)
+      || new Set(value.tags).size !== value.tags.length) {
+      issues.push(error(`${path}.tags`, "invalid_value", "tags must contain at most 32 unique non-empty strings of 128 characters or fewer."));
+    }
+  }
+  const allowedVariation = new Set(["app", "site", "channel", "locale", "tenant", "user"]);
+  if (value.varyBy !== undefined && (
+    !Array.isArray(value.varyBy)
+    || value.varyBy.some((dimension) => typeof dimension !== "string" || !allowedVariation.has(dimension))
+    || new Set(value.varyBy).size !== value.varyBy.length
+  )) {
+    issues.push(error(`${path}.varyBy`, "invalid_value", "varyBy must contain unique supported cache dimensions."));
+  }
+}
+
 function validateSyncCapability(configuration: unknown, path: string, issues: ValidationIssue[]): void {
   if (!isJsonObject(configuration)) {
     issues.push(error(path, "object_required", "sync configuration must be an object."));
@@ -168,7 +218,11 @@ export function validateModuleManifest(value: unknown): ValidationResult<ModuleM
     });
   }
   if (!isJsonObject(value.io)) issues.push(error("$.io", "object_required", "io must be an object."));
-  if (!isJsonObject(value.offline)) issues.push(error("$.offline", "object_required", "offline must be an object."));
+  if (!isJsonObject(value.offline)) {
+    issues.push(error("$.offline", "object_required", "offline must be an object."));
+  } else {
+    validateCachePolicy(value.offline.cache, "$.offline.cache", issues);
+  }
   if (!isJsonObject(value.security)) issues.push(error("$.security", "object_required", "security must be an object."));
   if (!isJsonObject(value.lifecycle)) issues.push(error("$.lifecycle", "object_required", "lifecycle must be an object."));
   if (!isJsonObject(value.observability)) issues.push(error("$.observability", "object_required", "observability must be an object."));
@@ -188,7 +242,11 @@ export function validateContentDocument(value: unknown): ValidationResult<Conten
     requiredString(identity, key, "$.identity", issues);
   }
   if (!Array.isArray(value.blocks)) issues.push(error("$.blocks", "array_required", "blocks must be an array."));
-  if (!isJsonObject(value.cache)) issues.push(error("$.cache", "object_required", "cache must be an object."));
+  if (!isJsonObject(value.cache)) {
+    issues.push(error("$.cache", "object_required", "cache must be an object."));
+  } else {
+    validateCachePolicy(value.cache, "$.cache", issues);
+  }
   return issues.length ? { valid: false, issues } : { valid: true, value: value as unknown as ContentDocumentV1, issues };
 }
 

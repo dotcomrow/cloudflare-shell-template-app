@@ -46,7 +46,7 @@ const validManifest = {
 };
 
 test("publishes the expected protocol version", () => {
-  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.1.0");
+  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.2.0");
 });
 
 test("recognizes compatible protocol versions", () => {
@@ -71,6 +71,26 @@ test("reports actionable manifest paths", () => {
   const result = validateModuleManifest({ kind: "wrong" });
   assert.equal(result.valid, false);
   assert.ok(result.issues.some((issue) => issue.path === "$.identity.moduleKey"));
+});
+
+test("validates cache safety and invalidation tags", () => {
+  const manifest = structuredClone(validManifest);
+  manifest.offline.cache = {
+    classification: "private",
+    strategy: "stale-while-revalidate",
+    maxAgeSeconds: 60,
+    staleWhileRevalidateSeconds: 300,
+    maxEntries: 25,
+    tags: ["profile", "account-summary"],
+    varyBy: ["tenant", "user"],
+    purgeOnSignOut: true,
+  };
+  assert.equal(validateModuleManifest(manifest).valid, true);
+
+  manifest.offline.cache = { classification: "sensitive", strategy: "cache-first" };
+  const unsafe = validateModuleManifest(manifest);
+  assert.equal(unsafe.valid, false);
+  assert.ok(unsafe.issues.some((issue) => issue.code === "unsafe_cache_policy"));
 });
 
 test("validates declared synchronization operations", () => {

@@ -23,7 +23,7 @@ GitHub Packages requires the package scope to be mapped to its registry:
 Then install a pinned compatible version:
 
 ```bash
-npm install @dotcomrow/shell-contract@0.2.1
+npm install @dotcomrow/shell-contract@0.3.0
 ```
 
 GitHub Packages requires authenticated package reads even when the package visibility is public. Consumers need a GitHub token with `read:packages`; never commit that token to `.npmrc` or source control.
@@ -84,6 +84,17 @@ Contract 1.1 adds a complete, observable synchronization queue boundary:
 
 See [offline and synchronization rules](./docs/OFFLINE.md) for the host and module requirements.
 
+## Policy-controlled caching
+
+Contract 1.2 completes the reusable cache boundary:
+
+- Public entries are scoped by application, site, release channel, locale, and module.
+- Private entries add tenant, authenticated-user, and session scope and must be purged when identity changes.
+- Sensitive values remain network-only and must be rejected by persistent cache implementations.
+- Policies declare freshness, stale-while-revalidate windows, bounded entry counts, variation dimensions, and invalidation tags. This host applies a 250-entry default when omitted and caps its effective per-namespace limit at 1,000.
+- `invalidate` supports exact keys, tags, whole namespaces, or an intersection of key and tags.
+- Hosts may scope more narrowly than a module requests, but never less narrowly than the classification requires.
+
 ## Build and test
 
 ```bash
@@ -98,7 +109,7 @@ npm run check
 Create a tag that exactly matches the package version:
 
 ```text
-shell-contract-v0.2.1
+shell-contract-v0.3.0
 ```
 
 The `Shell Contract` GitHub Actions workflow validates the package on pull requests and pushes, then publishes matching tags to GitHub Packages using the repository's built-in `GITHUB_TOKEN`.

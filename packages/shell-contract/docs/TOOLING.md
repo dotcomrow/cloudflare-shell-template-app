@@ -8,7 +8,7 @@ Use this order when generating or modifying a shell-hosted application:
 4. Define props, commands, responses, and events with separate versioned JSON Schemas. Do not use prose as the only payload contract.
 5. Use `ShellRuntimeV1.services`; do not discover `window` globals, read shell token storage, register another root service worker, or call an undeclared origin.
 6. Give every asynchronous operation an `AbortSignal`, timeout, correlation ID, and explicit retry decision.
-7. Classify data before storing or caching it. `sensitive` is network-only unless a reviewed contract revision states otherwise.
+7. Classify data before storing or caching it. `sensitive` is network-only; private caches require authenticated user scope and identity-change purging. Declare bounded retention and invalidation tags when cached data can become stale independently of its key.
 8. Classify every mutation as read, idempotent write, or destructive. Destructive work must be foreground-only and explicitly confirmed.
 9. Implement unmount cleanup for listeners, subscriptions, polling, timers, observers, and transient DOM.
 10. Test unavailable optional capabilities, authentication expiry, offline startup, reconnect, update-ready while dirty, quota errors, and version incompatibility.

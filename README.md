@@ -23,11 +23,11 @@ The facade currently provides:
 - sanitized authentication snapshots and sign-in/sign-out requests
 - named-target authorized HTTP and GraphQL calls
 - app/site/channel/module/user-scoped transactional storage
-- public-only Cache Storage access
+- public and authenticated-private Cache Storage with scoped purging, TTL/stale windows, bounded LRU eviction, and tag invalidation
 - typed events, navigation, device, network, notifications, updates, and telemetry
 - stable contract result and error envelopes
 
-Realtime transport ownership still reports `CAPABILITY_UNAVAILABLE`. Durable synchronization uses an IndexedDB queue scoped by app, site, release channel, module, and authenticated subject. Modules may queue only operation types declared by their published manifest; credentials are reacquired at execution time and never persisted. Read and idempotent operations can replay through service-worker, startup, and connectivity triggers, while destructive administrative mutations remain foreground-only and require confirmation. Private and sensitive data are rejected by the compatibility cache service; those classifications remain network-only until a dedicated private-cache backend and purge policy are implemented.
+Realtime transport ownership still reports `CAPABILITY_UNAVAILABLE`. Durable synchronization uses an IndexedDB queue scoped by app, site, release channel, module, and authenticated subject. Modules may queue only operation types declared by their published manifest; credentials are reacquired at execution time and never persisted. Read and idempotent operations can replay through service-worker, startup, and connectivity triggers, while destructive administrative mutations remain foreground-only and require confirmation. Public cache entries are scoped by app, site, release channel, locale, and module; private entries add tenant/user/session scope and are purged on identity change. Sensitive data remains network-only.
 
 The storage backend uses IndexedDB transactions, applies optimistic record versions and TTLs, and scopes records by app, site, release channel, module instance, and authenticated subject. It imports the prior `localStorage` contract namespace once per scope without using it as a runtime fallback, and purges private IndexedDB and legacy records from the prior user scope on logout or user change. `sensitive` records remain network-only and are rejected rather than persisted.
 

@@ -17,8 +17,10 @@ Authorization actions use normalized, case-insensitive names. Hosts may match an
 ## Storage and caches
 
 - `public` data may use an explicitly declared cache strategy.
-- `private` data must vary by tenant/user as applicable and be purged on sign-out.
+- `private` data must vary by tenant/user/session as applicable and be purged on sign-out or identity change. A host must reject private persistence when no authenticated subject is available.
 - `sensitive` data is network-only by default and may not be persisted merely because a response is cacheable at the HTTP layer.
+- Cache tags are invalidation metadata, not authorization boundaries. Tag matching must remain inside the current app/site/channel/locale/module and tenant/user scope.
+- Bounded cache policies use least-recently-used eviction within a namespace; eviction must never cross into another module or identity scope.
 - Browser encryption does not protect data from same-origin script execution; it is not a substitute for avoiding persistence.
 
 ## Synchronization queues

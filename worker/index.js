@@ -4,6 +4,36 @@ const SUNCOAST_SYNC_TAG_PREFIX = "suncoast-shell-sync:";
 const SUNCOAST_SYNC_FLUSH_MESSAGE = "suncoast-shell-sync:flush";
 const SUNCOAST_SYNC_LEASE_MS = 45000;
 const SUNCOAST_SYNC_MAX_RESULT_BYTES = 64 * 1024;
+const SUNCOAST_UPDATE_CONTROL_CACHE = "suncoast-shell-update-control-v1";
+const SUNCOAST_UPDATE_CONTROL_MARKER = "/__suncoast/update-lifecycle-v1";
+
+self.addEventListener("install", (event) => {
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(SUNCOAST_UPDATE_CONTROL_CACHE);
+      const enabled = await cache.match(SUNCOAST_UPDATE_CONTROL_MARKER);
+      if (!enabled) {
+        await self.skipWaiting();
+      }
+    } catch {
+      // Preserve the current automatic lifecycle if bootstrap storage is unavailable.
+      await self.skipWaiting();
+    }
+  })());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(SUNCOAST_UPDATE_CONTROL_CACHE);
+      await cache.put(SUNCOAST_UPDATE_CONTROL_MARKER, new Response("enabled", {
+        headers: { "cache-control": "no-store", "content-type": "text/plain" },
+      }));
+    } catch {
+      // Marker persistence must never prevent the worker from activating.
+    }
+  })());
+});
 
 self.addEventListener("push", (event) => {
   const payload = readPushPayload(event);

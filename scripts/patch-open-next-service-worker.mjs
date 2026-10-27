@@ -95,6 +95,14 @@ if (!workerImport) {
   fail(".open-next/assets/sw.js does not import the custom worker asset.");
 }
 
+if (!openNextSwSource.includes("SKIP_WAITING")) {
+  fail(".open-next/assets/sw.js does not expose message-triggered update activation.");
+}
+
+if (/importScripts\([^)]*\),self\.skipWaiting\(\)/.test(openNextSwSource)) {
+  fail(".open-next/assets/sw.js activates updates unconditionally instead of waiting for UpdateService.");
+}
+
 const importedWorkerPath = join(openNextAssetsDir, workerImport[1]);
 if (!existsSync(importedWorkerPath)) {
   fail(`.open-next/assets/sw.js imports missing asset: ${workerImport[1]}`);

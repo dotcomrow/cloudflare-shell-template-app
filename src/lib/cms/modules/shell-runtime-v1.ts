@@ -26,7 +26,6 @@ import type {
   RealtimeSubscription,
   ShellRuntimeV1,
   ShellServices,
-  UpdateSnapshot,
 } from "@dotcomrow/shell-contract";
 import {
   getAuthState,
@@ -49,6 +48,10 @@ import {
   createShellStorageService,
   shellStorageSupported,
 } from "./shell-storage-service";
+import {
+  createShellUpdateService,
+  shellUpdateSupported,
+} from "./shell-update-service";
 
 type LegacyEnvironment = {
   cacheKey?: string;
@@ -103,18 +106,12 @@ type WindowWithRuntimeServices = Window & {
 
 const log = createClientLogger("shell-runtime-v1");
 const eventLatest = new Map<string, EventEnvelope>();
-const updateListeners = new Set<(snapshot: UpdateSnapshot) => void>();
 const navigationListeners = new Set<(target: NavigationTarget) => void>();
 const notifyNavigationListeners = () => {
   const target = currentNavigationTarget();
   navigationListeners.forEach((listener) => listener(target));
 };
 let dirtyState: { dirty: boolean; reason?: string } = { dirty: false };
-let updateState: UpdateSnapshot = {
-  state: "idle",
-  currentVersion: "unknown",
-  mandatory: false,
-};
 
 type PlatformGraphqlCredentialCache = {
   sourceToken: string;
@@ -783,65 +780,6 @@ function deviceSnapshot(): DeviceSnapshot {
   };
 }
 
-function publishUpdate(snapshot: UpdateSnapshot): UpdateSnapshot {
-  updateState = snapshot;
-  updateListeners.forEach((listener) => listener(snapshot));
-  return snapshot;
-}
-
-function createUpdateService(currentVersion: string, runtimeSignal: AbortSignal): ShellServices["updates"] {
-  if (updateState.currentVersion === "unknown") updateState = { ...updateState, currentVersion };
-  const check = async (): Promise<ContractResult<UpdateSnapshot>> => {
-    if (!("serviceWorker" in navigator)) return failure("CAPABILITY_UNAVAILABLE", "Service workers are unavailable.");
-    publishUpdate({ ...updateState, state: "checking", currentVersion });
-    try {
-      const registration = await navigator.serviceWorker.getRegistration();
-      if (!registration) return contractSuccess(publishUpdate({ state: "idle", currentVersion, mandatory: false }));
-      await registration.update();
-      return contractSuccess(publishUpdate({
-        state: registration.waiting ? "ready" : registration.installing ? "downloading" : "idle",
-        currentVersion,
-        ...(registration.waiting ? { availableVersion: "pending-service-worker" } : {}),
-        mandatory: false,
-      }));
-    } catch (error) {
-      publishUpdate({ state: "failed", currentVersion, mandatory: false, errorMessage: errorMessage(error) });
-      return failure("SERVICE_UNAVAILABLE", errorMessage(error), true);
-    }
-  };
-  return {
-    getSnapshot: () => ({ ...updateState, currentVersion }),
-    check,
-    prepare: check,
-    async activate(options) {
-      if (dirtyState.dirty && !options?.force) {
-        return failure("CONFLICT", dirtyState.reason || "The application has unsaved work.");
-      }
-      try {
-        publishUpdate({ ...updateState, state: "activating", currentVersion });
-        const registration = await navigator.serviceWorker.getRegistration();
-        registration?.waiting?.postMessage({ type: "SKIP_WAITING" });
-        if (options?.reload !== false) window.location.reload();
-        else publishUpdate({ state: "idle", currentVersion, mandatory: false });
-        return contractSuccess(undefined);
-      } catch (error) {
-        publishUpdate({ state: "failed", currentVersion, mandatory: false, errorMessage: errorMessage(error) });
-        return failure("SERVICE_UNAVAILABLE", errorMessage(error));
-      }
-    },
-    async defer() {
-      publishUpdate({ ...updateState, state: "available", currentVersion });
-      return contractSuccess(undefined);
-    },
-    subscribe(listener) {
-      updateListeners.add(listener);
-      const unsubscribe = () => updateListeners.delete(listener);
-      runtimeSignal.addEventListener("abort", unsubscribe, { once: true });
-      return unsubscribe;
-    },
-  };
-}
-
 function buildNavigationUrl(target: NavigationTarget): string {
   const url = new URL(target.route || "/", window.location.origin);
   Object.entries(target.params ?? {}).forEach(([name, value]) => {
@@ -1126,7 +1064,13 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
         return unsubscribe;
       },
     },
-    updates: createUpdateService(asString(rootElement()?.dataset.shellBuildVersion, "unknown"), input.signal),
+    updates: createShellUpdateService({
+      currentVersion: asString(rootElement()?.dataset.shellBuildVersion, "unknown"),
+      signal: input.signal,
+      getBlockingReason: () => dirtyState.dirty
+        ? dirtyState.reason || "The application has unsaved work."
+        : undefined,
+    }),
     device: {
       getSnapshot: deviceSnapshot,
       subscribe(listener) {
@@ -1227,7 +1171,19 @@ function capabilities(targets?: Record<string, string>, syncPolicySource?: JsonO
       },
     },
     { name: "telemetry", available: browser, version: "1.0.0" },
-    { name: "updates", available: browser && "serviceWorker" in navigator, version: "1.0.0" },
+    {
+      name: "updates",
+      available: shellUpdateSupported(),
+      version: "1.1.0",
+      ...(!shellUpdateSupported() ? { reason: "Service workers are unavailable in this browser." } : {}),
+      limits: {
+        activation: "prepared-worker-only",
+        dirtyStatePolicy: "block-unless-forced",
+        deferral: "session-or-explicit-future-time",
+        coordination: "broadcast-channel",
+        discovery: "startup-online-and-foreground",
+      },
+    },
   ];
 }
 

@@ -801,8 +801,8 @@ function shouldKeepBrowserSubscriptionAlive(
   });
 }
 
-function waitForWorkerActivation(worker: ServiceWorker): Promise<void> {
-  if (worker.state === "activated" || worker.state === "redundant") {
+function waitForWorkerInstallation(worker: ServiceWorker): Promise<void> {
+  if (worker.state === "installed" || worker.state === "activated" || worker.state === "redundant") {
     return Promise.resolve();
   }
 
@@ -815,7 +815,7 @@ function waitForWorkerActivation(worker: ServiceWorker): Promise<void> {
       }
     };
     const handleStateChange = () => {
-      if (worker.state === "activated" || worker.state === "redundant") {
+      if (worker.state === "installed" || worker.state === "activated" || worker.state === "redundant") {
         cleanup();
         resolve();
       }
@@ -830,9 +830,9 @@ function waitForWorkerActivation(worker: ServiceWorker): Promise<void> {
 }
 
 async function waitForServiceWorkerUpdate(registration: ServiceWorkerRegistration): Promise<void> {
-  const nextWorker = registration.installing ?? registration.waiting;
+  const nextWorker = registration.installing;
   if (nextWorker) {
-    await waitForWorkerActivation(nextWorker);
+    await waitForWorkerInstallation(nextWorker);
   }
 }
 

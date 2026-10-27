@@ -17,6 +17,8 @@ The host validates that range before downloading or mounting the module. Require
 
 Commands and events have their own semantic versions. Changing an existing payload incompatibly requires a new major event/command version.
 
+Durable operation types also have independent semantic versions. A worker may support multiple versions concurrently; incompatible request, progress, or result changes require a new major operation version.
+
 ## Enforcement rollout
 
 New rules begin in audit mode. Hosts record warnings but continue through an explicit legacy adapter. Enforcement starts only after current manifests pass conformance tests and production telemetry shows no legacy dependency. Removal of an adapter requires a separate major-version decision.

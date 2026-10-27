@@ -23,7 +23,7 @@ GitHub Packages requires the package scope to be mapped to its registry:
 Then install a pinned compatible version:
 
 ```bash
-npm install @dotcomrow/shell-contract@0.3.0
+npm install @dotcomrow/shell-contract@0.4.0
 ```
 
 GitHub Packages requires authenticated package reads even when the package visibility is public. Consumers need a GitHub token with `read:packages`; never commit that token to `.npmrc` or source control.
@@ -84,6 +84,12 @@ Contract 1.1 adds a complete, observable synchronization queue boundary:
 
 See [offline and synchronization rules](./docs/OFFLINE.md) for the host and module requirements.
 
+## Durable server operations
+
+Contract 1.3 separates browser synchronization from backend work that may remain queued after acceptance. `OperationService` lets modules submit, restore, list, cancel, retry, and observe manifest-declared durable operations without learning Kafka topics, credentials, consumer groups, or physical worker locations.
+
+Operation declarations include versioned request/result/progress schemas, handler identity, safety and idempotency rules, offline eligibility, priority limits, payload/result limits, queue and execution deadlines, attempts, foreground requirements, and confirmation requirements. See [durable server operations](./docs/OPERATIONS.md) and [the TypeScript example](./examples/operations.ts).
+
 ## Policy-controlled caching
 
 Contract 1.2 completes the reusable cache boundary:
@@ -109,7 +115,7 @@ npm run check
 Create a tag that exactly matches the package version:
 
 ```text
-shell-contract-v0.3.0
+shell-contract-v0.4.0
 ```
 
 The `Shell Contract` GitHub Actions workflow validates the package on pull requests and pushes, then publishes matching tags to GitHub Packages using the repository's built-in `GITHUB_TOKEN`.

@@ -1,8 +1,8 @@
 {
   "catalogVersion": "1.0",
   "name": "@dotcomrow/shell-contract",
-  "contractVersion": "1.2.0",
-  "packageVersion": "0.3.0",
+  "contractVersion": "1.3.0",
+  "packageVersion": "0.4.0",
   "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
   "principles": [
     "The shell owns authentication lifecycle and credentials.",
@@ -18,7 +18,9 @@
     "contentDocument": "../schemas/content-document.schema.json",
     "htmlTemplate": "../schemas/html-template.schema.json",
     "eventEnvelope": "../schemas/event-envelope.schema.json",
-    "commandEnvelope": "../schemas/command-envelope.schema.json"
+    "commandEnvelope": "../schemas/command-envelope.schema.json",
+    "operationRequest": "../schemas/operation-request.schema.json",
+    "operationReceipt": "../schemas/operation-receipt.schema.json"
   },
   "capabilities": {
     "auth": {
@@ -127,6 +129,15 @@
       "offlineBehavior": "Read operations and idempotent writes explicitly declared by the module may replay automatically. Destructive operations require foreground confirmation and are never selected by background replay.",
       "security": "Credentials are never persisted in queue records. The shell reacquires credentials when executing named HTTP or GraphQL targets, purges pending records on identity changes, and rejects credential headers in queued requests."
     },
+    "operations": {
+      "purpose": "Durable, server-side work that remains observable after browser submission and may wait for constrained backend capacity.",
+      "methods": ["submit", "get", "list", "cancel", "retry", "subscribe"],
+      "states": ["accepted", "queued", "scheduled", "leased", "running", "retry-scheduled", "succeeded", "failed", "cancel-requested", "cancelled", "expired", "dead-lettered"],
+      "priorities": ["urgent", "high", "normal", "low", "bulk"],
+      "declarationFields": ["type", "version", "description", "handler", "operation", "requestSchema", "resultSchema", "progressSchema", "safety", "idempotencyRequired", "offlineEligible", "cancelable", "defaultPriority", "allowedPriorities", "maxPayloadBytes", "maxResultBytes", "defaultTimeoutSeconds", "maxQueueSeconds", "maxAttempts", "requiresForeground", "requiresConfirmation"],
+      "offlineBehavior": "The browser SyncService may retain an eligible idempotent submission only until the backend durably accepts it. Server operation state is restored with list/get after reconnect.",
+      "security": "The shell validates every request against an exact manifest declaration. The backend remains authoritative for identity, tenant, authorization, quota, idempotency, and admission control."
+    },
     "events": {
       "purpose": "Versioned, schema-described, correlated communication between the shell and modules.",
       "methods": ["publish", "subscribe"],
@@ -188,6 +199,7 @@
     "offline": "../docs/OFFLINE.md",
     "compatibility": "../docs/COMPATIBILITY.md",
     "migration": "../docs/MIGRATION.md",
-    "tooling": "../docs/TOOLING.md"
+    "tooling": "../docs/TOOLING.md",
+    "operations": "../docs/OPERATIONS.md"
   }
 }

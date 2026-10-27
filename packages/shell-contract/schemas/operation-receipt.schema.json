@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/shell-contract/operation-receipt.schema.json",
+  "title": "Suncoast durable operation receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operationId",
+    "operationType",
+    "operationVersion",
+    "state",
+    "priority",
+    "submittedAt",
+    "updatedAt",
+    "attemptCount",
+    "maxAttempts",
+    "cancelable",
+    "owner"
+  ],
+  "properties": {
+    "operationId": { "type": "string", "minLength": 1 },
+    "operationType": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+    "operationVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$" },
+    "state": { "enum": ["accepted", "queued", "scheduled", "leased", "running", "retry-scheduled", "succeeded", "failed", "cancel-requested", "cancelled", "expired", "dead-lettered"] },
+    "priority": { "enum": ["urgent", "high", "normal", "low", "bulk"] },
+    "submittedAt": { "type": "string", "format": "date-time" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "notBefore": { "type": "string", "format": "date-time" },
+    "expiresAt": { "type": "string", "format": "date-time" },
+    "leasedAt": { "type": "string", "format": "date-time" },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "completedAt": { "type": "string", "format": "date-time" },
+    "nextAttemptAt": { "type": "string", "format": "date-time" },
+    "attemptCount": { "type": "integer", "minimum": 0 },
+    "maxAttempts": { "type": "integer", "minimum": 1 },
+    "queuePosition": { "type": "integer", "minimum": 0 },
+    "estimatedStartAt": { "type": "string", "format": "date-time" },
+    "cancelable": { "type": "boolean" },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sequence", "updatedAt"],
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 0 },
+        "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "message": { "type": "string" },
+        "payload": {},
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "result": {},
+    "error": {
+      "type": "object",
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "retryable": { "type": "boolean" },
+        "details": { "type": "object" },
+        "correlationId": { "type": "string" }
+      }
+    },
+    "correlationId": { "type": "string" },
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["appId", "siteKey", "releaseChannel", "moduleKey", "subject"],
+      "properties": {
+        "appId": { "type": "string", "minLength": 1 },
+        "siteKey": { "type": "string", "minLength": 1 },
+        "releaseChannel": { "type": "string", "minLength": 1 },
+        "moduleKey": { "type": "string", "minLength": 1 },
+        "subject": { "type": "string", "minLength": 1 },
+        "tenantId": { "type": "string" },
+        "organizationId": { "type": "string" }
+      }
+    }
+  }
+}

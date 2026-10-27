@@ -215,7 +215,7 @@
       "additionalProperties": false,
       "required": ["name", "level", "reason"],
       "properties": {
-        "name": { "enum": ["auth", "cache", "device", "events", "graphql", "http", "navigation", "network", "notifications", "realtime", "storage", "sync", "telemetry", "updates"] },
+        "name": { "enum": ["auth", "cache", "device", "events", "graphql", "http", "navigation", "network", "notifications", "operations", "realtime", "storage", "sync", "telemetry", "updates"] },
         "level": { "enum": ["required", "optional"] },
         "reason": { "type": "string", "minLength": 1 },
         "configuration": { "type": "object" }
@@ -230,6 +230,120 @@
             "required": ["configuration"],
             "properties": {
               "configuration": { "$ref": "#/$defs/syncCapabilityConfiguration" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["name"],
+            "properties": { "name": { "const": "operations" } }
+          },
+          "then": {
+            "required": ["configuration"],
+            "properties": {
+              "configuration": { "$ref": "#/$defs/operationsCapabilityConfiguration" }
+            }
+          }
+        }
+      ]
+    },
+    "operationsCapabilityConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "realtimeTarget",
+        "submitOperationName",
+        "getOperationName",
+        "listOperationName",
+        "streamOperationName",
+        "operations"
+      ],
+      "properties": {
+        "target": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+        "realtimeTarget": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+        "submitOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "getOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "listOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "cancelOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "retryOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "streamOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/operationDeclaration" }
+        },
+        "maxOutstandingOperations": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "maxPayloadBytes": { "type": "integer", "minimum": 1024, "maximum": 2097152 },
+        "maxResultBytes": { "type": "integer", "minimum": 1024, "maximum": 2097152 },
+        "pollFallbackMs": { "type": "integer", "minimum": 1000, "maximum": 300000 }
+      }
+    },
+    "operationDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "version",
+        "description",
+        "handler",
+        "operation",
+        "requestSchema",
+        "resultSchema",
+        "safety",
+        "idempotencyRequired",
+        "offlineEligible",
+        "cancelable",
+        "defaultPriority",
+        "allowedPriorities",
+        "maxPayloadBytes",
+        "maxResultBytes",
+        "defaultTimeoutSeconds",
+        "maxQueueSeconds",
+        "maxAttempts",
+        "requiresForeground",
+        "requiresConfirmation"
+      ],
+      "properties": {
+        "type": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+        "version": { "$ref": "#/$defs/semver" },
+        "description": { "type": "string", "minLength": 1 },
+        "handler": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+        "operation": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+        "requestSchema": { "$ref": "#/$defs/schemaReference" },
+        "resultSchema": { "$ref": "#/$defs/schemaReference" },
+        "progressSchema": { "$ref": "#/$defs/schemaReference" },
+        "safety": { "enum": ["read", "idempotent-write", "destructive"] },
+        "idempotencyRequired": { "type": "boolean" },
+        "offlineEligible": { "type": "boolean" },
+        "cancelable": { "type": "boolean" },
+        "defaultPriority": { "enum": ["urgent", "high", "normal", "low", "bulk"] },
+        "allowedPriorities": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["urgent", "high", "normal", "low", "bulk"] }
+        },
+        "maxPayloadBytes": { "type": "integer", "minimum": 1 },
+        "maxResultBytes": { "type": "integer", "minimum": 1 },
+        "defaultTimeoutSeconds": { "type": "integer", "minimum": 1 },
+        "maxQueueSeconds": { "type": "integer", "minimum": 1 },
+        "maxAttempts": { "type": "integer", "minimum": 1 },
+        "requiresForeground": { "type": "boolean" },
+        "requiresConfirmation": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "offlineEligible": { "const": true } }, "required": ["offlineEligible"] },
+          "then": { "properties": { "idempotencyRequired": { "const": true } } }
+        },
+        {
+          "if": { "properties": { "safety": { "const": "destructive" } }, "required": ["safety"] },
+          "then": {
+            "properties": {
+              "offlineEligible": { "const": false },
+              "requiresForeground": { "const": true },
+              "requiresConfirmation": { "const": true }
             }
           }
         }

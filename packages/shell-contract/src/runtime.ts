@@ -2,7 +2,7 @@ import type { JsonObject } from "./json.js";
 import type { ShellServices } from "./services.js";
 
 export const SUNCOAST_SHELL_CONTRACT_NAME = "@dotcomrow/shell-contract" as const;
-export const SUNCOAST_SHELL_CONTRACT_VERSION = "1.2.0" as const;
+export const SUNCOAST_SHELL_CONTRACT_VERSION = "1.3.0" as const;
 
 export type ReleaseChannel = "development" | "preview" | "production";
 export type CapabilityRequirementLevel = "required" | "optional";
@@ -17,6 +17,7 @@ export type ShellCapabilityName =
   | "navigation"
   | "network"
   | "notifications"
+  | "operations"
   | "realtime"
   | "storage"
   | "sync"

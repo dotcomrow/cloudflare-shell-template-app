@@ -882,6 +882,7 @@ function createRemoteContractRuntime(
   manifest?: ModuleManifestV1,
 ): ShellRuntimeV1 {
   const syncPolicy = manifest?.capabilities.find((capability) => capability.name === "sync")?.configuration;
+  const operationsPolicy = manifest?.capabilities.find((capability) => capability.name === "operations")?.configuration;
   const realtimePolicy = manifest?.capabilities.find((capability) => capability.name === "realtime")?.configuration;
   return createShellRuntimeV1({
     moduleKey: moduleProps.registryKey,
@@ -894,6 +895,7 @@ function createRemoteContractRuntime(
       "vm-statistics": resolveVmStatisticsTarget(resolvedProps),
     },
     ...(syncPolicy ? { syncPolicy } : {}),
+    ...(operationsPolicy ? { operationsPolicy } : {}),
     ...(realtimePolicy ? { realtimePolicy } : {}),
   });
 }

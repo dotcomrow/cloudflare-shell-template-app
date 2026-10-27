@@ -336,6 +336,161 @@ export interface SyncService {
   subscribe(listener: (receipt: SyncReceipt) => void): Unsubscribe;
 }
 
+export type OperationPriority = "urgent" | "high" | "normal" | "low" | "bulk";
+
+export type OperationState =
+  | "accepted"
+  | "queued"
+  | "scheduled"
+  | "leased"
+  | "running"
+  | "retry-scheduled"
+  | "succeeded"
+  | "failed"
+  | "cancel-requested"
+  | "cancelled"
+  | "expired"
+  | "dead-lettered";
+
+export interface OperationSchemaReference {
+  uri: string;
+  integrity?: string;
+}
+
+/** Server-side operation policy declared by a module and enforced by the shell. */
+export type OperationDeclaration = JsonObject & {
+  type: string;
+  version: string;
+  description: string;
+  handler: string;
+  operation: string;
+  requestSchema: OperationSchemaReference;
+  resultSchema: OperationSchemaReference;
+  progressSchema?: OperationSchemaReference;
+  safety: SyncSafety;
+  idempotencyRequired: boolean;
+  offlineEligible: boolean;
+  cancelable: boolean;
+  defaultPriority: OperationPriority;
+  allowedPriorities: OperationPriority[];
+  maxPayloadBytes: number;
+  maxResultBytes: number;
+  defaultTimeoutSeconds: number;
+  maxQueueSeconds: number;
+  maxAttempts: number;
+  requiresForeground: boolean;
+  requiresConfirmation: boolean;
+};
+
+/** Exact named targets and GraphQL operations the shell may use for durable work. */
+export type OperationsCapabilityConfiguration = JsonObject & {
+  target: string;
+  realtimeTarget: string;
+  submitOperationName: string;
+  getOperationName: string;
+  listOperationName: string;
+  cancelOperationName?: string;
+  retryOperationName?: string;
+  streamOperationName: string;
+  operations: OperationDeclaration[];
+  maxOutstandingOperations?: number;
+  maxPayloadBytes?: number;
+  maxResultBytes?: number;
+  pollFallbackMs?: number;
+};
+
+export interface OperationRequest<TPayload extends JsonObject = JsonObject> {
+  type: string;
+  version: string;
+  payload: TPayload;
+  idempotencyKey?: string;
+  priority?: OperationPriority;
+  notBefore?: string;
+  expiresAt?: string;
+  correlationId?: string;
+  metadata?: JsonObject;
+}
+
+export interface OperationProgress<TPayload extends JsonValue = JsonValue> {
+  sequence: number;
+  percent?: number;
+  message?: string;
+  payload?: TPayload;
+  updatedAt: string;
+}
+
+export interface OperationReceipt<TResult extends JsonValue = JsonValue, TProgress extends JsonValue = JsonValue> {
+  operationId: string;
+  operationType: string;
+  operationVersion: string;
+  state: OperationState;
+  priority: OperationPriority;
+  submittedAt: string;
+  updatedAt: string;
+  notBefore?: string;
+  expiresAt?: string;
+  leasedAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  nextAttemptAt?: string;
+  attemptCount: number;
+  maxAttempts: number;
+  queuePosition?: number;
+  estimatedStartAt?: string;
+  cancelable: boolean;
+  progress?: OperationProgress<TProgress>;
+  result?: TResult;
+  error?: ContractError;
+  correlationId?: string;
+  owner: {
+    appId: string;
+    siteKey: string;
+    releaseChannel: string;
+    moduleKey: string;
+    subject: string;
+    tenantId?: string;
+    organizationId?: string;
+  };
+}
+
+export interface OperationSubmitOptions extends ContractCallOptions {
+  /** Required when the operation declaration requires an explicit confirmation. */
+  confirmed?: boolean;
+}
+
+export interface OperationListOptions extends ContractCallOptions {
+  states?: OperationState[];
+  operationTypes?: string[];
+  limit?: number;
+  cursor?: string;
+  includeTerminal?: boolean;
+}
+
+export interface OperationRetryOptions extends ContractCallOptions {
+  confirmed?: boolean;
+}
+
+export interface OperationService {
+  submit<TPayload extends JsonObject = JsonObject, TResult extends JsonValue = JsonValue>(
+    request: OperationRequest<TPayload>,
+    options?: OperationSubmitOptions,
+  ): Promise<ContractResult<OperationReceipt<TResult>>>;
+  get<TResult extends JsonValue = JsonValue>(
+    operationId: string,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<OperationReceipt<TResult> | null>>;
+  list<TResult extends JsonValue = JsonValue>(
+    options?: OperationListOptions,
+  ): Promise<ContractResult<OperationReceipt<TResult>[]>>;
+  cancel(operationId: string, options?: ContractCallOptions): Promise<ContractResult<OperationReceipt>>;
+  retry(operationId: string, options?: OperationRetryOptions): Promise<ContractResult<OperationReceipt>>;
+  subscribe<TResult extends JsonValue = JsonValue, TProgress extends JsonValue = JsonValue>(
+    operationId: string,
+    listener: (receipt: OperationReceipt<TResult, TProgress>) => void,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<RealtimeSubscription<JsonValue>>>;
+}
+
 export interface EventEnvelope<TPayload extends JsonValue = JsonValue> {
   id: string;
   type: string;
@@ -453,6 +608,7 @@ export interface ShellServices {
   storage: StorageService;
   cache: CacheService;
   sync: SyncService;
+  operations: OperationService;
   events: EventBusService;
   navigation: NavigationService;
   notifications: NotificationService;

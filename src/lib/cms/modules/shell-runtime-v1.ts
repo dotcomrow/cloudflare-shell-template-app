@@ -60,6 +60,11 @@ import {
   parseShellRealtimeCapabilityPolicy,
   shellRealtimeSupported,
 } from "./shell-realtime-service";
+import {
+  createShellOperationService,
+  parseShellOperationsCapabilityPolicy,
+  shellOperationsSupported,
+} from "./shell-operation-service";
 
 type LegacyEnvironment = {
   cacheKey?: string;
@@ -81,6 +86,8 @@ export type CreateShellRuntimeV1Input = {
   targets?: Record<string, string>;
   /** Manifest-declared synchronization limits and operation allowlist. */
   syncPolicy?: JsonObject;
+  /** Manifest-declared durable server-operation routes, schemas, and safety limits. */
+  operationsPolicy?: JsonObject;
   /** Manifest-declared realtime targets, transports, channels, and connection limits. */
   realtimePolicy?: JsonObject;
 };
@@ -949,6 +956,19 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     graphql,
     telemetry,
   });
+  const operationsPolicy = parseShellOperationsCapabilityPolicy(input.operationsPolicy);
+  const operations = createShellOperationService({
+    signal: input.signal,
+    policy: operationsPolicy,
+    app: {
+      appId,
+      siteKey,
+      releaseChannel: channel,
+    },
+    moduleKey: input.moduleKey,
+    auth,
+    graphql,
+  });
   const realtimePolicy = parseShellRealtimeCapabilityPolicy(input.realtimePolicy);
   return {
     auth,
@@ -959,6 +979,7 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       policy: realtimePolicy,
       resolveTargetBaseUrl: (target) => targetBaseUrl(target, input.environment, input.targets),
     }),
+    operations,
     storage: createShellStorageService({
       signal: input.signal,
       scope: {
@@ -1059,10 +1080,12 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
 function capabilities(
   targets?: Record<string, string>,
   syncPolicySource?: JsonObject,
+  operationsPolicySource?: JsonObject,
   realtimePolicySource?: JsonObject,
 ): CapabilityGrant[] {
   const browser = typeof window !== "undefined";
   const syncPolicy = parseShellSyncCapabilityPolicy(syncPolicySource);
+  const operationsPolicy = parseShellOperationsCapabilityPolicy(operationsPolicySource);
   const realtimePolicy = parseShellRealtimeCapabilityPolicy(realtimePolicySource);
   const httpTargets = Array.from(new Set([
     "shell",
@@ -1110,6 +1133,27 @@ function capabilities(
     { name: "navigation", available: browser, version: "1.0.0" },
     { name: "network", available: browser, version: "1.0.0" },
     { name: "notifications", available: browser && "Notification" in window, version: "1.0.0" },
+    {
+      name: "operations",
+      available: shellOperationsSupported(operationsPolicy),
+      version: "1.0.0",
+      ...(!shellOperationsSupported(operationsPolicy) ? {
+        reason: operationsPolicy.operations.length === 0
+          ? "The module manifest does not declare an allowed durable operation."
+          : "The durable operation ingress is not fully configured.",
+      } : {}),
+      limits: {
+        target: operationsPolicy.target,
+        realtimeTarget: operationsPolicy.realtimeTarget,
+        operations: operationsPolicy.operations,
+        maxOutstandingOperations: operationsPolicy.maxOutstandingOperations,
+        maxPayloadBytes: operationsPolicy.maxPayloadBytes,
+        maxResultBytes: operationsPolicy.maxResultBytes,
+        pollFallbackMs: operationsPolicy.pollFallbackMs,
+        credentialOwner: "shell",
+        routing: "manifest-declared-handler-and-operation",
+      },
+    },
     {
       name: "realtime",
       available: shellRealtimeSupported(realtimePolicy),
@@ -1199,7 +1243,7 @@ export function createShellRuntimeV1(input: CreateShellRuntimeV1Input): ShellRun
       moduleVersion: input.moduleVersion,
       instanceId: input.instanceId,
     },
-    capabilities: capabilities(input.targets, input.syncPolicy, input.realtimePolicy),
+    capabilities: capabilities(input.targets, input.syncPolicy, input.operationsPolicy, input.realtimePolicy),
     services: createServices(input),
     signal: input.signal,
   };

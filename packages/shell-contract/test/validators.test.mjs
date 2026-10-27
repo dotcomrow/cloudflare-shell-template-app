@@ -46,7 +46,7 @@ const validManifest = {
 };
 
 test("publishes the expected protocol version", () => {
-  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.2.0");
+  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.3.0");
 });
 
 test("recognizes compatible protocol versions", () => {
@@ -169,6 +169,92 @@ test("rejects synchronization declarations without an exact request allowlist", 
   assert.equal(result.valid, false);
   assert.ok(result.issues.some((issue) => issue.path.endsWith(".httpMethods")));
   assert.ok(result.issues.some((issue) => issue.path.endsWith(".httpPaths")));
+});
+
+test("validates durable server operation declarations", () => {
+  const manifest = structuredClone(validManifest);
+  manifest.capabilities = [{
+    name: "operations",
+    level: "required",
+    reason: "Submits and observes durable background work.",
+    configuration: {
+      target: "platform-graphql",
+      realtimeTarget: "platform-graphql",
+      submitOperationName: "SubmitPlatformOperation",
+      getOperationName: "GetPlatformOperation",
+      listOperationName: "ListPlatformOperations",
+      cancelOperationName: "CancelPlatformOperation",
+      retryOperationName: "RetryPlatformOperation",
+      streamOperationName: "StreamPlatformOperation",
+      operations: [{
+        type: "example.background-task",
+        version: "1.0.0",
+        description: "Runs a versioned background task.",
+        handler: "example-worker",
+        operation: "execute",
+        requestSchema: { uri: "./schemas/background-task-request.schema.json" },
+        resultSchema: { uri: "./schemas/background-task-result.schema.json" },
+        progressSchema: { uri: "./schemas/background-task-progress.schema.json" },
+        safety: "idempotent-write",
+        idempotencyRequired: true,
+        offlineEligible: true,
+        cancelable: true,
+        defaultPriority: "normal",
+        allowedPriorities: ["normal", "low"],
+        maxPayloadBytes: 16384,
+        maxResultBytes: 262144,
+        defaultTimeoutSeconds: 900,
+        maxQueueSeconds: 3600,
+        maxAttempts: 3,
+        requiresForeground: false,
+        requiresConfirmation: false,
+      }],
+    },
+  }];
+  assert.equal(validateModuleManifest(manifest).valid, true);
+});
+
+test("rejects unsafe offline and destructive durable operations", () => {
+  const manifest = structuredClone(validManifest);
+  const operation = {
+    type: "platform.application.delete",
+    version: "1.0.0",
+    description: "Deletes an application.",
+    handler: "platform-deploy",
+    operation: "application.delete",
+    requestSchema: { uri: "./schemas/delete-request.schema.json" },
+    resultSchema: { uri: "./schemas/delete-result.schema.json" },
+    safety: "destructive",
+    idempotencyRequired: false,
+    offlineEligible: true,
+    cancelable: false,
+    defaultPriority: "high",
+    allowedPriorities: ["high"],
+    maxPayloadBytes: 4096,
+    maxResultBytes: 4096,
+    defaultTimeoutSeconds: 900,
+    maxQueueSeconds: 3600,
+    maxAttempts: 1,
+    requiresForeground: false,
+    requiresConfirmation: false,
+  };
+  manifest.capabilities = [{
+    name: "operations",
+    level: "required",
+    reason: "Invalid destructive policy.",
+    configuration: {
+      target: "platform-graphql",
+      realtimeTarget: "platform-graphql",
+      submitOperationName: "SubmitPlatformOperation",
+      getOperationName: "GetPlatformOperation",
+      listOperationName: "ListPlatformOperations",
+      streamOperationName: "StreamPlatformOperation",
+      operations: [operation],
+    },
+  }];
+  const result = validateModuleManifest(manifest);
+  assert.equal(result.valid, false);
+  assert.ok(result.issues.some((issue) => issue.code === "unsafe_operation_policy"));
 });
 
 test("validates content identity fields", () => {

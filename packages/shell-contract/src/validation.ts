@@ -169,6 +169,106 @@ function validateSyncCapability(configuration: unknown, path: string, issues: Va
   });
 }
 
+function validateOperationsCapability(configuration: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isJsonObject(configuration)) {
+    issues.push(error(path, "object_required", "operations configuration must be an object."));
+    return;
+  }
+  for (const key of [
+    "target",
+    "realtimeTarget",
+    "submitOperationName",
+    "getOperationName",
+    "listOperationName",
+    "streamOperationName",
+  ]) {
+    requiredString(configuration, key, path, issues);
+  }
+  for (const key of ["submitOperationName", "getOperationName", "listOperationName", "streamOperationName", "cancelOperationName", "retryOperationName"]) {
+    const candidate = configuration[key];
+    if (candidate !== undefined && (typeof candidate !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate))) {
+      issues.push(error(`${path}.${key}`, "invalid_value", `${key} must be a named GraphQL operation.`));
+    }
+  }
+  if (!Array.isArray(configuration.operations) || configuration.operations.length === 0) {
+    issues.push(error(`${path}.operations`, "array_required", "At least one durable operation declaration is required."));
+    return;
+  }
+  const priorities = new Set(["urgent", "high", "normal", "low", "bulk"]);
+  const safetyValues = new Set(["read", "idempotent-write", "destructive"]);
+  const seen = new Set<string>();
+  configuration.operations.forEach((candidate, index) => {
+    const operationPath = `${path}.operations[${index}]`;
+    if (!isJsonObject(candidate)) {
+      issues.push(error(operationPath, "object_required", "operation declaration must be an object."));
+      return;
+    }
+    for (const key of ["type", "version", "description", "handler", "operation", "safety", "defaultPriority"]) {
+      requiredString(candidate, key, operationPath, issues);
+    }
+    const type = typeof candidate.type === "string" ? candidate.type.trim() : "";
+    if (type && !/^[a-z0-9][a-z0-9._-]+$/.test(type)) {
+      issues.push(error(`${operationPath}.type`, "invalid_value", "Operation type must use lowercase contract-key characters."));
+    }
+    if (type && seen.has(type)) issues.push(error(`${operationPath}.type`, "duplicate", `Duplicate durable operation type: ${type}.`));
+    if (type) seen.add(type);
+    if (typeof candidate.version === "string" && !parseVersion(candidate.version)) {
+      issues.push(error(`${operationPath}.version`, "invalid_value", "Operation version must use semantic versioning."));
+    }
+    if (typeof candidate.handler === "string" && !/^[a-z0-9][a-z0-9._-]+$/.test(candidate.handler)) {
+      issues.push(error(`${operationPath}.handler`, "invalid_value", "Operation handler must use lowercase contract-key characters."));
+    }
+    if (typeof candidate.operation === "string" && !/^[a-z0-9][a-z0-9._-]+$/.test(candidate.operation)) {
+      issues.push(error(`${operationPath}.operation`, "invalid_value", "Backend operation must use lowercase contract-key characters."));
+    }
+    for (const key of ["requestSchema", "resultSchema"]) {
+      const schema = candidate[key];
+      if (!isJsonObject(schema) || typeof schema.uri !== "string" || !schema.uri.trim()) {
+        issues.push(error(`${operationPath}.${key}`, "schema_required", `${key} must reference a schema URI.`));
+      }
+    }
+    if (candidate.progressSchema !== undefined) {
+      const schema = candidate.progressSchema;
+      if (!isJsonObject(schema) || typeof schema.uri !== "string" || !schema.uri.trim()) {
+        issues.push(error(`${operationPath}.progressSchema`, "schema_required", "progressSchema must reference a schema URI."));
+      }
+    }
+    if (!safetyValues.has(String(candidate.safety))) {
+      issues.push(error(`${operationPath}.safety`, "invalid_value", "Unknown operation safety classification."));
+    }
+    if (!priorities.has(String(candidate.defaultPriority))) {
+      issues.push(error(`${operationPath}.defaultPriority`, "invalid_value", "Unknown default operation priority."));
+    }
+    if (!Array.isArray(candidate.allowedPriorities)
+      || candidate.allowedPriorities.length === 0
+      || candidate.allowedPriorities.some((priority) => !priorities.has(String(priority)))) {
+      issues.push(error(`${operationPath}.allowedPriorities`, "array_required", "At least one supported operation priority is required."));
+    } else if (!candidate.allowedPriorities.includes(String(candidate.defaultPriority))) {
+      issues.push(error(`${operationPath}.defaultPriority`, "invalid_value", "defaultPriority must be included in allowedPriorities."));
+    }
+    for (const key of ["idempotencyRequired", "offlineEligible", "cancelable", "requiresForeground", "requiresConfirmation"]) {
+      if (typeof candidate[key] !== "boolean") {
+        issues.push(error(`${operationPath}.${key}`, "boolean_required", `${key} must be a boolean.`));
+      }
+    }
+    for (const key of ["maxPayloadBytes", "maxResultBytes", "defaultTimeoutSeconds", "maxQueueSeconds", "maxAttempts"]) {
+      if (typeof candidate[key] !== "number" || !Number.isInteger(candidate[key]) || candidate[key] < 1) {
+        issues.push(error(`${operationPath}.${key}`, "positive_integer_required", `${key} must be a positive integer.`));
+      }
+    }
+    if (candidate.offlineEligible === true && candidate.idempotencyRequired !== true) {
+      issues.push(error(operationPath, "unsafe_operation_policy", "Offline-eligible operations must require idempotency."));
+    }
+    if (candidate.safety === "destructive" && (
+      candidate.offlineEligible !== false
+      || candidate.requiresForeground !== true
+      || candidate.requiresConfirmation !== true
+    )) {
+      issues.push(error(operationPath, "unsafe_operation_policy", "Destructive durable operations must be foreground-only, confirmed, and ineligible for offline submission."));
+    }
+  });
+}
+
 function parseVersion(value: string): [number, number, number] | null {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(value.trim());
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
@@ -215,6 +315,7 @@ export function validateModuleManifest(value: unknown): ValidationResult<ModuleM
     value.capabilities.forEach((candidate, index) => {
       if (!isJsonObject(candidate)) return;
       if (candidate.name === "sync") validateSyncCapability(candidate.configuration, `$.capabilities[${index}].configuration`, issues);
+      if (candidate.name === "operations") validateOperationsCapability(candidate.configuration, `$.capabilities[${index}].configuration`, issues);
     });
   }
   if (!isJsonObject(value.io)) issues.push(error("$.io", "object_required", "io must be an object."));

@@ -42,6 +42,12 @@ When a module uses `runtime.services.sync`, tools must generate all of the follo
 
 Do not place authorization, cookie, token, or API-key headers in an execution descriptor. Do not relabel a mutation as `read`, or change the runtime operation policy without publishing a corresponding manifest revision. A module should use `list()` to restore queue state after mount and `subscribe()` for subsequent changes.
 
+## Generating durable operation code
+
+Use `runtime.services.operations` only for backend work that has its own durable lifecycle after request acceptance. Generate the manifest operation declaration, request/result/progress schemas, idempotency behavior, queued/running/terminal UI, cancellation behavior, state restoration, realtime subscription, and a polling fallback as one coherent unit. Do not expose Kafka topics, consumer groups, reply topics, or broker credentials to module code.
+
+Offline-eligible operation submissions must first use `SyncService` with the same stable idempotency key. The local sync record is complete when the backend accepts the durable operation; the returned operation ID then owns all further progress and result tracking.
+
 ## Definition of conformance
 
 A module is conformant only when:

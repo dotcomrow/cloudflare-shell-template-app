@@ -8,8 +8,8 @@ export type CmsModuleMountContext = {
   moduleKey: string;
   props: CmsModuleProps;
   signal: AbortSignal;
-  /** Additive contract-v1 facade. Legacy fields remain available during migration. */
-  contractRuntime?: ShellRuntimeV1;
+  /** Contract-v1 facade for all privileged shell capabilities. */
+  contractRuntime: ShellRuntimeV1;
   environment: {
     cacheKey?: string;
     contentHash?: string;
@@ -17,15 +17,6 @@ export type CmsModuleMountContext = {
     graphql?: {
       httpUrl?: string;
       wsUrl?: string;
-      authToken?: string;
-    };
-    auth?: {
-      isAuthenticated?: boolean;
-      accessToken?: string;
-      idToken?: string;
-      refreshToken?: string;
-      expiresAt?: number | null;
-      profile?: Record<string, unknown> | null;
     };
   };
 };

@@ -48,13 +48,6 @@ type PageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
-const GRAPHQL_AUTH_TOKEN_STORAGE_KEYS = [
-  "suncoast.auth.access_token",
-  "suncoast.auth.token",
-  "suncoast.auth.bearer_token",
-  "mfe.preview.authToken",
-  "access_token",
-] as const;
 const AUTH_RUNTIME_ACCESS_TOKEN_STORAGE_KEY = "suncoast.auth.access_token";
 const ORIGINAL_REQUEST_URL_HEADER = "x-suncoast-original-request-url";
 
@@ -270,7 +263,6 @@ function resolveRuntimeGraphqlWsUrl(httpUrl: string): string {
 }
 
 function buildModuleRuntimeBootstrapScript(): string {
-  const tokenKeysJson = JSON.stringify(GRAPHQL_AUTH_TOKEN_STORAGE_KEYS);
   return `(function () {
   function ensureMfeBuildInfoRegistry() {
     if (!window.__SUNCOAST_MFE_BUILD_INFO__ || typeof window.__SUNCOAST_MFE_BUILD_INFO__ !== "object") {
@@ -316,127 +308,7 @@ function buildModuleRuntimeBootstrapScript(): string {
     };
   }
 
-  var root = document.getElementById("cms-root");
-  if (!root || !root.dataset) return;
-
-  var tokenStorageKeys = ${tokenKeysJson};
-
-  function normalize(value) {
-    return typeof value === "string" ? value.trim() : "";
-  }
-
-  function readFromStorage(storage) {
-    if (!storage) return "";
-    for (var i = 0; i < tokenStorageKeys.length; i += 1) {
-      var key = tokenStorageKeys[i];
-      try {
-        var value = normalize(storage.getItem(key));
-        if (value) return value;
-      } catch (_error) {}
-    }
-    return "";
-  }
-
-  function readToken() {
-    var globalAuth = window.__SUNCOAST_AUTH__;
-    if (globalAuth && typeof globalAuth.getAccessToken === "function") {
-      try {
-        var dynamicToken = normalize(globalAuth.getAccessToken());
-        if (dynamicToken) return dynamicToken;
-      } catch (_error) {}
-    }
-    if (globalAuth) {
-      var staticToken = normalize(globalAuth.accessToken);
-      if (staticToken) return staticToken;
-    }
-    var sessionToken = "";
-    var localToken = "";
-    try {
-      sessionToken = readFromStorage(window.sessionStorage);
-    } catch (_error) {}
-    if (sessionToken) {
-      return sessionToken;
-    }
-    try {
-      localToken = readFromStorage(window.localStorage);
-    } catch (_error) {}
-    return localToken;
-  }
-
-  function ensureRuntimeObject() {
-    if (!window.__SUNCOAST_RUNTIME__ || typeof window.__SUNCOAST_RUNTIME__ !== "object") {
-      window.__SUNCOAST_RUNTIME__ = {};
-    }
-    return window.__SUNCOAST_RUNTIME__;
-  }
-
-  function applyToken(token) {
-    var normalizedToken = normalize(token);
-    if (normalizedToken) {
-      root.dataset.graphqlAuthToken = normalizedToken;
-    } else {
-      delete root.dataset.graphqlAuthToken;
-    }
-
-    var runtime = ensureRuntimeObject();
-    var graphql = runtime.graphql && typeof runtime.graphql === "object" ? runtime.graphql : {};
-    graphql.httpUrl = normalize(root.dataset.graphqlHttpUrl);
-    graphql.wsUrl = normalize(root.dataset.graphqlWsUrl);
-    graphql.authToken = normalizedToken;
-    runtime.graphql = graphql;
-
-    var auth = runtime.auth && typeof runtime.auth === "object" ? runtime.auth : {};
-    auth.accessToken = normalizedToken;
-    auth.isLoggedIn = !!normalizedToken;
-    runtime.auth = auth;
-  }
-
-  function refreshToken() {
-    applyToken(readToken());
-  }
-
-  refreshToken();
-  window.addEventListener("focus", refreshToken);
-  window.addEventListener("storage", function (event) {
-    if (!event || !event.key) return;
-    if (tokenStorageKeys.indexOf(event.key) >= 0) {
-      refreshToken();
-    }
-  });
-  window.addEventListener("suncoast-auth-token", function (event) {
-    var token =
-      event &&
-      event.detail &&
-      typeof event.detail.token === "string" ? event.detail.token : "";
-    applyToken(token);
-  });
-  window.addEventListener("suncoast-auth-state", function (event) {
-    var detail = event && event.detail && typeof event.detail === "object" ? event.detail : null;
-    if (!detail) return;
-    var token = normalize(typeof detail.accessToken === "string" ? detail.accessToken : "");
-    applyToken(token);
-    var runtime = ensureRuntimeObject();
-    var auth = runtime.auth && typeof runtime.auth === "object" ? runtime.auth : {};
-    auth.isLoggedIn = !!detail.isLoggedIn;
-    auth.status = normalize(typeof detail.status === "string" ? detail.status : "");
-    auth.accessToken = token;
-    auth.idToken = normalize(typeof detail.idToken === "string" ? detail.idToken : "");
-    auth.refreshToken = normalize(typeof detail.refreshToken === "string" ? detail.refreshToken : "");
-    auth.expiresAt = typeof detail.expiresAt === "number" ? detail.expiresAt : null;
-    auth.profile = detail.profile && typeof detail.profile === "object" ? detail.profile : null;
-    auth.user = auth.profile;
-    runtime.auth = auth;
-  });
-  window.__SUNCOAST_SET_AUTH_TOKEN__ = function (token) {
-    var normalizedToken = typeof token === "string" ? token : "";
-    applyToken(normalizedToken);
-    var globalAuth = window.__SUNCOAST_AUTH__;
-    if (globalAuth && typeof globalAuth.setTokens === "function") {
-      try {
-        globalAuth.setTokens({ access_token: normalizedToken });
-      } catch (_error) {}
-    }
-  };
+  mergeBuildInfoFromMfeRegistry();
 })();`;
 }
 

@@ -4,7 +4,7 @@ import { decodeModuleProps, normalizeModuleProps } from "./contract";
 import type { CmsModuleDefinition, CmsModuleStyleSpec } from "./contract";
 import { getCmsModuleDefinition } from "./registry";
 import { readClientCspNonce } from "@lib/csp/nonce";
-import { createClientLogger, summarizeAuthStateForLog } from "@lib/cms/logging";
+import { createClientLogger } from "@lib/cms/logging";
 import { createShellRuntimeV1 } from "./shell-runtime-v1";
 
 type MountedModule = {
@@ -460,165 +460,15 @@ function reportModuleMountError(
   reportShellModuleError(error, moduleKey, "mount", details);
 }
 
-function asBoolean(value: unknown): boolean {
-  if (typeof value === "boolean") {
-    return value;
-  }
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase();
-    if (["1", "true", "yes", "on"].includes(normalized)) {
-      return true;
-    }
-    if (["0", "false", "no", "off"].includes(normalized)) {
-      return false;
-    }
-  }
-  return false;
-}
-
-function asNumber(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  return null;
-}
-
-function safeCallString(value: unknown, receiver: unknown): string {
-  if (typeof value !== "function") {
-    return "";
-  }
-  try {
-    return asString(value.call(receiver) as string | undefined);
-  } catch {
-    return "";
-  }
-}
-
-function safeCallBoolean(value: unknown, receiver: unknown): boolean {
-  if (typeof value !== "function") {
-    return false;
-  }
-  try {
-    return asBoolean(value.call(receiver));
-  } catch {
-    return false;
-  }
-}
-
-type RuntimeGraphqlConfig = {
-  httpUrl?: string;
-  wsUrl?: string;
-  authToken?: string;
-};
-
-type RuntimeAuthConfig = {
-  isAuthenticated?: boolean;
-  accessToken?: string;
-  idToken?: string;
-  refreshToken?: string;
-  expiresAt?: number | null;
-  profile?: Record<string, unknown> | null;
-};
-
-function asRecord(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-  return value as Record<string, unknown>;
-}
-
-function readGraphqlFromRuntimeGlobal(): RuntimeGraphqlConfig {
-  if (typeof window === "undefined") {
-    return {};
-  }
-
-  const runtime = asRecord(
-    (window as Window & { __SUNCOAST_RUNTIME__?: unknown }).__SUNCOAST_RUNTIME__,
-  );
-  const graphql = asRecord(runtime.graphql);
-
-  return {
-    httpUrl: asString(typeof graphql.httpUrl === "string" ? graphql.httpUrl : undefined),
-    wsUrl: asString(typeof graphql.wsUrl === "string" ? graphql.wsUrl : undefined),
-    authToken: asString(typeof graphql.authToken === "string" ? graphql.authToken : undefined),
-  };
-}
-
-function readAuthFromRuntimeGlobal(): RuntimeAuthConfig {
-  if (typeof window === "undefined") {
-    return {};
-  }
-
-  const runtime = asRecord(
-    (window as Window & { __SUNCOAST_RUNTIME__?: unknown }).__SUNCOAST_RUNTIME__,
-  );
-  const runtimeAuth = asRecord(runtime.auth);
-  const globalAuth = asRecord((window as Window & { __SUNCOAST_AUTH__?: unknown }).__SUNCOAST_AUTH__);
-
-  const globalProfile = asRecord(globalAuth.profile);
-  const runtimeProfile = asRecord(runtimeAuth.profile);
-  const profile = Object.keys(runtimeProfile).length > 0
-    ? runtimeProfile
-    : (Object.keys(globalProfile).length > 0 ? globalProfile : null);
-
-  const globalGetAccessToken = globalAuth.getAccessToken;
-  const globalGetIdToken = globalAuth.getIdToken;
-  const globalGetRefreshToken = globalAuth.getRefreshToken;
-  const globalIsLoggedIn = globalAuth.isLoggedIn;
-
-  const accessToken =
-    asString(typeof runtimeAuth.accessToken === "string" ? runtimeAuth.accessToken : undefined)
-    || asString(typeof globalAuth.accessToken === "string" ? globalAuth.accessToken : undefined)
-    || safeCallString(globalGetAccessToken, globalAuth);
-  const idToken =
-    asString(typeof runtimeAuth.idToken === "string" ? runtimeAuth.idToken : undefined)
-    || safeCallString(globalGetIdToken, globalAuth);
-  const refreshToken =
-    asString(typeof runtimeAuth.refreshToken === "string" ? runtimeAuth.refreshToken : undefined)
-    || safeCallString(globalGetRefreshToken, globalAuth);
-  const isAuthenticated =
-    asBoolean(runtimeAuth.isLoggedIn) ||
-    asBoolean(runtimeAuth.isAuthenticated) ||
-    safeCallBoolean(globalIsLoggedIn, globalAuth) ||
-    asBoolean(globalIsLoggedIn);
-
-  return {
-    isAuthenticated: isAuthenticated || Boolean(accessToken),
-    accessToken: accessToken || undefined,
-    idToken: idToken || undefined,
-    refreshToken: refreshToken || undefined,
-    expiresAt: asNumber(runtimeAuth.expiresAt),
-    profile: profile ? profile : null,
-  };
-}
-
 function readEnvironment() {
   const cmsRoot = document.getElementById("cms-root");
-  const globalGraphql = readGraphqlFromRuntimeGlobal();
-  const globalAuth = readAuthFromRuntimeGlobal();
   const environment = {
     cacheKey: asString(cmsRoot?.dataset.cacheKey),
     contentHash: asString(cmsRoot?.dataset.contentHash),
     source: asString(cmsRoot?.dataset.source),
     graphql: {
-      httpUrl: asString(cmsRoot?.dataset.graphqlHttpUrl) || globalGraphql.httpUrl,
-      wsUrl: asString(cmsRoot?.dataset.graphqlWsUrl) || globalGraphql.wsUrl,
-      authToken:
-        asString(cmsRoot?.dataset.graphqlAuthToken) || globalGraphql.authToken,
-    },
-    auth: {
-      isAuthenticated: globalAuth.isAuthenticated,
-      accessToken: globalAuth.accessToken,
-      idToken: globalAuth.idToken,
-      refreshToken: globalAuth.refreshToken,
-      expiresAt: globalAuth.expiresAt,
-      profile: globalAuth.profile ?? null,
+      httpUrl: asString(cmsRoot?.dataset.graphqlHttpUrl),
+      wsUrl: asString(cmsRoot?.dataset.graphqlWsUrl),
     },
   };
   if (!hasLoggedEnvironmentSnapshot) {
@@ -630,9 +480,7 @@ function readEnvironment() {
       graphql: {
         hasHttpUrl: Boolean(environment.graphql.httpUrl),
         hasWsUrl: Boolean(environment.graphql.wsUrl),
-        hasAuthToken: Boolean(environment.graphql.authToken),
       },
-      auth: summarizeAuthStateForLog(environment.auth as unknown as Record<string, unknown>),
     });
   }
   return environment;

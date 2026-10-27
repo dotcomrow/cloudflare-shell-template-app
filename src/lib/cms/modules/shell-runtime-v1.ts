@@ -64,7 +64,6 @@ type LegacyEnvironment = {
   graphql?: {
     httpUrl?: string;
     wsUrl?: string;
-    authToken?: string;
   };
 };
 
@@ -464,17 +463,14 @@ function gatewayTokenExchangeUrl(gatewayUrl: string, configuredPath?: string): s
 }
 
 async function platformGraphqlAccessToken(
-  environment: LegacyEnvironment,
   signal: AbortSignal,
 ): Promise<string> {
   const auth = getSuncoastAuth();
   await auth.ensureFreshToken(30);
   const sourceToken = auth.getAccessToken();
-  const configuredGraphqlToken = asString(environment.graphql?.authToken);
 
   if (!sourceToken) {
     platformGraphqlCredentialCache = null;
-    if (tokenContainsHasuraClaims(configuredGraphqlToken)) return configuredGraphqlToken;
     return "";
   }
   if (tokenContainsHasuraClaims(sourceToken)) {
@@ -575,10 +571,9 @@ async function platformGraphqlAccessToken(
 
 async function targetAccessToken(
   target: string,
-  environment: LegacyEnvironment,
   signal: AbortSignal,
 ): Promise<string> {
-  if (target === "platform-graphql") return platformGraphqlAccessToken(environment, signal);
+  if (target === "platform-graphql") return platformGraphqlAccessToken(signal);
   const auth = getSuncoastAuth();
   await auth.ensureFreshToken(30);
   return auth.getAccessToken();
@@ -620,14 +615,14 @@ function createHttpService(
           return { response, data: await parseResponseBody(response) };
         };
 
-        const accessToken = await targetAccessToken(request.target, environment, linked.signal);
+        const accessToken = await targetAccessToken(request.target, linked.signal);
         let attempt = await execute(accessToken);
         if (
           request.target === "vm-statistics"
           && attempt.response.status === 401
           && isGraviteeUpstreamAuthenticationFailure(attempt.data)
         ) {
-          const exchangedToken = await platformGraphqlAccessToken(environment, linked.signal);
+          const exchangedToken = await platformGraphqlAccessToken(linked.signal);
           if (exchangedToken && exchangedToken !== accessToken) {
             log.info("http_credential_exchange_retry", { target: request.target });
             attempt = await execute(exchangedToken);

@@ -16,7 +16,7 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 
 ### ShellRuntimeV1 compatibility facade
 
-Every browser-mounted CMS module now receives an additive `contractRuntime` field implementing `ShellRuntimeV1` from `@dotcomrow/shell-contract`. Existing globals, raw legacy mount environment fields, module definitions, and registry exports remain available during the migration window.
+Every browser-mounted CMS module receives a `contractRuntime` field implementing `ShellRuntimeV1` from `@dotcomrow/shell-contract`. Privileged capabilities and authentication are available only through this facade; raw credentials are not exposed through DOM attributes, browser globals, events, or the legacy mount environment.
 
 The facade currently provides:
 
@@ -38,7 +38,7 @@ Remote MFEs receive a child runtime whose module identity matches the registry m
 
 The generic remote loader also supplies the resolved registry origin as the child runtime's `module-registry` HTTP target. Remote modules can therefore call the registry through `runtime.services.http` without receiving or attaching bearer tokens themselves.
 
-The `platform-graphql` target is credentialed entirely by the shell. Before a contract GraphQL request, the shell refreshes the login session, reuses a current Hasura-capable token when available, or exchanges the login token through the configured auth gateway for a short-lived token containing Hasura claims. Exchanged credentials remain inside the shell runtime and are never returned to the MFE. Exchange configuration failures are reported as an unavailable capability before the GraphQL request begins so dual-stack modules can use their temporary compatibility path; authentication, authorization, exchange-service, and GraphQL failures are not replayed.
+The `platform-graphql` target is credentialed entirely by the shell. Before a contract GraphQL request, the shell refreshes the login session, reuses a current Hasura-capable token when available, or exchanges the login token through the configured auth gateway for a short-lived token containing Hasura claims. Exchanged credentials remain inside the shell runtime and are never returned to the MFE. Exchange configuration failures are reported as an unavailable capability before the GraphQL request begins; authentication, authorization, exchange-service, and GraphQL failures are not replayed.
 
 Remote internal-operation modules also receive a host-resolved `vm-statistics` HTTP target. VM snapshot/system requests use shell-owned credential attachment, including the existing bounded Hasura exchange retry for the specific Gravitee upstream-401 response. VM-statistics and runtime-status Hasura actions use the same `platform-graphql` service boundary. The shell never returns either source or exchanged credentials to the MFE.
 
@@ -769,7 +769,7 @@ Auth/JWKS defaults:
 
 ## Browser Login Runtime
 
-The shell now exposes a browser auth runtime for both in-shell components and MFEs:
+The shell owns the browser auth runtime. In-shell components use it directly, while MFEs use the token-free auth and credentialed-network services in `ShellRuntimeV1`:
 
 - Floating profile button is rendered beside the widget dock.
 - Guest state uses a default profile silhouette icon.
@@ -783,22 +783,14 @@ The shell now exposes a browser auth runtime for both in-shell components and MF
 - Shell runtime enforces token-expiry logout at `exp` time (same auth logout flow as profile-menu sign-out), even if the modal is not visible.
 - Browser auth writes a shared hint cookie (`suncoast_auth_present`) on `*.suncoast.systems` so sibling apps can auto-bootstrap sign-in and local sign-out sync when users move between apps.
 
-Global API for MFEs:
+MFE authentication API:
 
-- `window.__SUNCOAST_AUTH__.isLoggedIn()`
-- `window.__SUNCOAST_AUTH__.getState()`
-- `window.__SUNCOAST_AUTH__.getAccessToken()`
-- `window.__SUNCOAST_AUTH__.getRefreshToken()`
-- `window.__SUNCOAST_AUTH__.getProfile()`
-- `window.__SUNCOAST_AUTH__.login()` / `logout()`
-- `window.__SUNCOAST_AUTH__.refreshSession(force?)`
-- `window.__SUNCOAST_AUTH__.ensureFreshToken(minValiditySeconds?)`
-- `window.__SUNCOAST_AUTH__.updateToken(minValiditySeconds?)`
-- `window.__SUNCOAST_AUTH__.refreshAccessToken(minValiditySeconds?)`
-- `window.__SUNCOAST_AUTH__.refreshToken(minValiditySeconds?)`
-- `window.__SUNCOAST_AUTH__.subscribe(listener)`
+- `runtime.services.auth.getSnapshot()` returns token-free identity, roles, permissions, and session metadata.
+- `runtime.services.auth.subscribe(listener)` observes identity changes without exposing credentials.
+- `runtime.services.auth.requestSignIn()` / `requestSignOut()` delegate session lifecycle to the shell.
+- `runtime.services.http` and `runtime.services.graphql` attach shell-owned credentials only for manifest-authorized targets.
 
-Runtime snapshot also lives at `window.__SUNCOAST_RUNTIME__.auth`.
+The compatibility snapshot at `window.__SUNCOAST_RUNTIME__.auth` is token-free and exists for shell observability only. It is not an MFE integration contract.
 
 MFE module access props (for `mfe-generic-remote`):
 

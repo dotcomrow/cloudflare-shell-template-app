@@ -30,7 +30,6 @@ const SESSION_KEY_OAUTH_STATE = "suncoast.auth.oauth_state";
 const SESSION_KEY_RETURN_TO = "suncoast.auth.return_to";
 
 const AUTH_STATE_EVENT = "suncoast-auth-state";
-const AUTH_TOKEN_EVENT = "suncoast-auth-token";
 const AUTH_LOGOUT_EVENT = "auth-logout";
 const AUTH_LOGOUT_EVENT_LEGACY = "suncoast-auth-logout";
 const RUNTIME_DEVICE_PROFILE_EVENT = "suncoast-runtime-device-profile";
@@ -47,9 +46,6 @@ const SHARED_AUTH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 type RuntimeAuthSnapshot = {
   isLoggedIn: boolean;
   status: AuthState["status"];
-  accessToken: string;
-  idToken: string;
-  refreshToken: string;
   expiresAt: number | null;
   profile: AuthProfile | null;
   user: AuthProfile | null;
@@ -257,10 +253,8 @@ type AuthStore = {
 };
 
 type WindowWithSuncoast = Window & {
-  __SUNCOAST_AUTH__?: SuncoastAuthApi;
   __SUNCOAST_RUNTIME__?: {
     auth?: RuntimeAuthSnapshot;
-    authApi?: SuncoastAuthApi;
     deviceProfile?: RuntimeDeviceProfile;
     displayProfile?: RuntimeDeviceProfile;
     getDeviceProfile?: () => RuntimeDeviceProfile;
@@ -281,6 +275,7 @@ const defaultState: AuthState = {
 };
 
 let authStore: AuthStore | null = null;
+let authApiSingleton: SuncoastAuthApi | null = null;
 const log = createClientLogger("auth-runtime");
 const RUNTIME_DEVICE_PROFILE_ASYNC_TTL_MS = 30_000;
 
@@ -739,9 +734,6 @@ function toAuthSnapshot(state: AuthState): RuntimeAuthSnapshot {
   return {
     isLoggedIn: state.isAuthenticated,
     status: state.status,
-    accessToken: state.accessToken,
-    idToken: state.idToken,
-    refreshToken: state.refreshToken,
     expiresAt: state.expiresAt,
     profile: state.profile,
     user: state.profile,
@@ -1253,7 +1245,7 @@ function readCapabilitiesProfile(): RuntimeCapabilityProfile {
     }
   };
 
-  const has = <T extends unknown>(value: T): boolean => value !== undefined && value !== null;
+  const has = (value: unknown): boolean => value !== undefined && value !== null;
 
   const nav = navigator;
   const serviceWorker = (nav as { serviceWorker?: unknown }).serviceWorker as Record<string, unknown> | undefined;
@@ -1325,6 +1317,7 @@ function readPerformanceProfile(): RuntimePerformanceProfile {
       for (let i = 0; i < iterations; i += 1) {
         value += Math.sqrt(i);
       }
+      void value;
       const elapsed = performance.now() - start;
       if (elapsed <= 0) {
         return undefined;
@@ -1721,9 +1714,6 @@ function updateRuntimeGlobal(state: AuthState): void {
   target.__SUNCOAST_RUNTIME__.displayProfile = deviceProfile;
   target.__SUNCOAST_RUNTIME__.getDeviceProfile = getRuntimeDeviceProfileSnapshot;
   target.__SUNCOAST_RUNTIME__.getDisplayProfile = getRuntimeDisplayProfileSnapshot;
-  if (target.__SUNCOAST_AUTH__) {
-    target.__SUNCOAST_RUNTIME__.authApi = target.__SUNCOAST_AUTH__;
-  }
 
   emitRuntimeDeviceProfileEvent(deviceProfile);
 }
@@ -1737,7 +1727,7 @@ function notifyListeners(state: AuthState): void {
   });
 }
 
-function dispatchAuthEvents(previousAccessToken: string, state: AuthState): void {
+function dispatchAuthEvents(state: AuthState): void {
   if (typeof window === "undefined") {
     return;
   }
@@ -1747,24 +1737,11 @@ function dispatchAuthEvents(previousAccessToken: string, state: AuthState): void
       detail: {
         isLoggedIn: state.isAuthenticated,
         status: state.status,
-        accessToken: state.accessToken,
-        idToken: state.idToken,
-        refreshToken: state.refreshToken,
         expiresAt: state.expiresAt,
         profile: state.profile,
       },
     }),
   );
-
-  if (state.accessToken !== previousAccessToken) {
-    window.dispatchEvent(
-      new CustomEvent(AUTH_TOKEN_EVENT, {
-        detail: {
-          token: state.accessToken,
-        },
-      }),
-    );
-  }
 }
 
 function dispatchLogoutEvent(localOnly: boolean): void {
@@ -1792,11 +1769,8 @@ function applyState(partial: Partial<AuthState>, shouldPersist = true): AuthStat
   next.isAuthenticated = isAccessTokenUsable(next.accessToken, next.expiresAt);
   authStore.state = next;
 
-  if (typeof window !== "undefined") {
-    const globalAuth = (window as WindowWithSuncoast).__SUNCOAST_AUTH__;
-    if (globalAuth) {
-      globalAuth.accessToken = next.accessToken;
-    }
+  if (authApiSingleton) {
+    authApiSingleton.accessToken = next.accessToken;
   }
 
   if (shouldPersist && typeof window !== "undefined") {
@@ -1806,7 +1780,7 @@ function applyState(partial: Partial<AuthState>, shouldPersist = true): AuthStat
   writeSharedAuthHintCookie(next.isAuthenticated);
   updateRuntimeGlobal(next);
   notifyListeners(next);
-  dispatchAuthEvents(previous.accessToken, next);
+  dispatchAuthEvents(next);
   log.debug("state_applied", {
     shouldPersist,
     previous: summarizeAuthStateForLog(previous as unknown as Record<string, unknown>),
@@ -1956,8 +1930,8 @@ function configureStore(config: Partial<AuthRuntimeConfig>): AuthRuntimeConfig {
     ...config,
   });
   store.config = merged;
-  if (typeof window !== "undefined" && (window as WindowWithSuncoast).__SUNCOAST_AUTH__) {
-    (window as WindowWithSuncoast).__SUNCOAST_AUTH__!.config = merged;
+  if (authApiSingleton) {
+    authApiSingleton.config = merged;
   }
   log.info("config_updated", {
     config: summarizeAuthConfigForLog(merged as unknown as Record<string, unknown>),
@@ -2718,22 +2692,21 @@ export function ensureSuncoastAuth(config?: Partial<AuthRuntimeConfig>): Suncoas
 
   syncStateFromStorage();
   writeSharedAuthHintCookie(store.state.isAuthenticated);
-  const currentWindow = window as WindowWithSuncoast;
-  if (!currentWindow.__SUNCOAST_AUTH__) {
-    currentWindow.__SUNCOAST_AUTH__ = createApi();
+  if (!authApiSingleton) {
+    authApiSingleton = createApi();
   } else {
-    currentWindow.__SUNCOAST_AUTH__.config = store.config;
-    currentWindow.__SUNCOAST_AUTH__.accessToken = store.state.accessToken;
+    authApiSingleton.config = store.config;
+    authApiSingleton.accessToken = store.state.accessToken;
   }
 
   installRuntimeDeviceProfileListeners();
   updateRuntimeGlobal(store.state);
-  dispatchAuthEvents(store.state.accessToken, store.state);
+  dispatchAuthEvents(store.state);
   log.debug("ensure_auth_ready", {
     config: summarizeAuthConfigForLog(store.config as unknown as Record<string, unknown>),
     state: summarizeAuthStateForLog(store.state as unknown as Record<string, unknown>),
   });
-  return currentWindow.__SUNCOAST_AUTH__;
+  return authApiSingleton;
 }
 
 export function getSuncoastAuth(): SuncoastAuthApi {

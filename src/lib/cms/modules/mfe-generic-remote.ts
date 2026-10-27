@@ -10,13 +10,11 @@ import type {
   ModuleManifestV1,
   ShellRuntimeV1,
 } from "@dotcomrow/shell-contract";
-import { hasRequiredRole } from "../../auth/roles";
 import type { CmsModuleDefinition, CmsModuleMountContext, CmsModuleProps } from "./contract";
 import { createShellRuntimeV1 } from "./shell-runtime-v1";
 import { normalizeModuleProps } from "./contract";
 import {
   createClientLogger,
-  summarizeAuthStateForLog,
   summarizeUrlForLog,
 } from "@lib/cms/logging";
 import { ensureModuleStyles, releaseModuleStyles } from "./runtime";
@@ -927,16 +925,17 @@ function isAuthorizedForModule(
     return { ok: true, message: "", hide: false };
   }
 
-  const accessToken = asString(context.environment.auth?.accessToken);
-  const idToken = asString(context.environment.auth?.idToken);
-  const isAuthenticated =
-    Boolean(context.environment.auth?.isAuthenticated)
-    || Boolean(accessToken || idToken);
+  const authSnapshot = context.contractRuntime.services.auth.getSnapshot();
+  const authSummary = {
+    status: authSnapshot?.status ?? "unavailable",
+    roleCount: authSnapshot?.roles.length ?? 0,
+    permissionCount: authSnapshot?.permissions.length ?? 0,
+  };
 
-  if (!isAuthenticated) {
+  if (authSnapshot.status !== "authenticated") {
     log.warn("module_access_denied_not_authenticated", {
       registryKey: moduleProps.registryKey,
-      auth: summarizeAuthStateForLog(context.environment.auth as unknown as Record<string, unknown>),
+      auth: authSummary,
     });
     return {
       ok: false,
@@ -982,13 +981,17 @@ function isAuthorizedForModule(
     return { ok: true, message: "", hide: false };
   }
 
-  if (!hasRequiredRole(requiredRole, accessToken, idToken)) {
+  const normalizedRequiredRole = requiredRole.toLowerCase();
+  const hasRequiredRole = authSnapshot.roles.some(
+    (role) => role.trim().toLowerCase() === normalizedRequiredRole,
+  );
+  if (!hasRequiredRole) {
     log.warn("module_access_denied_missing_role", {
       registryKey: moduleProps.registryKey,
       requiredRole,
       requiredRoleSource: moduleProps.requiredRoleSource,
       hideWhenUnauthorized: moduleProps.hideWhenUnauthorized,
-      auth: summarizeAuthStateForLog(context.environment.auth as unknown as Record<string, unknown>),
+      auth: authSummary,
     });
     return {
       ok: false,
@@ -1094,9 +1097,7 @@ function createRemoteContractRuntime(
   return createShellRuntimeV1({
     moduleKey: moduleProps.registryKey,
     moduleVersion,
-    instanceId: context.contractRuntime?.module.instanceId
-      ? `${context.contractRuntime.module.instanceId}:${moduleProps.registryKey}`
-      : `${moduleProps.registryKey}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
+    instanceId: `${context.contractRuntime.module.instanceId}:${moduleProps.registryKey}`,
     signal: context.signal,
     environment: context.environment,
     targets: {

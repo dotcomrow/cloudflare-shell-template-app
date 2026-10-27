@@ -23,7 +23,6 @@ import type {
   NavigationTarget,
   NetworkSnapshot,
   NotificationContext,
-  RealtimeSubscription,
   ShellRuntimeV1,
   ShellServices,
 } from "@dotcomrow/shell-contract";
@@ -52,6 +51,11 @@ import {
   createShellUpdateService,
   shellUpdateSupported,
 } from "./shell-update-service";
+import {
+  createShellRealtimeService,
+  parseShellRealtimeCapabilityPolicy,
+  shellRealtimeSupported,
+} from "./shell-realtime-service";
 
 type LegacyEnvironment = {
   cacheKey?: string;
@@ -74,6 +78,8 @@ export type CreateShellRuntimeV1Input = {
   targets?: Record<string, string>;
   /** Manifest-declared synchronization limits and operation allowlist. */
   syncPolicy?: JsonObject;
+  /** Manifest-declared realtime targets, transports, channels, and connection limits. */
+  realtimePolicy?: JsonObject;
 };
 
 type BrowserNotificationState = {
@@ -985,15 +991,16 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     graphql,
     telemetry,
   });
+  const realtimePolicy = parseShellRealtimeCapabilityPolicy(input.realtimePolicy);
   return {
     auth,
     http,
     graphql,
-    realtime: {
-      async subscribe<TPayload extends JsonValue = JsonValue>(): Promise<ContractResult<RealtimeSubscription<TPayload>>> {
-        return failure("CAPABILITY_UNAVAILABLE", "Realtime is not enabled in the ShellRuntimeV1 compatibility facade.");
-      },
-    },
+    realtime: createShellRealtimeService({
+      signal: input.signal,
+      policy: realtimePolicy,
+      resolveTargetBaseUrl: (target) => targetBaseUrl(target, input.environment, input.targets),
+    }),
     storage: createShellStorageService({
       signal: input.signal,
       scope: {
@@ -1091,9 +1098,14 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
   };
 }
 
-function capabilities(targets?: Record<string, string>, syncPolicySource?: JsonObject): CapabilityGrant[] {
+function capabilities(
+  targets?: Record<string, string>,
+  syncPolicySource?: JsonObject,
+  realtimePolicySource?: JsonObject,
+): CapabilityGrant[] {
   const browser = typeof window !== "undefined";
   const syncPolicy = parseShellSyncCapabilityPolicy(syncPolicySource);
+  const realtimePolicy = parseShellRealtimeCapabilityPolicy(realtimePolicySource);
   const httpTargets = Array.from(new Set([
     "shell",
     "platform-graphql",
@@ -1140,7 +1152,23 @@ function capabilities(targets?: Record<string, string>, syncPolicySource?: JsonO
     { name: "navigation", available: browser, version: "1.0.0" },
     { name: "network", available: browser, version: "1.0.0" },
     { name: "notifications", available: browser && "Notification" in window, version: "1.0.0" },
-    { name: "realtime", available: false, version: "1.0.0", reason: "Compatibility facade does not own existing module sockets yet." },
+    {
+      name: "realtime",
+      available: shellRealtimeSupported(realtimePolicy),
+      version: "1.0.0",
+      ...(!shellRealtimeSupported(realtimePolicy) ? {
+        reason: realtimePolicy.subscriptions.length === 0
+          ? "The module manifest does not declare an allowed realtime subscription."
+          : "The declared realtime transport is unavailable in this browser.",
+      } : {}),
+      limits: {
+        subscriptions: realtimePolicy.subscriptions,
+        maxSubscriptions: realtimePolicy.maxSubscriptions,
+        maxPayloadBytes: realtimePolicy.maxPayloadBytes,
+        reconnect: realtimePolicy.reconnect,
+        credentialOwner: "shell",
+      },
+    },
     {
       name: "storage",
       available: shellStorageSupported(),
@@ -1213,7 +1241,7 @@ export function createShellRuntimeV1(input: CreateShellRuntimeV1Input): ShellRun
       moduleVersion: input.moduleVersion,
       instanceId: input.instanceId,
     },
-    capabilities: capabilities(input.targets, input.syncPolicy),
+    capabilities: capabilities(input.targets, input.syncPolicy, input.realtimePolicy),
     services: createServices(input),
     signal: input.signal,
   };

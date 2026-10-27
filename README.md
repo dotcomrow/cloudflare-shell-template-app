@@ -34,7 +34,7 @@ Shell updates use a single waiting service worker rather than activating in the 
 
 The storage backend uses IndexedDB transactions, applies optimistic record versions and TTLs, and scopes records by app, site, release channel, module instance, and authenticated subject. It imports the prior `localStorage` contract namespace once per scope without using it as a runtime fallback, and purges private IndexedDB and legacy records from the prior user scope on logout or user change. `sensitive` records remain network-only and are rejected rather than persisted.
 
-Remote MFEs receive a child runtime whose module identity matches the registry module, rather than the generic remote-loader module. The current legacy mount contract receives the same runtime through `context.contractRuntime`, allowing MFEs to migrate service by service without changing their existing entry export.
+Remote MFEs receive a child runtime whose module identity matches the registry module, rather than the generic remote-loader module. The loader requires a valid module manifest and contract-native `ModuleDefinitionV1`; legacy registry exports and mount adapters are rejected.
 
 The generic remote loader also supplies the resolved registry origin as the child runtime's `module-registry` HTTP target. Remote modules can therefore call the registry through `runtime.services.http` without receiving or attaching bearer tokens themselves.
 
@@ -392,19 +392,20 @@ The internal and external shell service clients must both be allowed to exchange
 tokens to the `graphql-api` audience, and the resulting token must have Hasura
 role `user`, because these actions are permissioned for that role.
 
-MFEs can test browser notification support without prompting the user:
+MFEs test browser notification support through the shell contract without prompting the user:
 
 ```js
-const support = window.__SUNCOAST_BROWSER_NOTIFICATIONS__?.getSupport();
-if (support?.fallback_required) {
-  // Route the message through the product fallback for support.fallback_reason.
+const result = await runtime.services.notifications.getContext();
+if (!result.ok || !result.value.available) {
+  // Use the product's declared non-push delivery policy.
 }
 ```
 
-The same support payload is also emitted on the `suncoast-browser-notifications`
-event as `event.detail.support`. Browser push delivery is not fully internal:
-the platform stores subscriptions and signs sends with VAPID, but delivery goes
-through the browser vendor push endpoint in each subscription.
+The notification runtime and service-worker registration are shell-private; no
+notification browser global or compatibility event is exposed to MFEs. Browser
+push delivery is not fully internal: the platform stores subscriptions and signs
+sends with VAPID, but delivery goes through the browser vendor push endpoint in
+each subscription.
 
 ## Deployment Model
 
@@ -790,7 +791,7 @@ MFE authentication API:
 - `runtime.services.auth.requestSignIn()` / `requestSignOut()` delegate session lifecycle to the shell.
 - `runtime.services.http` and `runtime.services.graphql` attach shell-owned credentials only for manifest-authorized targets.
 
-The compatibility snapshot at `window.__SUNCOAST_RUNTIME__.auth` is token-free and exists for shell observability only. It is not an MFE integration contract.
+Authentication and device information remain shell-private. MFEs receive only token-free identity and device snapshots through `ShellRuntimeV1` services.
 
 MFE module access props (for `mfe-generic-remote`):
 

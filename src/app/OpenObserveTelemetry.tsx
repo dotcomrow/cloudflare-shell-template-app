@@ -14,6 +14,10 @@ import {
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthProfile, AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import { createClientLogger } from "@lib/cms/logging";
+import {
+  getMfeBuildInfo,
+  installMfeRuntimeErrorReporter,
+} from "@lib/telemetry/mfe-runtime";
 
 type OpenObserveTelemetryProps = {
   authConfig: AuthRuntimeConfig;
@@ -41,22 +45,9 @@ type OpenObserveContextApi = {
 
 const log = createClientLogger("openobserve-telemetry");
 
-type SuncoastMfeBuildInfo = {
-  moduleKey?: string;
-  moduleVersion?: string;
-  buildVersion?: string;
-  buildCommit?: string;
-  buildTimestamp?: string;
-  buildMode?: string;
-};
-
 type WindowWithOpenObserve = Window & {
   OO_LOGS?: typeof openobserveLogs;
   OO_RUM?: typeof openobserveRum;
-  __SUNCOAST_GET_MFE_BUILD_INFO__?: (
-    moduleKey?: string,
-  ) => SuncoastMfeBuildInfo | Record<string, SuncoastMfeBuildInfo> | null;
-  __SUNCOAST_REPORT_MFE_ERROR__?: (error: unknown, context?: Record<string, unknown>) => void;
   openobserveLogs?: typeof openobserveLogs;
   openobserveRum?: typeof openobserveRum;
 };
@@ -251,28 +242,6 @@ function findMfeBundleContext(value: unknown):
   };
 }
 
-function readMfeBuildInfo(moduleKey: string): SuncoastMfeBuildInfo | null {
-  if (typeof window === "undefined" || !moduleKey) {
-    return null;
-  }
-
-  const lookup = (window as WindowWithOpenObserve).__SUNCOAST_GET_MFE_BUILD_INFO__;
-  if (typeof lookup !== "function") {
-    return null;
-  }
-
-  try {
-    const match = lookup(moduleKey);
-    const record = asRecord(match);
-    if (!record || !asNonEmptyString(record.moduleKey)) {
-      return null;
-    }
-    return record as SuncoastMfeBuildInfo;
-  } catch {
-    return null;
-  }
-}
-
 function buildMfeTelemetryContext(context: Record<string, unknown>): Record<string, unknown> {
   const moduleKey = firstNonEmptyString(
     context.moduleKey,
@@ -281,7 +250,7 @@ function buildMfeTelemetryContext(context: Record<string, unknown>): Record<stri
     context.mfe_module_key,
     context.service,
   );
-  const buildInfo = moduleKey ? readMfeBuildInfo(moduleKey) : null;
+  const buildInfo = moduleKey ? getMfeBuildInfo(moduleKey) : null;
   const moduleVersion = firstNonEmptyString(
     context.moduleVersion,
     context.module_version,
@@ -326,7 +295,7 @@ function applyMfeSourceMapContext(event: RumEvent): void {
     eventContext.moduleKey,
     stackContext?.moduleKey,
   );
-  const buildInfo = moduleKey ? readMfeBuildInfo(moduleKey) : null;
+  const buildInfo = moduleKey ? getMfeBuildInfo(moduleKey) : null;
   const version = firstNonEmptyString(
     eventContext.mfe_openobserve_version,
     eventContext.mfe_build_version,
@@ -366,8 +335,7 @@ function createBeforeSend(configuredBeforeSend: unknown): RumBeforeSend {
   };
 }
 
-function installMfeErrorReporter(): () => void {
-  const openObserveWindow = window as WindowWithOpenObserve;
+function installOpenObserveMfeErrorReporter(): () => void {
   const reportMfeError = (error: unknown, context: Record<string, unknown> = {}) => {
     const telemetryContext = buildMfeTelemetryContext(asRecord(context));
     try {
@@ -379,13 +347,7 @@ function installMfeErrorReporter(): () => void {
       });
     }
   };
-
-  openObserveWindow.__SUNCOAST_REPORT_MFE_ERROR__ = reportMfeError;
-  return () => {
-    if (openObserveWindow.__SUNCOAST_REPORT_MFE_ERROR__ === reportMfeError) {
-      delete openObserveWindow.__SUNCOAST_REPORT_MFE_ERROR__;
-    }
-  };
+  return installMfeRuntimeErrorReporter(reportMfeError);
 }
 
 function sanitizeSdkConfig(config: Record<string, unknown>): Record<string, unknown> {
@@ -677,7 +639,7 @@ export default function OpenObserveTelemetry({
       openobserveRum.init(rumConfig);
       openobserveLogs.init(logsConfig);
       applyGlobalContext(config);
-      const uninstallMfeErrorReporter = installMfeErrorReporter();
+      const uninstallMfeErrorReporter = installOpenObserveMfeErrorReporter();
       openobserveRum.startSessionReplayRecording();
       log.info("sdk_initialized");
       const auth = ensureSuncoastAuth(authConfig);

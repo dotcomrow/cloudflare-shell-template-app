@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
+import { installBrowserNotificationRuntime } from "@lib/notifications/browser-runtime";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
 import {
   BrowserNotificationRequestError,
@@ -104,10 +105,6 @@ type BrowserNotificationApi = {
   subscribe: (listener: (state: BrowserNotificationState) => void) => () => void;
 };
 
-type WindowWithBrowserNotifications = Window & {
-  __SUNCOAST_BROWSER_NOTIFICATIONS__?: BrowserNotificationApi;
-};
-
 type GraphQlEnvelope<TData> = {
   data?: TData;
   errors?: Array<{ message?: string }>;
@@ -132,8 +129,6 @@ const SUBSCRIPTION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:subscr
 const STATE_STORAGE_KEY = "suncoast:shell:browser-notifications:state:v1";
 const DISABLED_BY_USER_STORAGE_KEY = "suncoast:shell:browser-notifications:disabled-by-user:v1";
 const LINK_SETTINGS_STORAGE_KEY = "suncoast:shell:browser-notifications:link-settings:v1";
-const EVENT_NAME = "suncoast-browser-notifications";
-const LINK_SETTINGS_EVENT_NAME = "suncoast-browser-notification-link-settings";
 const FALLBACK_CHANNELS: FallbackChannel[] = [];
 
 const initialAuthState: AuthState = {
@@ -946,20 +941,12 @@ export default function ShellBrowserNotifications({
     for (const listener of listenersRef.current) {
       listener(nextState);
     }
-    window.dispatchEvent(new CustomEvent(EVENT_NAME, {
-      detail: {
-        state: nextState,
-        support: supportFromState(nextState),
-        context: contextFromState(nextState),
-      },
-    }));
   }, []);
 
   const publishNotificationLinkSettings = useCallback((nextSettings: NotificationLinkSettings) => {
     notificationLinkSettingsRef.current = nextSettings;
     setNotificationLinkSettings(nextSettings);
     writeNotificationLinkSettings(nextSettings);
-    window.dispatchEvent(new CustomEvent(LINK_SETTINGS_EVENT_NAME, { detail: nextSettings }));
   }, []);
 
   const clearMissingBrowserSubscription = useCallback((
@@ -1721,27 +1708,6 @@ export default function ShellBrowserNotifications({
   ]);
 
   useEffect(() => {
-    const handleLinkSettings = (event: Event) => {
-      const nextSettings = asRecord((event as CustomEvent<unknown>).detail);
-      if (!nextSettings) {
-        return;
-      }
-      const user = readUserHint(authState);
-      const browserInstallationId = stateRef.current.browser_push.browser_installation_id || getOrCreateInstallationId();
-      const normalized = normalizeNotificationLinkSettings(
-        nextSettings,
-        user,
-        browserInstallationId,
-        authState.isAuthenticated,
-      );
-      notificationLinkSettingsRef.current = normalized;
-      setNotificationLinkSettings(normalized);
-    };
-    window.addEventListener(LINK_SETTINGS_EVENT_NAME, handleLinkSettings);
-    return () => window.removeEventListener(LINK_SETTINGS_EVENT_NAME, handleLinkSettings);
-  }, [authState]);
-
-  useEffect(() => {
     const api: BrowserNotificationApi = {
       getState: () => stateRef.current,
       getSupport: () => supportFromState(stateRef.current),
@@ -1756,14 +1722,7 @@ export default function ShellBrowserNotifications({
         };
       },
     };
-    (window as WindowWithBrowserNotifications).__SUNCOAST_BROWSER_NOTIFICATIONS__ = api;
-    window.dispatchEvent(new CustomEvent(EVENT_NAME, {
-      detail: {
-        state: stateRef.current,
-        support: supportFromState(stateRef.current),
-        context: contextFromState(stateRef.current),
-      },
-    }));
+    return installBrowserNotificationRuntime(api);
   }, [ensureRegistered]);
 
   useEffect(() => {

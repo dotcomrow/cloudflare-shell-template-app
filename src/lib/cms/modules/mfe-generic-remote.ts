@@ -17,7 +17,7 @@ import {
   createClientLogger,
   summarizeUrlForLog,
 } from "@lib/cms/logging";
-import { ensureModuleStyles, releaseModuleStyles } from "./runtime";
+import { registerMfeBuildInfo } from "@lib/telemetry/mfe-runtime";
 
 type PublishChannel = "preview" | "prod";
 
@@ -62,10 +62,6 @@ type RemoteModuleDetailsResponse = {
   latest_preview?: unknown;
   latest_prod?: unknown;
 };
-
-type RemoteRegistryEntry = Record<string, unknown>;
-
-type RemoteMountFunction = CmsModuleDefinition["mount"];
 
 const loadedBundleScripts = new Map<string, Promise<void>>();
 const log = createClientLogger("mfe-generic-remote");
@@ -528,46 +524,10 @@ function extractBundleUrlFromManifest(manifest: Record<string, unknown>, manifes
   return "";
 }
 
-function readRuntimeRegistryUrl(): string {
-  if (typeof window === "undefined") {
-    return "";
-  }
-  const runtime = asRecord((window as Window & { __SUNCOAST_RUNTIME__?: unknown }).__SUNCOAST_RUNTIME__);
-  const runtimeModuleRegistry = asRecord(runtime.moduleRegistry);
-  const runtimeModuleRegistryAlt = asRecord(runtime.module_registry);
-  const runtimeCms = asRecord(runtime.cms);
-  const runtimeCmsRegistry = asRecord(runtimeCms.moduleRegistry);
-
-  const candidates = [
-    runtime.moduleRegistryUrl,
-    runtime.module_registry_url,
-    runtimeModuleRegistry.url,
-    runtimeModuleRegistry.registryUrl,
-    runtimeModuleRegistryAlt.url,
-    runtimeCms.moduleRegistryUrl,
-    runtimeCms.module_registry_url,
-    runtimeCmsRegistry.url,
-    runtimeCmsRegistry.registryUrl,
-  ];
-
-  for (const candidate of candidates) {
-    const value = asString(candidate).replace(/\/+$/g, "");
-    if (value) {
-      return value;
-    }
-  }
-  return "";
-}
-
 function resolveRegistryBaseUrl(props: GenericRemoteProps): string {
   const explicitRegistryUrl = props.registryUrl.replace(/\/+$/g, "");
   if (explicitRegistryUrl) {
     return explicitRegistryUrl;
-  }
-
-  const runtimeRegistryUrl = readRuntimeRegistryUrl();
-  if (runtimeRegistryUrl) {
-    return runtimeRegistryUrl;
   }
 
   if (!props.manifestUrl) {
@@ -724,177 +684,6 @@ async function resolveRemoteAssets(
   }
 
   return { bundleUrl, manifestUrl, contractManifest };
-}
-
-function isModuleDefinition(value: unknown): value is CmsModuleDefinition {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return false;
-  }
-  return typeof (value as CmsModuleDefinition).mount === "function";
-}
-
-function toMountFunction(value: unknown): RemoteMountFunction | null {
-  if (typeof value !== "function") {
-    return null;
-  }
-  return value as RemoteMountFunction;
-}
-
-function buildMountOnlyDefinition(
-  moduleKey: string,
-  version: string,
-  mount: RemoteMountFunction,
-  options: {
-    getStyles?: CmsModuleDefinition["getStyles"];
-    resolveProps?: CmsModuleDefinition["resolveProps"];
-  } = {},
-): CmsModuleDefinition {
-  return {
-    moduleKey: moduleKey || "mfe-generic-remote",
-    version: version || "latest",
-    provider: "mfe",
-    componentType: "mfe.remote",
-    supportsAsyncConfig: true,
-    mount,
-    resolveProps: options.resolveProps,
-    getStyles: options.getStyles,
-  };
-}
-
-function extractStylesGetter(entry: RemoteRegistryEntry): CmsModuleDefinition["getStyles"] | undefined {
-  const candidate = entry.getStyles;
-  if (typeof candidate === "function") {
-    return candidate as CmsModuleDefinition["getStyles"];
-  }
-  return undefined;
-}
-
-function attachDefinitionDefaults(
-  entry: RemoteRegistryEntry,
-  definition: CmsModuleDefinition,
-): CmsModuleDefinition {
-  const getStyles = definition.getStyles ?? extractStylesGetter(entry);
-  if (getStyles && definition.getStyles !== getStyles) {
-    log.debug("remote_definition_attached_entry_getStyles", {
-      moduleKey: definition.moduleKey,
-      version: definition.version,
-      hasResolveProps: Boolean(definition.resolveProps),
-    });
-  }
-  return getStyles && definition.getStyles !== getStyles
-    ? { ...definition, getStyles }
-    : definition;
-}
-
-function resolveRemoteDefinitionFromEntry(
-  entry: RemoteRegistryEntry,
-  props: GenericRemoteProps,
-): CmsModuleDefinition | null {
-  const exportName = props.entryExport.trim();
-  const exportValue = exportName ? entry[exportName] : undefined;
-
-  if (isModuleDefinition(exportValue)) {
-    log.debug("remote_definition_resolved", {
-      registryKey: props.registryKey,
-      entryExport: exportName,
-      source: "entryExport",
-      hasGetStyles: Boolean((exportValue as CmsModuleDefinition).getStyles),
-      hasResolveProps: Boolean((exportValue as CmsModuleDefinition).resolveProps),
-    });
-    return attachDefinitionDefaults(entry, exportValue);
-  }
-
-  if (exportName === "createCmsModuleDefinition" && typeof exportValue === "function") {
-    const definition = (exportValue as (moduleKey?: string) => unknown)(props.registryKey || undefined);
-    if (isModuleDefinition(definition)) {
-      const resolved = attachDefinitionDefaults(entry, definition);
-      log.debug("remote_definition_resolved", {
-        registryKey: props.registryKey,
-        entryExport: exportName,
-        source: "createCmsModuleDefinition",
-        hasGetStyles: Boolean(resolved.getStyles),
-        hasResolveProps: Boolean(resolved.resolveProps),
-      });
-      return resolved;
-    }
-  }
-
-  const exportMount = toMountFunction(exportValue);
-  if (exportName === "mount" && exportMount) {
-    const resolved = buildMountOnlyDefinition(props.registryKey, props.version, exportMount, {
-      getStyles: extractStylesGetter(entry),
-    });
-    log.debug("remote_definition_resolved", {
-      registryKey: props.registryKey,
-      entryExport: exportName,
-      source: "entryExportMountFallback",
-      hasGetStyles: Boolean(resolved.getStyles),
-      hasResolveProps: Boolean(resolved.resolveProps),
-    });
-    return resolved;
-  }
-
-  if (isModuleDefinition(entry.cmsModuleDefinition)) {
-    const resolved = attachDefinitionDefaults(entry, entry.cmsModuleDefinition);
-    log.debug("remote_definition_resolved", {
-      registryKey: props.registryKey,
-      entryExport: exportName,
-      source: "entryCmsModuleDefinition",
-      hasGetStyles: Boolean(resolved.getStyles),
-      hasResolveProps: Boolean(resolved.resolveProps),
-    });
-    return resolved;
-  }
-
-  if (typeof entry.createCmsModuleDefinition === "function") {
-    const definition = (
-      entry.createCmsModuleDefinition as (moduleKey?: string) => unknown
-    )(props.registryKey || undefined);
-    if (isModuleDefinition(definition)) {
-      const resolved = attachDefinitionDefaults(entry, definition);
-      log.debug("remote_definition_resolved", {
-        registryKey: props.registryKey,
-        entryExport: exportName,
-        source: "entryCreateCmsModuleDefinition",
-        hasGetStyles: Boolean(resolved.getStyles),
-        hasResolveProps: Boolean(resolved.resolveProps),
-      });
-      return resolved;
-    }
-  }
-
-  const fallbackMount = toMountFunction(entry.mount);
-  if (fallbackMount) {
-    const resolved = buildMountOnlyDefinition(props.registryKey, props.version, fallbackMount, {
-      getStyles: extractStylesGetter(entry),
-    });
-    log.debug("remote_definition_resolved", {
-      registryKey: props.registryKey,
-      entryExport: exportName,
-      source: "entryMountFallback",
-      hasGetStyles: Boolean(resolved.getStyles),
-      hasResolveProps: Boolean(resolved.resolveProps),
-    });
-    return resolved;
-  }
-
-  log.warn("remote_definition_not_resolved", {
-    registryKey: props.registryKey,
-    entryExport: exportName,
-    entryKeys: Object.keys(entry),
-  });
-  return null;
-}
-
-function getRemoteRegistryEntry(moduleKey: string): RemoteRegistryEntry | null {
-  const registry = asRecord(
-    (globalThis as typeof globalThis & { SuncoastMfeRegistry?: unknown }).SuncoastMfeRegistry,
-  );
-  const entry = asRecord(registry[moduleKey]);
-  if (Object.keys(entry).length === 0) {
-    return null;
-  }
-  return entry;
 }
 
 function escapeHtml(value: string): string {
@@ -1109,15 +898,6 @@ function createRemoteContractRuntime(
   });
 }
 
-function isContractOnlyManifest(manifest: ModuleManifestV1): boolean {
-  return asString(asRecord(manifest.metadata).migrationMode).toLowerCase() === "contract-only";
-}
-
-function prefersContractNativeIntegration(manifest: ModuleManifestV1): boolean {
-  return isContractOnlyManifest(manifest)
-    || asString(asRecord(manifest.metadata).preferredIntegration) === "contractModuleDefinition";
-}
-
 function resolveContractDefinition(
   manifest: ModuleManifestV1,
 ): ModuleDefinitionV1 | null {
@@ -1151,7 +931,20 @@ function resolveContractDefinition(
     });
     return null;
   }
-  return definition as ModuleDefinitionV1;
+  const validation = validateModuleManifest(definition.manifest);
+  if (!validation.valid || !validation.value) {
+    log.warn("contract_definition_manifest_invalid", {
+      moduleKey: manifest.identity.moduleKey,
+      bundleGlobal,
+      exportName: manifest.execution.exportName,
+      issues: validation.issues.map((issue) => `${issue.path}:${issue.code}`),
+    });
+    return null;
+  }
+  return {
+    ...(definition as ModuleDefinitionV1),
+    manifest: validation.value,
+  };
 }
 
 function assertContractRuntimeRequirements(
@@ -1195,6 +988,17 @@ async function mountContractRemoteModule(
       `Contract definition module key '${definition.manifest.identity.moduleKey}' does not match published module '${publishedManifest.identity.moduleKey}'.`,
     );
   }
+  if (definition.manifest.identity.version !== publishedManifest.identity.version) {
+    throw new Error(
+      `Contract definition version '${definition.manifest.identity.version}' does not match published version '${publishedManifest.identity.version}'.`,
+    );
+  }
+
+  registerMfeBuildInfo({
+    moduleKey: definition.manifest.identity.moduleKey,
+    moduleVersion: definition.manifest.identity.version,
+    buildVersion: definition.manifest.identity.buildId,
+  });
 
   const runtime = createRemoteContractRuntime(
     context,
@@ -1271,14 +1075,26 @@ async function mountGenericRemoteModule(
 
   const remoteAssets = await resolveRemoteAssets(moduleProps, context);
   const { bundleUrl, contractManifest } = remoteAssets;
+  if (!contractManifest) {
+    log.error("contract_manifest_required", {
+      registryKey,
+      manifestUrl: summarizeUrlForLog(remoteAssets.manifestUrl),
+    });
+    throw new Error(
+      `Remote module '${registryKey}' does not provide a valid @dotcomrow/shell-contract manifest.`,
+    );
+  }
+  if (contractManifest.identity.moduleKey !== registryKey) {
+    throw new Error(
+      `Published contract module key '${contractManifest.identity.moduleKey}' does not match registry key '${registryKey}'.`,
+    );
+  }
   log.info("module_bundle_resolved", {
     registryKey,
     bundleUrl: summarizeUrlForLog(bundleUrl),
     manifestUrl: summarizeUrlForLog(remoteAssets.manifestUrl),
-    hasContractManifest: Boolean(contractManifest),
-    contractNativeEligible: contractManifest
-      ? prefersContractNativeIntegration(contractManifest)
-      : false,
+    hasContractManifest: true,
+    contractNativeEligible: true,
   });
   if (moduleProps.preload) {
     void ensureRemoteScriptLoaded(bundleUrl);
@@ -1293,96 +1109,17 @@ async function mountGenericRemoteModule(
   }
 
   const remoteProps = buildRemoteModuleProps(moduleProps);
-  if (contractManifest && prefersContractNativeIntegration(contractManifest)) {
-    try {
-      return await mountContractRemoteModule(context, moduleProps, remoteProps, contractManifest);
-    } catch (error) {
-      if (isContractOnlyManifest(contractManifest)) {
-        log.error("contract_native_mount_failed", {
-          registryKey,
-          moduleVersion: contractManifest.identity.version,
-          fallbackAllowed: false,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        throw error;
-      }
-      log.warn("contract_native_mount_fallback", {
-        registryKey,
-        moduleVersion: contractManifest.identity.version,
-        fallbackAllowed: true,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  const registryEntry = getRemoteRegistryEntry(registryKey);
-  if (!registryEntry) {
-    log.error("module_registry_entry_missing", { registryKey });
-    throw new Error(`Remote module '${registryKey}' did not register in SuncoastMfeRegistry.`);
-  }
-
-  const remoteDefinition = resolveRemoteDefinitionFromEntry(registryEntry, moduleProps);
-  if (!remoteDefinition) {
-    log.error("module_remote_definition_missing_export", {
-      registryKey,
-      entryExport: moduleProps.entryExport,
-    });
-    throw new Error(
-      `Remote module '${registryKey}' does not expose a usable mount export '${moduleProps.entryExport}'.`,
-    );
-  }
-
-  const resolvedRemoteProps = remoteDefinition.resolveProps
-    ? normalizeModuleProps(remoteDefinition.resolveProps(remoteProps))
-    : remoteProps;
-  if (remoteDefinition.getStyles) {
-    log.debug("module_style_getter_attached", {
-      registryKey,
-      hasGetStyles: true,
-      componentType: remoteDefinition.componentType,
-    });
-  } else {
-    log.debug("module_style_getter_missing", {
-      registryKey,
-      componentType: remoteDefinition.componentType,
-      source: "mfe-generic-remote",
-    });
-  }
-  const remoteStyles = ensureModuleStyles(context.element, remoteDefinition);
-  log.debug("module_style_keys", {
-    registryKey,
-    remoteStylesCount: remoteStyles.length,
-  });
-
-  let cleanup: unknown;
   try {
-    const contractRuntime = createRemoteContractRuntime(
-      context,
-      moduleProps,
-      resolvedRemoteProps,
-      remoteDefinition.version,
-    );
-    cleanup = await remoteDefinition.mount({
-      ...context,
-      moduleKey: registryKey,
-      props: resolvedRemoteProps,
-      contractRuntime,
-    });
+    return await mountContractRemoteModule(context, moduleProps, remoteProps, contractManifest);
   } catch (error) {
-    releaseModuleStyles(remoteStyles);
+    log.error("contract_native_mount_failed", {
+      registryKey,
+      moduleVersion: contractManifest.identity.version,
+      fallbackAllowed: false,
+      message: error instanceof Error ? error.message : String(error),
+    });
     throw error;
   }
-  const handleCleanup = (): void => {
-    if (typeof cleanup === "function") {
-      cleanup();
-    }
-    releaseModuleStyles(remoteStyles);
-  };
-  log.info("module_mount_success", {
-    registryKey,
-    resolvedModuleKey: registryKey,
-  });
-  return handleCleanup;
 }
 
 export const mfeGenericRemoteModule: CmsModuleDefinition = {

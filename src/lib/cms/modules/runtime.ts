@@ -5,6 +5,7 @@ import type { CmsModuleDefinition, CmsModuleStyleSpec } from "./contract";
 import { getCmsModuleDefinition } from "./registry";
 import { readClientCspNonce } from "@lib/csp/nonce";
 import { createClientLogger } from "@lib/cms/logging";
+import { reportMfeRuntimeError } from "@lib/telemetry/mfe-runtime";
 import { createShellRuntimeV1 } from "./shell-runtime-v1";
 
 type MountedModule = {
@@ -26,7 +27,6 @@ type WindowWithModuleTelemetry = Window & {
   O2Rum?: ModuleRumErrorApi;
   OpenObserve?: ModuleRumErrorApi;
   Openobserve?: ModuleRumErrorApi;
-  __SUNCOAST_REPORT_MFE_ERROR__?: (error: unknown, context?: Record<string, unknown>) => void;
   openobserveRum?: ModuleRumErrorApi;
 };
 
@@ -439,22 +439,23 @@ function reportModuleMountError(
       ? firstStringProp(props, ["registryKey", "registry_key", "moduleKey", "module_key"])
       : "";
   if (remoteModuleKey) {
-    const reporter = (window as WindowWithModuleTelemetry).__SUNCOAST_REPORT_MFE_ERROR__;
-    if (typeof reporter === "function") {
-      try {
-        reporter(error, {
-          ...details,
-          cms_module_key: moduleKey,
-          moduleKey: remoteModuleKey,
-          moduleVersion: firstStringProp(props, ["version", "moduleVersion", "module_version"]),
-          phase: "mount",
-          source: "cms-module-runtime",
-        });
+    const telemetryContext = {
+      ...details,
+      cms_module_key: moduleKey,
+      moduleKey: remoteModuleKey,
+      moduleVersion: firstStringProp(props, ["version", "moduleVersion", "module_version"]),
+      phase: "mount",
+      source: "cms-module-runtime",
+    };
+    try {
+      if (reportMfeRuntimeError(error, telemetryContext)) {
         return;
-      } catch {
-        log.warn("mount_error_mfe_report_failed", { moduleKey, remoteModuleKey });
       }
+    } catch {
+      log.warn("mount_error_mfe_report_failed", { moduleKey, remoteModuleKey });
     }
+    reportShellModuleError(error, remoteModuleKey, "mount", telemetryContext);
+    return;
   }
 
   reportShellModuleError(error, moduleKey, "mount", details);

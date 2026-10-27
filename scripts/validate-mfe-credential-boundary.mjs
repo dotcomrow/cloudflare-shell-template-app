@@ -5,17 +5,45 @@ const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 
 const rules = [
   {
+    file: "src/app/ShellBrowserNotifications.tsx",
+    forbidden: [
+      "__SUNCOAST_BROWSER_NOTIFICATIONS__",
+      "suncoast-browser-notifications",
+      "suncoast-browser-notification-link-settings",
+    ],
+    required: ["installBrowserNotificationRuntime(api)"],
+  },
+  {
     file: "src/app/page.tsx",
     forbidden: [
       "GRAPHQL_AUTH_TOKEN_STORAGE_KEYS",
       "graphqlAuthToken",
       "__SUNCOAST_AUTH__",
       "__SUNCOAST_SET_AUTH_TOKEN__",
+      "__SUNCOAST_RUNTIME__",
+      "__SUNCOAST_MFE_BUILD_INFO__",
+      "__SUNCOAST_GET_MFE_BUILD_INFO__",
+      "__SUNCOAST_REPORT_MFE_ERROR__",
+      "SuncoastMfeRegistry",
+      "buildModuleRuntimeBootstrapScript",
     ],
   },
   {
     file: "src/lib/auth/runtime.ts",
-    forbidden: ["AUTH_TOKEN_EVENT", "__SUNCOAST_AUTH__", "authApi?: SuncoastAuthApi"],
+    forbidden: [
+      "AUTH_TOKEN_EVENT",
+      "__SUNCOAST_AUTH__",
+      "__SUNCOAST_RUNTIME__",
+      "authApi?: SuncoastAuthApi",
+    ],
+  },
+  {
+    file: "src/app/OpenObserveTelemetry.tsx",
+    forbidden: [
+      "__SUNCOAST_GET_MFE_BUILD_INFO__",
+      "__SUNCOAST_REPORT_MFE_ERROR__",
+    ],
+    required: ["installMfeRuntimeErrorReporter"],
   },
   {
     file: "src/lib/cms/modules/runtime.ts",
@@ -25,7 +53,9 @@ const rules = [
       "graphqlAuthToken",
       "environment.auth",
       "__SUNCOAST_AUTH__",
+      "__SUNCOAST_REPORT_MFE_ERROR__",
     ],
+    required: ["reportMfeRuntimeError"],
   },
   {
     file: "src/lib/cms/modules/contract.ts",
@@ -37,12 +67,25 @@ const rules = [
     forbidden: [
       "context.environment.auth",
       "hasRequiredRole } from \"../../auth/roles\"",
+      "__SUNCOAST_RUNTIME__",
+      "SuncoastMfeRegistry",
+      "resolveRemoteDefinitionFromEntry",
+      "contract_native_mount_fallback",
     ],
-    required: ["context.contractRuntime.services.auth.getSnapshot()"],
+    required: [
+      "context.contractRuntime.services.auth.getSnapshot()",
+      "contract_manifest_required",
+      "registerMfeBuildInfo",
+    ],
   },
   {
     file: "src/lib/cms/modules/shell-runtime-v1.ts",
-    forbidden: ["environment.graphql?.authToken"],
+    forbidden: [
+      "environment.graphql?.authToken",
+      "__SUNCOAST_BROWSER_NOTIFICATIONS__",
+      "__SUNCOAST_RUNTIME__",
+    ],
+    required: ["getBrowserNotificationRuntime()"],
   },
 ];
 

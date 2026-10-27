@@ -35,6 +35,10 @@ import {
 import type { AuthState } from "@lib/auth/types";
 import { createClientLogger } from "@lib/cms/logging";
 import {
+  getBrowserNotificationRuntime,
+  type BrowserNotificationRuntimeState,
+} from "@lib/notifications/browser-runtime";
+import {
   createShellSyncService,
   parseShellSyncCapabilityPolicy,
   shellSyncSupported,
@@ -79,34 +83,6 @@ export type CreateShellRuntimeV1Input = {
   syncPolicy?: JsonObject;
   /** Manifest-declared realtime targets, transports, channels, and connection limits. */
   realtimePolicy?: JsonObject;
-};
-
-type BrowserNotificationState = {
-  browser_push?: {
-    available?: boolean;
-    permission?: NotificationPermission | "unsupported";
-    browser_installation_id?: string;
-    subscription_id?: string | null;
-    reason?: string;
-  };
-};
-
-type BrowserNotificationApi = {
-  getState(): BrowserNotificationState;
-  ensureRegistered(): Promise<BrowserNotificationState>;
-  requestPermissionAndRegister(): Promise<BrowserNotificationState>;
-  subscribe(listener: (state: BrowserNotificationState) => void): () => void;
-};
-
-type RuntimeGlobal = Record<string, unknown> & {
-  contractTargets?: Record<string, string>;
-  moduleRegistryUrl?: string;
-  moduleRegistry?: { url?: string; registryUrl?: string };
-};
-
-type WindowWithRuntimeServices = Window & {
-  __SUNCOAST_RUNTIME__?: RuntimeGlobal;
-  __SUNCOAST_BROWSER_NOTIFICATIONS__?: BrowserNotificationApi;
 };
 
 const log = createClientLogger("shell-runtime-v1");
@@ -348,18 +324,11 @@ function targetBaseUrl(
   if (typeof window === "undefined") return "";
   const moduleTarget = asString(targets?.[target]);
   if (moduleTarget) return moduleTarget;
-  const runtime = (window as WindowWithRuntimeServices).__SUNCOAST_RUNTIME__ ?? {};
-  const configuredTargets = asRecord(runtime.contractTargets);
-  const configured = asString(configuredTargets[target]);
-  if (configured) return configured;
   if (target === "shell") return window.location.origin;
   if (target === "platform-graphql") {
     return asString(environment.graphql?.httpUrl) || asString(rootElement()?.dataset.graphqlHttpUrl);
   }
-  if (target === "module-registry") {
-    const registry = asRecord(runtime.moduleRegistry);
-    return asString(runtime.moduleRegistryUrl) || asString(registry.url) || asString(registry.registryUrl);
-  }
+  if (target === "module-registry") return "";
   if (target === "auth-gateway") return asString(getSuncoastAuth().config.gatewayUrl);
   return "";
 }
@@ -671,8 +640,8 @@ function createHttpService(
   };
 }
 
-function notificationContext(state: BrowserNotificationState): NotificationContext {
-  const push = state.browser_push ?? {};
+function notificationContext(state: BrowserNotificationRuntimeState): NotificationContext {
+  const push = state.browser_push;
   return {
     available: push.available === true,
     permission: push.permission ?? (typeof Notification === "undefined" ? "unsupported" : Notification.permission),
@@ -682,22 +651,16 @@ function notificationContext(state: BrowserNotificationState): NotificationConte
   };
 }
 
-function notificationsApi(): BrowserNotificationApi | null {
-  return typeof window === "undefined"
-    ? null
-    : (window as WindowWithRuntimeServices).__SUNCOAST_BROWSER_NOTIFICATIONS__ ?? null;
-}
-
 function createNotificationService(runtimeSignal: AbortSignal): ShellServices["notifications"] {
   return {
     async getContext() {
-      const api = notificationsApi();
+      const api = getBrowserNotificationRuntime();
       return api
         ? contractSuccess(notificationContext(api.getState()))
         : failure("CAPABILITY_UNAVAILABLE", "Browser notification service is not initialized.");
     },
     async requestPermission() {
-      const api = notificationsApi();
+      const api = getBrowserNotificationRuntime();
       if (!api) return failure("CAPABILITY_UNAVAILABLE", "Browser notification service is not initialized.");
       try {
         return contractSuccess(notificationContext(await api.requestPermissionAndRegister()));
@@ -706,7 +669,7 @@ function createNotificationService(runtimeSignal: AbortSignal): ShellServices["n
       }
     },
     async ensureRegistered() {
-      const api = notificationsApi();
+      const api = getBrowserNotificationRuntime();
       if (!api) return failure("CAPABILITY_UNAVAILABLE", "Browser notification service is not initialized.");
       try {
         return contractSuccess(notificationContext(await api.ensureRegistered()));
@@ -735,7 +698,7 @@ function createNotificationService(runtimeSignal: AbortSignal): ShellServices["n
       }
     },
     subscribe(listener) {
-      const api = notificationsApi();
+      const api = getBrowserNotificationRuntime();
       if (!api) return () => undefined;
       const unsubscribe = api.subscribe((state) => listener(notificationContext(state)));
       runtimeSignal.addEventListener("abort", unsubscribe, { once: true });

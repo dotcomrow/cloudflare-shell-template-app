@@ -43,14 +43,6 @@ const SHARED_AUTH_COOKIE_NAME = "suncoast_auth_present";
 const SHARED_AUTH_COOKIE_DOMAIN = ".suncoast.systems";
 const SHARED_AUTH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
-type RuntimeAuthSnapshot = {
-  isLoggedIn: boolean;
-  status: AuthState["status"];
-  expiresAt: number | null;
-  profile: AuthProfile | null;
-  user: AuthProfile | null;
-};
-
 type RuntimeDeviceOrientation = "portrait" | "landscape" | "unknown";
 type RuntimePointerMode = "fine" | "coarse" | "none" | "mixed" | "unknown";
 type RuntimeBrowserFamily = "chrome" | "safari" | "firefox" | "edge" | "unknown";
@@ -250,17 +242,6 @@ type AuthStore = {
   state: AuthState;
   listeners: Set<AuthStateListener>;
   refreshPromise: Promise<boolean> | null;
-};
-
-type WindowWithSuncoast = Window & {
-  __SUNCOAST_RUNTIME__?: {
-    auth?: RuntimeAuthSnapshot;
-    deviceProfile?: RuntimeDeviceProfile;
-    displayProfile?: RuntimeDeviceProfile;
-    getDeviceProfile?: () => RuntimeDeviceProfile;
-    getDisplayProfile?: () => RuntimeDeviceProfile;
-    [key: string]: unknown;
-  };
 };
 
 const defaultState: AuthState = {
@@ -727,16 +708,6 @@ function readStateFromStorage(): AuthState {
     expiresAt,
     profile,
     error: null,
-  };
-}
-
-function toAuthSnapshot(state: AuthState): RuntimeAuthSnapshot {
-  return {
-    isLoggedIn: state.isAuthenticated,
-    status: state.status,
-    expiresAt: state.expiresAt,
-    profile: state.profile,
-    user: state.profile,
   };
 }
 
@@ -1690,32 +1661,15 @@ function installRuntimeDeviceProfileListeners(): void {
   hasRuntimeDeviceListeners = true;
 
   const refresh = () => {
-    if (!authStore) {
-      return;
-    }
-    updateRuntimeGlobal(authStore.state);
+    emitRuntimeDeviceProfileEvent(getDeviceProfileSnapshot());
   };
 
   window.addEventListener("resize", refresh, { passive: true });
   window.addEventListener("orientationchange", refresh);
 }
 
-function updateRuntimeGlobal(state: AuthState): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  const target = window as WindowWithSuncoast;
-  if (!target.__SUNCOAST_RUNTIME__ || typeof target.__SUNCOAST_RUNTIME__ !== "object") {
-    target.__SUNCOAST_RUNTIME__ = {};
-  }
-  target.__SUNCOAST_RUNTIME__.auth = toAuthSnapshot(state);
-  const deviceProfile = getDeviceProfileSnapshot();
-  target.__SUNCOAST_RUNTIME__.deviceProfile = deviceProfile;
-  target.__SUNCOAST_RUNTIME__.displayProfile = deviceProfile;
-  target.__SUNCOAST_RUNTIME__.getDeviceProfile = getRuntimeDeviceProfileSnapshot;
-  target.__SUNCOAST_RUNTIME__.getDisplayProfile = getRuntimeDisplayProfileSnapshot;
-
-  emitRuntimeDeviceProfileEvent(deviceProfile);
+function publishRuntimeDeviceProfile(): void {
+  emitRuntimeDeviceProfileEvent(getDeviceProfileSnapshot());
 }
 
 function notifyListeners(state: AuthState): void {
@@ -1778,7 +1732,7 @@ function applyState(partial: Partial<AuthState>, shouldPersist = true): AuthStat
   }
 
   writeSharedAuthHintCookie(next.isAuthenticated);
-  updateRuntimeGlobal(next);
+  publishRuntimeDeviceProfile();
   notifyListeners(next);
   dispatchAuthEvents(next);
   log.debug("state_applied", {
@@ -1943,7 +1897,7 @@ function syncStateFromStorage(): AuthState {
   const store = getStore();
   const nextState = readStateFromStorage();
   store.state = nextState;
-  updateRuntimeGlobal(nextState);
+  publishRuntimeDeviceProfile();
   log.debug("state_synced_from_storage", {
     state: summarizeAuthStateForLog(nextState as unknown as Record<string, unknown>),
   });
@@ -2700,7 +2654,7 @@ export function ensureSuncoastAuth(config?: Partial<AuthRuntimeConfig>): Suncoas
   }
 
   installRuntimeDeviceProfileListeners();
-  updateRuntimeGlobal(store.state);
+  publishRuntimeDeviceProfile();
   dispatchAuthEvents(store.state);
   log.debug("ensure_auth_ready", {
     config: summarizeAuthConfigForLog(store.config as unknown as Record<string, unknown>),

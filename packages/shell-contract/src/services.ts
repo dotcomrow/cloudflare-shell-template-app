@@ -544,6 +544,77 @@ export interface NotificationService {
   subscribe(listener: (context: NotificationContext) => void): Unsubscribe;
 }
 
+/** In-application toast tone. Hosts own the visual color, icon, placement, and accessibility treatment. */
+export type ToastTone = "neutral" | "info" | "success" | "warning" | "error";
+export type ToastActionAppearance = "default" | "primary" | "danger";
+export type ToastDismissReason = "action" | "api" | "cleared" | "deduplicated" | "evicted" | "expired" | "owner-unmounted";
+
+export interface ToastAction {
+  /** Stable within one toast and returned to the originating action callback. */
+  id: string;
+  label: string;
+  appearance?: ToastActionAppearance;
+  disabled?: boolean;
+  /** Defaults to true. Set false when the callback must update or dismiss the toast after asynchronous work. */
+  dismissOnSelect?: boolean;
+}
+
+export interface ToastInput {
+  tone?: ToastTone;
+  subject: string;
+  body?: string;
+  actions?: ToastAction[];
+  /** Auto-dismiss delay. Omit for the host default. Ignored when persistent is true. */
+  durationMs?: number;
+  persistent?: boolean;
+  /** Replaces an existing toast from the same module instance instead of adding another. */
+  dedupeKey?: string;
+  ariaLive?: "off" | "polite" | "assertive";
+}
+
+export interface ToastUpdateInput {
+  tone?: ToastTone;
+  subject?: string;
+  body?: string;
+  actions?: ToastAction[];
+  durationMs?: number;
+  persistent?: boolean;
+  ariaLive?: "off" | "polite" | "assertive";
+}
+
+export interface ToastSnapshot {
+  id: string;
+  tone: ToastTone;
+  subject: string;
+  body?: string;
+  actions: ToastAction[];
+  durationMs: number;
+  persistent: boolean;
+  dedupeKey?: string;
+  ariaLive: "off" | "polite" | "assertive";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ToastActionEvent {
+  toast: ToastSnapshot;
+  actionId: string;
+}
+
+export interface ToastShowOptions extends ContractCallOptions {
+  /** Runs only for actions selected on this toast and is removed when its owner unmounts. */
+  onAction?: (event: ToastActionEvent) => Promise<void> | void;
+}
+
+export interface ToastService {
+  getSnapshot(): ToastSnapshot[];
+  show(input: ToastInput, options?: ToastShowOptions): Promise<ContractResult<ToastSnapshot>>;
+  update(id: string, input: ToastUpdateInput): Promise<ContractResult<ToastSnapshot>>;
+  dismiss(id: string): Promise<ContractResult<void>>;
+  clear(): Promise<ContractResult<number>>;
+  subscribe(listener: (toasts: ToastSnapshot[]) => void): Unsubscribe;
+}
+
 export interface NetworkSnapshot {
   online: boolean;
   effectiveType?: "slow-2g" | "2g" | "3g" | "4g";
@@ -613,6 +684,7 @@ export interface ShellServices {
   navigation: NavigationService;
   notifications: NotificationService;
   network: NetworkService;
+  toasts: ToastService;
   updates: UpdateService;
   device: DeviceService;
   telemetry: TelemetryService;

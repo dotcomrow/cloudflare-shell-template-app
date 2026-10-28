@@ -26,6 +26,7 @@ const manifest: ModuleManifestV1 = {
   capabilities: [
     { name: "navigation", level: "required", reason: "Sets the installed application title." },
     { name: "telemetry", level: "optional", reason: "Records lifecycle diagnostics." },
+    { name: "toasts", level: "optional", reason: "Shows consistent shell-owned feedback." },
   ],
   io: {
     propsSchema: { uri: "./schemas/props.schema.json" },
@@ -58,6 +59,15 @@ export const moduleDefinition: ModuleDefinitionV1<ExampleProps> = {
         host = element;
         runtime.services.navigation.setTitle(String(props.heading ?? manifest.identity.displayName));
         host.textContent = String(props.heading ?? "Contract module mounted");
+        if (runtime.capabilities.some((capability) => capability.name === "toasts" && capability.available)) {
+          void runtime.services.toasts.show({
+            tone: "success",
+            subject: "Module ready",
+            body: "The example module mounted successfully.",
+            durationMs: 5000,
+            dedupeKey: "module-ready",
+          });
+        }
       },
       health: () => ({ status: "healthy" }),
       unmount() {

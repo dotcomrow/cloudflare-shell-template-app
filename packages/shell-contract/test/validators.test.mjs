@@ -46,7 +46,28 @@ const validManifest = {
 };
 
 test("publishes the expected protocol version", () => {
-  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.3.0");
+  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.4.0");
+});
+
+test("publishes the shell-owned toast capability in the machine-readable catalog", async () => {
+  const catalog = JSON.parse(await readFile(new URL("../catalog/contract.catalog.json", import.meta.url), "utf8"));
+  assert.equal(catalog.packageVersion, "0.5.0");
+  assert.deepEqual(catalog.capabilities.toasts.tones, ["neutral", "info", "success", "warning", "error"]);
+  assert.deepEqual(catalog.capabilities.toasts.methods, ["getSnapshot", "show", "update", "dismiss", "clear", "subscribe"]);
+  assert.equal(catalog.capabilities.toasts.access.modules, "runtime.services.toasts");
+  assert.equal(catalog.capabilities.toasts.access.trustedCmsPageScripts, "window.SuncoastShell.services.toasts");
+  assert.equal(catalog.capabilities.toasts.access.browserApiReadyEvent, "suncoast-shell:browser-api-ready");
+  assert.equal(catalog.capabilities.toasts.hostRequirements.textOnly, true);
+});
+
+test("accepts a declared optional toast capability", () => {
+  const manifest = structuredClone(validManifest);
+  manifest.capabilities = [{
+    name: "toasts",
+    level: "optional",
+    reason: "Shows shell-owned feedback after user actions.",
+  }];
+  assert.equal(validateModuleManifest(manifest).valid, true);
 });
 
 test("recognizes compatible protocol versions", () => {

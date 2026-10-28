@@ -215,7 +215,7 @@
       "additionalProperties": false,
       "required": ["name", "level", "reason"],
       "properties": {
-        "name": { "enum": ["auth", "cache", "device", "events", "graphql", "http", "navigation", "network", "notifications", "operations", "realtime", "storage", "sync", "telemetry", "updates"] },
+        "name": { "enum": ["auth", "cache", "device", "events", "graphql", "http", "navigation", "network", "notifications", "operations", "realtime", "storage", "sync", "telemetry", "toasts", "updates"] },
         "level": { "enum": ["required", "optional"] },
         "reason": { "type": "string", "minLength": 1 },
         "configuration": { "type": "object" }

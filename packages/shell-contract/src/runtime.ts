@@ -1,8 +1,23 @@
 import type { JsonObject } from "./json.js";
-import type { ShellServices } from "./services.js";
+import type { ShellServices, ToastService } from "./services.js";
 
 export const SUNCOAST_SHELL_CONTRACT_NAME = "@dotcomrow/shell-contract" as const;
-export const SUNCOAST_SHELL_CONTRACT_VERSION = "1.3.0" as const;
+export const SUNCOAST_SHELL_CONTRACT_VERSION = "1.4.0" as const;
+export const SUNCOAST_SHELL_BROWSER_API_READY_EVENT = "suncoast-shell:browser-api-ready" as const;
+
+/**
+ * Restricted browser facade for trusted scripts rendered as part of a CMS page.
+ * MFEs should use the module-scoped `ShellRuntimeV1` service instead.
+ */
+export interface SuncoastShellBrowserApiV1 {
+  contract: {
+    name: typeof SUNCOAST_SHELL_CONTRACT_NAME;
+    version: string;
+  };
+  services: {
+    toasts: ToastService;
+  };
+}
 
 export type ReleaseChannel = "development" | "preview" | "production";
 export type CapabilityRequirementLevel = "required" | "optional";
@@ -22,6 +37,7 @@ export type ShellCapabilityName =
   | "storage"
   | "sync"
   | "telemetry"
+  | "toasts"
   | "updates";
 
 export interface ContractVersionRange {

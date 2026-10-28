@@ -12,6 +12,7 @@ Use this order when generating or modifying a shell-hosted application:
 8. Classify every mutation as read, idempotent write, or destructive. Destructive work must be foreground-only and explicitly confirmed.
 9. Implement unmount cleanup for listeners, subscriptions, polling, timers, observers, and transient DOM.
 10. Test unavailable optional capabilities, authentication expiry, offline startup, reconnect, update-ready while dirty, quota errors, and version incompatibility.
+11. Use `runtime.services.toasts` for transient feedback; do not generate MFE-owned toast containers or arbitrary HTML notification globals.
 
 ## Generation constraints
 

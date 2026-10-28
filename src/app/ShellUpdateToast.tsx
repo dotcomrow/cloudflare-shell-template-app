@@ -1,193 +1,207 @@
 "use client";
 
-import type { UpdateService, UpdateSnapshot } from "@dotcomrow/shell-contract";
-import { useEffect, useRef, useState } from "react";
+import type { UpdateSnapshot } from "@dotcomrow/shell-contract";
+import { useEffect, useRef } from "react";
 import {
-  getShellDirtyState,
   getShellUpdateBlockingReason,
   subscribeToShellDirtyState,
-  type ShellDirtyState,
 } from "@lib/cms/modules/shell-dirty-state";
+import { createShellToastService } from "@lib/cms/modules/shell-toast-service";
 import { createShellUpdateService } from "@lib/cms/modules/shell-update-service";
 
-type ToastAction = "apply" | "later" | "retry" | null;
+const UPDATE_TOAST_KEY = "shell-update";
 
-function updateKey(snapshot: UpdateSnapshot): string {
-  return `${snapshot.currentVersion}:${snapshot.availableVersion || "pending"}`;
+function updateEngagesToast(snapshot: UpdateSnapshot): boolean {
+  return snapshot.state === "available"
+    || snapshot.state === "downloading"
+    || snapshot.state === "ready"
+    || snapshot.state === "activating";
 }
 
-function updateInProgress(snapshot: UpdateSnapshot): boolean {
-  return snapshot.state === "downloading" || snapshot.state === "activating";
-}
-
-function updateAvailable(snapshot: UpdateSnapshot): boolean {
-  return snapshot.state === "available" || snapshot.state === "ready";
-}
-
-function shouldEngageToast(snapshot: UpdateSnapshot): boolean {
-  return updateInProgress(snapshot) || updateAvailable(snapshot);
-}
-
-function updateTitle(snapshot: UpdateSnapshot): string {
-  if (snapshot.state === "downloading") return "Preparing shell update";
-  if (snapshot.state === "activating") return "Applying shell update";
-  if (snapshot.state === "failed") return "Shell update failed";
-  return "Shell update available";
-}
-
-function updateMessage(snapshot: UpdateSnapshot, blockingReason?: string): string {
-  if (snapshot.state === "downloading") return "The new shell is downloading in the background.";
-  if (snapshot.state === "activating") return "The new shell is being activated. This window will refresh shortly.";
-  if (snapshot.state === "failed") return snapshot.errorMessage || "The shell update could not be completed.";
-  if (blockingReason) return `Finish the current work before applying this update. ${blockingReason}`;
-  return "A new version of the application shell is ready to install.";
+function toastContent(snapshot: UpdateSnapshot, blockingReason?: string) {
+  if (snapshot.state === "downloading") {
+    return {
+      tone: "info" as const,
+      subject: "Preparing shell update",
+      body: "The new shell is downloading in the background.",
+      actions: [],
+    };
+  }
+  if (snapshot.state === "activating") {
+    return {
+      tone: "info" as const,
+      subject: "Applying shell update",
+      body: "The new shell is being activated. This window will refresh shortly.",
+      actions: [],
+    };
+  }
+  if (snapshot.state === "failed") {
+    return {
+      tone: "error" as const,
+      subject: "Shell update failed",
+      body: snapshot.errorMessage || "The shell update could not be completed.",
+      actions: [{ id: "retry", label: "Retry", appearance: "primary" as const, dismissOnSelect: false }],
+    };
+  }
+  return {
+    tone: blockingReason ? "warning" as const : "info" as const,
+    subject: "Shell update available",
+    body: blockingReason
+      ? `Finish the current work before applying this update. ${blockingReason}`
+      : "A new version of the application shell is ready to install.",
+    actions: [
+      { id: "later", label: "Later" },
+      {
+        id: "apply",
+        label: "Apply update",
+        appearance: "primary" as const,
+        dismissOnSelect: false,
+        ...(blockingReason ? { disabled: true } : {}),
+      },
+    ],
+  };
 }
 
 export default function ShellUpdateToast({ currentVersion }: { currentVersion: string }) {
-  const serviceRef = useRef<UpdateService | null>(null);
-  const [snapshot, setSnapshot] = useState<UpdateSnapshot>({
-    state: "idle",
-    currentVersion,
-    mandatory: false,
-  });
-  const [dirtyState, setDirtyState] = useState<ShellDirtyState>(() => getShellDirtyState());
-  const [engaged, setEngaged] = useState(false);
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
-  const [action, setAction] = useState<ToastAction>(null);
-  const [actionError, setActionError] = useState("");
+  const toastIdRef = useRef<string | null>(null);
+  const snapshotRef = useRef<UpdateSnapshot>({ state: "idle", currentVersion, mandatory: false });
+  const engagedRef = useRef(false);
+  const deferredRef = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    const service = createShellUpdateService({
+    const updateService = createShellUpdateService({
       currentVersion,
       signal: controller.signal,
       getBlockingReason: getShellUpdateBlockingReason,
     });
-    serviceRef.current = service;
+    const toastService = createShellToastService({ ownerId: "shell:update", signal: controller.signal });
 
-    const initial = service.getSnapshot();
-    queueMicrotask(() => {
-      if (controller.signal.aborted) return;
-      setSnapshot(initial);
-      setEngaged(shouldEngageToast(initial));
-    });
+    const dismissToast = async () => {
+      const toastId = toastIdRef.current;
+      toastIdRef.current = null;
+      if (toastId) await toastService.dismiss(toastId);
+    };
 
-    const unsubscribeUpdates = service.subscribe((next) => {
-      setSnapshot(next);
-      if (shouldEngageToast(next)) setEngaged(true);
-      if (next.state === "idle") {
-        setEngaged(false);
-        setDismissedKey(null);
-        setActionError("");
+    const showActionError = async (message: string) => {
+      const toastId = toastIdRef.current;
+      if (!toastId) return;
+      await toastService.update(toastId, {
+        tone: "error",
+        subject: "Shell update failed",
+        body: message,
+        actions: [{ id: "retry", label: "Retry", appearance: "primary", dismissOnSelect: false }],
+        persistent: true,
+        ariaLive: "assertive",
+      });
+    };
+
+    const handleAction = async (actionId: string) => {
+      if (actionId === "later") {
+        deferredRef.current = true;
+        toastIdRef.current = null;
+        await updateService.defer();
+        return;
       }
+      if (actionId === "retry") {
+        deferredRef.current = false;
+        const toastId = toastIdRef.current;
+        if (toastId) {
+          await toastService.update(toastId, {
+            tone: "info",
+            subject: "Checking for shell update",
+            body: "Looking for the latest shell version...",
+            actions: [],
+            persistent: true,
+            ariaLive: "polite",
+          });
+        }
+        const checked = await updateService.check();
+        if (!checked.ok) await showActionError(checked.error.message || "Unable to check for the shell update.");
+        return;
+      }
+      if (actionId !== "apply" || getShellUpdateBlockingReason()) return;
+      deferredRef.current = false;
+
+      const toastId = toastIdRef.current;
+      if (toastId) {
+        await toastService.update(toastId, {
+          tone: "info",
+          subject: "Preparing shell update",
+          body: "The new shell is downloading in the background.",
+          actions: [],
+          persistent: true,
+          ariaLive: "polite",
+        });
+      }
+      const prepared = await updateService.prepare();
+      if (!prepared.ok) {
+        await showActionError(prepared.error.message || "Unable to prepare the shell update.");
+        return;
+      }
+      if (prepared.value.state !== "ready") {
+        await showActionError("No prepared shell update is ready to apply.");
+        return;
+      }
+      const activated = await updateService.activate({ reload: true });
+      if (!activated.ok) await showActionError(activated.error.message || "Unable to apply the shell update.");
+    };
+
+    const syncToast = async (snapshot: UpdateSnapshot) => {
+      snapshotRef.current = snapshot;
+      if (deferredRef.current && (snapshot.state === "available" || snapshot.state === "ready")) {
+        await dismissToast();
+        return;
+      }
+      if (updateEngagesToast(snapshot)) engagedRef.current = true;
+      if (snapshot.state === "idle") {
+        engagedRef.current = false;
+        deferredRef.current = false;
+        await dismissToast();
+        return;
+      }
+      if (snapshot.state === "checking" || (snapshot.state === "failed" && !engagedRef.current)) return;
+      if (!updateEngagesToast(snapshot) && snapshot.state !== "failed") return;
+
+      const content = toastContent(snapshot, getShellUpdateBlockingReason());
+      const toastId = toastIdRef.current;
+      if (toastId) {
+        const updated = await toastService.update(toastId, {
+          ...content,
+          persistent: true,
+          ariaLive: snapshot.state === "failed" ? "assertive" : "polite",
+        });
+        if (updated.ok) return;
+        toastIdRef.current = null;
+      }
+      const shown = await toastService.show({
+        ...content,
+        persistent: true,
+        dedupeKey: UPDATE_TOAST_KEY,
+        ariaLive: snapshot.state === "failed" ? "assertive" : "polite",
+      }, {
+        signal: controller.signal,
+        onAction: ({ actionId }) => handleAction(actionId),
+      });
+      if (shown.ok) toastIdRef.current = shown.value.id;
+    };
+
+    const initial = updateService.getSnapshot();
+    void syncToast(initial);
+    const unsubscribeUpdates = updateService.subscribe((snapshot) => void syncToast(snapshot));
+    const unsubscribeDirtyState = subscribeToShellDirtyState(() => void syncToast(snapshotRef.current));
+    const unsubscribeToasts = toastService.subscribe((toasts) => {
+      const currentId = toastIdRef.current;
+      if (currentId && !toasts.some((toast) => toast.id === currentId)) toastIdRef.current = null;
     });
-    const unsubscribeDirtyState = subscribeToShellDirtyState(setDirtyState);
 
     return () => {
-      serviceRef.current = null;
       unsubscribeUpdates();
       unsubscribeDirtyState();
+      unsubscribeToasts();
       controller.abort();
     };
   }, [currentVersion]);
 
-  const blockingReason = dirtyState.dirty
-    ? dirtyState.reason || "The application has unsaved work."
-    : undefined;
-  const key = updateKey(snapshot);
-  const visible = engaged && dismissedKey !== key && snapshot.state !== "idle" && snapshot.state !== "checking";
-
-  const deferUpdate = async () => {
-    const service = serviceRef.current;
-    if (!service || action) return;
-    setAction("later");
-    setActionError("");
-    const result = await service.defer();
-    if (result.ok) setDismissedKey(key);
-    else setActionError(result.error.message || "Unable to defer the shell update.");
-    setAction(null);
-  };
-
-  const retryUpdate = async () => {
-    const service = serviceRef.current;
-    if (!service || action) return;
-    setAction("retry");
-    setActionError("");
-    const result = await service.check();
-    if (!result.ok) setActionError(result.error.message || "Unable to check for the shell update.");
-    setAction(null);
-  };
-
-  const applyUpdate = async () => {
-    const service = serviceRef.current;
-    if (!service || action || blockingReason) return;
-    setAction("apply");
-    setActionError("");
-
-    const prepared = await service.prepare();
-    if (!prepared.ok) {
-      setActionError(prepared.error.message || "Unable to prepare the shell update.");
-      setAction(null);
-      return;
-    }
-    if (prepared.value.state !== "ready") {
-      setActionError("No prepared shell update is ready to apply.");
-      setAction(null);
-      return;
-    }
-
-    const activated = await service.activate({ reload: true });
-    if (!activated.ok) {
-      setActionError(activated.error.message || "Unable to apply the shell update.");
-      setAction(null);
-    }
-  };
-
-  if (!visible) return null;
-
-  const busy = action !== null || updateInProgress(snapshot);
-  const message = actionError || updateMessage(snapshot, blockingReason);
-
-  return (
-    <aside
-      className="shell-update-toast"
-      data-state={snapshot.state}
-      role={snapshot.state === "failed" || actionError ? "alert" : "status"}
-      aria-live={snapshot.state === "failed" || actionError ? "assertive" : "polite"}
-      aria-atomic="true"
-    >
-      <div className="shell-update-toast__icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M12 3v12m0 0 4-4m-4 4-4-4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M5 17.5v1.25A2.25 2.25 0 0 0 7.25 21h9.5A2.25 2.25 0 0 0 19 18.75V17.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      </div>
-      <div className="shell-update-toast__content">
-        <p className="shell-update-toast__title">{updateTitle(snapshot)}</p>
-        <p className="shell-update-toast__message">{message}</p>
-        <div className="shell-update-toast__actions">
-          {snapshot.state === "failed" ? (
-            <button type="button" className="shell-update-toast__button" disabled={busy} onClick={() => void retryUpdate()}>
-              {action === "retry" ? "Checking..." : "Retry"}
-            </button>
-          ) : null}
-          {updateAvailable(snapshot) && !snapshot.mandatory ? (
-            <button type="button" className="shell-update-toast__button" disabled={busy} onClick={() => void deferUpdate()}>
-              {action === "later" ? "Dismissing..." : "Later"}
-            </button>
-          ) : null}
-          {updateAvailable(snapshot) ? (
-            <button
-              type="button"
-              className="shell-update-toast__button shell-update-toast__button--primary"
-              disabled={busy || Boolean(blockingReason)}
-              onClick={() => void applyUpdate()}
-            >
-              {action === "apply" || snapshot.state === "activating" ? "Applying..." : "Apply update"}
-            </button>
-          ) : null}
-        </div>
-      </div>
-    </aside>
-  );
+  return null;
 }

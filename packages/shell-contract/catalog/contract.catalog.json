@@ -1,8 +1,8 @@
 {
   "catalogVersion": "1.0",
   "name": "@dotcomrow/shell-contract",
-  "contractVersion": "1.3.0",
-  "packageVersion": "0.4.0",
+  "contractVersion": "1.4.0",
+  "packageVersion": "0.5.0",
   "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
   "principles": [
     "The shell owns authentication lifecycle and credentials.",
@@ -11,6 +11,7 @@
     "Sensitive and authenticated data is network-only unless a reviewed policy explicitly permits persistence.",
     "Only idempotent writes may be replayed automatically; destructive work requires foreground execution and confirmation.",
     "Every command, event, template, content document, and module manifest is versioned and schema-described.",
+    "Transient in-application feedback is rendered through the shell-owned toast service, never duplicated by each module.",
     "Inline modules are trusted code, not a security sandbox."
   ],
   "schemas": {
@@ -153,6 +154,35 @@
       "methods": ["getContext", "requestPermission", "ensureRegistered", "setBadge", "clearBadge", "subscribe"],
       "offlineBehavior": "Local badge state may change; server registration waits for connectivity."
     },
+    "toasts": {
+      "purpose": "Shell-owned, consistently styled in-application feedback with accessible tones and optional actions.",
+      "methods": ["getSnapshot", "show", "update", "dismiss", "clear", "subscribe"],
+      "access": {
+        "modules": "runtime.services.toasts",
+        "trustedCmsPageScripts": "window.SuncoastShell.services.toasts",
+        "browserApiReadyEvent": "suncoast-shell:browser-api-ready"
+      },
+      "tones": ["neutral", "info", "success", "warning", "error"],
+      "actionAppearances": ["default", "primary", "danger"],
+      "inputFields": ["tone", "subject", "body", "actions", "durationMs", "persistent", "dedupeKey", "ariaLive"],
+      "hostRequirements": {
+        "placement": "lower-right safe-area-aware stack",
+        "textOnly": true,
+        "moduleScopedOwnership": true,
+        "deduplicationScopedToModuleInstance": true,
+        "maximumVisibleToasts": 5,
+        "maximumActionsPerToast": 3,
+        "ownerUnmountCleanup": true,
+        "defaultDurationsMs": {
+          "neutral": 5000,
+          "info": 6000,
+          "success": 5000,
+          "warning": 8000,
+          "error": 10000
+        }
+      },
+      "offlineBehavior": "Available locally. Action callbacks decide whether their own work supports offline execution."
+    },
     "network": {
       "purpose": "Connectivity hints and change observation.",
       "methods": ["getSnapshot", "subscribe"],
@@ -200,6 +230,7 @@
     "compatibility": "../docs/COMPATIBILITY.md",
     "migration": "../docs/MIGRATION.md",
     "tooling": "../docs/TOOLING.md",
-    "operations": "../docs/OPERATIONS.md"
+    "operations": "../docs/OPERATIONS.md",
+    "toasts": "../docs/TOASTS.md"
   }
 }

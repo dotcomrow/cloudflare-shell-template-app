@@ -69,6 +69,7 @@ import {
   getShellUpdateBlockingReason,
   setShellDirtyState,
 } from "./shell-dirty-state";
+import { createShellToastService } from "./shell-toast-service";
 
 type LegacyEnvironment = {
   cacheKey?: string;
@@ -1035,6 +1036,10 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     },
     navigation: createNavigationService(input.signal),
     notifications: createNotificationService(input.signal),
+    toasts: createShellToastService({
+      ownerId: `${input.moduleKey}:${input.instanceId}`,
+      signal: input.signal,
+    }),
     network: {
       getSnapshot: networkSnapshot,
       subscribe(listener) {
@@ -1133,6 +1138,24 @@ function capabilities(
     { name: "navigation", available: browser, version: "1.0.0" },
     { name: "network", available: browser, version: "1.0.0" },
     { name: "notifications", available: browser && "Notification" in window, version: "1.0.0" },
+    {
+      name: "toasts",
+      available: browser,
+      version: "1.0.0",
+      limits: {
+        placement: "lower-right",
+        tones: ["neutral", "info", "success", "warning", "error"],
+        maxVisibleGlobal: 5,
+        maxVisiblePerModuleInstance: 3,
+        maxActionsPerToast: 3,
+        maxSubjectLength: 120,
+        maxBodyLength: 1000,
+        minDurationMs: 1000,
+        maxDurationMs: 60000,
+        content: "plain-text-only",
+        ownerCleanup: "module-signal-abort",
+      },
+    },
     {
       name: "operations",
       available: shellOperationsSupported(operationsPolicy),

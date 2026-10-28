@@ -32,6 +32,7 @@ import OpenObserveTelemetry from "./OpenObserveTelemetry";
 import PageAccessGate from "./PageAccessGate";
 import ShellBrowserNotifications from "./ShellBrowserNotifications";
 import ShellAuthProfileButton from "./ShellAuthProfileButton";
+import ShellToastHost from "./ShellToastHost";
 import ShellUpdateToast from "./ShellUpdateToast";
 import ThemeModeSelector from "./ThemeModeSelector";
 import { renderServerRenderedSections } from "@lib/cms/server-rendered-section";
@@ -2237,6 +2238,7 @@ export default async function HomePage(props: PageProps) {
         />
       )}
       <CmsModuleHydrator />
+      <ShellToastHost />
       <ShellUpdateToast currentVersion={shellBuildInfo.version} />
       {gaMeasurementId ? (
         <>

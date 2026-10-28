@@ -22,6 +22,8 @@ Cache implementations enforce classification independently of application code. 
 
 Connectivity APIs are hints. A failed request is the authoritative signal, and modules must render a deliberate offline/degraded state rather than treating `navigator.onLine` as proof.
 
+The toast service remains available offline because it is local presentation. A toast action does not make its underlying operation offline-safe; the module must still use the HTTP, GraphQL, sync, or operations policy appropriate to that work.
+
 Conflict policies are part of the operation contract. `manual` or `reject` is the safe default when merging could change business state.
 
 ## Synchronization operation declarations

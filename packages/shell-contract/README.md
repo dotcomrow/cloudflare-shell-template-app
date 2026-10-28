@@ -23,7 +23,7 @@ GitHub Packages requires the package scope to be mapped to its registry:
 Then install a pinned compatible version:
 
 ```bash
-npm install @dotcomrow/shell-contract@0.4.0
+npm install @dotcomrow/shell-contract@0.5.0
 ```
 
 GitHub Packages requires authenticated package reads even when the package visibility is public. Consumers need a GitHub token with `read:packages`; never commit that token to `.npmrc` or source control.
@@ -84,6 +84,34 @@ Contract 1.1 adds a complete, observable synchronization queue boundary:
 
 See [offline and synchronization rules](./docs/OFFLINE.md) for the host and module requirements.
 
+## Shell-owned toasts
+
+Contract 1.4 adds `runtime.services.toasts` for consistent, accessible in-application feedback. Modules provide plain-text subject/body content, a semantic tone, bounded duration or persistence, an optional module-scoped deduplication key, and up to three actions. The shell owns placement, color, responsive layout, safe-area handling, stacking, timers, and accessibility.
+
+```ts
+const result = await runtime.services.toasts.show({
+  tone: "success",
+  subject: "Changes saved",
+  body: "The application configuration is now active.",
+  actions: [{ id: "view", label: "View details", appearance: "primary" }],
+  durationMs: 6000,
+  dedupeKey: "configuration-saved",
+}, {
+  signal: runtime.signal,
+  onAction: ({ actionId }) => {
+    if (actionId === "view") {
+      void runtime.services.navigation.navigate({ route: "/details" });
+    }
+  },
+});
+
+if (!result.ok) runtime.services.telemetry.error(result.error, { capability: "toasts" });
+```
+
+Toast strings are rendered as text, never HTML. Toast ownership, deduplication, updates, dismissals, subscriptions, callbacks, and lifecycle cleanup are scoped to the originating module instance. See [toast service guidance](./docs/TOASTS.md) and the [complete toast example](./examples/toasts.ts).
+
+Trusted CMS-rendered page scripts use the same implementation through `window.SuncoastShell.services.toasts`. The browser facade exposes only the toast service; see the toast guide for the hydration-safe `suncoast-shell:browser-api-ready` pattern.
+
 ## Durable server operations
 
 Contract 1.3 separates browser synchronization from backend work that may remain queued after acceptance. `OperationService` lets modules submit, restore, list, cancel, retry, and observe manifest-declared durable operations without learning Kafka topics, credentials, consumer groups, or physical worker locations.
@@ -115,7 +143,7 @@ npm run check
 Create a tag that exactly matches the package version:
 
 ```text
-shell-contract-v0.4.0
+shell-contract-v0.5.0
 ```
 
 The `Shell Contract` GitHub Actions workflow validates the package on pull requests and pushes, then publishes matching tags to GitHub Packages using the repository's built-in `GITHUB_TOKEN`.

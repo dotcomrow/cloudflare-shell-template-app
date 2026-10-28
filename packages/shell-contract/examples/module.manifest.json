@@ -33,6 +33,11 @@
       "name": "telemetry",
       "level": "optional",
       "reason": "Records lifecycle diagnostics."
+    },
+    {
+      "name": "toasts",
+      "level": "optional",
+      "reason": "Shows consistent shell-owned feedback after user actions."
     }
   ],
   "io": {

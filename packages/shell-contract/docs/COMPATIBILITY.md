@@ -19,6 +19,8 @@ Commands and events have their own semantic versions. Changing an existing paylo
 
 Durable operation types also have independent semantic versions. A worker may support multiple versions concurrently; incompatible request, progress, or result changes require a new major operation version.
 
+Protocol 1.4 adds the optional `toasts` capability. Modules that require shell-owned transient feedback should declare a minimum of `1.4.0`; modules that can render without it may declare it as optional and gate service use on the capability grant.
+
 ## Enforcement rollout
 
 New rules begin in audit mode. Hosts record warnings but continue through an explicit legacy adapter. Enforcement starts only after current manifests pass conformance tests and production telemetry shows no legacy dependency. Removal of an adapter requires a separate major-version decision.

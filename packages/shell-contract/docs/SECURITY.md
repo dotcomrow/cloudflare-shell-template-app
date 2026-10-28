@@ -39,3 +39,5 @@ Production manifests should identify immutable bundle URLs and SHA-384 integrity
 ## Events and telemetry
 
 Events, errors, and telemetry are data-exfiltration boundaries. Payload schemas should minimize personal data, and the shell must redact configured sensitive fields before buffering or sending telemetry.
+
+Toast subject, body, and action labels are plain text and must never be interpreted as HTML or Markdown. They are visible screen content, so modules must not include credentials, secrets, tokens, or unnecessary personal data. Toast action availability is not authorization; protected work must still use shell and backend authorization controls.

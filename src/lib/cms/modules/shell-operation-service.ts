@@ -70,6 +70,8 @@ query GetPlatformOperation($operationId: String!) {
   graphql_client_async_messages(where: {request_id: {_eq: $operationId}}, limit: 1) {
     request_id client_id status request_payload response_payload error_payload metadata
     created_at updated_at completed_at expires_at
+    operation_type operation_version priority not_before
+    attempt_count max_attempts cancel_requested_at leased_at started_at next_attempt_at
   }
 }`;
 
@@ -78,6 +80,8 @@ query ListPlatformOperations($limit: Int!) {
   graphql_client_async_messages(order_by: {updated_at: desc}, limit: $limit) {
     request_id client_id status request_payload response_payload error_payload metadata
     created_at updated_at completed_at expires_at
+    operation_type operation_version priority not_before
+    attempt_count max_attempts cancel_requested_at leased_at started_at next_attempt_at
   }
 }`;
 
@@ -255,6 +259,7 @@ function toReceipt(
   const row = asRecord(rowValue);
   const requestEnvelope = asRecord(row.request_payload);
   const route = asRecord(requestEnvelope.route);
+  const requestOptions = asRecord(requestEnvelope.options);
   const envelopeMetadata = asRecord(requestEnvelope.metadata);
   const metadata = { ...envelopeMetadata, ...asRecord(row.metadata) };
   const declaration = input.policy.operations.find((entry) => (
@@ -266,23 +271,42 @@ function toReceipt(
   const progressSequence = asInteger(progressPayload.sequence, -1);
   return {
     operationId: asString(row.request_id),
-    operationType: asString(metadata.operation_type, declaration?.type ?? asString(route.operation, "unknown.operation")),
-    operationVersion: asString(metadata.operation_version, declaration?.version ?? "1.0.0"),
+    operationType: asString(
+      row.operation_type,
+      asString(metadata.operation_type, declaration?.type ?? asString(route.operation, "unknown.operation")),
+    ),
+    operationVersion: asString(
+      row.operation_version,
+      asString(metadata.operation_version, declaration?.version ?? "1.0.0"),
+    ),
     state,
-    priority: normalizePriority(metadata.priority ?? asRecord(requestEnvelope.options).priority),
+    priority: normalizePriority(row.priority ?? metadata.priority ?? requestOptions.priority),
     submittedAt: asString(row.created_at, asString(requestEnvelope.submitted_at, new Date().toISOString())),
     updatedAt: asString(row.updated_at, new Date().toISOString()),
-    ...(asString(requestEnvelope.not_before) ? { notBefore: asString(requestEnvelope.not_before) } : {}),
+    ...(asString(row.not_before, asString(requestOptions.not_before)) ? {
+      notBefore: asString(row.not_before, asString(requestOptions.not_before)),
+    } : {}),
     ...(asString(row.expires_at) ? { expiresAt: asString(row.expires_at) } : {}),
-    ...(asString(metadata.leased_at) ? { leasedAt: asString(metadata.leased_at) } : {}),
-    ...(asString(metadata.started_at) ? { startedAt: asString(metadata.started_at) } : {}),
+    ...(asString(row.leased_at, asString(metadata.leased_at)) ? {
+      leasedAt: asString(row.leased_at, asString(metadata.leased_at)),
+    } : {}),
+    ...(asString(row.started_at, asString(metadata.started_at)) ? {
+      startedAt: asString(row.started_at, asString(metadata.started_at)),
+    } : {}),
     ...(asString(row.completed_at) ? { completedAt: asString(row.completed_at) } : {}),
-    ...(asString(metadata.next_attempt_at) ? { nextAttemptAt: asString(metadata.next_attempt_at) } : {}),
-    attemptCount: Math.max(0, asInteger(metadata.attempt_count, 0)),
-    maxAttempts: Math.max(1, asInteger(metadata.max_attempts, declaration?.maxAttempts ?? 1)),
+    ...(asString(row.next_attempt_at, asString(metadata.next_attempt_at)) ? {
+      nextAttemptAt: asString(row.next_attempt_at, asString(metadata.next_attempt_at)),
+    } : {}),
+    attemptCount: Math.max(0, asInteger(row.attempt_count, asInteger(metadata.attempt_count, 0))),
+    maxAttempts: Math.max(1, asInteger(
+      row.max_attempts,
+      asInteger(metadata.max_attempts, declaration?.maxAttempts ?? 1),
+    )),
     ...(asInteger(metadata.queue_position, -1) >= 0 ? { queuePosition: asInteger(metadata.queue_position, 0) } : {}),
     ...(asString(metadata.estimated_start_at) ? { estimatedStartAt: asString(metadata.estimated_start_at) } : {}),
-    cancelable: declaration?.cancelable === true && !TERMINAL_STATES.has(state),
+    cancelable: declaration?.cancelable === true
+      && state !== "cancel-requested"
+      && !TERMINAL_STATES.has(state),
     ...(progressSequence >= 0 ? {
       progress: {
         sequence: progressSequence,

@@ -65,7 +65,6 @@ export default function FloatingWidgetDock({
   const resolvedPosition = normalizePosition(position);
   const resolvedDirection = normalizeDirection(direction);
   const [open, setOpen] = useState(true);
-  const [widgetsVisible, setWidgetsVisible] = useState(true);
   const [widgetAnimationPhase, setWidgetAnimationPhase] = useState<WidgetAnimationPhase>("open");
   const [notificationCount, setNotificationCount] = useState(0);
   const [portalReady, setPortalReady] = useState(false);
@@ -100,12 +99,10 @@ export default function FloatingWidgetDock({
     const persisted = window.localStorage.getItem(STORAGE_KEY);
     if (persisted === "false") {
       setOpen(false);
-      setWidgetsVisible(false);
       setWidgetAnimationPhase("closed");
       return;
     }
     setOpen(true);
-    setWidgetsVisible(true);
     setWidgetAnimationPhase("open");
   }, []);
 
@@ -115,7 +112,6 @@ export default function FloatingWidgetDock({
 
   useEffect(() => {
     if (open) {
-      setWidgetsVisible(true);
       setWidgetAnimationPhase("opening");
       const frame = window.requestAnimationFrame(() => {
         setWidgetAnimationPhase("open");
@@ -127,7 +123,6 @@ export default function FloatingWidgetDock({
 
     setWidgetAnimationPhase("closing");
     const timeout = window.setTimeout(() => {
-      setWidgetsVisible(false);
       setWidgetAnimationPhase("closed");
     }, WIDGET_ANIMATION_DURATION_MS);
     return () => {
@@ -222,15 +217,13 @@ export default function FloatingWidgetDock({
       <span id="shell-widget-dock-description" className="shell-visually-hidden">
         {uiText.dockDescription}
       </span>
-      {widgetsVisible ? (
-        <div
-          className="shell-widget-dock__widgets"
-          data-phase={widgetAnimationPhase}
-          aria-hidden={open ? "false" : "true"}
-        >
-          {children}
-        </div>
-      ) : null}
+      <div
+        className="shell-widget-dock__widgets"
+        data-phase={widgetAnimationPhase}
+        aria-hidden={open ? "false" : "true"}
+      >
+        {children}
+      </div>
     </div>
   );
 

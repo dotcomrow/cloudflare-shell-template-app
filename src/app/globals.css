@@ -380,6 +380,16 @@ svg {
   pointer-events: none;
 }
 
+/*
+ * Keep dock widgets mounted while collapsed. Some widgets provide shell
+ * services (for example, the browser notifications contract) that must remain
+ * available independently of whether their controls are visible.
+ */
+.shell-widget-dock__widgets[data-phase="closed"] {
+  display: none;
+  pointer-events: none;
+}
+
 .shell-widget-dock__frame[data-direction="vertical"] .shell-widget-dock__widgets {
   flex-direction: column;
 }

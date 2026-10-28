@@ -10,7 +10,7 @@ import type {
   ToastSnapshot,
   ToastTone,
 } from "@dotcomrow/shell-contract";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createShellToastService,
   dismissShellToast,
@@ -23,6 +23,13 @@ type ShellBrowserWindow = Window & {
   SuncoastShell?: SuncoastShellBrowserApiV1;
 };
 
+type PresentedToast = {
+  toast: ToastSnapshot;
+  exiting: boolean;
+};
+
+const TOAST_EXIT_FALLBACK_MS = 500;
+
 function toneGlyph(tone: ToastTone): string {
   if (tone === "success") return "✓";
   if (tone === "warning") return "!";
@@ -31,7 +38,15 @@ function toneGlyph(tone: ToastTone): string {
   return "•";
 }
 
-function ShellToastCard({ toast }: { toast: ToastSnapshot }) {
+function ShellToastCard({
+  toast,
+  exiting,
+  onExited,
+}: {
+  toast: ToastSnapshot;
+  exiting: boolean;
+  onExited: (id: string) => void;
+}) {
   const cardRef = useRef<HTMLElement | null>(null);
   const timerRef = useRef<number | null>(null);
   const remainingRef = useRef(toast.durationMs);
@@ -71,6 +86,10 @@ function ShellToastCard({ toast }: { toast: ToastSnapshot }) {
       startTimer();
     };
 
+    if (exiting) {
+      clearTimer();
+      return;
+    }
     remainingRef.current = toast.durationMs;
     startTimer();
     document.addEventListener("visibilitychange", handleVisibility);
@@ -88,7 +107,17 @@ function ShellToastCard({ toast }: { toast: ToastSnapshot }) {
       card?.removeEventListener("focusin", pauseTimer);
       card?.removeEventListener("focusout", handleFocusOut);
     };
-  }, [toast.durationMs, toast.id, toast.persistent, toast.updatedAt]);
+  }, [exiting, toast.durationMs, toast.id, toast.persistent, toast.updatedAt]);
+
+  useEffect(() => {
+    if (!exiting) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const handle = window.setTimeout(
+      () => onExited(toast.id),
+      reducedMotion ? 0 : TOAST_EXIT_FALLBACK_MS,
+    );
+    return () => window.clearTimeout(handle);
+  }, [exiting, onExited, toast.id]);
 
   return (
     <article
@@ -96,9 +125,14 @@ function ShellToastCard({ toast }: { toast: ToastSnapshot }) {
       className="shell-toast"
       data-shell-toast-id={toast.id}
       data-tone={toast.tone}
+      data-state={exiting ? "exiting" : "visible"}
       role={toast.ariaLive === "assertive" ? "alert" : "status"}
       aria-live={toast.ariaLive}
       aria-atomic="true"
+      aria-hidden={exiting ? "true" : undefined}
+      onAnimationEnd={() => {
+        if (exiting) onExited(toast.id);
+      }}
     >
       <div className="shell-toast__icon" aria-hidden="true">{toneGlyph(toast.tone)}</div>
       <div className="shell-toast__content">
@@ -134,7 +168,13 @@ function ShellToastCard({ toast }: { toast: ToastSnapshot }) {
 }
 
 export default function ShellToastHost() {
-  const [toasts, setToasts] = useState<ToastSnapshot[]>(() => getShellToastSnapshots());
+  const [toasts, setToasts] = useState<PresentedToast[]>(() => (
+    getShellToastSnapshots().map((toast) => ({ toast, exiting: false }))
+  ));
+
+  const removeExitedToast = useCallback((id: string) => {
+    setToasts((current) => current.filter((entry) => entry.toast.id !== id));
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -160,13 +200,36 @@ export default function ShellToastHost() {
     };
   }, []);
 
-  useEffect(() => subscribeToShellToastHost(setToasts), []);
+  useEffect(() => subscribeToShellToastHost((snapshots) => {
+    setToasts((current) => {
+      const incoming = new Map(snapshots.map((toast) => [toast.id, toast]));
+      const currentIds = new Set(current.map((entry) => entry.toast.id));
+      return [
+        ...current.map((entry) => {
+          const updated = incoming.get(entry.toast.id);
+          return updated
+            ? { toast: updated, exiting: false }
+            : { ...entry, exiting: true };
+        }),
+        ...snapshots
+          .filter((toast) => !currentIds.has(toast.id))
+          .map((toast) => ({ toast, exiting: false })),
+      ];
+    });
+  }), []);
 
   if (toasts.length === 0) return null;
 
   return (
     <section className="shell-toast-region" aria-label="Application notifications">
-      {toasts.map((toast) => <ShellToastCard key={toast.id} toast={toast} />)}
+      {toasts.map(({ toast, exiting }) => (
+        <ShellToastCard
+          key={toast.id}
+          toast={toast}
+          exiting={exiting}
+          onExited={removeExitedToast}
+        />
+      ))}
     </section>
   );
 }

@@ -65,6 +65,10 @@ import {
   parseShellOperationsCapabilityPolicy,
   shellOperationsSupported,
 } from "./shell-operation-service";
+import {
+  getShellUpdateBlockingReason,
+  setShellDirtyState,
+} from "./shell-dirty-state";
 
 type LegacyEnvironment = {
   cacheKey?: string;
@@ -99,8 +103,6 @@ const notifyNavigationListeners = () => {
   const target = currentNavigationTarget();
   navigationListeners.forEach((listener) => listener(target));
 };
-let dirtyState: { dirty: boolean; reason?: string } = { dirty: false };
-
 type PlatformGraphqlCredentialCache = {
   sourceToken: string;
   exchangeUrl: string;
@@ -785,7 +787,7 @@ function createNavigationService(runtimeSignal: AbortSignal): ShellServices["nav
       document.title = title;
     },
     setDirtyState(input) {
-      dirtyState = input;
+      setShellDirtyState(input);
     },
     subscribe(listener) {
       if (navigationListeners.size === 0) window.addEventListener("popstate", notifyNavigationListeners);
@@ -1053,9 +1055,7 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     updates: createShellUpdateService({
       currentVersion: asString(rootElement()?.dataset.shellBuildVersion, "unknown"),
       signal: input.signal,
-      getBlockingReason: () => dirtyState.dirty
-        ? dirtyState.reason || "The application has unsaved work."
-        : undefined,
+      getBlockingReason: getShellUpdateBlockingReason,
     }),
     device: {
       getSnapshot: deviceSnapshot,

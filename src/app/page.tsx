@@ -32,6 +32,7 @@ import OpenObserveTelemetry from "./OpenObserveTelemetry";
 import PageAccessGate from "./PageAccessGate";
 import ShellBrowserNotifications from "./ShellBrowserNotifications";
 import ShellAuthProfileButton from "./ShellAuthProfileButton";
+import ShellUpdateToast from "./ShellUpdateToast";
 import ThemeModeSelector from "./ThemeModeSelector";
 import { renderServerRenderedSections } from "@lib/cms/server-rendered-section";
 import { SSR_ACCESS_TOKEN_COOKIE_NAME } from "@lib/auth/ssr-token-cookie";
@@ -2147,6 +2148,7 @@ export default async function HomePage(props: PageProps) {
         data-shell-build-commit={shellBuildInfo.commit || undefined}
         data-shell-build-timestamp={shellBuildInfo.timestamp || undefined}
         data-shell-build-stamp={shellBuildStamp}
+        data-shell-update-ui-owner="shell"
         data-layout-chrome={layoutChrome}
         data-graphql-http-url={runtimeGraphqlHttpUrl}
         data-graphql-ws-url={runtimeGraphqlWsUrl}
@@ -2235,6 +2237,7 @@ export default async function HomePage(props: PageProps) {
         />
       )}
       <CmsModuleHydrator />
+      <ShellUpdateToast currentVersion={shellBuildInfo.version} />
       {gaMeasurementId ? (
         <>
           <Script

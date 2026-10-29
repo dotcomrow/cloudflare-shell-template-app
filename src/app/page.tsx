@@ -2149,7 +2149,6 @@ export default async function HomePage(props: PageProps) {
         data-shell-build-commit={shellBuildInfo.commit || undefined}
         data-shell-build-timestamp={shellBuildInfo.timestamp || undefined}
         data-shell-build-stamp={shellBuildStamp}
-        data-shell-update-ui-owner="shell"
         data-layout-chrome={layoutChrome}
         data-graphql-http-url={runtimeGraphqlHttpUrl}
         data-graphql-ws-url={runtimeGraphqlWsUrl}

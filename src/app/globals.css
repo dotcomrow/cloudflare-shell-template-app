@@ -390,11 +390,6 @@ svg {
   pointer-events: none;
 }
 
-/* The shell owns update presentation; hide legacy MFE update banners. */
-#cms-root[data-shell-update-ui-owner="shell"] .update-status-banner {
-  display: none !important;
-}
-
 .shell-toast-region {
   position: fixed;
   right: max(1rem, env(safe-area-inset-right));

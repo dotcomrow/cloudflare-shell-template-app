@@ -13,10 +13,12 @@ export const operationsCapabilityConfiguration: OperationsCapabilityConfiguratio
   cancelOperationName: "CancelPlatformOperation",
   retryOperationName: "RetryPlatformOperation",
   streamOperationName: "StreamPlatformOperation",
+  watchOperationsName: "WatchPlatformOperations",
   maxOutstandingOperations: 25,
   maxPayloadBytes: 65_536,
   maxResultBytes: 262_144,
   pollFallbackMs: 5_000,
+  maxWatchItems: 100,
   operations: [{
     type: "example.background-task",
     version: "1.0.0",
@@ -39,6 +41,19 @@ export const operationsCapabilityConfiguration: OperationsCapabilityConfiguratio
     maxAttempts: 3,
     requiresForeground: false,
     requiresConfirmation: false,
+    resourceKinds: ["example.task"],
+    tags: ["example", "background"],
+    resultRetentionSeconds: 86_400,
+    terminalNotification: {
+      channels: ["in-app", "browser-push"],
+      states: ["succeeded", "failed"],
+    },
+    authorization: {
+      submitAction: "example.task:execute",
+      viewAction: "example.task:view",
+      cancelAction: "example.task:cancel",
+      retryAction: "example.task:retry",
+    },
   }],
 };
 
@@ -53,6 +68,22 @@ export async function submitBackgroundTask(
     idempotencyKey: crypto.randomUUID(),
     priority: "normal",
     correlationId: crypto.randomUUID(),
+    resource: { kind: "example.task", id: payload.task, displayName: payload.task },
+    notification: { channels: ["in-app"], states: ["succeeded", "failed"] },
   };
   return runtime.services.operations.submit(request);
+}
+
+export async function watchBackgroundTasks(
+  runtime: ShellRuntimeV1,
+  onReceipt: Parameters<ShellRuntimeV1["services"]["operations"]["watch"]>[0],
+) {
+  return runtime.services.operations.watch(onReceipt, {
+    operationTypes: ["example.background-task"],
+    resourceKinds: ["example.task"],
+    includeTerminal: true,
+    emitInitial: true,
+    limit: 50,
+    signal: runtime.signal,
+  });
 }

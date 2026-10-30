@@ -268,6 +268,7 @@
         "cancelOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "retryOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "streamOperationName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "watchOperationsName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "operations": {
           "type": "array",
           "minItems": 1,
@@ -276,7 +277,8 @@
         "maxOutstandingOperations": { "type": "integer", "minimum": 1, "maximum": 10000 },
         "maxPayloadBytes": { "type": "integer", "minimum": 1024, "maximum": 2097152 },
         "maxResultBytes": { "type": "integer", "minimum": 1024, "maximum": 2097152 },
-        "pollFallbackMs": { "type": "integer", "minimum": 1000, "maximum": 300000 }
+        "pollFallbackMs": { "type": "integer", "minimum": 1000, "maximum": 300000 },
+        "maxWatchItems": { "type": "integer", "minimum": 1, "maximum": 500 }
       }
     },
     "operationDeclaration": {
@@ -330,7 +332,49 @@
         "maxQueueSeconds": { "type": "integer", "minimum": 1 },
         "maxAttempts": { "type": "integer", "minimum": 1 },
         "requiresForeground": { "type": "boolean" },
-        "requiresConfirmation": { "type": "boolean" }
+        "requiresConfirmation": { "type": "boolean" },
+        "resourceKinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" }
+        },
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" }
+        },
+        "resultRetentionSeconds": { "type": "integer", "minimum": 60, "maximum": 604800 },
+        "terminalNotification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["channels", "states"],
+          "properties": {
+            "channels": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": ["in-app", "browser-push"] }
+            },
+            "states": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": ["succeeded", "failed", "cancelled", "expired", "dead-lettered"] }
+            }
+          }
+        },
+        "authorization": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["submitAction"],
+          "properties": {
+            "submitAction": { "type": "string", "minLength": 1 },
+            "viewAction": { "type": "string", "minLength": 1 },
+            "cancelAction": { "type": "string", "minLength": 1 },
+            "retryAction": { "type": "string", "minLength": 1 }
+          }
+        }
       },
       "allOf": [
         {

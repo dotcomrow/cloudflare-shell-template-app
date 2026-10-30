@@ -49,6 +49,22 @@ Use `runtime.services.operations` only for backend work that has its own durable
 
 Offline-eligible operation submissions must first use `SyncService` with the same stable idempotency key. The local sync record is complete when the backend accepts the durable operation; the returned operation ID then owns all further progress and result tracking.
 
+For each durable operation, application-building tools must also:
+
+1. Choose a product-domain type such as `platform.application.deploy`, not a transport type such as `kafka.publish` or a worker implementation name.
+2. Declare exact resource kinds and attach a resource reference when the work acts on a durable product entity. Resource attributes are display hints, never authorization facts.
+3. Generate stable idempotency keys from the user intent or persisted request identity. Do not create a new random key for each automatic retry.
+4. Use `correlationId` for a user-visible request chain, `causationId` when one operation was caused by another event or command, and `parentOperationId` for explicit fan-out/fan-in workflows.
+5. Render progress as optional and advisory. Prefer phase plus current/total/unit for measurable work; never infer success from 100 percent before the terminal receipt says `succeeded`.
+6. Restore focused details with `get()` or `subscribe()`, restore history with `listPage()`, and use `watch()` for a live management view. Store cursors only ephemerally and never parse their contents.
+7. Show controls from both the declaration and the receipt. A declaration describes possible behavior; `availableActions` and `cancelable` describe what is currently permitted.
+8. Treat receipt links as navigation hints. Do not fetch arbitrary links with credentials or render labels/URLs as HTML.
+9. Copy warnings into accessible plain-text UI without converting a successful terminal state into failure. Preserve warning codes in telemetry.
+10. Move long-lived artifacts to their owning data store. Operation results expire within seven days and should contain references rather than large files or permanent business records.
+11. Request only terminal notification channels and states permitted by `terminalNotification`. In-app observation must remain correct when browser push is denied or unavailable.
+
+Generated management screens should group receipts by resource and parent/root operation, expose queue and execution timing separately, label queue position and estimates as non-binding, retain correlation IDs for support, and provide explicit empty, offline, reconnecting, unauthorized, expired-result, and partial-warning states.
+
 ## Definition of conformance
 
 A module is conformant only when:

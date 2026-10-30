@@ -1,8 +1,8 @@
 {
   "catalogVersion": "1.0",
   "name": "@dotcomrow/shell-contract",
-  "contractVersion": "1.4.0",
-  "packageVersion": "0.5.0",
+  "contractVersion": "1.5.0",
+  "packageVersion": "0.6.0",
   "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
   "principles": [
     "The shell owns authentication lifecycle and credentials.",
@@ -132,10 +132,14 @@
     },
     "operations": {
       "purpose": "Durable, server-side work that remains observable after browser submission and may wait for constrained backend capacity.",
-      "methods": ["submit", "get", "list", "cancel", "retry", "subscribe"],
+      "methods": ["submit", "get", "list", "listPage", "cancel", "retry", "subscribe", "watch"],
       "states": ["accepted", "queued", "scheduled", "leased", "running", "retry-scheduled", "succeeded", "failed", "cancel-requested", "cancelled", "expired", "dead-lettered"],
       "priorities": ["urgent", "high", "normal", "low", "bulk"],
-      "declarationFields": ["type", "version", "description", "handler", "operation", "requestSchema", "resultSchema", "progressSchema", "safety", "idempotencyRequired", "offlineEligible", "cancelable", "defaultPriority", "allowedPriorities", "maxPayloadBytes", "maxResultBytes", "defaultTimeoutSeconds", "maxQueueSeconds", "maxAttempts", "requiresForeground", "requiresConfirmation"],
+      "declarationFields": ["type", "version", "description", "handler", "operation", "requestSchema", "resultSchema", "progressSchema", "safety", "idempotencyRequired", "offlineEligible", "cancelable", "defaultPriority", "allowedPriorities", "maxPayloadBytes", "maxResultBytes", "defaultTimeoutSeconds", "maxQueueSeconds", "maxAttempts", "requiresForeground", "requiresConfirmation", "resourceKinds", "tags", "resultRetentionSeconds", "terminalNotification", "authorization"],
+      "requestFields": ["type", "version", "payload", "idempotencyKey", "priority", "notBefore", "expiresAt", "correlationId", "causationId", "parentOperationId", "resource", "notification", "metadata"],
+      "receiptFields": ["operationId", "operationType", "operationVersion", "state", "priority", "submittedAt", "updatedAt", "notBefore", "expiresAt", "leasedAt", "startedAt", "completedAt", "nextAttemptAt", "attemptCount", "maxAttempts", "queuePosition", "estimatedStartAt", "cancelable", "progress", "result", "resultExpiresAt", "error", "warnings", "links", "availableActions", "correlationId", "causationId", "parentOperationId", "rootOperationId", "resource", "children", "owner"],
+      "observation": "subscribe observes one operation. watch observes a filtered operation set and falls back to bounded polling. listPage provides cursor-based restoration for installed PWAs and management views.",
+      "resultRetentionMaximumSeconds": 604800,
       "offlineBehavior": "The browser SyncService may retain an eligible idempotent submission only until the backend durably accepts it. Server operation state is restored with list/get after reconnect.",
       "security": "The shell validates every request against an exact manifest declaration. The backend remains authoritative for identity, tenant, authorization, quota, idempotency, and admission control."
     },

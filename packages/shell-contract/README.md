@@ -23,7 +23,7 @@ GitHub Packages requires the package scope to be mapped to its registry:
 Then install a pinned compatible version:
 
 ```bash
-npm install @dotcomrow/shell-contract@0.5.0
+npm install @dotcomrow/shell-contract@0.6.0
 ```
 
 GitHub Packages requires authenticated package reads even when the package visibility is public. Consumers need a GitHub token with `read:packages`; never commit that token to `.npmrc` or source control.
@@ -114,7 +114,7 @@ Trusted CMS-rendered page scripts use the same implementation through `window.Su
 
 ## Durable server operations
 
-Contract 1.3 separates browser synchronization from backend work that may remain queued after acceptance. `OperationService` lets modules submit, restore, list, cancel, retry, and observe manifest-declared durable operations without learning Kafka topics, credentials, consumer groups, or physical worker locations.
+Contract 1.3 separates browser synchronization from backend work that may remain queued after acceptance. Contract 1.5 adds paginated restoration, filtered multi-operation watches, structured resource identity, parent/child relationships, richer progress, terminal warnings and links, result expiry, and backend-authoritative available actions. `OperationService` lets modules submit, restore, list, cancel, retry, and observe manifest-declared durable operations without learning Kafka topics, credentials, consumer groups, or physical worker locations.
 
 Operation declarations include versioned request/result/progress schemas, handler identity, safety and idempotency rules, offline eligibility, priority limits, payload/result limits, queue and execution deadlines, attempts, foreground requirements, and confirmation requirements. See [durable server operations](./docs/OPERATIONS.md) and [the TypeScript example](./examples/operations.ts).
 
@@ -143,7 +143,7 @@ npm run check
 Create a tag that exactly matches the package version:
 
 ```text
-shell-contract-v0.5.0
+shell-contract-v0.6.0
 ```
 
 The `Shell Contract` GitHub Actions workflow validates the package on pull requests and pushes, then publishes matching tags to GitHub Packages using the repository's built-in `GITHUB_TOKEN`.

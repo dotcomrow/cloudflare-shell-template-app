@@ -357,6 +357,20 @@ export interface OperationSchemaReference {
   integrity?: string;
 }
 
+export type OperationNotificationChannel = "in-app" | "browser-push";
+
+export type OperationNotificationPolicy = JsonObject & {
+  channels: OperationNotificationChannel[];
+  states: Array<"succeeded" | "failed" | "cancelled" | "expired" | "dead-lettered">;
+};
+
+export type OperationAuthorizationPolicy = JsonObject & {
+  submitAction: string;
+  viewAction?: string;
+  cancelAction?: string;
+  retryAction?: string;
+};
+
 /** Server-side operation policy declared by a module and enforced by the shell. */
 export type OperationDeclaration = JsonObject & {
   type: string;
@@ -380,6 +394,14 @@ export type OperationDeclaration = JsonObject & {
   maxAttempts: number;
   requiresForeground: boolean;
   requiresConfirmation: boolean;
+  /** Resource kinds this operation is permitted to reference. Empty or omitted means no resource reference. */
+  resourceKinds?: string[];
+  /** Searchable classification labels for catalogs and application-building tools. */
+  tags?: string[];
+  /** How long the authoritative result remains queryable after terminal completion. */
+  resultRetentionSeconds?: number;
+  terminalNotification?: OperationNotificationPolicy;
+  authorization?: OperationAuthorizationPolicy;
 };
 
 /** Exact named targets and GraphQL operations the shell may use for durable work. */
@@ -392,11 +414,28 @@ export type OperationsCapabilityConfiguration = JsonObject & {
   cancelOperationName?: string;
   retryOperationName?: string;
   streamOperationName: string;
+  /** Optional filtered multi-operation subscription. Hosts fall back to bounded polling when omitted. */
+  watchOperationsName?: string;
   operations: OperationDeclaration[];
   maxOutstandingOperations?: number;
   maxPayloadBytes?: number;
   maxResultBytes?: number;
   pollFallbackMs?: number;
+  maxWatchItems?: number;
+};
+
+export type OperationResourceReference = JsonObject & {
+  kind: string;
+  id: string;
+  displayName?: string;
+  uri?: string;
+  version?: string;
+  attributes?: JsonObject;
+};
+
+export type OperationNotificationRequest = JsonObject & {
+  channels?: OperationNotificationChannel[];
+  states?: Array<"succeeded" | "failed" | "cancelled" | "expired" | "dead-lettered">;
 };
 
 export interface OperationRequest<TPayload extends JsonObject = JsonObject> {
@@ -408,16 +447,46 @@ export interface OperationRequest<TPayload extends JsonObject = JsonObject> {
   notBefore?: string;
   expiresAt?: string;
   correlationId?: string;
+  causationId?: string;
+  parentOperationId?: string;
+  resource?: OperationResourceReference;
+  notification?: OperationNotificationRequest;
   metadata?: JsonObject;
 }
 
 export interface OperationProgress<TPayload extends JsonValue = JsonValue> {
   sequence: number;
   percent?: number;
+  phase?: string;
+  current?: number;
+  total?: number;
+  unit?: string;
   message?: string;
   payload?: TPayload;
   updatedAt: string;
 }
+
+export interface OperationChildSummary {
+  total: number;
+  active: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+}
+
+export interface OperationWarning {
+  code: string;
+  message: string;
+  details?: JsonObject;
+}
+
+export interface OperationLink {
+  rel: string;
+  href: string;
+  label?: string;
+}
+
+export type OperationAvailableAction = "cancel" | "retry";
 
 export interface OperationReceipt<TResult extends JsonValue = JsonValue, TProgress extends JsonValue = JsonValue> {
   operationId: string;
@@ -440,8 +509,17 @@ export interface OperationReceipt<TResult extends JsonValue = JsonValue, TProgre
   cancelable: boolean;
   progress?: OperationProgress<TProgress>;
   result?: TResult;
+  resultExpiresAt?: string;
   error?: ContractError;
+  warnings?: OperationWarning[];
+  links?: OperationLink[];
+  availableActions?: OperationAvailableAction[];
   correlationId?: string;
+  causationId?: string;
+  parentOperationId?: string;
+  rootOperationId?: string;
+  resource?: OperationResourceReference;
+  children?: OperationChildSummary;
   owner: {
     appId: string;
     siteKey: string;
@@ -464,6 +542,19 @@ export interface OperationListOptions extends ContractCallOptions {
   limit?: number;
   cursor?: string;
   includeTerminal?: boolean;
+  resourceKinds?: string[];
+  resourceIds?: string[];
+}
+
+export interface OperationListPage<TResult extends JsonValue = JsonValue> {
+  items: OperationReceipt<TResult>[];
+  nextCursor?: string;
+  hasMore: boolean;
+}
+
+export interface OperationWatchOptions extends OperationListOptions {
+  /** Emit the current matching set before listening for later changes. Defaults to true. */
+  emitInitial?: boolean;
 }
 
 export interface OperationRetryOptions extends ContractCallOptions {
@@ -482,12 +573,19 @@ export interface OperationService {
   list<TResult extends JsonValue = JsonValue>(
     options?: OperationListOptions,
   ): Promise<ContractResult<OperationReceipt<TResult>[]>>;
+  listPage<TResult extends JsonValue = JsonValue>(
+    options?: OperationListOptions,
+  ): Promise<ContractResult<OperationListPage<TResult>>>;
   cancel(operationId: string, options?: ContractCallOptions): Promise<ContractResult<OperationReceipt>>;
   retry(operationId: string, options?: OperationRetryOptions): Promise<ContractResult<OperationReceipt>>;
   subscribe<TResult extends JsonValue = JsonValue, TProgress extends JsonValue = JsonValue>(
     operationId: string,
     listener: (receipt: OperationReceipt<TResult, TProgress>) => void,
     options?: ContractCallOptions,
+  ): Promise<ContractResult<RealtimeSubscription<JsonValue>>>;
+  watch<TResult extends JsonValue = JsonValue, TProgress extends JsonValue = JsonValue>(
+    listener: (receipt: OperationReceipt<TResult, TProgress>) => void,
+    options?: OperationWatchOptions,
   ): Promise<ContractResult<RealtimeSubscription<JsonValue>>>;
 }
 

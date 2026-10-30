@@ -184,11 +184,19 @@ function validateOperationsCapability(configuration: unknown, path: string, issu
   ]) {
     requiredString(configuration, key, path, issues);
   }
-  for (const key of ["submitOperationName", "getOperationName", "listOperationName", "streamOperationName", "cancelOperationName", "retryOperationName"]) {
+  for (const key of ["submitOperationName", "getOperationName", "listOperationName", "streamOperationName", "watchOperationsName", "cancelOperationName", "retryOperationName"]) {
     const candidate = configuration[key];
     if (candidate !== undefined && (typeof candidate !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate))) {
       issues.push(error(`${path}.${key}`, "invalid_value", `${key} must be a named GraphQL operation.`));
     }
+  }
+  if (configuration.maxWatchItems !== undefined && (
+    typeof configuration.maxWatchItems !== "number"
+    || !Number.isInteger(configuration.maxWatchItems)
+    || configuration.maxWatchItems < 1
+    || configuration.maxWatchItems > 500
+  )) {
+    issues.push(error(`${path}.maxWatchItems`, "invalid_value", "maxWatchItems must be an integer from 1 through 500."));
   }
   if (!Array.isArray(configuration.operations) || configuration.operations.length === 0) {
     issues.push(error(`${path}.operations`, "array_required", "At least one durable operation declaration is required."));
@@ -254,6 +262,47 @@ function validateOperationsCapability(configuration: unknown, path: string, issu
     for (const key of ["maxPayloadBytes", "maxResultBytes", "defaultTimeoutSeconds", "maxQueueSeconds", "maxAttempts"]) {
       if (typeof candidate[key] !== "number" || !Number.isInteger(candidate[key]) || candidate[key] < 1) {
         issues.push(error(`${operationPath}.${key}`, "positive_integer_required", `${key} must be a positive integer.`));
+      }
+    }
+    for (const key of ["resourceKinds", "tags"]) {
+      const values = candidate[key];
+      if (values !== undefined && (
+        !Array.isArray(values)
+        || values.length === 0
+        || values.some((value) => typeof value !== "string" || !/^[a-z0-9][a-z0-9._-]+$/.test(value))
+      )) {
+        issues.push(error(`${operationPath}.${key}`, "invalid_value", `${key} must contain lowercase contract keys.`));
+      }
+    }
+    if (candidate.resultRetentionSeconds !== undefined && (
+      typeof candidate.resultRetentionSeconds !== "number"
+      || !Number.isInteger(candidate.resultRetentionSeconds)
+      || candidate.resultRetentionSeconds < 60
+      || candidate.resultRetentionSeconds > 604800
+    )) {
+      issues.push(error(`${operationPath}.resultRetentionSeconds`, "invalid_value", "Result retention must be between 60 seconds and 7 days."));
+    }
+    if (candidate.terminalNotification !== undefined) {
+      const policy = candidate.terminalNotification;
+      const channels = isJsonObject(policy) ? policy.channels : undefined;
+      const states = isJsonObject(policy) ? policy.states : undefined;
+      if (!Array.isArray(channels) || channels.length === 0 || channels.some((value) => !["in-app", "browser-push"].includes(String(value)))) {
+        issues.push(error(`${operationPath}.terminalNotification.channels`, "invalid_value", "At least one supported notification channel is required."));
+      }
+      if (!Array.isArray(states) || states.length === 0 || states.some((value) => !["succeeded", "failed", "cancelled", "expired", "dead-lettered"].includes(String(value)))) {
+        issues.push(error(`${operationPath}.terminalNotification.states`, "invalid_value", "At least one terminal notification state is required."));
+      }
+    }
+    if (candidate.authorization !== undefined) {
+      const policy = candidate.authorization;
+      if (!isJsonObject(policy) || typeof policy.submitAction !== "string" || !policy.submitAction.trim()) {
+        issues.push(error(`${operationPath}.authorization.submitAction`, "invalid_value", "authorization.submitAction is required when authorization policy is declared."));
+      } else {
+        for (const key of ["viewAction", "cancelAction", "retryAction"]) {
+          if (policy[key] !== undefined && (typeof policy[key] !== "string" || !policy[key].trim())) {
+            issues.push(error(`${operationPath}.authorization.${key}`, "invalid_value", `${key} must be a non-empty authorization action.`));
+          }
+        }
       }
     }
     if (candidate.offlineEligible === true && candidate.idempotencyRequired !== true) {

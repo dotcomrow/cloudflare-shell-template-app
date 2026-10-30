@@ -46,12 +46,13 @@ const validManifest = {
 };
 
 test("publishes the expected protocol version", () => {
-  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.4.0");
+  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.5.0");
 });
 
 test("publishes the shell-owned toast capability in the machine-readable catalog", async () => {
   const catalog = JSON.parse(await readFile(new URL("../catalog/contract.catalog.json", import.meta.url), "utf8"));
-  assert.equal(catalog.packageVersion, "0.5.0");
+  assert.equal(catalog.packageVersion, "0.6.0");
+  assert.deepEqual(catalog.capabilities.operations.methods, ["submit", "get", "list", "listPage", "cancel", "retry", "subscribe", "watch"]);
   assert.deepEqual(catalog.capabilities.toasts.tones, ["neutral", "info", "success", "warning", "error"]);
   assert.deepEqual(catalog.capabilities.toasts.methods, ["getSnapshot", "show", "update", "dismiss", "clear", "subscribe"]);
   assert.equal(catalog.capabilities.toasts.access.modules, "runtime.services.toasts");
@@ -207,6 +208,8 @@ test("validates durable server operation declarations", () => {
       cancelOperationName: "CancelPlatformOperation",
       retryOperationName: "RetryPlatformOperation",
       streamOperationName: "StreamPlatformOperation",
+      watchOperationsName: "WatchPlatformOperations",
+      maxWatchItems: 100,
       operations: [{
         type: "example.background-task",
         version: "1.0.0",
@@ -229,6 +232,11 @@ test("validates durable server operation declarations", () => {
         maxAttempts: 3,
         requiresForeground: false,
         requiresConfirmation: false,
+        resourceKinds: ["example.task"],
+        tags: ["example", "background"],
+        resultRetentionSeconds: 604800,
+        terminalNotification: { channels: ["in-app", "browser-push"], states: ["succeeded", "failed"] },
+        authorization: { submitAction: "example.task:execute", viewAction: "example.task:view" },
       }],
     },
   }];
@@ -276,6 +284,49 @@ test("rejects unsafe offline and destructive durable operations", () => {
   const result = validateModuleManifest(manifest);
   assert.equal(result.valid, false);
   assert.ok(result.issues.some((issue) => issue.code === "unsafe_operation_policy"));
+});
+
+test("rejects durable operation results retained beyond seven days", () => {
+  const manifest = structuredClone(validManifest);
+  manifest.capabilities = [{
+    name: "operations",
+    level: "required",
+    reason: "Invalid unbounded result retention.",
+    configuration: {
+      target: "platform-graphql",
+      realtimeTarget: "platform-graphql",
+      submitOperationName: "SubmitPlatformOperation",
+      getOperationName: "GetPlatformOperation",
+      listOperationName: "ListPlatformOperations",
+      streamOperationName: "StreamPlatformOperation",
+      operations: [{
+        type: "example.export",
+        version: "1.0.0",
+        description: "Produces an export.",
+        handler: "example-worker",
+        operation: "export",
+        requestSchema: { uri: "./schemas/export-request.schema.json" },
+        resultSchema: { uri: "./schemas/export-result.schema.json" },
+        safety: "read",
+        idempotencyRequired: true,
+        offlineEligible: true,
+        cancelable: true,
+        defaultPriority: "normal",
+        allowedPriorities: ["normal"],
+        maxPayloadBytes: 4096,
+        maxResultBytes: 4096,
+        defaultTimeoutSeconds: 900,
+        maxQueueSeconds: 3600,
+        maxAttempts: 3,
+        requiresForeground: false,
+        requiresConfirmation: false,
+        resultRetentionSeconds: 604801,
+      }],
+    },
+  }];
+  const result = validateModuleManifest(manifest);
+  assert.equal(result.valid, false);
+  assert.ok(result.issues.some((issue) => issue.path.endsWith(".resultRetentionSeconds")));
 });
 
 test("validates content identity fields", () => {

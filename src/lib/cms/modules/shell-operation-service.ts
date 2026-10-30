@@ -10,14 +10,17 @@ import type {
   JsonObject,
   JsonValue,
   OperationDeclaration,
+  OperationListPage,
   OperationListOptions,
   OperationPriority,
   OperationReceipt,
   OperationRequest,
+  OperationResourceReference,
   OperationRetryOptions,
   OperationService,
   OperationState,
   OperationSubmitOptions,
+  OperationWatchOptions,
   RealtimeSubscription,
 } from "@dotcomrow/shell-contract";
 
@@ -30,11 +33,13 @@ type OperationPolicy = {
   cancelOperationName?: string;
   retryOperationName?: string;
   streamOperationName: string;
+  watchOperationsName?: string;
   operations: OperationDeclaration[];
   maxOutstandingOperations: number;
   maxPayloadBytes: number;
   maxResultBytes: number;
   pollFallbackMs: number;
+  maxWatchItems: number;
 };
 
 type CreateShellOperationServiceInput = {
@@ -81,7 +86,18 @@ query GetPlatformOperation($operationId: String!) {
 }`;
 
 const LIST_DOCUMENT = `
-query ListPlatformOperations($limit: Int!) {
+query ListPlatformOperations($limit: Int!, $offset: Int!) {
+  graphql_client_async_messages(order_by: {updated_at: desc}, limit: $limit, offset: $offset) {
+    request_id client_id status request_payload response_payload error_payload metadata
+    created_at updated_at completed_at expires_at
+    operation_type operation_version priority not_before
+    attempt_count max_attempts cancel_requested_at leased_at started_at next_attempt_at
+  }
+}`;
+
+function watchDocument(operationName: string): string {
+  return `
+subscription ${operationName}($limit: Int!) {
   graphql_client_async_messages(order_by: {updated_at: desc}, limit: $limit) {
     request_id client_id status request_payload response_payload error_payload metadata
     created_at updated_at completed_at expires_at
@@ -89,6 +105,7 @@ query ListPlatformOperations($limit: Int!) {
     attempt_count max_attempts cancel_requested_at leased_at started_at next_attempt_at
   }
 }`;
+}
 
 function streamDocument(operationName: string): string {
   return `
@@ -143,6 +160,12 @@ function schemaReference(value: unknown): { uri: string; integrity?: string } | 
   return { uri, ...(integrity ? { integrity } : {}) };
 }
 
+function contractKeyList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? [...new Set(value.map(contractKey).filter(Boolean))]
+    : [];
+}
+
 function parseDeclaration(value: unknown): OperationDeclaration | null {
   const source = asRecord(value);
   const type = contractKey(source.type);
@@ -159,6 +182,19 @@ function parseDeclaration(value: unknown): OperationDeclaration | null {
   const defaultPriority = asString(source.defaultPriority) as OperationPriority;
   if (!type || !version || !handler || !operation || !requestSchema || !resultSchema || !priorities.includes(defaultPriority)) return null;
   const progressSchema = schemaReference(source.progressSchema);
+  const resourceKinds = contractKeyList(source.resourceKinds);
+  const tags = contractKeyList(source.tags);
+  const notification = asRecord(source.terminalNotification);
+  const notificationChannels = Array.isArray(notification.channels)
+    ? notification.channels.filter((entry): entry is "in-app" | "browser-push" => entry === "in-app" || entry === "browser-push")
+    : [];
+  const notificationStates = Array.isArray(notification.states)
+    ? notification.states.filter((entry): entry is "succeeded" | "failed" | "cancelled" | "expired" | "dead-lettered" => (
+      ["succeeded", "failed", "cancelled", "expired", "dead-lettered"].includes(asString(entry))
+    ))
+    : [];
+  const authorization = asRecord(source.authorization);
+  const submitAction = asString(authorization.submitAction);
   return {
     type,
     version,
@@ -181,6 +217,22 @@ function parseDeclaration(value: unknown): OperationDeclaration | null {
     maxAttempts: boundedInteger(source.maxAttempts, 3, 1, 100),
     requiresForeground: source.requiresForeground === true,
     requiresConfirmation: source.requiresConfirmation === true,
+    ...(resourceKinds.length ? { resourceKinds } : {}),
+    ...(tags.length ? { tags } : {}),
+    ...(source.resultRetentionSeconds !== undefined ? {
+      resultRetentionSeconds: boundedInteger(source.resultRetentionSeconds, 86_400, 60, 604_800),
+    } : {}),
+    ...(notificationChannels.length && notificationStates.length ? {
+      terminalNotification: { channels: notificationChannels, states: notificationStates },
+    } : {}),
+    ...(submitAction ? {
+      authorization: {
+        submitAction,
+        ...(asString(authorization.viewAction) ? { viewAction: asString(authorization.viewAction) } : {}),
+        ...(asString(authorization.cancelAction) ? { cancelAction: asString(authorization.cancelAction) } : {}),
+        ...(asString(authorization.retryAction) ? { retryAction: asString(authorization.retryAction) } : {}),
+      },
+    } : {}),
   };
 }
 
@@ -198,11 +250,13 @@ export function parseShellOperationsCapabilityPolicy(value: JsonObject | undefin
     ...(graphqlName(source.cancelOperationName) ? { cancelOperationName: graphqlName(source.cancelOperationName) } : {}),
     ...(graphqlName(source.retryOperationName) ? { retryOperationName: graphqlName(source.retryOperationName) } : {}),
     streamOperationName: graphqlName(source.streamOperationName),
+    ...(graphqlName(source.watchOperationsName) ? { watchOperationsName: graphqlName(source.watchOperationsName) } : {}),
     operations,
     maxOutstandingOperations: boundedInteger(source.maxOutstandingOperations, 25, 1, 10_000),
     maxPayloadBytes: boundedInteger(source.maxPayloadBytes, 64 * 1024, 1024, 2 * 1024 * 1024),
     maxResultBytes: boundedInteger(source.maxResultBytes, 256 * 1024, 1024, 2 * 1024 * 1024),
     pollFallbackMs: boundedInteger(source.pollFallbackMs, 5000, 1000, 300_000),
+    maxWatchItems: boundedInteger(source.maxWatchItems, 100, 1, 500),
   };
 }
 
@@ -269,6 +323,22 @@ function normalizeErrorCode(value: unknown): ContractErrorCode {
   return CONTRACT_ERROR_CODES.has(code) ? code : "UNKNOWN";
 }
 
+function toResourceReference(value: unknown): OperationResourceReference | undefined {
+  const source = asRecord(value);
+  const kind = contractKey(source.kind);
+  const id = asString(source.id);
+  if (!kind || !id) return undefined;
+  const attributes = asRecord(source.attributes);
+  return {
+    kind,
+    id,
+    ...(asString(source.displayName) ? { displayName: asString(source.displayName) } : {}),
+    ...(asString(source.uri) ? { uri: asString(source.uri) } : {}),
+    ...(asString(source.version) ? { version: asString(source.version) } : {}),
+    ...(Object.keys(attributes).length ? { attributes: attributes as JsonObject } : {}),
+  };
+}
+
 function toReceipt(
   rowValue: unknown,
   input: CreateShellOperationServiceInput,
@@ -287,6 +357,33 @@ function toReceipt(
   const errorPayload = asRecord(row.error_payload);
   const progressPayload = asRecord(metadata.progress);
   const progressSequence = asInteger(progressPayload.sequence, -1);
+  const resource = toResourceReference(metadata.resource ?? requestEnvelope.resource);
+  const children = asRecord(metadata.children);
+  const warnings = Array.isArray(metadata.warnings)
+    ? metadata.warnings.map((value) => asRecord(value)).flatMap((warning) => (
+      asString(warning.code) && asString(warning.message)
+        ? [{
+          code: asString(warning.code),
+          message: asString(warning.message),
+          ...(Object.keys(asRecord(warning.details)).length ? { details: asRecord(warning.details) as JsonObject } : {}),
+        }]
+        : []
+    ))
+    : [];
+  const links = Array.isArray(metadata.links)
+    ? metadata.links.map((value) => asRecord(value)).flatMap((link) => (
+      asString(link.rel) && asString(link.href)
+        ? [{
+          rel: asString(link.rel),
+          href: asString(link.href),
+          ...(asString(link.label) ? { label: asString(link.label) } : {}),
+        }]
+        : []
+    ))
+    : [];
+  const availableActions = Array.isArray(metadata.available_actions)
+    ? [...new Set(metadata.available_actions.filter((action): action is "cancel" | "retry" => action === "cancel" || action === "retry"))]
+    : [];
   return {
     operationId: asString(row.request_id),
     operationType: asString(
@@ -329,12 +426,17 @@ function toReceipt(
       progress: {
         sequence: progressSequence,
         ...(typeof progressPayload.percent === "number" ? { percent: progressPayload.percent } : {}),
+        ...(asString(progressPayload.phase) ? { phase: asString(progressPayload.phase) } : {}),
+        ...(typeof progressPayload.current === "number" ? { current: progressPayload.current } : {}),
+        ...(typeof progressPayload.total === "number" ? { total: progressPayload.total } : {}),
+        ...(asString(progressPayload.unit) ? { unit: asString(progressPayload.unit) } : {}),
         ...(asString(progressPayload.message) ? { message: asString(progressPayload.message) } : {}),
         ...(progressPayload.payload !== undefined ? { payload: progressPayload.payload as JsonValue } : {}),
         updatedAt: asString(progressPayload.updated_at, asString(row.updated_at, new Date().toISOString())),
       },
     } : {}),
     ...(row.response_payload !== null && row.response_payload !== undefined ? { result: row.response_payload as JsonValue } : {}),
+    ...(asString(metadata.result_expires_at) ? { resultExpiresAt: asString(metadata.result_expires_at) } : {}),
     ...(Object.keys(errorPayload).length > 0 ? {
       error: {
         code: normalizeErrorCode(errorPayload.code),
@@ -343,8 +445,28 @@ function toReceipt(
         details: errorPayload as JsonObject,
       },
     } : {}),
+    ...(warnings.length ? { warnings } : {}),
+    ...(links.length ? { links } : {}),
+    ...(availableActions.length ? { availableActions } : {}),
     ...(asString(metadata.correlation_id, asString(requestEnvelope.correlation_id)) ? {
       correlationId: asString(metadata.correlation_id, asString(requestEnvelope.correlation_id)),
+    } : {}),
+    ...(asString(metadata.causation_id, asString(requestEnvelope.causation_id)) ? {
+      causationId: asString(metadata.causation_id, asString(requestEnvelope.causation_id)),
+    } : {}),
+    ...(asString(metadata.parent_operation_id, asString(requestEnvelope.parent_operation_id)) ? {
+      parentOperationId: asString(metadata.parent_operation_id, asString(requestEnvelope.parent_operation_id)),
+    } : {}),
+    ...(asString(metadata.root_operation_id) ? { rootOperationId: asString(metadata.root_operation_id) } : {}),
+    ...(resource ? { resource } : {}),
+    ...(asInteger(children.total, -1) >= 0 ? {
+      children: {
+        total: Math.max(0, asInteger(children.total, 0)),
+        active: Math.max(0, asInteger(children.active, 0)),
+        succeeded: Math.max(0, asInteger(children.succeeded, 0)),
+        failed: Math.max(0, asInteger(children.failed, 0)),
+        cancelled: Math.max(0, asInteger(children.cancelled, 0)),
+      },
     } : {}),
     owner: {
       appId: asString(metadata.app_id, input.app.appId),
@@ -360,6 +482,19 @@ function toReceipt(
 
 function failure<T>(code: "AUTHENTICATION_REQUIRED" | "AUTHORIZATION_DENIED" | "CAPABILITY_UNAVAILABLE" | "INVALID_INPUT" | "NOT_FOUND" | "QUOTA_EXCEEDED" | "SCHEMA_MISMATCH" | "SERVICE_UNAVAILABLE", message: string): ContractResult<T> {
   return contractFailure({ code, message, retryable: code === "SERVICE_UNAVAILABLE" });
+}
+
+function cursorOffset(cursor: string | undefined): number {
+  const match = /^operations:(\d+)$/.exec(asString(cursor));
+  return match ? boundedInteger(match[1], 0, 0, 1_000_000) : 0;
+}
+
+function receiptMatches(receipt: OperationReceipt, options?: OperationListOptions): boolean {
+  return (!options?.states?.length || options.states.includes(receipt.state))
+    && (!options?.operationTypes?.length || options.operationTypes.includes(receipt.operationType))
+    && (options?.includeTerminal !== false || !TERMINAL_STATES.has(receipt.state))
+    && (!options?.resourceKinds?.length || Boolean(receipt.resource && options.resourceKinds.includes(receipt.resource.kind)))
+    && (!options?.resourceIds?.length || Boolean(receipt.resource && options.resourceIds.includes(receipt.resource.id)));
 }
 
 export function createShellOperationService(input: CreateShellOperationServiceInput): OperationService {
@@ -409,6 +544,257 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
       : failure("NOT_FOUND", `Operation ${operationId} was not found after ${field}.`);
   };
 
+  const listPageReceipts = async <TResult extends JsonValue = JsonValue>(
+    options?: OperationListOptions,
+  ): Promise<ContractResult<OperationListPage<TResult>>> => {
+    const limit = boundedInteger(options?.limit, 50, 1, 500);
+    const offset = cursorOffset(options?.cursor);
+    const response = await input.graphql.execute<Record<string, JsonValue>>({
+      target: input.policy.target,
+      document: LIST_DOCUMENT,
+      operationName: input.policy.listOperationName,
+      variables: { limit: limit + 1, offset },
+      signal: options?.signal,
+      timeoutMs: options?.timeoutMs,
+      correlationId: options?.correlationId,
+    });
+    if (!response.ok) return response;
+    const rowsValue = asRecord(response.value.data).graphql_client_async_messages;
+    const rows = Array.isArray(rowsValue) ? rowsValue : [];
+    const hasMore = rows.length > limit;
+    const consumedRows = rows.slice(0, limit);
+    const items = consumedRows
+      .map((row) => toReceipt(row, input) as OperationReceipt<TResult>)
+      .filter((receipt) => receiptMatches(receipt, options));
+    return contractSuccess({
+      items,
+      hasMore,
+      ...(hasMore ? { nextCursor: `operations:${offset + consumedRows.length}` } : {}),
+    }, response.correlationId);
+  };
+
+  const watchReceipts = async <TResult extends JsonValue = JsonValue, TProgress extends JsonValue = JsonValue>(
+    listener: (receipt: OperationReceipt<TResult, TProgress>) => void,
+    options?: OperationWatchOptions,
+  ): Promise<ContractResult<RealtimeSubscription<JsonValue>>> => {
+    const ownerSnapshot = input.auth.getSnapshot();
+    if (ownerSnapshot.status !== "authenticated" || !ownerSnapshot.subject) {
+      return failure("AUTHENTICATION_REQUIRED", "Authentication is required to watch durable work.");
+    }
+    let state: ReturnType<RealtimeSubscription["getState"]> = "connecting";
+    let closed = false;
+    let initialized = false;
+    let pollTimer: number | null = null;
+    let pollInFlight = false;
+    let connectTimer: number | null = null;
+    let reconnectTimer: number | null = null;
+    let socket: WebSocket | null = null;
+    let reconnectAttempts = 0;
+    let unsubscribeAuth: (() => void) | null = null;
+    const versions = new Map<string, string>();
+    const abortController = new AbortController();
+    const realtimeUrl = input.resolveRealtimeUrl(input.policy.realtimeTarget);
+    const subscriptionId = `operations:${crypto.randomUUID()}`;
+    const limit = Math.min(
+      input.policy.maxWatchItems,
+      boundedInteger(options?.limit, 50, 1, 500),
+    );
+
+    const clearPollTimer = () => {
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      pollTimer = null;
+    };
+    const clearSocketTimers = () => {
+      if (connectTimer !== null) window.clearTimeout(connectTimer);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      connectTimer = null;
+      reconnectTimer = null;
+    };
+    const emitReceipt = (receipt: OperationReceipt<TResult, TProgress>, silent = false) => {
+      if (!receiptMatches(receipt, options)) return;
+      const version = `${receipt.updatedAt}:${receipt.state}:${receipt.progress?.sequence ?? -1}`;
+      if (versions.get(receipt.operationId) === version) return;
+      versions.set(receipt.operationId, version);
+      while (versions.size > input.policy.maxWatchItems * 4) {
+        const oldest = versions.keys().next().value;
+        if (typeof oldest !== "string") break;
+        versions.delete(oldest);
+      }
+      if (silent) return;
+      try {
+        listener(receipt);
+      } catch {
+        // Module listeners cannot break shell-owned watch lifecycle handling.
+      }
+    };
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      state = "closed";
+      clearPollTimer();
+      clearSocketTimers();
+      abortController.abort();
+      if (socket?.readyState === WebSocket.OPEN) {
+        try {
+          socket.send(JSON.stringify({ id: subscriptionId, type: "complete" }));
+        } catch {
+          // Closing below is sufficient when the socket changed state.
+        }
+      }
+      socket?.close(1000, "Operation watch closed");
+      socket = null;
+      unsubscribeAuth?.();
+      unsubscribeAuth = null;
+      input.signal.removeEventListener("abort", close);
+      options?.signal?.removeEventListener("abort", close);
+    };
+    const refresh = async () => {
+      if (closed || pollInFlight) return;
+      pollInFlight = true;
+      try {
+        const result = await listPageReceipts<TResult>({ ...options, cursor: undefined, limit });
+        if (closed) return;
+        if (!result.ok) {
+          state = result.error.retryable ? "reconnecting" : "failed";
+        } else {
+          const silent = !initialized && options?.emitInitial === false;
+          result.value.items.forEach((receipt) => emitReceipt(receipt as OperationReceipt<TResult, TProgress>, silent));
+          initialized = true;
+          if (socket?.readyState !== WebSocket.OPEN) state = "reconnecting";
+        }
+      } finally {
+        pollInFlight = false;
+        if (!closed && socket?.readyState !== WebSocket.OPEN && pollTimer === null) {
+          pollTimer = window.setTimeout(() => {
+            pollTimer = null;
+            void refresh();
+          }, input.policy.pollFallbackMs);
+        }
+      }
+    };
+    const startPollingFallback = () => {
+      if (closed || pollTimer !== null || pollInFlight) return;
+      void refresh();
+    };
+    const scheduleReconnect = () => {
+      if (closed || reconnectTimer !== null || !input.policy.watchOperationsName) return;
+      socket = null;
+      state = "reconnecting";
+      startPollingFallback();
+      const delay = Math.min(10_000, 500 * 2 ** Math.min(reconnectAttempts, 5));
+      reconnectAttempts += 1;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        void connectRealtime();
+      }, delay);
+    };
+    const connectRealtime = async () => {
+      const operationName = input.policy.watchOperationsName;
+      if (closed || !operationName || !realtimeUrl || typeof WebSocket !== "function") {
+        startPollingFallback();
+        return;
+      }
+      state = reconnectAttempts > 0 ? "reconnecting" : "connecting";
+      try {
+        const accessToken = await input.resolveAccessToken(input.policy.realtimeTarget, abortController.signal);
+        if (closed) return;
+        const nextSocket = new WebSocket(realtimeUrl, "graphql-transport-ws");
+        socket = nextSocket;
+        connectTimer = window.setTimeout(() => {
+          if (socket === nextSocket) nextSocket.close(4408, "Connection acknowledgement timeout");
+        }, boundedInteger(options?.timeoutMs, 15_000, 10_000, 300_000));
+        nextSocket.onopen = () => {
+          nextSocket.send(JSON.stringify({
+            type: "connection_init",
+            payload: { headers: { Authorization: `Bearer ${accessToken}` } },
+          }));
+        };
+        nextSocket.onmessage = (event) => {
+          if (closed || socket !== nextSocket || typeof event.data !== "string") return;
+          if (new TextEncoder().encode(event.data).byteLength > input.policy.maxResultBytes) {
+            nextSocket.close(4400, "Operation watch payload exceeds policy limit");
+            return;
+          }
+          let message: Record<string, unknown>;
+          try {
+            message = asRecord(JSON.parse(event.data));
+          } catch {
+            nextSocket.close(4400, "Invalid GraphQL subscription message");
+            return;
+          }
+          const messageType = asString(message.type);
+          if (messageType === "connection_ack") {
+            if (connectTimer !== null) window.clearTimeout(connectTimer);
+            connectTimer = null;
+            reconnectAttempts = 0;
+            state = "open";
+            clearPollTimer();
+            nextSocket.send(JSON.stringify({
+              id: subscriptionId,
+              type: "subscribe",
+              payload: {
+                query: watchDocument(operationName),
+                operationName,
+                variables: { limit },
+              },
+            }));
+            return;
+          }
+          if (messageType === "ping") {
+            nextSocket.send(JSON.stringify({ type: "pong", ...(message.payload ? { payload: message.payload } : {}) }));
+            return;
+          }
+          if (messageType === "next" && asString(message.id) === subscriptionId) {
+            const payload = asRecord(message.payload);
+            if (Array.isArray(payload.errors) && payload.errors.length > 0) {
+              nextSocket.close(1011, "GraphQL operation watch returned errors");
+              return;
+            }
+            const rows = asRecord(payload.data).graphql_client_async_messages;
+            if (Array.isArray(rows)) {
+              const silent = !initialized && options?.emitInitial === false;
+              rows.map((row) => toReceipt(row, input) as OperationReceipt<TResult, TProgress>)
+                .forEach((receipt) => emitReceipt(receipt, silent));
+              initialized = true;
+            }
+            return;
+          }
+          if (messageType === "error" && asString(message.id) === subscriptionId) {
+            nextSocket.close(1011, "GraphQL operation watch failed");
+            return;
+          }
+          if (messageType === "complete" && asString(message.id) === subscriptionId) {
+            nextSocket.close(1000, "GraphQL operation watch completed");
+          }
+        };
+        nextSocket.onerror = () => {
+          // The close event owns reconnect and fallback scheduling.
+        };
+        nextSocket.onclose = () => {
+          if (connectTimer !== null) window.clearTimeout(connectTimer);
+          connectTimer = null;
+          if (!closed && socket === nextSocket) scheduleReconnect();
+        };
+      } catch {
+        if (!closed) scheduleReconnect();
+      }
+    };
+
+    input.signal.addEventListener("abort", close, { once: true });
+    const stopAuthSubscription = input.auth.subscribe((snapshot) => {
+      if (snapshot.status !== "authenticated" || snapshot.subject !== ownerSnapshot.subject) close();
+    });
+    if (closed) stopAuthSubscription();
+    else unsubscribeAuth = stopAuthSubscription;
+    if (options?.signal?.aborted) close();
+    else options?.signal?.addEventListener("abort", close, { once: true });
+    if (!closed) {
+      startPollingFallback();
+      void connectRealtime();
+    }
+    return contractSuccess({ id: subscriptionId, close, getState: () => state });
+  };
+
   return {
     async submit<TPayload extends JsonObject = JsonObject, TResult extends JsonValue = JsonValue>(
       request: OperationRequest<TPayload>,
@@ -428,6 +814,23 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
       }
       if (declaration.idempotencyRequired && !asString(request.idempotencyKey)) {
         return failure("INVALID_INPUT", "This operation requires a stable idempotency key.");
+      }
+      if (request.resource) {
+        const resource = toResourceReference(request.resource);
+        if (!resource) return failure("INVALID_INPUT", "Operation resource requires a valid kind and id.");
+        if (!declaration.resourceKinds?.includes(resource.kind)) {
+          return failure("AUTHORIZATION_DENIED", `Resource kind ${resource.kind} is not declared for ${request.type}.`);
+        }
+      }
+      if (request.notification) {
+        const allowedNotification = declaration.terminalNotification;
+        const requestedChannels = request.notification.channels ?? [];
+        const requestedStates = request.notification.states ?? [];
+        if (!allowedNotification
+          || requestedChannels.some((channel) => !allowedNotification.channels.includes(channel))
+          || requestedStates.some((state) => !allowedNotification.states.includes(state))) {
+          return failure("AUTHORIZATION_DENIED", "Requested operation notifications exceed the manifest policy.");
+        }
       }
       const priority = request.priority ?? declaration.defaultPriority;
       if (!declaration.allowedPriorities.includes(priority)) {
@@ -457,6 +860,13 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
         max_attempts: declaration.maxAttempts,
         cancelable: declaration.cancelable,
         correlation_id: correlationId,
+        ...(asString(request.causationId) ? { causation_id: asString(request.causationId) } : {}),
+        ...(asString(request.parentOperationId) ? { parent_operation_id: asString(request.parentOperationId) } : {}),
+        ...(request.resource ? { resource: request.resource } : {}),
+        ...(request.notification ? { notification: request.notification } : {}),
+        ...(declaration.resultRetentionSeconds ? {
+          result_retention_seconds: declaration.resultRetentionSeconds,
+        } : {}),
         ...(input.app.tenantId ? { tenant_id: input.app.tenantId } : {}),
         ...(input.app.organizationId ? { organization_id: input.app.organizationId } : {}),
       };
@@ -491,6 +901,9 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
         request_payload: {
           route: { handler: declaration.handler, operation: declaration.operation },
           metadata,
+          ...(request.resource ? { resource: request.resource } : {}),
+          ...(asString(request.causationId) ? { causation_id: asString(request.causationId) } : {}),
+          ...(asString(request.parentOperationId) ? { parent_operation_id: asString(request.parentOperationId) } : {}),
           options: { priority },
           submitted_at: asString(accepted.submitted_at, now.toISOString()),
         },
@@ -505,25 +918,11 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
     get: getReceipt,
 
     async list<TResult extends JsonValue = JsonValue>(options?: OperationListOptions): Promise<ContractResult<OperationReceipt<TResult>[]>> {
-      const limit = boundedInteger(options?.limit, 50, 1, 500);
-      const response = await input.graphql.execute<Record<string, JsonValue>>({
-        target: input.policy.target,
-        document: LIST_DOCUMENT,
-        operationName: input.policy.listOperationName,
-        variables: { limit },
-        signal: options?.signal,
-        timeoutMs: options?.timeoutMs,
-        correlationId: options?.correlationId,
-      });
-      if (!response.ok) return response;
-      const rows = asRecord(response.value.data).graphql_client_async_messages;
-      const receipts = (Array.isArray(rows) ? rows : [])
-        .map((row) => toReceipt(row, input) as OperationReceipt<TResult>)
-        .filter((receipt) => (!options?.states?.length || options.states.includes(receipt.state)))
-        .filter((receipt) => (!options?.operationTypes?.length || options.operationTypes.includes(receipt.operationType)))
-        .filter((receipt) => options?.includeTerminal !== false || !TERMINAL_STATES.has(receipt.state));
-      return contractSuccess(receipts, response.correlationId);
+      const result = await listPageReceipts<TResult>(options);
+      return result.ok ? contractSuccess(result.value.items, result.correlationId) : result;
     },
+
+    listPage: listPageReceipts,
 
     cancel(operationId, options) {
       return invokeLifecycleAction(operationId, input.policy.cancelOperationName, "cancel_async_operation", options);
@@ -758,5 +1157,7 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
         getState: () => state,
       });
     },
+
+    watch: watchReceipts,
   };
 }

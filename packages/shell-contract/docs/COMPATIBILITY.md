@@ -21,6 +21,8 @@ Durable operation types also have independent semantic versions. A worker may su
 
 Protocol 1.4 adds the optional `toasts` capability. Modules that require shell-owned transient feedback should declare a minimum of `1.4.0`; modules that can render without it may declare it as optional and gate service use on the capability grant.
 
+Protocol 1.5 extends the existing `operations` capability with additive resource/workflow metadata, paginated restoration, and filtered multi-operation observation. Modules that call `listPage()` or `watch()` should declare a minimum of `1.5.0`. Existing 1.3 operation methods and manifests remain valid.
+
 ## Enforcement rollout
 
 New rules begin in audit mode. Hosts record warnings but continue through an explicit legacy adapter. Enforcement starts only after current manifests pass conformance tests and production telemetry shows no legacy dependency. Removal of an adapter requires a separate major-version decision.

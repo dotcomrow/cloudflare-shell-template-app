@@ -30,6 +30,16 @@ Only declarations with `offlineEligible: true` may be submitted through the brow
 
 Foreground clients observe progress through `subscribe()`. The shell owns the authenticated `graphql-transport-ws` connection, performs an initial authoritative read, deduplicates streamed receipts, and falls back to bounded polling while the realtime route is unavailable. A suspended PWA restores nonterminal work through `list()` and may receive a shell-owned push notification for important terminal transitions. Realtime delivery is never the source of truth.
 
+Management views and installed applications use `listPage()` to restore larger operation histories without an unbounded response. The cursor is opaque to modules. `watch()` observes a manifest-scoped filtered set of operations, performs an initial authoritative page when requested, deduplicates revisions, and uses the same authenticated realtime-first/bounded-polling behavior as `subscribe()`. A module must never build its own Kafka consumer or receive Kafka credentials.
+
+## Resource and workflow modeling
+
+Requests may identify the logical resource being changed and may link to a parent operation. Declarations constrain accepted resource kinds. Receipts can expose the root and parent IDs, a child-state summary, warnings, safe navigation links, and the actions the backend currently permits. This supports deploy pipelines, fan-out maintenance work, imports, exports, and other long-running workflows without embedding product-specific fields in the transport.
+
+Progress has a monotonic sequence and may include a phase, current/total counts, unit, percentage, plain-language message, and schema-defined payload. Applications must tolerate missing progress and non-linear phase changes. The receipt remains authoritative.
+
+Results declare an expiry when they are temporary. A declaration may retain queryable operation results for at most seven days; longer-lived business artifacts belong in their owning data store and are referenced by a safe receipt link. Terminal notification preferences are constrained by the declaration, and the backend remains authoritative for authorization and delivery eligibility.
+
 ## Backend requirements
 
 A conforming implementation provides:

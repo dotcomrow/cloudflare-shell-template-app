@@ -14,6 +14,37 @@
     "notBefore": { "type": "string", "format": "date-time" },
     "expiresAt": { "type": "string", "format": "date-time" },
     "correlationId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "causationId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "parentOperationId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "displayName": { "type": "string", "maxLength": 512 },
+        "uri": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "version": { "type": "string", "maxLength": 256 },
+        "attributes": { "type": "object" }
+      }
+    },
+    "notification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "channels": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["in-app", "browser-push"] }
+        },
+        "states": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["succeeded", "failed", "cancelled", "expired", "dead-lettered"] }
+        }
+      }
+    },
     "metadata": { "type": "object" }
   }
 }

@@ -65,6 +65,121 @@ type RemoteModuleDetailsResponse = {
 
 const loadedBundleScripts = new Map<string, Promise<void>>();
 const log = createClientLogger("mfe-generic-remote");
+const REQUIRED_CAPABILITY_GATE_ID = "shell-required-capabilities-unavailable";
+const REQUIRED_CAPABILITY_GATE_CSS = `
+#${REQUIRED_CAPABILITY_GATE_ID} {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100%;
+  min-height: 100svh;
+  min-height: 100dvh;
+  padding: calc(1.25rem + env(safe-area-inset-top)) calc(1.25rem + env(safe-area-inset-right)) calc(1.25rem + env(safe-area-inset-bottom)) calc(1.25rem + env(safe-area-inset-left));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color-scheme: light dark;
+  background: #f5f7fb;
+  color: #0f172a;
+  font-family: Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-card {
+  box-sizing: border-box;
+  width: min(100%, 32rem);
+  padding: clamp(1.5rem, 6vw, 2.25rem);
+  border: 1px solid #d5dcef;
+  border-radius: 1.25rem;
+  background: #ffffff;
+  box-shadow: 0 8px 30px rgb(15 23 42 / 0.1);
+  text-align: center;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-eyebrow {
+  margin: 0 0 0.5rem;
+  color: #1d4ed8;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} h1 {
+  margin: 0;
+  color: inherit;
+  font-size: clamp(1.65rem, 7vw, 2.25rem);
+  line-height: 1.12;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-message {
+  margin: 1rem 0 0;
+  color: #475569;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-item {
+  padding: 0.9rem 1rem;
+  border: 1px solid #d5dcef;
+  border-radius: 0.85rem;
+  background: #f8fafc;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-item strong {
+  display: block;
+  color: inherit;
+  font-size: 0.95rem;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-item p {
+  margin: 0.35rem 0 0;
+  color: #475569;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-guidance::before {
+  content: "Try: ";
+  font-weight: 700;
+}
+#${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-note {
+  margin: 1.25rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid #d5dcef;
+  color: #64748b;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+@media (prefers-color-scheme: dark) {
+  #${REQUIRED_CAPABILITY_GATE_ID} {
+    background: #070d18;
+    color: #e2e8f0;
+  }
+  #${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-card {
+    border-color: #334155;
+    background: #0f172a;
+    box-shadow: 0 10px 30px rgb(2 6 23 / 0.4);
+  }
+  #${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-eyebrow {
+    color: #60a5fa;
+  }
+  #${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-message,
+  #${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-item p,
+  #${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-note {
+    color: #94a3b8;
+  }
+  #${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-item {
+    border-color: #334155;
+    background: #111827;
+  }
+  #${REQUIRED_CAPABILITY_GATE_ID} .shell-capability-gate-note {
+    border-top-color: #334155;
+  }
+}
+`;
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -113,6 +228,140 @@ function asBooleanOrNull(value: unknown): boolean | null {
     }
   }
   return null;
+}
+
+function getUnavailableRequiredCapabilities(
+  manifest: ModuleManifestV1,
+  runtime: ShellRuntimeV1,
+): string[] {
+  return manifest.capabilities
+    .filter((requirement) => requirement.level === "required")
+    .filter((requirement) => {
+      const grant = runtime.capabilities.find((candidate) => candidate.name === requirement.name);
+      return !grant || grant.available === false;
+    })
+    .map((requirement) => requirement.name);
+}
+
+function capabilityLabel(name: string): string {
+  const labels: Record<string, string> = {
+    auth: "Authentication",
+    cache: "Browser cache",
+    device: "Device information",
+    events: "Browser events",
+    graphql: "GraphQL",
+    http: "HTTP requests",
+    navigation: "Navigation",
+    network: "Network access",
+    notifications: "Browser notifications",
+    operations: "Durable operations",
+    realtime: "Real-time updates",
+    storage: "Browser storage",
+    sync: "Background synchronization",
+    telemetry: "Telemetry",
+    toasts: "In-app messages",
+    updates: "Application updates",
+  };
+  return labels[name] ?? name.replace(/[-_]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function capabilityGuidance(name: string, reason: string): string {
+  if (name === "notifications") {
+    return "Install the app as a PWA if your platform requires it, enable notifications for the site, or use a browser that supports notifications.";
+  }
+  if (name === "cache") {
+    return "Use a current browser with Cache Storage enabled. Exit private browsing or allow site data if those settings are blocking it.";
+  }
+  if (name === "storage" || name === "sync") {
+    return "Use a current browser with IndexedDB enabled. Exit private browsing or allow site data if those settings are blocking it.";
+  }
+  if (name === "updates") {
+    return "Use the secure HTTPS site in a browser with service-worker support, and disable settings that block service workers.";
+  }
+  if (name === "network") {
+    return "Reconnect to the network, then reload the app.";
+  }
+  if (name === "realtime") {
+    return reason.includes("does not declare")
+      ? "An administrator must update this module's real-time capability configuration."
+      : "Use a current browser and ensure network or security tools are not blocking real-time connections.";
+  }
+  if (name === "operations") {
+    return "An administrator must configure the module's durable-operation ingress and allowed operations.";
+  }
+  return "Reload in a current browser. If the capability remains unavailable, use another supported browser or contact an administrator.";
+}
+
+function mountRequiredCapabilityGate(
+  manifest: ModuleManifestV1,
+  runtime: ShellRuntimeV1,
+  unavailableCapabilities: string[],
+): () => void {
+  document.getElementById(REQUIRED_CAPABILITY_GATE_ID)?.remove();
+
+  const gate = document.createElement("section");
+  gate.id = REQUIRED_CAPABILITY_GATE_ID;
+  gate.setAttribute("role", "alert");
+  gate.setAttribute("aria-labelledby", `${REQUIRED_CAPABILITY_GATE_ID}-title`);
+  gate.setAttribute("aria-describedby", `${REQUIRED_CAPABILITY_GATE_ID}-message`);
+
+  const card = document.createElement("div");
+  card.className = "shell-capability-gate-card";
+
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "shell-capability-gate-eyebrow";
+  eyebrow.textContent = "Compatibility issue";
+
+  const title = document.createElement("h1");
+  title.id = `${REQUIRED_CAPABILITY_GATE_ID}-title`;
+  title.textContent = "Required features are unavailable";
+
+  const message = document.createElement("p");
+  message.id = `${REQUIRED_CAPABILITY_GATE_ID}-message`;
+  message.className = "shell-capability-gate-message";
+  message.textContent = "This app cannot start because this browser session does not provide every capability the app requires.";
+
+  const capabilityList = document.createElement("ul");
+  capabilityList.className = "shell-capability-gate-list";
+  for (const name of unavailableCapabilities) {
+    const grant = runtime.capabilities.find((candidate) => candidate.name === name);
+    const reason = grant?.reason || "The shell did not provide this required capability.";
+    const item = document.createElement("li");
+    item.className = "shell-capability-gate-item";
+    const label = document.createElement("strong");
+    label.textContent = capabilityLabel(name);
+    const reasonNode = document.createElement("p");
+    reasonNode.textContent = reason;
+    const guidance = document.createElement("p");
+    guidance.className = "shell-capability-gate-guidance";
+    guidance.textContent = capabilityGuidance(name, reason);
+    item.appendChild(label);
+    item.appendChild(reasonNode);
+    item.appendChild(guidance);
+    capabilityList.appendChild(item);
+  }
+
+  const note = document.createElement("p");
+  note.className = "shell-capability-gate-note";
+  note.textContent = "If the suggested steps do not restore these features, this browser or platform is not compatible with this app.";
+
+  card.appendChild(eyebrow);
+  card.appendChild(title);
+  card.appendChild(message);
+  card.appendChild(capabilityList);
+  card.appendChild(note);
+  gate.appendChild(card);
+  document.body.appendChild(gate);
+
+  log.warn("required_capabilities_unavailable", {
+    moduleKey: manifest.identity.moduleKey,
+    moduleVersion: manifest.identity.version,
+    missingCapabilities: unavailableCapabilities,
+  });
+
+  return () => {
+    gate.remove();
+  };
 }
 
 function pickString(record: Record<string, unknown>, keys: string[]): string {
@@ -959,13 +1208,7 @@ function assertContractRuntimeRequirements(
     );
   }
 
-  const unavailable = manifest.capabilities
-    .filter((requirement) => requirement.level === "required")
-    .filter((requirement) => {
-      const grant = runtime.capabilities.find((candidate) => candidate.name === requirement.name);
-      return !grant || grant.available === false;
-    })
-    .map((requirement) => requirement.name);
+  const unavailable = getUnavailableRequiredCapabilities(manifest, runtime);
   if (unavailable.length > 0) {
     throw new Error(
       `Module '${manifest.identity.moduleKey}' is missing required shell capabilities: ${unavailable.join(", ")}.`,
@@ -1009,6 +1252,13 @@ async function mountContractRemoteModule(
     publishedManifest.identity.version,
     publishedManifest,
   );
+  if (!isContractVersionCompatible(runtime.contract.version, publishedManifest.contract.supported)) {
+    assertContractRuntimeRequirements(publishedManifest, runtime);
+  }
+  const unavailableCapabilities = getUnavailableRequiredCapabilities(publishedManifest, runtime);
+  if (unavailableCapabilities.length > 0) {
+    return mountRequiredCapabilityGate(publishedManifest, runtime, unavailableCapabilities);
+  }
   assertContractRuntimeRequirements(publishedManifest, runtime);
   const instance = definition.create({
     runtime,
@@ -1130,6 +1380,7 @@ export const mfeGenericRemoteModule: CmsModuleDefinition = {
   provider: "mfe",
   componentType: "mfe.remote",
   supportsAsyncConfig: true,
+  getStyles: () => [{ kind: "inline", css: REQUIRED_CAPABILITY_GATE_CSS }],
   resolveProps: (rawProps: unknown): CmsModuleProps => {
     const normalized = normalizeGenericRemoteProps(rawProps);
     log.debug("resolve_props", {

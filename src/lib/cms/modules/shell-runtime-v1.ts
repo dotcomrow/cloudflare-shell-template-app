@@ -343,6 +343,28 @@ function targetBaseUrl(
   return "";
 }
 
+function targetWebSocketUrl(
+  target: string,
+  environment: LegacyEnvironment,
+  targets?: Record<string, string>,
+): string {
+  if (typeof window === "undefined") return "";
+  if (target === "platform-graphql") {
+    const configured = asString(environment.graphql?.wsUrl)
+      || asString(rootElement()?.dataset.graphqlWsUrl);
+    if (configured) return configured;
+  }
+  const baseUrl = targetBaseUrl(target, environment, targets);
+  if (!baseUrl) return "";
+  try {
+    const url = new URL(baseUrl, window.location.origin);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
 function requestUrl(baseUrl: string, path: string, query?: HttpRequest["query"]): string {
   const normalizedBase = baseUrl.trim();
   if (!normalizedBase) return "";
@@ -971,6 +993,8 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     moduleKey: input.moduleKey,
     auth,
     graphql,
+    resolveRealtimeUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
+    resolveAccessToken: targetAccessToken,
   });
   const realtimePolicy = parseShellRealtimeCapabilityPolicy(input.realtimePolicy);
   return {

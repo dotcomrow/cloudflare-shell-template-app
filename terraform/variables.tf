@@ -100,6 +100,18 @@ variable "app_auth_gateway_url" {
   }
 }
 
+variable "app_graphql_ws_url" {
+  description = "Optional public graphql-transport-ws endpoint used by the shell for push-first operation receipts. Defaults to the public hostname derived from graphql_service_name_production or graphql_service_name_preview."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.app_graphql_ws_url) == "" || can(regex("^wss://[^\\s]+$", trimspace(var.app_graphql_ws_url)))
+    error_message = "app_graphql_ws_url must be a valid wss URL."
+  }
+}
+
 variable "app_auth_gateway_admin_url" {
   description = "Auth-gateway admin API base URL used for app registration updates. Leave empty to default by keycloak_realm (internal -> https://login-internal.suncoast.systems, external -> https://login.suncoast.systems)."
   type        = string

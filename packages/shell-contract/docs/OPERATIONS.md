@@ -28,7 +28,7 @@ Queue position and estimated start time are advisory. Applications must label th
 
 Only declarations with `offlineEligible: true` may be submitted through the browser SyncService, and those declarations must require idempotency. The local queue entry is removed after the backend returns an accepted operation receipt. From that point, the server operation record is authoritative.
 
-Foreground clients observe progress through `subscribe()`. A suspended PWA restores nonterminal work through `list()` and may receive a shell-owned push notification for important terminal transitions. Realtime delivery is never the source of truth.
+Foreground clients observe progress through `subscribe()`. The shell owns the authenticated `graphql-transport-ws` connection, performs an initial authoritative read, deduplicates streamed receipts, and falls back to bounded polling while the realtime route is unavailable. A suspended PWA restores nonterminal work through `list()` and may receive a shell-owned push notification for important terminal transitions. Realtime delivery is never the source of truth.
 
 ## Backend requirements
 

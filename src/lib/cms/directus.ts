@@ -5509,9 +5509,40 @@ async function fetchOriginContent(
   const headManifestScreenshotNarrowUrl = normalizeHeadIconUrl(
     record[headConfig.pageHeadManifestScreenshotNarrowUrlField],
   );
-  const headSplashImageUrl = normalizeHeadIconUrl(
+  let headSplashImageUrl = normalizeHeadIconUrl(
     record[headConfig.pageHeadSplashImageUrlField],
   );
+  if (!headSplashImageUrl) {
+    try {
+      const splashData = await executeGraphQL<Record<string, unknown>>(pageMutation.query, {
+        input: buildReadItemsInput(
+          ["id", headConfig.pageHeadSplashImageUrlField],
+          buildHomepageFilter(queryConfig),
+          { limit: 1 },
+        ),
+      });
+      const splashRecord = extractRecordsFromPayload(
+        splashData,
+        pageMutation.fieldName,
+      )[0];
+      headSplashImageUrl = normalizeHeadIconUrl(
+        splashRecord?.[headConfig.pageHeadSplashImageUrlField],
+      );
+      if (headSplashImageUrl) {
+        logDebug("origin_splash_field_recovered", {
+          cacheKey: cacheConfig.key,
+          slug: queryConfig.slug,
+          siteKey: queryConfig.siteKey,
+        });
+      }
+    } catch (error) {
+      logError("origin_splash_field_recovery_failed", error, {
+        cacheKey: cacheConfig.key,
+        slug: queryConfig.slug,
+        siteKey: queryConfig.siteKey,
+      });
+    }
+  }
   const headIconUrl = normalizeHeadIconUrl(record[headConfig.pageHeadIconUrlField]);
   const headAppleTouchIconUrl = normalizeHeadIconUrl(
     record[headConfig.pageHeadAppleTouchIconUrlField],

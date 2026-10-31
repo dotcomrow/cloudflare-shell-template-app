@@ -10,12 +10,12 @@ const DEFAULT_PROXY_ENDPOINT = "https://graphql.internal";
 const DEFAULT_PROXY_GRAPHQL_PATH = "/graphql";
 const DEFAULT_MEDIA_FETCH_ACTION = "";
 const DEFAULT_MEDIA_FETCH_ACTION_CANDIDATES = [
+  "gravitee_directus_image_action_api_fetchimage",
   "gravitee_directus_image_action_api_hasura_actions_fetch_image_post",
   "gravitee_directus_image_action_api_directus_image_action_hasura_actions_fetch_image_post",
   "gravitee_directus_image_action_api_directus_image_action_fetch_image_post",
   "gravitee_directus_image_action_api_fetch_image_post",
   "gravitee_directus_image_action_api_fetch_image_fetch_image_post",
-  "gravitee_directus_image_action_api_fetchimage",
   "gravitee_directus_image_action_api_hasurafetchimage",
 ];
 const MUTATION_FIELD_NOT_FOUND_PATTERN = /field '([^']+)' not found in type:\s*'mutation_root'/i;
@@ -27,7 +27,7 @@ const FETCH_MAX_BYTES_HARD_LIMIT = 104857600;
 const TOKEN_EXPIRY_SAFETY_SECONDS = 30;
 const DEFAULT_TOKEN_REQUEST_TIMEOUT_MS = 6000;
 const ACTION_DISCOVERY_COOLDOWN_MS = 60_000;
-const RETRYABLE_UPSTREAM_ACTION_HTTP_PATTERN = /Upstream HTTP (401|404|405|408|409|415|422|429|5\d{2})\b/i;
+const RETRYABLE_UPSTREAM_ACTION_HTTP_PATTERN = /Upstream HTTP (404|405|408|409|415|422|429|5\d{2})\b/i;
 
 let cachedAccessToken: { token: string; expiresAtEpoch: number } | null = null;
 let inFlightAccessTokenRequest: Promise<string | null> | null = null;

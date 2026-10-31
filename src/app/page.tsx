@@ -38,6 +38,7 @@ import ThemeModeSelector from "./ThemeModeSelector";
 import { renderServerRenderedSections } from "@lib/cms/server-rendered-section";
 import { SSR_ACCESS_TOKEN_COOKIE_NAME } from "@lib/auth/ssr-token-cookie";
 import { buildAppleSplashBootstrapScript } from "@lib/cms/splash-screen";
+import ShellStartupSplash from "./ShellStartupSplash";
 
 export const dynamic = "force-dynamic";
 
@@ -2093,6 +2094,13 @@ export default async function HomePage(props: PageProps) {
           id="cms-apple-splash-bootstrap"
           nonce={nonce}
           dangerouslySetInnerHTML={{ __html: appleSplashBootstrapScript }}
+        />
+      ) : null}
+      {content.headSplashImageUrl ? (
+        <ShellStartupSplash
+          backgroundColor={content.headThemeColor}
+          imageUrl={content.headSplashImageUrl}
+          label={`Starting ${content.headManifestShortName ?? content.headTitle ?? "application"}`}
         />
       ) : null}
       {forceLoginBootstrapScript ? (

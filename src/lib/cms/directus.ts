@@ -5267,7 +5267,6 @@ async function fetchOriginContent(
     headConfig.pageHeadManifestShortNameField,
     headConfig.pageHeadManifestScreenshotWideUrlField,
     headConfig.pageHeadManifestScreenshotNarrowUrlField,
-    headConfig.pageHeadSplashImageUrlField,
   ]);
   const optionalCompatibilityFields = new Set([
     ...optionalPageCacheFields,

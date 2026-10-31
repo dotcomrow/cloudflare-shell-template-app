@@ -888,6 +888,7 @@ export default function ShellBrowserNotifications({
   position,
   standalone = false,
   showTechnicalDetails = false,
+  siteTag = "",
   languageTag,
   uiText: uiTextOverrides,
 }: {
@@ -895,6 +896,7 @@ export default function ShellBrowserNotifications({
   position: string | null | undefined;
   standalone?: boolean;
   showTechnicalDetails?: boolean;
+  siteTag?: "internal" | "external" | "";
   languageTag?: string | null;
   uiText?: ShellUiTextOverrides | null;
 }) {
@@ -1839,6 +1841,13 @@ export default function ShellBrowserNotifications({
   const isAuthenticatedLink = notificationLinkSettings.identity_type === "authenticated_user";
   const notificationLinkDisplayName = notificationLinkSettings.display_name || authenticatedLinkDisplayName(state.user);
   const hideUnsupportedWidget = !browserPushPlatformSupported(state.browser_push);
+  const subscriptionGuidance = showTechnicalDetails
+    ? siteTag === "internal"
+      ? "Subscribe for notifications by entering your email and pressing Subscribe. Browser notifications can begin immediately. Email notifications remain disabled until you confirm the validation email, and these settings are locked while confirmation is pending. You can register the same email address in more than one browser. Notifications use the browser where you made the request when it is registered, unless you choose a favorite device in Preferences; if neither is available, another active registered browser is used."
+      : "Subscribe for notifications by entering your email and pressing Subscribe. Browser notifications can begin immediately. Email notifications remain disabled until you confirm the validation email, and these settings are locked while confirmation is pending. You can register the same email address in more than one browser. Notifications use the browser where you made the request when it is registered; otherwise another active registered browser is used."
+    : siteTag === "internal"
+      ? "Enter your email to subscribe this device. Choose delivery devices in Preferences."
+      : "Enter your email to subscribe this device.";
 
   const updateNotificationLinkSettings = (patch: Partial<NotificationLinkSettings>): void => {
     setLastSuccess("");
@@ -1881,11 +1890,11 @@ export default function ShellBrowserNotifications({
         <div className="shell-browser-notifications__panel" role="dialog" aria-label={uiText.notificationsPanelLabel}>
           <p className="shell-browser-notifications__heading">{uiText.notificationsPanelHeading}</p>
           <p className="shell-browser-notifications__text">{statusText}</p>
-          <p className="shell-browser-notifications__meta">{uiText.notificationsPrivacyText}</p>
+          {showTechnicalDetails ? (
+            <p className="shell-browser-notifications__meta">{uiText.notificationsPrivacyText}</p>
+          ) : null}
           <div className="shell-browser-notifications__section">
-            <p className="shell-browser-notifications__text">
-              Subscribe for notifications by entering your email and pressing Subscribe. Browser notifications can begin immediately. Email notifications remain disabled until you confirm the validation email, and these settings are locked while confirmation is pending. You can register the same email address in more than one browser. Notifications use the browser where you made the request when it is registered, unless you choose a favorite device in Preferences; if neither is available, another active registered browser is used.
-            </p>
+            <p className="shell-browser-notifications__text">{subscriptionGuidance}</p>
             {notificationLinkSettings.persistent && isAuthenticatedLink ? (
               <p className="shell-browser-notifications__meta">
                 {formatShellUiText(uiText.notificationsPersistentAccountText, { user: notificationLinkDisplayName })}
@@ -1939,7 +1948,9 @@ export default function ShellBrowserNotifications({
           {lastSuccess ? <p className="shell-browser-notifications__meta" role="status">{lastSuccess}</p> : null}
           {emailValidationPending ? (
             <p className="shell-browser-notifications__meta" role="status">
-              Confirmation was sent to {notificationLinkDisplayName}. Browser notifications are active now. Email notifications remain disabled until confirmation finishes; notification settings cannot be changed while validation is pending.
+              {showTechnicalDetails
+                ? `Confirmation was sent to ${notificationLinkDisplayName}. Browser notifications are active now. Email notifications remain disabled until confirmation finishes; notification settings cannot be changed while validation is pending.`
+                : `Confirmation sent to ${notificationLinkDisplayName}. Browser notifications are active; email begins after confirmation.`}
             </p>
           ) : null}
           {state.browser_push.email_validation_status === "failed" || state.browser_push.email_validation_status === "expired" ? (

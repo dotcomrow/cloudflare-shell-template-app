@@ -40,6 +40,7 @@ export default function ShellStartupSplash({
     }
 
     if (!isStandaloneDisplayMode()) {
+      overlay.setAttribute("data-standalone", "false");
       overlay.setAttribute("data-active", "false");
       return undefined;
     }
@@ -50,6 +51,7 @@ export default function ShellStartupSplash({
     let dismissed = false;
     let exitTimer: ReturnType<typeof setTimeout> | undefined;
 
+    overlay.setAttribute("data-standalone", "true");
     overlay.setAttribute("aria-hidden", "false");
     document.documentElement.classList.add("shell-startup-loading");
 
@@ -117,6 +119,7 @@ export default function ShellStartupSplash({
       className="shell-startup-splash"
       data-active="true"
       data-image-ready="false"
+      data-standalone="unknown"
       aria-hidden="true"
       style={backgroundColor ? { backgroundColor } : undefined}
     >

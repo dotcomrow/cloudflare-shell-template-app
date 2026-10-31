@@ -5,6 +5,41 @@ type SplashContent = Pick<
   "contentHash" | "headSplashImageUrl" | "slug"
 >;
 
+export type AppleStartupImage = {
+  media: string;
+  url: string;
+};
+
+type AppleScreenProfile = {
+  cssHeight: number;
+  cssWidth: number;
+  dpr: number;
+};
+
+// Apple selects native startup artwork before application JavaScript runs, so
+// these links must be present in the initial document. The shell-rendered
+// startup overlay remains the responsive fallback for other/future sizes.
+const APPLE_SCREEN_PROFILES: AppleScreenProfile[] = [
+  { cssWidth: 440, cssHeight: 956, dpr: 3 },
+  { cssWidth: 430, cssHeight: 932, dpr: 3 },
+  { cssWidth: 428, cssHeight: 926, dpr: 3 },
+  { cssWidth: 414, cssHeight: 896, dpr: 3 },
+  { cssWidth: 414, cssHeight: 896, dpr: 2 },
+  { cssWidth: 414, cssHeight: 736, dpr: 3 },
+  { cssWidth: 402, cssHeight: 874, dpr: 3 },
+  { cssWidth: 393, cssHeight: 852, dpr: 3 },
+  { cssWidth: 390, cssHeight: 844, dpr: 3 },
+  { cssWidth: 375, cssHeight: 812, dpr: 3 },
+  { cssWidth: 375, cssHeight: 667, dpr: 2 },
+  { cssWidth: 320, cssHeight: 568, dpr: 2 },
+  { cssWidth: 1024, cssHeight: 1366, dpr: 2 },
+  { cssWidth: 834, cssHeight: 1194, dpr: 2 },
+  { cssWidth: 820, cssHeight: 1180, dpr: 2 },
+  { cssWidth: 744, cssHeight: 1133, dpr: 2 },
+  { cssWidth: 834, cssHeight: 1112, dpr: 2 },
+  { cssWidth: 768, cssHeight: 1024, dpr: 2 },
+];
+
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
@@ -21,6 +56,36 @@ export function cmsSplashImageRouteUrl(content: SplashContent): string {
   }
   const query = params.toString();
   return `/api/cms/splash-image${query ? `?${query}` : ""}`;
+}
+
+function sizedSplashImageUrl(
+  content: SplashContent,
+  width: number,
+  height: number,
+): string {
+  const endpoint = cmsSplashImageRouteUrl(content);
+  const separator = endpoint.includes("?") ? "&" : "?";
+  return `${endpoint}${separator}width=${width}&height=${height}`;
+}
+
+export function buildAppleStartupImages(content: SplashContent): AppleStartupImage[] {
+  if (!asNonEmptyString(content.headSplashImageUrl)) {
+    return [];
+  }
+
+  return APPLE_SCREEN_PROFILES.flatMap(({ cssWidth, cssHeight, dpr }) => {
+    const mediaBase = `screen and (device-width: ${cssWidth}px) and (device-height: ${cssHeight}px) and (-webkit-device-pixel-ratio: ${dpr})`;
+    return [
+      {
+        url: sizedSplashImageUrl(content, cssWidth * dpr, cssHeight * dpr),
+        media: `${mediaBase} and (orientation: portrait)`,
+      },
+      {
+        url: sizedSplashImageUrl(content, cssHeight * dpr, cssWidth * dpr),
+        media: `${mediaBase} and (orientation: landscape)`,
+      },
+    ];
+  });
 }
 
 export function buildAppleSplashBootstrapScript(content: SplashContent): string {

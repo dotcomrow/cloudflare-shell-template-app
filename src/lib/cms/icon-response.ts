@@ -744,6 +744,9 @@ function manifestIconSvgSize(kind: CmsIconKind | string): number | undefined {
 
 function manifestPngIconSize(kind: CmsIconKind | string): number | undefined {
   switch (kind) {
+    case "apple":
+    case "icon-180":
+      return 180;
     case "icon-192":
       return 192;
     case "icon-512":

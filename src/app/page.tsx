@@ -37,7 +37,10 @@ import ShellUpdateToast from "./ShellUpdateToast";
 import ThemeModeSelector from "./ThemeModeSelector";
 import { renderServerRenderedSections } from "@lib/cms/server-rendered-section";
 import { SSR_ACCESS_TOKEN_COOKIE_NAME } from "@lib/auth/ssr-token-cookie";
-import { buildAppleSplashBootstrapScript } from "@lib/cms/splash-screen";
+import {
+  buildAppleSplashBootstrapScript,
+  buildAppleStartupImages,
+} from "@lib/cms/splash-screen";
 import ShellStartupSplash from "./ShellStartupSplash";
 
 export const dynamic = "force-dynamic";
@@ -1623,10 +1626,6 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
   const baseIconUrl = asNonEmptyString(content.headIconUrl);
   const icon16 = asNonEmptyString(content.headIcon16Url) ?? deriveSizedCmsIconUrl(baseIconUrl, 16);
   const icon32 = asNonEmptyString(content.headIcon32Url) ?? deriveSizedCmsIconUrl(baseIconUrl, 32);
-  const icon180 =
-    asNonEmptyString(content.headIcon180Url) ??
-    asNonEmptyString(content.headAppleTouchIconUrl) ??
-    deriveSizedCmsIconUrl(baseIconUrl, 180);
   const icon192 = asNonEmptyString(content.headIcon192Url) ?? deriveSizedCmsIconUrl(baseIconUrl, 192);
   const icon512 = asNonEmptyString(content.headIcon512Url) ?? deriveSizedCmsIconUrl(baseIconUrl, 512);
   const iconSvg = asNonEmptyString(content.headIconSvgUrl);
@@ -1658,14 +1657,15 @@ function buildMetadataIcons(content: AppShellContent): Metadata["icons"] | undef
     }
   }
 
-  if (icon180) {
-    const appleUrl = normalizeMetadataIconUrl(icon180, "apple");
-    if (appleUrl) {
-      metadataIcons.apple = [
-        { url: appleUrl, sizes: "180x180", type: inferIconMimeType(appleUrl) },
-      ];
-    }
-  }
+  // Always expose a PNG Apple touch icon. The icon route selects a configured
+  // Directus asset first and rasterizes the shell fallback when none is set.
+  metadataIcons.apple = [
+    {
+      url: cmsIconRouteUrl("apple", content.contentHash, content.slug),
+      sizes: "180x180",
+      type: "image/png",
+    },
+  ];
 
   if (maskIconUrl) {
     const maskUrl = normalizeMetadataIconUrl(maskIconUrl, "mask");
@@ -1793,9 +1793,11 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
     metadata.robots = content.headRobots;
   }
   if (content.headSplashImageUrl) {
+    const startupImage = buildAppleStartupImages(content);
     metadata.appleWebApp = {
       capable: true,
       title: content.headManifestShortName ?? content.headTitle,
+      ...(startupImage.length > 0 ? { startupImage } : {}),
     };
   }
 
@@ -2229,6 +2231,7 @@ export default async function HomePage(props: PageProps) {
             config={authConfig}
             position={themeSwitcherPosition}
             showTechnicalDetails={content.releaseChannel === "preview"}
+            siteTag={siteTag}
             languageTag={shellWidgetLanguageTag}
             uiText={shellWidgetText}
           />
@@ -2240,6 +2243,7 @@ export default async function HomePage(props: PageProps) {
           position={themeSwitcherPosition}
           standalone
           showTechnicalDetails={content.releaseChannel === "preview"}
+          siteTag={siteTag}
           languageTag={shellWidgetLanguageTag}
           uiText={shellWidgetText}
         />

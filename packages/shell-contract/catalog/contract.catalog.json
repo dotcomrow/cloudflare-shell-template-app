@@ -175,10 +175,11 @@
       },
       "tones": ["neutral", "info", "success", "warning", "error"],
       "actionAppearances": ["default", "primary", "danger"],
-      "inputFields": ["tone", "subject", "body", "imageUrl", "imageAlt", "actions", "durationMs", "persistent", "dedupeKey", "ariaLive"],
+      "inputFields": ["tone", "subject", "body", "iconUrl", "imageUrl", "imageAlt", "actions", "durationMs", "persistent", "dedupeKey", "ariaLive"],
       "hostRequirements": {
         "placement": "lower-right safe-area-aware stack",
         "textOnly": true,
+        "optionalValidatedIcon": true,
         "optionalValidatedImage": true,
         "moduleScopedOwnership": true,
         "deduplicationScopedToModuleInstance": true,

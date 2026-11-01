@@ -521,13 +521,14 @@ svg {
 
 .shell-toast {
   --shell-toast-tone: #64748b;
+  --shell-toast-background: color-mix(in srgb, var(--cms-ui-surface) 96%, var(--shell-toast-tone) 4%);
   box-sizing: border-box;
   display: flex;
   gap: 0.8rem;
   padding: 1rem;
   border: 1px solid color-mix(in srgb, var(--shell-toast-tone) 48%, var(--cms-ui-border));
   border-radius: 0.9rem;
-  background: color-mix(in srgb, var(--cms-ui-surface) 96%, var(--shell-toast-tone) 4%);
+  background: var(--shell-toast-background);
   color: var(--cms-ui-text);
   box-shadow: 0 18px 48px rgba(15, 23, 42, 0.24);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -547,18 +548,22 @@ svg {
 
 .shell-toast[data-tone="info"] {
   --shell-toast-tone: #2563eb;
+  --shell-toast-background: color-mix(in srgb, var(--cms-ui-surface) 93%, var(--shell-toast-tone) 7%);
 }
 
 .shell-toast[data-tone="success"] {
   --shell-toast-tone: #16a34a;
+  --shell-toast-background: color-mix(in srgb, var(--cms-ui-surface) 90%, var(--shell-toast-tone) 10%);
 }
 
 .shell-toast[data-tone="warning"] {
   --shell-toast-tone: #d97706;
+  --shell-toast-background: color-mix(in srgb, var(--cms-ui-surface) 88%, var(--shell-toast-tone) 12%);
 }
 
 .shell-toast[data-tone="error"] {
   --shell-toast-tone: #dc2626;
+  --shell-toast-background: color-mix(in srgb, var(--cms-ui-surface) 82%, var(--shell-toast-tone) 18%);
 }
 
 .shell-toast__icon {
@@ -572,6 +577,15 @@ svg {
   color: var(--shell-toast-tone);
   font-size: 1rem;
   font-weight: 800;
+  overflow: hidden;
+}
+
+.shell-toast__icon-image {
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.45rem;
+  object-fit: contain;
 }
 
 .shell-toast__content {
@@ -1281,6 +1295,54 @@ svg {
 .shell-auth-session-popup__button[disabled] {
   cursor: not-allowed;
   opacity: 0.65;
+}
+
+@media (max-width: 640px) {
+  .shell-auth-session-modal {
+    padding:
+      max(0.75rem, env(safe-area-inset-top))
+      max(0.75rem, env(safe-area-inset-right))
+      max(0.75rem, env(safe-area-inset-bottom))
+      max(0.75rem, env(safe-area-inset-left));
+  }
+
+  .shell-auth-session-popup {
+    width: min(32rem, 100%);
+    padding: 1.25rem;
+    gap: 0.85rem;
+    border-radius: 1rem;
+  }
+
+  .shell-auth-session-popup__title {
+    font-size: 1.25rem;
+    line-height: 1.3;
+  }
+
+  .shell-auth-session-popup__text {
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  .shell-auth-session-popup__error {
+    font-size: 0.9rem;
+    line-height: 1.4;
+  }
+
+  .shell-auth-session-popup__actions {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.65rem;
+    margin-top: 0.15rem;
+  }
+
+  .shell-auth-session-popup__button {
+    width: 100%;
+    min-height: 3.25rem;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    line-height: 1.25;
+    text-align: center;
+  }
 }
 
 .shell-theme-selector-toggle {

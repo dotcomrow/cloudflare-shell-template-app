@@ -16,7 +16,7 @@ Do not use a toast as the only presentation for destructive confirmation, long-f
 
 ## API behavior
 
-`show` accepts plain-text content and an optional validated `imageUrl`. Hosts must render `subject`, `body`, `imageAlt`, and action labels as text and must not interpret HTML, Markdown, or script content. The host chooses the exact colors and icons for `neutral`, `info`, `success`, `warning`, and `error`, while preserving accessible contrast and non-color cues. Images without meaningful alternative text are treated as decorative.
+`show` accepts plain-text content, an optional validated compact `iconUrl`, and an optional validated illustrative `imageUrl`. Hosts must render `subject`, `body`, `imageAlt`, and action labels as text and must not interpret HTML, Markdown, or script content. When `iconUrl` is absent, the host chooses the icon for `neutral`, `info`, `success`, `warning`, and `error`; semantic tone always controls the accessible color treatment. Compact icons are decorative because the subject and tone carry the status meaning. Images without meaningful alternative text are treated as decorative.
 
 `durationMs` controls automatic dismissal. Hosts clamp unsafe values to their published limits. `persistent: true` disables the timer and should be reserved for actionable or important states. Hover, keyboard focus, and document invisibility pause an active timer. A module-scoped `dedupeKey` updates the existing toast instead of adding another.
 

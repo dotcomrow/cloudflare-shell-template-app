@@ -135,7 +135,13 @@ function ShellToastCard({
         if (exiting) onExited(toast.id);
       }}
     >
-      <div className="shell-toast__icon" aria-hidden="true">{toneGlyph(toast.tone)}</div>
+      <div className="shell-toast__icon" aria-hidden="true">
+        {toast.iconUrl ? (
+          // Notification icons may be supplied by the platform notification engine.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className="shell-toast__icon-image" src={toast.iconUrl} alt="" />
+        ) : toneGlyph(toast.tone)}
+      </div>
       <div className="shell-toast__content">
         <p className="shell-toast__subject">{toast.subject}</p>
         {toast.body ? <p className="shell-toast__body">{toast.body}</p> : null}
@@ -243,6 +249,7 @@ export default function ShellToastHost() {
           : "info",
         subject: notification.title,
         ...(typeof notification.body === "string" ? { body: notification.body } : {}),
+        ...(typeof notification.iconUrl === "string" ? { iconUrl: notification.iconUrl } : {}),
         ...(typeof notification.imageUrl === "string" ? { imageUrl: notification.imageUrl } : {}),
         ...(typeof notification.imageAlt === "string" ? { imageAlt: notification.imageAlt } : {}),
         actions,

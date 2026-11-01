@@ -23,6 +23,7 @@ const MAX_SUBJECT_LENGTH = 120;
 const MAX_BODY_LENGTH = 1000;
 const MAX_ACTION_ID_LENGTH = 64;
 const MAX_ACTION_LABEL_LENGTH = 80;
+const MAX_ICON_URL_LENGTH = 2048;
 const MAX_IMAGE_URL_LENGTH = 2048;
 const MAX_IMAGE_ALT_LENGTH = 200;
 const MIN_DURATION_MS = 1000;
@@ -169,6 +170,21 @@ function normalizeImageUrl(value: unknown): string | undefined {
   }
 }
 
+function normalizeIconUrl(value: unknown): string | undefined {
+  const candidate = normalizeText(value, "iconUrl", MAX_ICON_URL_LENGTH, false);
+  if (!candidate) return undefined;
+  try {
+    const parsed = new URL(candidate, window.location.origin);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new ToastInputError("iconUrl must use http or https.");
+    }
+    return parsed.href;
+  } catch (error) {
+    if (error instanceof ToastInputError) throw error;
+    throw new ToastInputError("iconUrl must be a valid URL.");
+  }
+}
+
 function removeToast(id: string, reason: ToastDismissReason): boolean {
   const stored = storedToasts.get(id);
   if (!stored) return false;
@@ -231,6 +247,7 @@ function normalizedSnapshot(input: ToastInput, existing?: ToastSnapshot): ToastS
   const tone = normalizeTone(input.tone);
   const persistent = input.persistent === true;
   const body = normalizeText(input.body, "body", MAX_BODY_LENGTH, false);
+  const iconUrl = normalizeIconUrl(input.iconUrl);
   const imageUrl = normalizeImageUrl(input.imageUrl);
   const imageAlt = normalizeText(input.imageAlt, "imageAlt", MAX_IMAGE_ALT_LENGTH, false);
   const dedupeKey = normalizeDedupeKey(input.dedupeKey);
@@ -240,6 +257,7 @@ function normalizedSnapshot(input: ToastInput, existing?: ToastSnapshot): ToastS
     tone,
     subject: normalizeText(input.subject, "subject", MAX_SUBJECT_LENGTH, true) as string,
     ...(body ? { body } : {}),
+    ...(iconUrl ? { iconUrl } : {}),
     ...(imageUrl ? { imageUrl } : {}),
     ...(imageAlt ? { imageAlt } : {}),
     actions: normalizeActions(input.actions),
@@ -258,6 +276,7 @@ function updatedSnapshot(existing: ToastSnapshot, input: ToastUpdateInput): Toas
   const body = input.body === undefined
     ? existing.body
     : normalizeText(input.body, "body", MAX_BODY_LENGTH, false);
+  const iconUrl = input.iconUrl === undefined ? existing.iconUrl : normalizeIconUrl(input.iconUrl);
   const imageUrl = input.imageUrl === undefined ? existing.imageUrl : normalizeImageUrl(input.imageUrl);
   const imageAlt = input.imageAlt === undefined
     ? existing.imageAlt
@@ -278,6 +297,8 @@ function updatedSnapshot(existing: ToastSnapshot, input: ToastUpdateInput): Toas
   };
   if (body) snapshot.body = body;
   else delete snapshot.body;
+  if (iconUrl) snapshot.iconUrl = iconUrl;
+  else delete snapshot.iconUrl;
   if (imageUrl) snapshot.imageUrl = imageUrl;
   else delete snapshot.imageUrl;
   if (imageAlt) snapshot.imageAlt = imageAlt;

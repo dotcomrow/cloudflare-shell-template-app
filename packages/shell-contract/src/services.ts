@@ -713,6 +713,8 @@ export interface ToastInput {
   tone?: ToastTone;
   subject: string;
   body?: string;
+  /** Optional compact status or application icon displayed beside the text. */
+  iconUrl?: string;
   /** Optional illustrative image. Hosts validate the URL and preserve text-only accessibility. */
   imageUrl?: string;
   imageAlt?: string;
@@ -729,6 +731,7 @@ export interface ToastUpdateInput {
   tone?: ToastTone;
   subject?: string;
   body?: string;
+  iconUrl?: string;
   imageUrl?: string;
   imageAlt?: string;
   actions?: ToastAction[];
@@ -742,6 +745,7 @@ export interface ToastSnapshot {
   tone: ToastTone;
   subject: string;
   body?: string;
+  iconUrl?: string;
   imageUrl?: string;
   imageAlt?: string;
   actions: ToastAction[];

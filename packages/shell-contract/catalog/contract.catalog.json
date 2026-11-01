@@ -2,7 +2,7 @@
   "catalogVersion": "1.0",
   "name": "@dotcomrow/shell-contract",
   "contractVersion": "1.6.0",
-  "packageVersion": "0.7.0",
+  "packageVersion": "0.8.0",
   "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
   "principles": [
     "The shell owns authentication lifecycle and credentials.",

@@ -51,7 +51,7 @@ test("publishes the expected protocol version", () => {
 
 test("publishes the shell-owned toast capability in the machine-readable catalog", async () => {
   const catalog = JSON.parse(await readFile(new URL("../catalog/contract.catalog.json", import.meta.url), "utf8"));
-  assert.equal(catalog.packageVersion, "0.7.0");
+  assert.equal(catalog.packageVersion, "0.8.0");
   assert.deepEqual(catalog.capabilities.operations.methods, ["submit", "get", "list", "listPage", "cancel", "retry", "subscribe", "watch"]);
   assert.deepEqual(catalog.capabilities.toasts.tones, ["neutral", "info", "success", "warning", "error"]);
   assert.deepEqual(catalog.capabilities.toasts.methods, ["getSnapshot", "show", "update", "dismiss", "clear", "subscribe"]);

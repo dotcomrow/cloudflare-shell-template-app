@@ -15,6 +15,7 @@
     "prebuild": "npm run contract:build && npm run validate:credential-boundary && node scripts/vendor-openobserve-browser-sdk.mjs",
     "build": "next build --webpack",
     "test:worker-notifications": "node --test worker/notification-delivery.test.mjs",
+    "test:shell-updates": "node --test src/lib/cms/modules/shell-update-policy.test.mjs",
     "diagnose:hydration": "node scripts/diagnose-hydration-page.mjs",
     "prelint": "npm run contract:build",
     "lint": "eslint . --ext .js,.jsx,.ts,.tsx",

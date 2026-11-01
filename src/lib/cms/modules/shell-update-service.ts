@@ -10,12 +10,20 @@ import type {
   ShellServices,
   UpdateSnapshot,
 } from "@dotcomrow/shell-contract";
+import {
+  classifyShellUpdateRegistration,
+  ShellUpdateAbortedError,
+  ShellUpdateTimeoutError,
+  shouldSurfaceShellUpdateWorker,
+  waitForShellUpdateResult,
+} from "./shell-update-policy";
 
 const UPDATE_CHANNEL_NAME = "suncoast-shell-updates-v1";
 const DEFER_UNTIL_STORAGE_KEY = "suncoast.shell.updates.defer-until.v1";
 const UPDATE_CHECK_THROTTLE_MS = 5 * 60 * 1000;
 const PREPARE_TIMEOUT_MS = 30 * 1000;
 const ACTIVATION_TIMEOUT_MS = 15 * 1000;
+const UPDATE_CHECK_TIMEOUT_MS = 15 * 1000;
 
 type CreateShellUpdateServiceInput = {
   currentVersion: string;
@@ -45,6 +53,7 @@ let managerStarted = false;
 let sessionDeferred = false;
 let lastAutomaticCheckAt = 0;
 let activationReloadRequested = false;
+let registrationUpdateInFlight: Promise<ServiceWorkerRegistration> | null = null;
 
 function failure<T>(
   code: ContractErrorCode,
@@ -104,15 +113,18 @@ function observeWorker(worker: ServiceWorker, currentVersion: string): void {
   observedWorkers.add(worker);
 
   const handleStateChange = () => {
+    const surfaceUpdate = shouldSurfaceShellUpdateWorker(Boolean(navigator.serviceWorker.controller));
     if (worker.state === "installing") {
-      publish({ ...snapshot, state: "downloading", currentVersion, mandatory: false });
+      if (surfaceUpdate) {
+        publish({ ...snapshot, state: "downloading", currentVersion, mandatory: false });
+      }
       return;
     }
     if (worker.state === "installed") {
       if (navigator.serviceWorker.controller) publish(waitingSnapshot(currentVersion));
       return;
     }
-    if (worker.state === "redundant" && snapshot.state === "downloading") {
+    if (surfaceUpdate && worker.state === "redundant" && snapshot.state === "downloading") {
       publish({
         state: "failed",
         currentVersion,
@@ -143,6 +155,35 @@ async function currentRegistration(currentVersion: string): Promise<ServiceWorke
   const registration = await navigator.serviceWorker.getRegistration();
   if (registration) observeRegistration(registration, currentVersion);
   return registration ?? null;
+}
+
+function guardedRegistrationUpdate(
+  registration: ServiceWorkerRegistration,
+): Promise<ServiceWorkerRegistration> {
+  if (registrationUpdateInFlight) return registrationUpdateInFlight;
+  const guardedUpdate = registration.update().finally(() => {
+    if (registrationUpdateInFlight === guardedUpdate) registrationUpdateInFlight = null;
+  });
+  registrationUpdateInFlight = guardedUpdate;
+  return registrationUpdateInFlight;
+}
+
+async function updateRegistrationWithTimeout(
+  registration: ServiceWorkerRegistration,
+  signal?: AbortSignal,
+): Promise<void> {
+  const update = guardedRegistrationUpdate(registration);
+  try {
+    await waitForShellUpdateResult(update, UPDATE_CHECK_TIMEOUT_MS, signal);
+  } catch (error) {
+    if (
+      registrationUpdateInFlight === update
+      && (error instanceof ShellUpdateTimeoutError || error instanceof ShellUpdateAbortedError)
+    ) {
+      registrationUpdateInFlight = null;
+    }
+    throw error;
+  }
 }
 
 async function waitForInstalled(
@@ -222,9 +263,16 @@ function startManager(currentVersion: string): void {
   const automaticCheck = () => {
     if (document.visibilityState !== "visible" || navigator.onLine === false) return;
     if (Date.now() - lastAutomaticCheckAt < UPDATE_CHECK_THROTTLE_MS) return;
-    lastAutomaticCheckAt = Date.now();
     void currentRegistration(currentVersion)
-      .then((registration) => registration?.update())
+      .then(async (registration) => {
+        const state = classifyShellUpdateRegistration(
+          registration,
+          Boolean(navigator.serviceWorker.controller),
+        );
+        if (!registration || state !== "updatable") return;
+        lastAutomaticCheckAt = Date.now();
+        await updateRegistrationWithTimeout(registration);
+      })
       .catch(() => undefined);
   };
   window.addEventListener("online", automaticCheck);
@@ -257,18 +305,36 @@ export function createShellUpdateService(input: CreateShellUpdateServiceInput): 
     publish({ ...snapshot, state: "checking", currentVersion, mandatory: false });
     try {
       const registration = await currentRegistration(currentVersion);
-      if (!registration) {
+      const registrationState = classifyShellUpdateRegistration(
+        registration,
+        Boolean(navigator.serviceWorker.controller),
+      );
+      if (
+        !registration
+        || registrationState === "missing"
+        || registrationState === "initializing"
+        || registrationState === "idle"
+      ) {
         return contractSuccess(publish({ state: "idle", currentVersion, mandatory: false }));
       }
-      await registration.update();
-      if (registration.waiting) return contractSuccess(publish(waitingSnapshot(currentVersion)));
-      if (registration.installing) {
+      if (registrationState === "waiting") {
+        return contractSuccess(publish(waitingSnapshot(currentVersion)));
+      }
+      if (registrationState === "installing") {
+        return contractSuccess(publish({ ...snapshot, state: "downloading", currentVersion, mandatory: false }));
+      }
+      await updateRegistrationWithTimeout(registration, input.signal);
+      const refreshedRegistration = await currentRegistration(currentVersion);
+      if (refreshedRegistration?.waiting) return contractSuccess(publish(waitingSnapshot(currentVersion)));
+      if (refreshedRegistration?.installing) {
         return contractSuccess(publish({ ...snapshot, state: "downloading", currentVersion, mandatory: false }));
       }
       return contractSuccess(publish({ state: "idle", currentVersion, mandatory: false }));
     } catch (error) {
       const message = errorMessage(error);
       publish({ state: "failed", currentVersion, mandatory: false, errorMessage: message });
+      if (error instanceof ShellUpdateAbortedError) return failure("ABORTED", message);
+      if (error instanceof ShellUpdateTimeoutError) return failure("TIMEOUT", message, true);
       return failure("SERVICE_UNAVAILABLE", message, true);
     }
   };

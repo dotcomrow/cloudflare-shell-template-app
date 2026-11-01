@@ -30,6 +30,48 @@ type PresentedToast = {
 };
 
 const TOAST_EXIT_FALLBACK_MS = 500;
+const FOREGROUND_TOAST_PRESENTATION_TIMEOUT_MS = 700;
+
+function isToastPresented(id: string): boolean {
+  const toast = Array.from(document.querySelectorAll<HTMLElement>("[data-shell-toast-id]"))
+    .find((candidate) => candidate.dataset.shellToastId === id);
+  if (!toast?.isConnected || toast.dataset.state !== "visible") return false;
+  const style = window.getComputedStyle(toast);
+  return style.display !== "none"
+    && style.visibility !== "hidden"
+    && toast.getClientRects().length > 0;
+}
+
+function waitForToastPresentation(id: string, signal: AbortSignal): Promise<boolean> {
+  if (isToastPresented(id)) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    let frame: number | null = null;
+    let settled = false;
+    const finish = (presented: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      window.clearTimeout(timeout);
+      signal.removeEventListener("abort", handleAbort);
+      resolve(presented);
+    };
+    const check = () => {
+      if (isToastPresented(id)) {
+        finish(true);
+        return;
+      }
+      frame = window.requestAnimationFrame(check);
+    };
+    const handleAbort = () => finish(false);
+    const timeout = window.setTimeout(
+      () => finish(false),
+      FOREGROUND_TOAST_PRESENTATION_TIMEOUT_MS,
+    );
+    signal.addEventListener("abort", handleAbort, { once: true });
+    frame = window.requestAnimationFrame(check);
+  });
+}
 
 function toneGlyph(tone: ToastTone): string {
   if (tone === "success") return "✓";
@@ -231,18 +273,24 @@ export default function ShellToastHost() {
         return;
       }
       const actions: ToastAction[] = Array.isArray(notification.actions)
-        ? notification.actions.slice(0, 3).flatMap((candidate) => {
+        ? notification.actions.flatMap((candidate) => {
           if (!candidate || typeof candidate !== "object") return [];
           const action = candidate as Record<string, unknown>;
-          return typeof action.id === "string" && typeof action.label === "string"
-            ? [{ id: action.id, label: action.label, appearance: "default" }]
-            : [];
-        })
+          if (
+            typeof action.id !== "string"
+            || typeof action.label !== "string"
+            || typeof action.url !== "string"
+          ) return [];
+          try {
+            const target = new URL(action.url, window.location.origin);
+            return target.origin === window.location.origin
+              ? [{ id: action.id, label: action.label, appearance: "default" as const }]
+              : [];
+          } catch {
+            return [];
+          }
+        }).slice(0, 3)
         : [];
-      const defaultUrl = typeof notification.url === "string" ? notification.url : undefined;
-      if (defaultUrl && actions.length < 3) {
-        actions.push({ id: "open", label: "Open", appearance: "primary" });
-      }
       const result = await foregroundToasts.show({
         tone: notification.tone === "success" || notification.tone === "warning" || notification.tone === "error" || notification.tone === "info"
           ? notification.tone
@@ -262,13 +310,23 @@ export default function ShellToastHost() {
               candidate && typeof candidate === "object" && (candidate as Record<string, unknown>).id === actionId
             )) as Record<string, unknown> | undefined
             : undefined;
-          const target = selected && typeof selected.url === "string" ? selected.url : defaultUrl;
+          const target = selected && typeof selected.url === "string" ? selected.url : undefined;
           if (!target) return;
           const parsed = new URL(target, window.location.origin);
           if (parsed.origin === window.location.origin) window.location.assign(parsed.href);
         },
       });
-      acknowledge(result.ok);
+      if (!result.ok) {
+        acknowledge(false);
+        return;
+      }
+
+      // Only suppress the native notification after React has committed a
+      // visibly laid-out toast. Accepting it into the toast store is not proof
+      // that the user can see it, especially in an iOS standalone PWA.
+      const presented = await waitForToastPresentation(result.value.id, controller.signal);
+      if (!presented) dismissShellToast(result.value.id, "api");
+      acknowledge(presented);
     };
     navigator.serviceWorker.addEventListener("message", handleMessage);
     return () => {

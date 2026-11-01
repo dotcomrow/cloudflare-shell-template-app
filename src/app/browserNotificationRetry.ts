@@ -67,10 +67,15 @@ export function shouldAttemptBrowserSubscriptionKeepAlive(input: {
   if (
     input.disabled
     || !input.platformSupported
-    || !input.hasSubscriptionId
     || !input.permissionGranted
   ) {
     return false;
+  }
+  // A granted browser subscription can outlive its server-side record or the
+  // local subscription-id cache. Keep probing so the shell can recreate the
+  // durable record without requiring another permission prompt.
+  if (!input.hasSubscriptionId) {
+    return true;
   }
   return input.previouslyVerified || (
     input.ready && input.available && input.registered

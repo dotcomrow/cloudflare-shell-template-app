@@ -964,7 +964,6 @@ export default function ShellBrowserNotifications({
     );
     publishNotificationLinkSettings({
       ...savedLinkSettings,
-      persistent: false,
       updated_at: new Date().toISOString(),
     });
     keepAliveEstablishedRef.current = false;
@@ -1236,32 +1235,34 @@ export default function ShellBrowserNotifications({
       try {
         const resolved = await hydrateNotificationLinkSettings(nextBrowserPush, user);
         if (!resolved) {
-          return clearMissingBrowserSubscription(nextBrowserPush, user);
+          nextBrowserPush = clearMissingBrowserSubscription(nextBrowserPush, user).browser_push;
+        } else {
+          const verifiedState = createState(withFallbackState({
+            ...resolved,
+            available: true,
+            reason: "browser_subscription_verified",
+            registration_status: "registered",
+            registration_error: null,
+          }), authState);
+          publishState(verifiedState);
+          return verifiedState;
         }
-        const verifiedState = createState(withFallbackState({
-          ...resolved,
-          available: true,
-          reason: "browser_subscription_verified",
-          registration_status: "registered",
-          registration_error: null,
-        }), authState);
-        publishState(verifiedState);
-        return verifiedState;
       } catch (error) {
         if (isMissingBrowserSubscriptionError(error)) {
-          return clearMissingBrowserSubscription(nextBrowserPush, user);
+          nextBrowserPush = clearMissingBrowserSubscription(nextBrowserPush, user).browser_push;
+        } else {
+          const failedState = createState(withFallbackState({
+            ...nextBrowserPush,
+            available: false,
+            reason: "browser_subscription_verification_failed",
+            registration_status: "failed",
+            registration_error: error instanceof Error
+              ? error.message
+              : "Unable to verify the saved browser push subscription.",
+          }), authState);
+          publishState(failedState);
+          return failedState;
         }
-        const failedState = createState(withFallbackState({
-          ...nextBrowserPush,
-          available: false,
-          reason: "browser_subscription_verification_failed",
-          registration_status: "failed",
-          registration_error: error instanceof Error
-            ? error.message
-            : "Unable to verify the saved browser push subscription.",
-        }), authState);
-        publishState(failedState);
-        return failedState;
       }
     }
 
@@ -1452,12 +1453,16 @@ export default function ShellBrowserNotifications({
         const resolved = await hydrateNotificationLinkSettings(currentBrowserPush, user);
         if (!resolved) {
           clearMissingBrowserSubscription(currentBrowserPush, user);
-          return { ok: true };
+          const recovered = await ensureRegistered(false, true);
+          if (recovered.status === "ready") return { ok: true };
+          throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be recreated.");
         }
       } catch (error) {
         if (isMissingBrowserSubscriptionError(error)) {
           clearMissingBrowserSubscription(currentBrowserPush, user);
-          return { ok: true };
+          const recovered = await ensureRegistered(false, true);
+          if (recovered.status === "ready") return { ok: true };
+          throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be recreated.");
         }
         throw error;
       }

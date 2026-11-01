@@ -63,3 +63,16 @@ test("does not keep alive disabled, unverified, or unavailable subscriptions", (
     disabled: true,
   }), false);
 });
+
+test("recreates a missing server record when browser permission remains granted", () => {
+  assert.equal(shouldAttemptBrowserSubscriptionKeepAlive({
+    disabled: false,
+    platformSupported: true,
+    hasSubscriptionId: false,
+    permissionGranted: true,
+    previouslyVerified: false,
+    ready: false,
+    available: false,
+    registered: false,
+  }), true);
+});

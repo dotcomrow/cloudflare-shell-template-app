@@ -1,8 +1,8 @@
 {
   "catalogVersion": "1.0",
   "name": "@dotcomrow/shell-contract",
-  "contractVersion": "1.5.0",
-  "packageVersion": "0.6.0",
+  "contractVersion": "1.6.0",
+  "packageVersion": "0.7.0",
   "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
   "principles": [
     "The shell owns authentication lifecycle and credentials.",
@@ -155,7 +155,14 @@
     },
     "notifications": {
       "purpose": "One shell-owned service worker registration and browser-push identity per installed application.",
-      "methods": ["getContext", "requestPermission", "ensureRegistered", "setBadge", "clearBadge", "subscribe"],
+      "methods": ["getContext", "requestPermission", "ensureRegistered", "setBadge", "clearBadge", "subscribe", "getPresentationCapabilities", "subscribeReceived", "subscribeInteraction"],
+      "presentation": {
+        "maximumContractActions": 3,
+        "nativeActions": "best-effort and truncated to the runtime Notification.maxActions value",
+        "largeImage": "best-effort",
+        "foreground": "visible application clients receive a normalized message for shell-toast presentation",
+        "navigation": "same-origin declarative URLs only; body click is the universal fallback"
+      },
       "offlineBehavior": "Local badge state may change; server registration waits for connectivity."
     },
     "toasts": {
@@ -168,10 +175,11 @@
       },
       "tones": ["neutral", "info", "success", "warning", "error"],
       "actionAppearances": ["default", "primary", "danger"],
-      "inputFields": ["tone", "subject", "body", "actions", "durationMs", "persistent", "dedupeKey", "ariaLive"],
+      "inputFields": ["tone", "subject", "body", "imageUrl", "imageAlt", "actions", "durationMs", "persistent", "dedupeKey", "ariaLive"],
       "hostRequirements": {
         "placement": "lower-right safe-area-aware stack",
         "textOnly": true,
+        "optionalValidatedImage": true,
         "moduleScopedOwnership": true,
         "deduplicationScopedToModuleInstance": true,
         "maximumVisibleToasts": 5,
@@ -235,6 +243,7 @@
     "migration": "../docs/MIGRATION.md",
     "tooling": "../docs/TOOLING.md",
     "operations": "../docs/OPERATIONS.md",
-    "toasts": "../docs/TOASTS.md"
+    "toasts": "../docs/TOASTS.md",
+    "notifications": "../docs/NOTIFICATIONS.md"
   }
 }

@@ -633,6 +633,53 @@ export interface NotificationContext {
   reason?: string;
 }
 
+/** A declarative notification action. Hosts execute only the associated URL; arbitrary code is never transported. */
+export interface BrowserNotificationAction {
+  /** Stable within the notification and reported when the action is selected. */
+  id: string;
+  label: string;
+  /** Same-origin application URL opened when this action is selected. */
+  url?: string;
+  /** Optional action icon. Native platforms may ignore it. */
+  iconUrl?: string;
+}
+
+/** Normalized message delivered by Web Push or a foreground notification transport. */
+export interface BrowserNotificationMessage {
+  id?: string;
+  source: string;
+  title: string;
+  body?: string;
+  /** Default same-origin application URL for a body click. */
+  url?: string;
+  iconUrl?: string;
+  badgeUrl?: string;
+  /** Large illustrative image. Native platforms may ignore it. */
+  imageUrl?: string;
+  tag?: string;
+  tone?: ToastTone;
+  actions: BrowserNotificationAction[];
+  data: JsonObject;
+  receivedAt: string;
+}
+
+export interface BrowserNotificationInteraction {
+  notification: BrowserNotificationMessage;
+  kind: "body" | "action";
+  actionId?: string;
+  targetUrl?: string;
+  occurredAt: string;
+}
+
+export interface NotificationPresentationCapabilities {
+  /** Runtime-advertised native action limit. Zero means action buttons are unavailable or unknown. */
+  maximumNativeActions: number;
+  maximumContractActions: number;
+  nativeActions: "best-effort";
+  largeImage: "best-effort";
+  foregroundPresentation: "toast";
+}
+
 export interface NotificationService {
   getContext(): Promise<ContractResult<NotificationContext>>;
   requestPermission(): Promise<ContractResult<NotificationContext>>;
@@ -640,6 +687,11 @@ export interface NotificationService {
   setBadge(count?: number): Promise<ContractResult<void>>;
   clearBadge(): Promise<ContractResult<void>>;
   subscribe(listener: (context: NotificationContext) => void): Unsubscribe;
+  getPresentationCapabilities(): NotificationPresentationCapabilities;
+  /** Receives a normalized notification while this application has an open client. */
+  subscribeReceived(listener: (notification: BrowserNotificationMessage) => void): Unsubscribe;
+  /** Receives native notification body/action selections routed back to this application. */
+  subscribeInteraction(listener: (interaction: BrowserNotificationInteraction) => void): Unsubscribe;
 }
 
 /** In-application toast tone. Hosts own the visual color, icon, placement, and accessibility treatment. */
@@ -661,6 +713,9 @@ export interface ToastInput {
   tone?: ToastTone;
   subject: string;
   body?: string;
+  /** Optional illustrative image. Hosts validate the URL and preserve text-only accessibility. */
+  imageUrl?: string;
+  imageAlt?: string;
   actions?: ToastAction[];
   /** Auto-dismiss delay. Omit for the host default. Ignored when persistent is true. */
   durationMs?: number;
@@ -674,6 +729,8 @@ export interface ToastUpdateInput {
   tone?: ToastTone;
   subject?: string;
   body?: string;
+  imageUrl?: string;
+  imageAlt?: string;
   actions?: ToastAction[];
   durationMs?: number;
   persistent?: boolean;
@@ -685,6 +742,8 @@ export interface ToastSnapshot {
   tone: ToastTone;
   subject: string;
   body?: string;
+  imageUrl?: string;
+  imageAlt?: string;
   actions: ToastAction[];
   durationMs: number;
   persistent: boolean;

@@ -8,6 +8,9 @@ import {
 } from "@dotcomrow/shell-contract";
 import type {
   AuthSnapshot,
+  BrowserNotificationAction,
+  BrowserNotificationInteraction,
+  BrowserNotificationMessage,
   CapabilityGrant,
   ContractCallOptions,
   ContractErrorCode,
@@ -683,6 +686,65 @@ function notificationContext(state: BrowserNotificationRuntimeState): Notificati
   };
 }
 
+function browserNotificationActions(value: unknown): BrowserNotificationAction[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 3).flatMap((candidate) => {
+    const action = asRecord(candidate);
+    const id = asString(action.id);
+    const label = asString(action.label);
+    if (!id || !label) return [];
+    return [{
+      id,
+      label,
+      ...(asString(action.url) ? { url: asString(action.url) } : {}),
+      ...(asString(action.iconUrl) ? { iconUrl: asString(action.iconUrl) } : {}),
+    }];
+  });
+}
+
+function browserNotificationMessage(value: unknown): BrowserNotificationMessage | null {
+  const candidate = asRecord(value);
+  const title = asString(candidate.title);
+  if (!title) return null;
+  const tone = asString(candidate.tone);
+  return {
+    ...(asString(candidate.id) ? { id: asString(candidate.id) } : {}),
+    source: asString(candidate.source) || "platform_notification",
+    title,
+    ...(asString(candidate.body) ? { body: asString(candidate.body) } : {}),
+    ...(asString(candidate.url) ? { url: asString(candidate.url) } : {}),
+    ...(asString(candidate.iconUrl) ? { iconUrl: asString(candidate.iconUrl) } : {}),
+    ...(asString(candidate.badgeUrl) ? { badgeUrl: asString(candidate.badgeUrl) } : {}),
+    ...(asString(candidate.imageUrl) ? { imageUrl: asString(candidate.imageUrl) } : {}),
+    ...(asString(candidate.tag) ? { tag: asString(candidate.tag) } : {}),
+    ...(tone === "neutral" || tone === "info" || tone === "success" || tone === "warning" || tone === "error"
+      ? { tone }
+      : {}),
+    actions: browserNotificationActions(candidate.actions),
+    data: toJsonValue(candidate.data) as JsonObject,
+    receivedAt: asString(candidate.receivedAt) || new Date().toISOString(),
+  };
+}
+
+function subscribeToNotificationWorkerMessage<T>(
+  type: string,
+  runtimeSignal: AbortSignal,
+  convert: (value: unknown) => T | null,
+  listener: (value: T) => void,
+): () => void {
+  if (!("serviceWorker" in navigator)) return () => undefined;
+  const handleMessage = (event: MessageEvent) => {
+    const envelope = asRecord(event.data);
+    if (envelope.type !== type) return;
+    const converted = convert(type.endsWith("interaction") ? envelope.interaction : envelope.notification);
+    if (converted) listener(converted);
+  };
+  navigator.serviceWorker.addEventListener("message", handleMessage);
+  const unsubscribe = () => navigator.serviceWorker.removeEventListener("message", handleMessage);
+  runtimeSignal.addEventListener("abort", unsubscribe, { once: true });
+  return unsubscribe;
+}
+
 function createNotificationService(runtimeSignal: AbortSignal): ShellServices["notifications"] {
   return {
     async getContext() {
@@ -735,6 +797,49 @@ function createNotificationService(runtimeSignal: AbortSignal): ShellServices["n
       const unsubscribe = api.subscribe((state) => listener(notificationContext(state)));
       runtimeSignal.addEventListener("abort", unsubscribe, { once: true });
       return unsubscribe;
+    },
+    getPresentationCapabilities() {
+      const notificationConstructor = typeof Notification === "undefined"
+        ? undefined
+        : Notification as typeof Notification & { maxActions?: number };
+      const maximumNativeActions = typeof notificationConstructor?.maxActions === "number"
+        ? Math.max(0, Math.floor(notificationConstructor.maxActions))
+        : 0;
+      return {
+        maximumNativeActions,
+        maximumContractActions: 3,
+        nativeActions: "best-effort",
+        largeImage: "best-effort",
+        foregroundPresentation: "toast",
+      };
+    },
+    subscribeReceived(listener) {
+      return subscribeToNotificationWorkerMessage(
+        "suncoast-shell:notification-received",
+        runtimeSignal,
+        browserNotificationMessage,
+        listener,
+      );
+    },
+    subscribeInteraction(listener) {
+      return subscribeToNotificationWorkerMessage(
+        "suncoast-shell:notification-interaction",
+        runtimeSignal,
+        (value): BrowserNotificationInteraction | null => {
+          const candidate = asRecord(value);
+          const notification = browserNotificationMessage(candidate.notification);
+          if (!notification) return null;
+          const kind = candidate.kind === "action" ? "action" : "body";
+          return {
+            notification,
+            kind,
+            ...(asString(candidate.actionId) ? { actionId: asString(candidate.actionId) } : {}),
+            ...(asString(candidate.targetUrl) ? { targetUrl: asString(candidate.targetUrl) } : {}),
+            occurredAt: asString(candidate.occurredAt) || new Date().toISOString(),
+          };
+        },
+        listener,
+      );
     },
   };
 }

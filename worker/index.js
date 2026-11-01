@@ -6,6 +6,9 @@ const SUNCOAST_SYNC_LEASE_MS = 45000;
 const SUNCOAST_SYNC_MAX_RESULT_BYTES = 64 * 1024;
 const SUNCOAST_UPDATE_CONTROL_CACHE = "suncoast-shell-update-control-v1";
 const SUNCOAST_UPDATE_CONTROL_MARKER = "/__suncoast/update-lifecycle-v1";
+const SUNCOAST_NOTIFICATION_MESSAGE = "suncoast-shell:notification-received";
+const SUNCOAST_NOTIFICATION_INTERACTION_MESSAGE = "suncoast-shell:notification-interaction";
+const SUNCOAST_MAX_NOTIFICATION_ACTIONS = 3;
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -43,33 +46,74 @@ self.addEventListener("push", (event) => {
   data.source = textValue(payload.type) || "platform_notification";
   const title = textValue(payload.title) || textValue(payload.subject) || "Platform update";
   const body = textValue(payload.body) || textValue(payload.text) || "A platform operation has an update.";
-  const url = textValue(payload.url) || textValue(data.url) || "/";
+  const url = sameOriginUrl(textValue(payload.url) || textValue(options.url) || textValue(data.url) || "/");
+  const actions = notificationActions(payload.actions || options.actions || data.actions);
+  const imageUrl = textValue(options.image) || textValue(payload.image) || textValue(data.image_url);
+  const notification = {
+    id: textValue(data.notification_request_id) || undefined,
+    source: textValue(data.source) || "platform_notification",
+    title,
+    body,
+    url,
+    iconUrl: textValue(options.icon) || textValue(payload.icon) || "/api/cms/icon?kind=icon-192",
+    badgeUrl: textValue(options.badge) || textValue(payload.badge) || "/api/cms/icon?kind=icon-32",
+    imageUrl: imageUrl || undefined,
+    imageAlt: textValue(options.imageAlt) || textValue(payload.image_alt) || "",
+    tag: textValue(options.tag) || textValue(payload.tag) || textValue(data.tag) || textValue(data.notification_request_id) || textValue(payload.correlation_id) || undefined,
+    tone: notificationTone(payload.tone || data.tone),
+    actions,
+    data,
+    receivedAt: new Date().toISOString(),
+  };
 
-  event.waitUntil(
-    self.registration.showNotification(title, {
+  event.waitUntil((async () => {
+    const windowClients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const visibleClients = windowClients.filter((client) => client.visibilityState === "visible");
+    if (visibleClients.length > 0) {
+      const foregroundClient = visibleClients.find((client) => client.focused) || visibleClients[0];
+      foregroundClient.postMessage({
+        type: SUNCOAST_NOTIFICATION_MESSAGE,
+        notification,
+      });
+      return;
+    }
+    const runtimeMaximum = typeof Notification !== "undefined" && Number.isFinite(Notification.maxActions)
+      ? Math.max(0, Math.floor(Notification.maxActions))
+      : SUNCOAST_MAX_NOTIFICATION_ACTIONS;
+    const nativeActions = actions.slice(0, Math.min(SUNCOAST_MAX_NOTIFICATION_ACTIONS, runtimeMaximum));
+    await self.registration.showNotification(title, {
       body,
-      tag:
-        textValue(options.tag) ||
-        textValue(payload.tag) ||
-        textValue(data.tag) ||
-        textValue(data.notification_request_id) ||
-        textValue(payload.correlation_id) ||
-        undefined,
+      tag: notification.tag,
       renotify: booleanValue(options.renotify, booleanValue(payload.renotify, true)),
       requireInteraction: booleanValue(options.requireInteraction, false),
       silent: booleanValue(options.silent, false),
-      icon: textValue(options.icon) || textValue(payload.icon) || "/api/cms/icon?kind=icon-192",
-      badge: textValue(options.badge) || textValue(payload.badge) || "/api/cms/icon?kind=icon-32",
-      image: textValue(options.image) || textValue(payload.image) || undefined,
-      data: mergeObjects(data, { url }),
-    }),
-  );
+      icon: notification.iconUrl,
+      badge: notification.badgeUrl,
+      image: notification.imageUrl,
+      actions: nativeActions.map((action) => ({
+        action: action.id,
+        title: action.label,
+        ...(action.iconUrl ? { icon: action.iconUrl } : {}),
+      })),
+      data: mergeObjects(data, { url, notification, actions }),
+    });
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = objectValue(event.notification.data);
-  const targetUrl = new URL(textValue(data.url) || "/", self.location.origin).href;
+  const notification = objectValue(data.notification);
+  const actions = notificationActions(data.actions || notification.actions);
+  const selectedAction = actions.find((candidate) => candidate.id === event.action);
+  const targetUrl = sameOriginUrl(selectedAction?.url || textValue(data.url) || textValue(notification.url) || "/");
+  const interaction = {
+    notification: Object.keys(notification).length > 0 ? notification : mergeObjects(data, { url: targetUrl }),
+    kind: event.action ? "action" : "body",
+    ...(event.action ? { actionId: event.action } : {}),
+    targetUrl,
+    occurredAt: new Date().toISOString(),
+  };
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
@@ -83,10 +127,11 @@ self.addEventListener("notificationclick", (event) => {
       if (sameOriginClient) {
         return sameOriginClient.focus().then((client) => {
           client.postMessage({
-            type: "platform_notification_click",
-            notification: data,
-            target_url: targetUrl,
+            type: SUNCOAST_NOTIFICATION_INTERACTION_MESSAGE,
+            interaction,
           });
+          if (typeof client.navigate === "function" && client.url !== targetUrl) return client.navigate(targetUrl);
+          return undefined;
         });
       }
       return self.clients.openWindow(targetUrl);
@@ -464,4 +509,41 @@ function textValue(value) {
 
 function booleanValue(value, fallback = false) {
   return typeof value === "boolean" ? value : fallback;
+}
+
+function sameOriginUrl(value) {
+  try {
+    const parsed = new URL(textValue(value) || "/", self.location.origin);
+    return parsed.origin === self.location.origin ? parsed.href : `${self.location.origin}/`;
+  } catch {
+    return `${self.location.origin}/`;
+  }
+}
+
+function notificationTone(value) {
+  const tone = textValue(value);
+  return tone === "success" || tone === "warning" || tone === "error" || tone === "info" || tone === "neutral"
+    ? tone
+    : "info";
+}
+
+function notificationActions(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const actions = [];
+  for (const candidate of value) {
+    if (actions.length >= SUNCOAST_MAX_NOTIFICATION_ACTIONS) break;
+    const action = objectValue(candidate);
+    const id = textValue(action.id) || textValue(action.action);
+    const label = textValue(action.label) || textValue(action.title);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) || !label || seen.has(id)) continue;
+    seen.add(id);
+    actions.push({
+      id,
+      label: label.slice(0, 80),
+      ...(textValue(action.url) || textValue(action.navigate) ? { url: sameOriginUrl(textValue(action.url) || textValue(action.navigate)) } : {}),
+      ...(textValue(action.iconUrl) || textValue(action.icon) ? { iconUrl: textValue(action.iconUrl) || textValue(action.icon) } : {}),
+    });
+  }
+  return actions;
 }

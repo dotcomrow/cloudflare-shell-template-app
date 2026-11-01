@@ -7,6 +7,7 @@ import {
 } from "@dotcomrow/shell-contract";
 import type {
   SuncoastShellBrowserApiV1,
+  ToastAction,
   ToastSnapshot,
   ToastTone,
 } from "@dotcomrow/shell-contract";
@@ -138,6 +139,11 @@ function ShellToastCard({
       <div className="shell-toast__content">
         <p className="shell-toast__subject">{toast.subject}</p>
         {toast.body ? <p className="shell-toast__body">{toast.body}</p> : null}
+        {toast.imageUrl ? (
+          // Notification imagery is remote and intentionally retains its source dimensions.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className="shell-toast__image" src={toast.imageUrl} alt={toast.imageAlt || ""} />
+        ) : null}
         {toast.actions.length > 0 ? (
           <div className="shell-toast__actions">
             {toast.actions.map((action) => (
@@ -197,6 +203,63 @@ export default function ShellToastHost() {
     return () => {
       controller.abort();
       if (browserWindow.SuncoastShell === api) delete browserWindow.SuncoastShell;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return undefined;
+    const controller = new AbortController();
+    const foregroundToasts = createShellToastService({
+      ownerId: "shell:foreground-notifications",
+      signal: controller.signal,
+    });
+    const handleMessage = (event: MessageEvent) => {
+      const message = event.data as Record<string, unknown> | null;
+      if (!message || message.type !== "suncoast-shell:notification-received") return;
+      const notification = message.notification as Record<string, unknown> | undefined;
+      if (!notification || typeof notification.title !== "string") return;
+      const actions: ToastAction[] = Array.isArray(notification.actions)
+        ? notification.actions.slice(0, 3).flatMap((candidate) => {
+          if (!candidate || typeof candidate !== "object") return [];
+          const action = candidate as Record<string, unknown>;
+          return typeof action.id === "string" && typeof action.label === "string"
+            ? [{ id: action.id, label: action.label, appearance: "default" }]
+            : [];
+        })
+        : [];
+      const defaultUrl = typeof notification.url === "string" ? notification.url : undefined;
+      if (defaultUrl && actions.length < 3) {
+        actions.push({ id: "open", label: "Open", appearance: "primary" });
+      }
+      void foregroundToasts.show({
+        tone: notification.tone === "success" || notification.tone === "warning" || notification.tone === "error" || notification.tone === "info"
+          ? notification.tone
+          : "info",
+        subject: notification.title,
+        ...(typeof notification.body === "string" ? { body: notification.body } : {}),
+        ...(typeof notification.imageUrl === "string" ? { imageUrl: notification.imageUrl } : {}),
+        ...(typeof notification.imageAlt === "string" ? { imageAlt: notification.imageAlt } : {}),
+        actions,
+        persistent: actions.length > 0,
+        dedupeKey: typeof notification.tag === "string" ? notification.tag : undefined,
+      }, {
+        onAction: ({ actionId }) => {
+          const selected = Array.isArray(notification.actions)
+            ? notification.actions.find((candidate) => (
+              candidate && typeof candidate === "object" && (candidate as Record<string, unknown>).id === actionId
+            )) as Record<string, unknown> | undefined
+            : undefined;
+          const target = selected && typeof selected.url === "string" ? selected.url : defaultUrl;
+          if (!target) return;
+          const parsed = new URL(target, window.location.origin);
+          if (parsed.origin === window.location.origin) window.location.assign(parsed.href);
+        },
+      });
+    };
+    navigator.serviceWorker.addEventListener("message", handleMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", handleMessage);
+      controller.abort();
     };
   }, []);
 

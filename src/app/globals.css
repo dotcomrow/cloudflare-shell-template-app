@@ -585,6 +585,15 @@ svg {
   overflow-wrap: anywhere;
 }
 
+.shell-toast__image {
+  display: block;
+  width: 100%;
+  max-height: 12rem;
+  margin-top: 0.7rem;
+  border-radius: 0.6rem;
+  object-fit: cover;
+}
+
 .shell-toast__subject {
   font-size: 0.95rem;
   font-weight: 700;

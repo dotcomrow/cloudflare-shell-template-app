@@ -3,9 +3,13 @@ import test from "node:test";
 import {
   BROWSER_SUBSCRIPTION_RETRY_AFTER_MAX_MS,
   BROWSER_SUBSCRIPTION_RETRY_MAX_MS,
+  backendStatusRequiresBrowserSubscriptionRenewal,
+  browserSubscriptionRecoveryAction,
   browserSubscriptionRetryDelayMs,
   parseRetryAfterMs,
   shouldAttemptBrowserSubscriptionKeepAlive,
+  shouldAttemptBrowserSubscriptionStartupRecovery,
+  shouldReplaceBrowserSubscriptionAfterRegistrationFailure,
 } from "./browserNotificationRetry";
 
 test("parses Retry-After seconds and HTTP dates", () => {
@@ -75,4 +79,66 @@ test("recreates a missing server record when browser permission remains granted"
     available: false,
     registered: false,
   }), true);
+});
+
+test("starts subscription recovery only after authentication and browser capability are ready", () => {
+  const recoverable = {
+    authReady: true,
+    disabled: false,
+    platformSupported: true,
+    permissionGranted: true,
+  };
+  assert.equal(shouldAttemptBrowserSubscriptionStartupRecovery(recoverable), true);
+  assert.equal(shouldAttemptBrowserSubscriptionStartupRecovery({
+    ...recoverable,
+    authReady: false,
+  }), false);
+  assert.equal(shouldAttemptBrowserSubscriptionStartupRecovery({
+    ...recoverable,
+    disabled: true,
+  }), false);
+  assert.equal(shouldAttemptBrowserSubscriptionStartupRecovery({
+    ...recoverable,
+    permissionGranted: false,
+  }), false);
+});
+
+test("renews a missing browser subscription without another permission request", () => {
+  const recoverable = {
+    disabled: false,
+    platformSupported: true,
+    permissionGranted: true,
+    hasBrowserSubscription: false,
+  };
+  assert.equal(browserSubscriptionRecoveryAction(recoverable), "renew");
+  assert.equal(browserSubscriptionRecoveryAction({
+    ...recoverable,
+    hasBrowserSubscription: true,
+  }), "reuse");
+  assert.equal(browserSubscriptionRecoveryAction({
+    ...recoverable,
+    permissionGranted: false,
+  }), "skip");
+});
+
+test("replaces a browser subscription only for a proven endpoint conflict", () => {
+  assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
+    message: "This browser subscription conflicts with another active browser endpoint.",
+    status: 409,
+  }), true);
+  assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
+    message: "Browser subscription ownership proof does not match this browser.",
+    status: 403,
+  }), false);
+  assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
+    message: "Internal error",
+    status: 500,
+  }), false);
+});
+
+test("renews provider-disabled or expired backend subscriptions", () => {
+  assert.equal(backendStatusRequiresBrowserSubscriptionRenewal("disabled"), true);
+  assert.equal(backendStatusRequiresBrowserSubscriptionRenewal("expired"), true);
+  assert.equal(backendStatusRequiresBrowserSubscriptionRenewal("active"), false);
+  assert.equal(backendStatusRequiresBrowserSubscriptionRenewal("stale"), false);
 });

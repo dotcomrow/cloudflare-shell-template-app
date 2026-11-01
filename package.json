@@ -14,6 +14,8 @@
     "start": "npm run cf:preview",
     "prebuild": "npm run contract:build && npm run validate:credential-boundary && node scripts/vendor-openobserve-browser-sdk.mjs",
     "build": "next build --webpack",
+    "test": "npm run test:browser-notifications && npm run test:worker-notifications && npm run test:shell-updates",
+    "test:browser-notifications": "esbuild src/app/browserNotificationRetry.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-browser-notification-retry.test.mjs && node --test /tmp/suncoast-browser-notification-retry.test.mjs",
     "test:worker-notifications": "node --test worker/notification-delivery.test.mjs",
     "test:shell-updates": "node --test src/lib/cms/modules/shell-update-policy.test.mjs",
     "diagnose:hydration": "node scripts/diagnose-hydration-page.mjs",

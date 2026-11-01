@@ -7,9 +7,13 @@ import { installBrowserNotificationRuntime } from "@lib/notifications/browser-ru
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
 import {
   BrowserNotificationRequestError,
+  backendStatusRequiresBrowserSubscriptionRenewal,
+  browserSubscriptionRecoveryAction,
   browserSubscriptionRetryDelayMs,
   parseRetryAfterMs,
   shouldAttemptBrowserSubscriptionKeepAlive,
+  shouldAttemptBrowserSubscriptionStartupRecovery,
+  shouldReplaceBrowserSubscriptionAfterRegistrationFailure,
 } from "./browserNotificationRetry";
 import { formatShellUiText, getShellUiText, type ShellUiTextOverrides } from "./shellUiText";
 
@@ -116,10 +120,21 @@ type BrowserPushSubscriptionJson = {
   keys?: Record<string, string>;
 };
 
+class BrowserSubscriptionRenewalRequiredError extends Error {
+  readonly backendStatus: string;
+
+  constructor(backendStatus: string) {
+    super(`Browser subscription must be renewed because the backend status is ${backendStatus}.`);
+    this.name = "BrowserSubscriptionRenewalRequiredError";
+    this.backendStatus = backendStatus;
+  }
+}
+
 const SERVICE_WORKER_PATH = "/sw.js";
 const SERVICE_WORKER_UPDATE_TIMEOUT_MS = 8000;
 const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INITIAL_DELAY_MS = 5000;
 const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INTERVAL_MS = 60000;
+const BROWSER_SUBSCRIPTION_LOOKUP_RETRY_DELAYS_MS = [0, 250, 750] as const;
 const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
 const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
@@ -742,16 +757,6 @@ async function patchJson<TResponse>(url: string, body: Record<string, unknown>):
   });
 }
 
-function isRecoverableBrowserSubscriptionRegistrationError(error: unknown, persistentLink: boolean): boolean {
-  const message = error instanceof Error ? error.message.trim().toLowerCase() : "";
-  return message.includes("ownership proof") ||
-    message.includes("already registered") ||
-    message.includes("upstream http 403") ||
-    message.includes("endpoint_hash") ||
-    message.includes("unique") ||
-    (persistentLink && message === "internal error");
-}
-
 function isMissingBrowserSubscriptionError(error: unknown): boolean {
   return error instanceof BrowserNotificationRequestError && error.status === 404;
 }
@@ -847,6 +852,30 @@ async function registerServiceWorker(): Promise<ServiceWorkerRegistration> {
   }
 
   return navigator.serviceWorker.ready;
+}
+
+async function getBrowserPushSubscriptionWithRetry(
+  registration: ServiceWorkerRegistration,
+): Promise<PushSubscription | null> {
+  for (const delayMs of BROWSER_SUBSCRIPTION_LOOKUP_RETRY_DELAYS_MS) {
+    if (delayMs > 0) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, delayMs));
+    }
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription) return subscription;
+  }
+  return null;
+}
+
+async function removeBrowserPushSubscription(
+  registration: ServiceWorkerRegistration,
+  subscription: PushSubscription,
+): Promise<void> {
+  await subscription.unsubscribe().catch(() => false);
+  const remaining = await registration.pushManager.getSubscription();
+  if (remaining?.endpoint === subscription.endpoint) {
+    throw new Error("The browser retained an invalid push subscription after renewal was requested.");
+  }
 }
 
 function BrowserNotificationIcon({ state }: { state: BrowserNotificationState["status"] }) {
@@ -996,15 +1025,21 @@ export default function ShellBrowserNotifications({
     const envelope = asRecord(response) ?? {};
     const body = asRecord(envelope.body) ?? envelope;
     const notificationLink = asRecord(body.notification_link);
+    const backendStatus = asString(body.status);
     if (
       asString(body.browser_subscription_id) !== browserPush.subscription_id ||
-      asString(body.browser_installation_id) !== browserPush.browser_installation_id ||
-      asString(body.status) !== "active" ||
-      asString(body.permission) !== "granted" ||
-      !notificationLink
+      asString(body.browser_installation_id) !== browserPush.browser_installation_id
     ) {
       return null;
     }
+    if (backendStatusRequiresBrowserSubscriptionRenewal(backendStatus)) {
+      throw new BrowserSubscriptionRenewalRequiredError(backendStatus);
+    }
+    if (
+      backendStatus !== "active" ||
+      asString(body.permission) !== "granted" ||
+      !notificationLink
+    ) return null;
     publishNotificationLinkSettings(normalizeNotificationLinkSettings(
       notificationLink,
       user,
@@ -1020,65 +1055,6 @@ export default function ShellBrowserNotifications({
       ),
     };
   }, [authState.isAuthenticated, publishNotificationLinkSettings]);
-
-  const recoverBrowserSubscriptionAfterRefresh = useCallback(async (
-    browserPush: BrowserPushState,
-  ): Promise<void> => {
-    if (
-      browserPush.disabled_by_user ||
-      !browserPush.subscription_id ||
-      !browserPush.browser_installation_id ||
-      !browserPushPlatformSupported(browserPush) ||
-      browserPush.permission !== "granted"
-    ) {
-      return;
-    }
-
-    try {
-      const registration = await registerServiceWorker();
-      const subscription = await registration.pushManager.getSubscription();
-      if (!subscription) {
-        throw new Error("The saved browser push subscription is no longer available in this browser.");
-      }
-
-      const user = readUserHint(authState);
-      const resolved = await hydrateNotificationLinkSettings({
-        ...browserPush,
-        service_worker_ready: true,
-      }, user);
-      if (!resolved) {
-        throw new Error("The saved browser push subscription could not be verified as active.");
-      }
-
-      publishState(createState(withFallbackState({
-        ...resolved,
-        supported: true,
-        available: true,
-        reason: "browser_push_restored",
-        permission: "granted",
-        service_worker_ready: true,
-        registration_status: "registered",
-        registration_error: null,
-        disabled_by_user: false,
-      }), authState));
-    } catch (error) {
-      if (isMissingBrowserSubscriptionError(error)) {
-        clearMissingBrowserSubscription(browserPush, readUserHint(authState));
-        return;
-      }
-      publishState(createState(withFallbackState({
-        ...browserPush,
-        supported: browserPushPlatformSupported(browserPush),
-        available: false,
-        reason: "browser_subscription_refresh_recovery_failed",
-        registration_status: "failed",
-        registration_error: error instanceof Error
-          ? error.message
-          : "Unable to restore the saved browser push subscription.",
-        disabled_by_user: false,
-      }), authState));
-    }
-  }, [authState, clearMissingBrowserSubscription, hydrateNotificationLinkSettings, publishState]);
 
   const loadPublicKey = useCallback(async (): Promise<string> => {
     if (!publicKeyPromiseRef.current) {
@@ -1197,6 +1173,7 @@ export default function ShellBrowserNotifications({
 
   const runRegistration = useCallback(async (requestPermission: boolean): Promise<BrowserNotificationState> => {
     const baseBrowserPush = createBaseBrowserPushState();
+    let forceBrowserSubscriptionRenewal = false;
     let nextBrowserPush: BrowserPushState = {
       ...baseBrowserPush,
       supported: browserPushPlatformSupported(baseBrowserPush),
@@ -1237,19 +1214,26 @@ export default function ShellBrowserNotifications({
         if (!resolved) {
           nextBrowserPush = clearMissingBrowserSubscription(nextBrowserPush, user).browser_push;
         } else {
-          const verifiedState = createState(withFallbackState({
+          nextBrowserPush = withFallbackState({
             ...resolved,
-            available: true,
-            reason: "browser_subscription_verified",
+            available: false,
+            reason: "browser_subscription_verifying",
             registration_status: "registered",
             registration_error: null,
-          }), authState);
-          publishState(verifiedState);
-          return verifiedState;
+          });
         }
       } catch (error) {
         if (isMissingBrowserSubscriptionError(error)) {
           nextBrowserPush = clearMissingBrowserSubscription(nextBrowserPush, user).browser_push;
+        } else if (error instanceof BrowserSubscriptionRenewalRequiredError) {
+          forceBrowserSubscriptionRenewal = true;
+          nextBrowserPush = withFallbackState({
+            ...nextBrowserPush,
+            available: false,
+            reason: "browser_subscription_renewal_required",
+            registration_status: "registered",
+            registration_error: null,
+          });
         } else {
           const failedState = createState(withFallbackState({
             ...nextBrowserPush,
@@ -1319,8 +1303,19 @@ export default function ShellBrowserNotifications({
     }
 
     try {
-      let subscription = await registration.pushManager.getSubscription();
-      if (!subscription) {
+      let subscription = await getBrowserPushSubscriptionWithRetry(registration);
+      if (forceBrowserSubscriptionRenewal && subscription) {
+        await removeBrowserPushSubscription(registration, subscription);
+        subscription = null;
+      }
+      const recoveryAction = browserSubscriptionRecoveryAction({
+        disabled: nextBrowserPush.disabled_by_user,
+        platformSupported: browserPushPlatformSupported(nextBrowserPush),
+        permissionGranted: permission === "granted",
+        hasBrowserSubscription: Boolean(subscription),
+      });
+      let subscriptionRenewed = recoveryAction === "renew";
+      if (recoveryAction === "renew") {
         const publicKey = await loadPublicKey();
         if (!publicKey) {
           throw new Error("Browser push VAPID public key is not configured.");
@@ -1329,6 +1324,9 @@ export default function ShellBrowserNotifications({
           userVisibleOnly: true,
           applicationServerKey: base64UrlToArrayBuffer(publicKey),
         });
+      }
+      if (!subscription) {
+        throw new Error("Browser push subscription recovery did not produce an active subscription.");
       }
       const user = readUserHint(authState);
       await hydrateNotificationLinkSettings(nextBrowserPush, user).catch((error) => {
@@ -1341,11 +1339,14 @@ export default function ShellBrowserNotifications({
       try {
         subscriptionResult = await upsertSubscription(nextBrowserPush, user, subscription);
       } catch (error) {
-        if (!isRecoverableBrowserSubscriptionRegistrationError(error, notificationLinkSettingsRef.current.persistent)) {
+        if (!shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
+          message: error instanceof Error ? error.message : String(error),
+          status: error instanceof BrowserNotificationRequestError ? error.status : undefined,
+        })) {
           throw error;
         }
 
-        await subscription.unsubscribe().catch(() => undefined);
+        await removeBrowserPushSubscription(registration, subscription);
         removeStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
         nextBrowserPush = {
           ...nextBrowserPush,
@@ -1361,12 +1362,15 @@ export default function ShellBrowserNotifications({
           userVisibleOnly: true,
           applicationServerKey: base64UrlToArrayBuffer(publicKey),
         });
+        subscriptionRenewed = true;
         subscriptionResult = await upsertSubscription(nextBrowserPush, user, subscription);
       }
       nextBrowserPush = {
         ...nextBrowserPush,
         available: true,
-        reason: "browser_push_registered",
+        reason: subscriptionRenewed
+          ? "browser_subscription_renewed"
+          : "browser_subscription_restored",
         subscription_id: subscriptionResult.subscriptionId,
         ...subscriptionResult.emailValidation,
         registration_status: "registered",
@@ -1414,7 +1418,10 @@ export default function ShellBrowserNotifications({
 
   const runKeepAlive = useCallback(async (): Promise<{ ok: boolean; retryDelayMs?: number }> => {
     const currentState = stateRef.current;
-    if (!shouldKeepBrowserSubscriptionAlive(currentState, keepAliveEstablishedRef.current)) {
+    if (!shouldKeepBrowserSubscriptionAlive(
+      currentState,
+      keepAliveEstablishedRef.current || refreshRecoveryAttemptedRef.current,
+    )) {
       return { ok: true };
     }
     if (keepAliveInFlightRef.current) {
@@ -1436,7 +1443,7 @@ export default function ShellBrowserNotifications({
         throw new Error(recovered.browser_push.registration_error || "Browser service worker is not ready.");
       }
 
-      const subscription = await registration.pushManager.getSubscription();
+      const subscription = await getBrowserPushSubscriptionWithRetry(registration);
       if (!subscription) {
         const recovered = await ensureRegistered(false);
         if (recovered.status === "ready") {
@@ -1458,6 +1465,11 @@ export default function ShellBrowserNotifications({
           throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be recreated.");
         }
       } catch (error) {
+        if (error instanceof BrowserSubscriptionRenewalRequiredError) {
+          const recovered = await ensureRegistered(false, true);
+          if (recovered.status === "ready") return { ok: true };
+          throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be renewed.");
+        }
         if (isMissingBrowserSubscriptionError(error)) {
           clearMissingBrowserSubscription(currentBrowserPush, user);
           const recovered = await ensureRegistered(false, true);
@@ -1684,20 +1696,29 @@ export default function ShellBrowserNotifications({
   ]);
 
   useEffect(() => {
-    if (stateRef.current.updated_at) {
+    let initializedBrowserPush = stateRef.current.browser_push;
+    if (!stateRef.current.updated_at) {
+      const browserPush = createBaseBrowserPushState();
+      initializedBrowserPush = withFallbackState({
+        ...browserPush,
+        supported: browserPushPlatformSupported(browserPush),
+      });
+      publishState(createState(initializedBrowserPush, authState));
+    }
+
+    if (refreshRecoveryAttemptedRef.current) return;
+    const authReady = !config.enabled || authState.status === "ready";
+    if (!shouldAttemptBrowserSubscriptionStartupRecovery({
+      authReady,
+      disabled: initializedBrowserPush.disabled_by_user,
+      platformSupported: browserPushPlatformSupported(initializedBrowserPush),
+      permissionGranted: initializedBrowserPush.permission === "granted",
+    })) {
       return;
     }
-    const browserPush = createBaseBrowserPushState();
-    const initializedBrowserPush = withFallbackState({
-      ...browserPush,
-      supported: browserPushPlatformSupported(browserPush),
-    });
-    publishState(createState(initializedBrowserPush, authState));
-    if (!refreshRecoveryAttemptedRef.current && initializedBrowserPush.subscription_id) {
-      refreshRecoveryAttemptedRef.current = true;
-      void recoverBrowserSubscriptionAfterRefresh(initializedBrowserPush);
-    }
-  }, [authState, publishState, recoverBrowserSubscriptionAfterRefresh]);
+    refreshRecoveryAttemptedRef.current = true;
+    void ensureRegistered(false);
+  }, [authState, config.enabled, ensureRegistered, publishState]);
 
   useEffect(() => {
     const user = readUserHint(authState);
@@ -1768,12 +1789,16 @@ export default function ShellBrowserNotifications({
 
     scheduleTick(BROWSER_SUBSCRIPTION_KEEP_ALIVE_INITIAL_DELAY_MS);
     window.addEventListener("online", scheduleImmediateTick);
+    window.addEventListener("focus", scheduleImmediateTick);
+    window.addEventListener("pageshow", scheduleImmediateTick);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       cancelled = true;
       clearScheduledTick();
       window.removeEventListener("online", scheduleImmediateTick);
+      window.removeEventListener("focus", scheduleImmediateTick);
+      window.removeEventListener("pageshow", scheduleImmediateTick);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [runKeepAlive]);

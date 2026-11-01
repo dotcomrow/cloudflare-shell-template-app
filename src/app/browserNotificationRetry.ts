@@ -81,3 +81,48 @@ export function shouldAttemptBrowserSubscriptionKeepAlive(input: {
     input.ready && input.available && input.registered
   );
 }
+
+export function shouldAttemptBrowserSubscriptionStartupRecovery(input: {
+  authReady: boolean;
+  disabled: boolean;
+  platformSupported: boolean;
+  permissionGranted: boolean;
+}): boolean {
+  return input.authReady
+    && !input.disabled
+    && input.platformSupported
+    && input.permissionGranted;
+}
+
+export function browserSubscriptionRecoveryAction(input: {
+  disabled: boolean;
+  platformSupported: boolean;
+  permissionGranted: boolean;
+  hasBrowserSubscription: boolean;
+}): "skip" | "reuse" | "renew" {
+  if (
+    input.disabled
+    || !input.platformSupported
+    || !input.permissionGranted
+  ) {
+    return "skip";
+  }
+  return input.hasBrowserSubscription ? "reuse" : "renew";
+}
+
+export function shouldReplaceBrowserSubscriptionAfterRegistrationFailure(input: {
+  message: string;
+  status?: number;
+}): boolean {
+  const message = input.message.trim().toLowerCase();
+  if (input.status !== undefined && input.status !== 409) return false;
+  return message.includes("already registered")
+    || message.includes("conflicts with another active browser endpoint")
+    || message.includes("endpoint_hash")
+    || message.includes("unique");
+}
+
+export function backendStatusRequiresBrowserSubscriptionRenewal(status: string): boolean {
+  const normalized = status.trim().toLowerCase();
+  return normalized === "disabled" || normalized === "expired";
+}

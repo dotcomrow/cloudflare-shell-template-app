@@ -1,11 +1,6 @@
 export const FOREGROUND_NOTIFICATION_ACK_TIMEOUT_MS = 1000;
 export const MAX_FOREGROUND_NOTIFICATION_CLIENTS = 3;
 
-function clientPriority(client) {
-  if (client?.focused === true) return 0;
-  return client?.visibilityState === "visible" ? 1 : 2;
-}
-
 function waitForClientAcknowledgement(client, message, options = {}) {
   const MessageChannelConstructor = options.MessageChannelConstructor ?? globalThis.MessageChannel;
   const timeoutMs = options.timeoutMs ?? FOREGROUND_NOTIFICATION_ACK_TIMEOUT_MS;
@@ -38,8 +33,7 @@ function waitForClientAcknowledgement(client, message, options = {}) {
 
 export async function deliverNotificationToVisibleClient(clients, message, options = {}) {
   const candidates = Array.from(clients ?? [])
-    .filter((client) => client?.visibilityState === "visible")
-    .sort((left, right) => clientPriority(left) - clientPriority(right))
+    .filter((client) => client?.visibilityState === "visible" && client?.focused === true)
     .slice(0, options.maximumClients ?? MAX_FOREGROUND_NOTIFICATION_CLIENTS);
 
   for (const client of candidates) {

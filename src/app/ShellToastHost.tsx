@@ -213,11 +213,17 @@ export default function ShellToastHost() {
       ownerId: "shell:foreground-notifications",
       signal: controller.signal,
     });
-    const handleMessage = (event: MessageEvent) => {
+    const handleMessage = async (event: MessageEvent) => {
       const message = event.data as Record<string, unknown> | null;
       if (!message || message.type !== "suncoast-shell:notification-received") return;
       const notification = message.notification as Record<string, unknown> | undefined;
-      if (!notification || typeof notification.title !== "string") return;
+      const acknowledge = (handled: boolean) => {
+        event.ports[0]?.postMessage({ handled });
+      };
+      if (!notification || typeof notification.title !== "string") {
+        acknowledge(false);
+        return;
+      }
       const actions: ToastAction[] = Array.isArray(notification.actions)
         ? notification.actions.slice(0, 3).flatMap((candidate) => {
           if (!candidate || typeof candidate !== "object") return [];
@@ -231,7 +237,7 @@ export default function ShellToastHost() {
       if (defaultUrl && actions.length < 3) {
         actions.push({ id: "open", label: "Open", appearance: "primary" });
       }
-      void foregroundToasts.show({
+      const result = await foregroundToasts.show({
         tone: notification.tone === "success" || notification.tone === "warning" || notification.tone === "error" || notification.tone === "info"
           ? notification.tone
           : "info",
@@ -255,6 +261,7 @@ export default function ShellToastHost() {
           if (parsed.origin === window.location.origin) window.location.assign(parsed.href);
         },
       });
+      acknowledge(result.ok);
     };
     navigator.serviceWorker.addEventListener("message", handleMessage);
     return () => {

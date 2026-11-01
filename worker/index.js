@@ -1,3 +1,5 @@
+import { deliverNotificationToVisibleClient } from "./notification-delivery.js";
+
 const SUNCOAST_SYNC_DATABASE = "suncoast-shell-sync-v1";
 const SUNCOAST_SYNC_STORE = "operations";
 const SUNCOAST_SYNC_TAG_PREFIX = "suncoast-shell-sync:";
@@ -68,15 +70,11 @@ self.addEventListener("push", (event) => {
 
   event.waitUntil((async () => {
     const windowClients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const visibleClients = windowClients.filter((client) => client.visibilityState === "visible");
-    if (visibleClients.length > 0) {
-      const foregroundClient = visibleClients.find((client) => client.focused) || visibleClients[0];
-      foregroundClient.postMessage({
-        type: SUNCOAST_NOTIFICATION_MESSAGE,
-        notification,
-      });
-      return;
-    }
+    const handledInForeground = await deliverNotificationToVisibleClient(windowClients, {
+      type: SUNCOAST_NOTIFICATION_MESSAGE,
+      notification,
+    });
+    if (handledInForeground) return;
     const runtimeMaximum = typeof Notification !== "undefined" && Number.isFinite(Notification.maxActions)
       ? Math.max(0, Math.floor(Notification.maxActions))
       : SUNCOAST_MAX_NOTIFICATION_ACTIONS;

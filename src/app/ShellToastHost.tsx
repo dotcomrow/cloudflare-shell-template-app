@@ -32,7 +32,12 @@ type PresentedToast = {
 const TOAST_EXIT_FALLBACK_MS = 500;
 const FOREGROUND_TOAST_PRESENTATION_TIMEOUT_MS = 700;
 
+function isDocumentForeground(): boolean {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
 function isToastPresented(id: string): boolean {
+  if (!isDocumentForeground()) return false;
   const toast = Array.from(document.querySelectorAll<HTMLElement>("[data-shell-toast-id]"))
     .find((candidate) => candidate.dataset.shellToastId === id);
   if (!toast?.isConnected || toast.dataset.state !== "visible") return false;
@@ -272,6 +277,13 @@ export default function ShellToastHost() {
         acknowledge(false);
         return;
       }
+      // iOS can retain a suspended standalone PWA as a visible WindowClient.
+      // Never let that stale client suppress the native notification unless
+      // its document is both visible and actually focused.
+      if (!isDocumentForeground()) {
+        acknowledge(false);
+        return;
+      }
       const actions: ToastAction[] = Array.isArray(notification.actions)
         ? notification.actions.flatMap((candidate) => {
           if (!candidate || typeof candidate !== "object") return [];
@@ -325,8 +337,9 @@ export default function ShellToastHost() {
       // visibly laid-out toast. Accepting it into the toast store is not proof
       // that the user can see it, especially in an iOS standalone PWA.
       const presented = await waitForToastPresentation(result.value.id, controller.signal);
-      if (!presented) dismissShellToast(result.value.id, "api");
-      acknowledge(presented);
+      const handled = presented && isDocumentForeground();
+      if (!handled) dismissShellToast(result.value.id, "api");
+      acknowledge(handled);
     };
     navigator.serviceWorker.addEventListener("message", handleMessage);
     return () => {

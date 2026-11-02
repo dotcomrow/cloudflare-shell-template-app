@@ -94,6 +94,19 @@ export function shouldAttemptBrowserSubscriptionStartupRecovery(input: {
     && input.permissionGranted;
 }
 
+export function shouldEnableBrowserNotificationSubscribe(input: {
+  serviceWorkerReady: boolean;
+  canRequestPermission: boolean;
+  alreadyReady: boolean;
+  busy: boolean;
+  emailValidationPending: boolean;
+}): boolean {
+  return input.serviceWorkerReady
+    && (input.canRequestPermission || input.alreadyReady)
+    && !input.busy
+    && !input.emailValidationPending;
+}
+
 export function browserSubscriptionRecoveryAction(input: {
   disabled: boolean;
   platformSupported: boolean;

@@ -13,6 +13,7 @@ import {
   parseRetryAfterMs,
   shouldAttemptBrowserSubscriptionKeepAlive,
   shouldAttemptBrowserSubscriptionStartupRecovery,
+  shouldEnableBrowserNotificationSubscribe,
   shouldReplaceBrowserSubscriptionAfterRegistrationFailure,
 } from "./browserNotificationRetry";
 import { formatShellUiText, getShellUiText, type ShellUiTextOverrides } from "./shellUiText";
@@ -132,6 +133,8 @@ class BrowserSubscriptionRenewalRequiredError extends Error {
 
 const SERVICE_WORKER_PATH = "/sw.js";
 const SERVICE_WORKER_UPDATE_TIMEOUT_MS = 8000;
+const SERVICE_WORKER_PREPARATION_RETRY_MS = 1000;
+const SERVICE_WORKER_PREPARATION_RETRY_MAX_MS = 15000;
 const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INITIAL_DELAY_MS = 5000;
 const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INTERVAL_MS = 60000;
 const BROWSER_SUBSCRIPTION_LOOKUP_RETRY_DELAYS_MS = [0, 250, 750] as const;
@@ -936,10 +939,14 @@ export default function ShellBrowserNotifications({
     initialNotificationLinkSettings,
   );
   const [menuOpen, setMenuOpen] = useState(false);
+  const [serviceWorkerPreparationStatus, setServiceWorkerPreparationStatus] = useState<
+    "preparing" | "ready" | "retrying"
+  >("preparing");
   const [actionBusy, setActionBusy] = useState<"enable" | "disable" | "save" | null>(null);
   const [lastError, setLastError] = useState("");
   const [lastSuccess, setLastSuccess] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const authStateRef = useRef(authState);
   const stateRef = useRef(state);
   const notificationLinkSettingsRef = useRef(notificationLinkSettings);
   const listenersRef = useRef(new Set<(state: BrowserNotificationState) => void>());
@@ -950,6 +957,7 @@ export default function ShellBrowserNotifications({
   const keepAliveFailureCountRef = useRef(0);
   const keepAliveRetryAtRef = useRef(0);
   const refreshRecoveryAttemptedRef = useRef(false);
+  authStateRef.current = authState;
   const uiText = useMemo(
     () => getShellUiText(languageTag, uiTextOverrides),
     [languageTag, uiTextOverrides],
@@ -1668,6 +1676,59 @@ export default function ShellBrowserNotifications({
   }, [authState, publishState]);
 
   useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+      return;
+    }
+
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    let consecutiveFailures = 0;
+
+    const prepareServiceWorker = async (): Promise<void> => {
+      setServiceWorkerPreparationStatus((current) => current === "ready" ? current : "preparing");
+      try {
+        await registerServiceWorker();
+        if (cancelled) return;
+
+        consecutiveFailures = 0;
+        setServiceWorkerPreparationStatus("ready");
+        const currentState = stateRef.current;
+        if (!currentState.browser_push.service_worker_ready) {
+          publishState(createState({
+            ...currentState.browser_push,
+            service_worker_ready: true,
+          }, authStateRef.current));
+        }
+      } catch (error) {
+        if (cancelled) return;
+
+        consecutiveFailures += 1;
+        const retryDelayMs = Math.min(
+          SERVICE_WORKER_PREPARATION_RETRY_MAX_MS,
+          SERVICE_WORKER_PREPARATION_RETRY_MS * 2 ** Math.min(4, consecutiveFailures - 1),
+        );
+        setServiceWorkerPreparationStatus("retrying");
+        console.warn(
+          "[suncoast-shell] service worker is not ready for notification registration; retrying",
+          error instanceof Error ? error.message : error,
+        );
+        retryTimer = window.setTimeout(() => {
+          retryTimer = null;
+          void prepareServiceWorker();
+        }, retryDelayMs);
+      }
+    };
+
+    void prepareServiceWorker();
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+    };
+  }, [publishState]);
+
+  useEffect(() => {
     const auth = ensureSuncoastAuth(config);
     setAuthState(auth.getState());
     const unsubscribe = auth.subscribe((nextAuthState) => {
@@ -1832,6 +1893,11 @@ export default function ShellBrowserNotifications({
     ? uiText.notificationsReadyLabel
     : uiText.notificationsEnableLabel;
   const statusText = useMemo(() => {
+    if (!state.browser_push.service_worker_ready && browserPushPlatformSupported(state.browser_push)) {
+      return serviceWorkerPreparationStatus === "retrying"
+        ? "Notifications are waiting for the app to finish starting. This will retry automatically."
+        : "Preparing notifications. Subscribe will become available when the app is ready.";
+    }
     if (state.status === "ready" && !state.browser_push.routine_notifications_enabled) {
       return "Routine communications are off. High-priority and urgent browser notifications can still be delivered.";
     }
@@ -1857,13 +1923,20 @@ export default function ShellBrowserNotifications({
       default:
         return "Enter your email and press Subscribe to enable notifications.";
     }
-  }, [state, uiText]);
+  }, [serviceWorkerPreparationStatus, state, uiText]);
 
   const canRequestPermission =
     (state.status !== "ready" || !state.browser_push.routine_notifications_enabled) &&
     state.status !== "unsupported";
   const busy = actionBusy !== null;
   const emailValidationPending = state.browser_push.email_validation_status === "pending";
+  const subscribeEnabled = shouldEnableBrowserNotificationSubscribe({
+    serviceWorkerReady: state.browser_push.service_worker_ready,
+    canRequestPermission,
+    alreadyReady: state.status === "ready",
+    busy,
+    emailValidationPending,
+  });
   const canDisableNotifications =
     state.status === "ready" &&
     state.browser_push.routine_notifications_enabled &&
@@ -2012,10 +2085,14 @@ export default function ShellBrowserNotifications({
             <button
               type="button"
               className="shell-browser-notifications__button shell-browser-notifications__button--primary"
-              disabled={!canRequestPermission && state.status !== "ready" || busy || emailValidationPending}
+              disabled={!subscribeEnabled}
               onClick={onSaveNotificationLink}
             >
-              {actionBusy === "save" ? "Subscribing..." : "Subscribe"}
+              {actionBusy === "save"
+                ? "Subscribing..."
+                : state.browser_push.service_worker_ready
+                  ? "Subscribe"
+                  : "Preparing..."}
             </button>
           </div>
         </div>

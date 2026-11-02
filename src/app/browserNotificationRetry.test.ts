@@ -9,6 +9,7 @@ import {
   parseRetryAfterMs,
   shouldAttemptBrowserSubscriptionKeepAlive,
   shouldAttemptBrowserSubscriptionStartupRecovery,
+  shouldEnableBrowserNotificationSubscribe,
   shouldReplaceBrowserSubscriptionAfterRegistrationFailure,
 } from "./browserNotificationRetry";
 
@@ -100,6 +101,29 @@ test("starts subscription recovery only after authentication and browser capabil
   assert.equal(shouldAttemptBrowserSubscriptionStartupRecovery({
     ...recoverable,
     permissionGranted: false,
+  }), false);
+});
+
+test("keeps Subscribe disabled until the service worker is ready", () => {
+  const readyToSubscribe = {
+    serviceWorkerReady: true,
+    canRequestPermission: true,
+    alreadyReady: false,
+    busy: false,
+    emailValidationPending: false,
+  };
+  assert.equal(shouldEnableBrowserNotificationSubscribe(readyToSubscribe), true);
+  assert.equal(shouldEnableBrowserNotificationSubscribe({
+    ...readyToSubscribe,
+    serviceWorkerReady: false,
+  }), false);
+  assert.equal(shouldEnableBrowserNotificationSubscribe({
+    ...readyToSubscribe,
+    busy: true,
+  }), false);
+  assert.equal(shouldEnableBrowserNotificationSubscribe({
+    ...readyToSubscribe,
+    emailValidationPending: true,
   }), false);
 });
 

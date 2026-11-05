@@ -87,6 +87,7 @@ import {
   resolveCmsContentCacheKey,
   resolveCmsContentCacheKeyPrefix,
 } from "./directus/cache-key";
+import { buildCmsPageBlockFilter } from "./directus/page-block-filter";
 import {
   APP_SHELL_CACHE_PAYLOAD_VERSION,
   purgeCacheEntry,
@@ -4373,6 +4374,7 @@ async function fetchSectionsFromBlockCollections(
   queryConfig: CmsQueryConfig,
   layoutConfig: CmsLayoutConfig,
   pageContext: ContentTemplatePageContext,
+  pageId: string,
 ): Promise<{
   hero: AppShellSection | null;
   sections: AppShellSection[];
@@ -4400,7 +4402,7 @@ async function fetchSectionsFromBlockCollections(
         "release_channel",
         "page_slug",
       ],
-      buildCollectionFilter(queryConfig, []),
+      buildCmsPageBlockFilter(queryConfig, pageId),
       {
         pageSize: 200,
         maxPages: 100,
@@ -5382,6 +5384,7 @@ async function fetchOriginContent(
       queryConfig,
       layoutConfig,
       contentTemplatePageContext,
+      asOptionalString(record.id) ?? "",
     );
     const graphBlocksWereEmpty = !graphBlocks.hero && graphBlocks.sections.length === 0;
 

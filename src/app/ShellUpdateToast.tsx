@@ -11,6 +11,67 @@ import { createShellUpdateService } from "@lib/cms/modules/shell-update-service"
 
 const UPDATE_TOAST_KEY = "shell-update";
 
+type ReleaseMetadata = {
+  version: string;
+  summary?: string;
+  commits: Array<{
+    shortSha?: string;
+    summary: string;
+  }>;
+};
+
+function displayAvailableVersion(snapshot: UpdateSnapshot): string | undefined {
+  const version = snapshot.availableVersion?.trim();
+  return version && version !== "pending-service-worker" ? version : undefined;
+}
+
+async function fetchReleaseMetadata(url: string): Promise<ReleaseMetadata> {
+  const target = new URL(url, window.location.origin);
+  if (target.origin !== window.location.origin) throw new Error("Release metadata must use the application origin.");
+  const response = await fetch(target, {
+    method: "GET",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { accept: "application/json" },
+  });
+  if (!response.ok) throw new Error(`Release notes returned HTTP ${response.status}.`);
+  const payload = await response.json() as Record<string, unknown>;
+  const version = typeof payload.version === "string" ? payload.version.trim() : "";
+  const commits = Array.isArray(payload.commits)
+    ? payload.commits.flatMap((entry) => {
+      if (!entry || typeof entry !== "object") return [];
+      const candidate = entry as Record<string, unknown>;
+      const summary = typeof candidate.summary === "string" ? candidate.summary.trim() : "";
+      if (!summary) return [];
+      return [{
+        summary,
+        ...(typeof candidate.shortSha === "string" ? { shortSha: candidate.shortSha } : {}),
+      }];
+    })
+    : [];
+  if (!version) throw new Error("Release metadata does not include a version.");
+  return {
+    version,
+    ...(typeof payload.summary === "string" && payload.summary.trim()
+      ? { summary: payload.summary.trim() }
+      : {}),
+    commits,
+  };
+}
+
+function releaseNotesBody(metadata: ReleaseMetadata): string {
+  const lines = metadata.commits.slice(0, 6).map((commit) => (
+    `• ${commit.summary}${commit.shortSha ? ` (${commit.shortSha})` : ""}`
+  ));
+  if (metadata.commits.length > lines.length) {
+    lines.push(`• ${metadata.commits.length - lines.length} more change(s) in this build`);
+  }
+  return [metadata.summary, lines.length > 0 ? `Changes:\n${lines.join("\n")}` : undefined]
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, 1000);
+}
+
 function updateEngagesToast(snapshot: UpdateSnapshot): boolean {
   return snapshot.state === "available"
     || snapshot.state === "downloading"
@@ -19,6 +80,7 @@ function updateEngagesToast(snapshot: UpdateSnapshot): boolean {
 }
 
 function toastContent(snapshot: UpdateSnapshot, blockingReason?: string) {
+  const availableVersion = displayAvailableVersion(snapshot);
   if (snapshot.state === "downloading") {
     return {
       tone: "info" as const,
@@ -45,11 +107,18 @@ function toastContent(snapshot: UpdateSnapshot, blockingReason?: string) {
   }
   return {
     tone: blockingReason ? "warning" as const : "info" as const,
-    subject: "Shell update available",
+    subject: availableVersion ? `Shell update ${availableVersion} available` : "Shell update available",
     body: blockingReason
       ? `Finish the current work before applying this update. ${blockingReason}`
-      : "A new version of the application shell is ready to install.",
+      : availableVersion
+        ? `Version ${availableVersion} is ready to install. Current version: ${snapshot.currentVersion}.`
+        : "A new version of the application shell is ready to install.",
     actions: [
+      ...(snapshot.releaseNotesUrl ? [{
+        id: "details",
+        label: "What’s new",
+        dismissOnSelect: false,
+      }] : []),
       { id: "later", label: "Later" },
       {
         id: "apply",
@@ -118,6 +187,72 @@ export default function ShellUpdateToast({ currentVersion }: { currentVersion: s
         }
         const checked = await updateService.check();
         if (!checked.ok) await showActionError(checked.error.message || "Unable to check for the shell update.");
+        return;
+      }
+      if (actionId === "details") {
+        const toastId = toastIdRef.current;
+        const releaseNotesUrl = snapshotRef.current.releaseNotesUrl;
+        if (!toastId || !releaseNotesUrl) return;
+        await toastService.update(toastId, {
+          tone: "info",
+          subject: "Loading release notes",
+          body: "Retrieving the changes included in this shell build...",
+          actions: [],
+          persistent: true,
+          ariaLive: "polite",
+        });
+        try {
+          const metadata = await fetchReleaseMetadata(releaseNotesUrl);
+          const blockingReason = getShellUpdateBlockingReason();
+          await toastService.update(toastId, {
+            tone: blockingReason ? "warning" : "info",
+            subject: `What’s new in ${metadata.version}`,
+            body: releaseNotesBody(metadata),
+            actions: [
+              { id: "back", label: "Back", dismissOnSelect: false },
+              { id: "later", label: "Later" },
+              {
+                id: "apply",
+                label: "Apply update",
+                appearance: "primary",
+                dismissOnSelect: false,
+                ...(blockingReason ? { disabled: true } : {}),
+              },
+            ],
+            persistent: true,
+            ariaLive: "polite",
+          });
+        } catch (error) {
+          const blockingReason = getShellUpdateBlockingReason();
+          await toastService.update(toastId, {
+            tone: "warning",
+            subject: "Release notes unavailable",
+            body: error instanceof Error ? error.message : "Unable to load release notes.",
+            actions: [
+              { id: "back", label: "Back", dismissOnSelect: false },
+              { id: "later", label: "Later" },
+              {
+                id: "apply",
+                label: "Apply update",
+                appearance: "primary",
+                dismissOnSelect: false,
+                ...(blockingReason ? { disabled: true } : {}),
+              },
+            ],
+            persistent: true,
+            ariaLive: "polite",
+          });
+        }
+        return;
+      }
+      if (actionId === "back") {
+        const toastId = toastIdRef.current;
+        if (!toastId) return;
+        await toastService.update(toastId, {
+          ...toastContent(snapshotRef.current, getShellUpdateBlockingReason()),
+          persistent: true,
+          ariaLive: "polite",
+        });
         return;
       }
       if (actionId !== "apply" || getShellUpdateBlockingReason()) return;

@@ -147,6 +147,8 @@ jobs:
       - name: Checkout
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
@@ -158,6 +160,14 @@ jobs:
       - name: Install dependencies
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: npm ci
+
+      - name: Get next version
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
+        uses: reecetech/version-increment@a29aa752dc3b8118a2dc2ed93faf0e95a73a9c7e
+        id: version
+        with:
+          scheme: calver
+          increment: patch
 
       - name: Restore OpenObserve browser SDK tarball cache
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
@@ -175,11 +185,50 @@ jobs:
         run: |
           TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           SHORT_SHA="${GITHUB_SHA::12}"
-          VERSION="${GITHUB_REF_NAME}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          VERSION="${{ steps.version.outputs.version }}"
 
           echo "app_build_timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
           echo "app_build_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "app_build_version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare shell release changelog
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
+        env:
+          APP_BUILD_VERSION: ${{ steps.build_meta.outputs.app_build_version }}
+          APP_BUILD_COMMIT: ${{ steps.build_meta.outputs.app_build_commit }}
+          APP_BUILD_TIMESTAMP: ${{ steps.build_meta.outputs.app_build_timestamp }}
+          RELEASE_ENVIRONMENT: production
+        run: >-
+          node scripts/generate-release-metadata.mjs context
+          --output /tmp/shell-release-context.json
+          --prompt-output /tmp/shell-release-prompt.txt
+
+      - name: Install Copilot CLI for release summaries
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
+        continue-on-error: true
+        run: npm install --global @github/copilot
+
+      - name: Generate AI commit summaries
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if ! command -v copilot >/dev/null 2>&1; then
+            echo "Copilot CLI is unavailable; release metadata will use commit-message summaries."
+            exit 0
+          fi
+          copilot -p "$(cat /tmp/shell-release-prompt.txt)" -s --no-ask-user > /tmp/shell-release-ai.txt
+
+      - name: Build shell release metadata
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
+        run: |
+          node scripts/generate-release-metadata.mjs build \
+            --context /tmp/shell-release-context.json \
+            --ai-output /tmp/shell-release-ai.txt \
+            --metadata-output public/release-metadata.json \
+            --notes-output /tmp/shell-release-notes.md
+          cat /tmp/shell-release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build OpenNext worker artifacts
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
@@ -190,6 +239,18 @@ jobs:
           NEXT_PUBLIC_APP_BUILD_STAMP: ${{ steps.build_meta.outputs.app_build_version }}+${{ steps.build_meta.outputs.app_build_commit }}@${{ steps.build_meta.outputs.app_build_timestamp }}
           OPENOBSERVE_SOURCEMAPS_ENABLED: "true"
         run: npm run cf:build
+
+      - name: Publish shell build release
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build_meta.outputs.app_build_version }}
+        run: >-
+          gh release create "shell-build-${VERSION}"
+          --target "${GITHUB_SHA}"
+          --title "Shell ${VERSION}"
+          --notes-file /tmp/shell-release-notes.md
+          public/release-metadata.json
 
       - name: Bundle worker entrypoint with Wrangler
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
@@ -207,14 +268,6 @@ jobs:
       - name: Stage OpenObserve source maps for Terraform Cloud
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: npm run openobserve:sourcemaps:stage
-
-      - name: Get next version
-        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
-        uses: reecetech/version-increment@a29aa752dc3b8118a2dc2ed93faf0e95a73a9c7e
-        id: version
-        with:
-          scheme: calver
-          increment: patch
 
       - name: Lookup Project ID
         id: lookup_project_id
@@ -643,31 +696,6 @@ jobs:
 
           create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_production }}" "production"
           create_vars_for_workspace "${{ steps.create_workspaces.outputs.workspace_id_preview }}" "preview"
-
-      - name: Create release
-        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        with:
-          github-token: "${{ github.token }}"
-          script: |
-            try {
-              const response = await github.rest.repos.createRelease({
-                draft: false,
-                generate_release_notes: true,
-                name: process.env.VERSION,
-                owner: context.repo.owner,
-                prerelease: false,
-                repo: context.repo.repo,
-                tag_name: process.env.VERSION,
-                target_commitish: 'prod'
-              });
-              core.exportVariable('RELEASE_ID', response.data.id);
-              core.exportVariable('RELEASE_UPLOAD_URL', response.data.upload_url);
-            } catch (error) {
-              core.setFailed(error.message);
-            }
 
       - uses: hashicorp/tfc-workflows-github/actions/upload-configuration@8e08d1ba957673f5fbf971a22b3219639dc45661
         id: upload

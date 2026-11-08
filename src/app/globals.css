@@ -619,6 +619,7 @@ svg {
   color: var(--cms-ui-muted);
   font-size: 0.82rem;
   line-height: 1.45;
+  white-space: pre-line;
 }
 
 .shell-toast__actions {

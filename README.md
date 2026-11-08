@@ -365,6 +365,42 @@ headers, credentials, or arbitrary GraphQL document.
 - If the hash changes after a Directus refresh/deploy, the client reloads with `?cmsv=<hash>`.
 - If the hash is unchanged, the browser keeps using cached content.
 
+## Shell Release Metadata
+
+Every production and preview workflow build creates `public/release-metadata.json`
+before compiling the shell. The record contains the build version, commit,
+timestamp, environment, compare link, aggregate summary, and one categorized
+summary for every commit since the preceding release in the same channel.
+The first release in a channel establishes the baseline without attempting to
+retroactively summarize the repository's earlier history; subsequent releases
+include every commit after that baseline without truncating the range.
+
+The release hook asks GitHub Copilot CLI for the user-facing summaries. AI output
+must be valid JSON and cover every commit or the generator falls back to
+deterministic summaries derived from the commit subjects. This fallback keeps a
+release build independent of Copilot availability and records the result as
+`summarySource: commit` instead of `summarySource: ai`.
+
+Successful shell builds publish a GitHub release tagged
+`shell-build-<version>`, attach the exact metadata record, and use its generated
+Markdown as the release notes. Production and preview releases maintain separate
+comparison baselines. The normal deployment version format is
+`prod-YYYY.MM.DD.<run>.<attempt>` or
+`preview-YYYY.MM.DD.<run>.<attempt>`.
+
+The shell serves the latest record at `/release-metadata.json` with `no-store`.
+It is deliberately excluded from service-worker precaching so a waiting worker
+can report its own target version and release-notes URL. The update toast shows
+the current and available versions and exposes a **What's new** view with the
+build summary and per-commit changes. Cloudflare routes this one static asset
+through the Worker first so middleware can enforce the `no-store` response.
+
+GitHub Copilot CLI access must be enabled for Actions in the organization or
+repository policy. The workflow's token supplies the required Copilot request
+permission. A published GitHub release proves the shell build and metadata were
+created; Terraform Cloud apply and runtime verification remain separate rollout
+evidence.
+
 ## Browser Push Notifications
 
 The shell includes an `@ducanh2912/next-pwa` custom worker at [`worker/index.js`](worker/index.js).

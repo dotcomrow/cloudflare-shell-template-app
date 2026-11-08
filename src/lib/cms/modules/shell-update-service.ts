@@ -24,6 +24,7 @@ const UPDATE_CHECK_THROTTLE_MS = 5 * 60 * 1000;
 const PREPARE_TIMEOUT_MS = 30 * 1000;
 const ACTIVATION_TIMEOUT_MS = 15 * 1000;
 const UPDATE_CHECK_TIMEOUT_MS = 15 * 1000;
+const RELEASE_METADATA_URL = "/release-metadata.json";
 
 type CreateShellUpdateServiceInput = {
   currentVersion: string;
@@ -54,6 +55,8 @@ let sessionDeferred = false;
 let lastAutomaticCheckAt = 0;
 let activationReloadRequested = false;
 let registrationUpdateInFlight: Promise<ServiceWorkerRegistration> | null = null;
+let releaseMetadataInFlight: Promise<{ version: string } | null> | null = null;
+let latestReleaseMetadata: { version: string } | null = null;
 
 function failure<T>(
   code: ContractErrorCode,
@@ -103,9 +106,46 @@ function waitingSnapshot(currentVersion: string): UpdateSnapshot {
   return {
     state: updateDeferred() ? "available" : "ready",
     currentVersion,
-    availableVersion: "pending-service-worker",
+    availableVersion: latestReleaseMetadata?.version ?? "pending-service-worker",
+    ...(latestReleaseMetadata ? { releaseNotesUrl: RELEASE_METADATA_URL } : {}),
     mandatory: false,
   };
+}
+
+async function refreshReleaseMetadata(): Promise<void> {
+  if (releaseMetadataInFlight) {
+    await releaseMetadataInFlight;
+    return;
+  }
+  const request = fetch(RELEASE_METADATA_URL, {
+    method: "GET",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { accept: "application/json" },
+  })
+    .then(async (response) => {
+      if (!response.ok) return null;
+      const payload = await response.json() as Record<string, unknown>;
+      const version = typeof payload.version === "string" ? payload.version.trim() : "";
+      return version ? { version } : null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (releaseMetadataInFlight === request) releaseMetadataInFlight = null;
+    });
+  releaseMetadataInFlight = request;
+  const metadata = await request;
+  if (metadata) latestReleaseMetadata = metadata;
+}
+
+function publishWaitingSnapshot(currentVersion: string): void {
+  publish(waitingSnapshot(currentVersion));
+  void refreshReleaseMetadata().then(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (registration?.waiting && navigator.serviceWorker.controller) {
+      publish(waitingSnapshot(currentVersion));
+    }
+  });
 }
 
 function observeWorker(worker: ServiceWorker, currentVersion: string): void {
@@ -121,7 +161,7 @@ function observeWorker(worker: ServiceWorker, currentVersion: string): void {
       return;
     }
     if (worker.state === "installed") {
-      if (navigator.serviceWorker.controller) publish(waitingSnapshot(currentVersion));
+      if (navigator.serviceWorker.controller) publishWaitingSnapshot(currentVersion);
       return;
     }
     if (surfaceUpdate && worker.state === "redundant" && snapshot.state === "downloading") {
@@ -143,7 +183,7 @@ function observeRegistration(registration: ServiceWorkerRegistration, currentVer
   observedRegistrations.add(registration);
   if (registration.installing) observeWorker(registration.installing, currentVersion);
   if (registration.waiting && navigator.serviceWorker.controller) {
-    publish(waitingSnapshot(currentVersion));
+    publishWaitingSnapshot(currentVersion);
   }
   registration.addEventListener("updatefound", () => {
     const worker = registration.installing;
@@ -256,7 +296,7 @@ function startManager(currentVersion: string): void {
   window.addEventListener("storage", (event) => {
     if (event.key !== DEFER_UNTIL_STORAGE_KEY) return;
     void currentRegistration(currentVersion).then((registration) => {
-      if (registration?.waiting) publish(waitingSnapshot(currentVersion));
+      if (registration?.waiting) publishWaitingSnapshot(currentVersion);
     });
   });
 
@@ -284,7 +324,7 @@ function startManager(currentVersion: string): void {
   });
 
   void currentRegistration(currentVersion).then((registration) => {
-    if (registration?.waiting) publish(waitingSnapshot(currentVersion));
+    if (registration?.waiting) publishWaitingSnapshot(currentVersion);
     automaticCheck();
   }).catch(() => undefined);
 }
@@ -318,6 +358,7 @@ export function createShellUpdateService(input: CreateShellUpdateServiceInput): 
         return contractSuccess(publish({ state: "idle", currentVersion, mandatory: false }));
       }
       if (registrationState === "waiting") {
+        await refreshReleaseMetadata();
         return contractSuccess(publish(waitingSnapshot(currentVersion)));
       }
       if (registrationState === "installing") {
@@ -325,7 +366,10 @@ export function createShellUpdateService(input: CreateShellUpdateServiceInput): 
       }
       await updateRegistrationWithTimeout(registration, input.signal);
       const refreshedRegistration = await currentRegistration(currentVersion);
-      if (refreshedRegistration?.waiting) return contractSuccess(publish(waitingSnapshot(currentVersion)));
+      if (refreshedRegistration?.waiting) {
+        await refreshReleaseMetadata();
+        return contractSuccess(publish(waitingSnapshot(currentVersion)));
+      }
       if (refreshedRegistration?.installing) {
         return contractSuccess(publish({ ...snapshot, state: "downloading", currentVersion, mandatory: false }));
       }
@@ -355,6 +399,7 @@ export function createShellUpdateService(input: CreateShellUpdateServiceInput): 
         }
         if (registration?.waiting) {
           sessionDeferred = false;
+          await refreshReleaseMetadata();
           return contractSuccess(publish({ ...waitingSnapshot(currentVersion), state: "ready" }));
         }
         if (!registration?.installing) {
@@ -367,6 +412,7 @@ export function createShellUpdateService(input: CreateShellUpdateServiceInput): 
         if (result === "timeout") return failure("TIMEOUT", "Timed out while preparing the update.", true);
         if (result === "redundant") return failure("SERVICE_UNAVAILABLE", "The prepared update became redundant.", true);
         registration = await currentRegistration(currentVersion);
+        if (registration?.waiting) await refreshReleaseMetadata();
         return contractSuccess(registration?.waiting
           ? publish({ ...waitingSnapshot(currentVersion), state: "ready" })
           : publish({ state: "idle", currentVersion, mandatory: false }));

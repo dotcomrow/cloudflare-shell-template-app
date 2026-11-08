@@ -35,6 +35,9 @@ export default withPWAInit({
   register: true,
   sw: "sw.js",
   buildExcludes: ["app-build-manifest.json"],
+  // The active shell must fetch the newly deployed release metadata from the
+  // network while its previous service worker is still controlling the page.
+  publicExcludes: ["!release-metadata.json"],
   workboxOptions: {
     // Updates are prepared in the waiting state and activated through UpdateService.
     skipWaiting: false,

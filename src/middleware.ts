@@ -409,6 +409,11 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
+  if (pathname === "/release-metadata.json") {
+    applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
+    return response;
+  }
+
   if (isStaticAssetPath(pathname)) {
     applyCacheHeaders(
       response,

@@ -42,5 +42,6 @@ types
 !/packages/shell-contract/schemas/module-manifest.schema.json
 
 /public/*.js
+/public/release-metadata.json
 /public/openobserve/
 openobserve-browser-rum-*.tgz

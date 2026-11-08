@@ -335,8 +335,13 @@ jobs:
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: |
           TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          DATE_VERSION="$(date -u +'%Y.%m.%d')"
           SHORT_SHA="${GITHUB_SHA::12}"
-          VERSION="${GITHUB_REF_NAME}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          CHANNEL="prod"
+          if [ "${{ steps.target.outputs.deployment_environment }}" = "preview" ]; then
+            CHANNEL="preview"
+          fi
+          VERSION="${CHANNEL}-${DATE_VERSION}.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
 
           echo "app_build_timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
           echo "app_build_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
@@ -414,6 +419,8 @@ jobs:
       - name: Checkout
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
@@ -425,6 +432,45 @@ jobs:
       - name: Install dependencies
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: npm ci
+
+      - name: Prepare shell release changelog
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        env:
+          APP_BUILD_VERSION: ${{ steps.build_meta.outputs.app_build_version }}
+          APP_BUILD_COMMIT: ${{ steps.build_meta.outputs.app_build_commit }}
+          APP_BUILD_TIMESTAMP: ${{ steps.build_meta.outputs.app_build_timestamp }}
+          RELEASE_ENVIRONMENT: ${{ steps.target.outputs.deployment_environment }}
+        run: >-
+          node scripts/generate-release-metadata.mjs context
+          --output /tmp/shell-release-context.json
+          --prompt-output /tmp/shell-release-prompt.txt
+
+      - name: Install Copilot CLI for release summaries
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        continue-on-error: true
+        run: npm install --global @github/copilot
+
+      - name: Generate AI commit summaries
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if ! command -v copilot >/dev/null 2>&1; then
+            echo "Copilot CLI is unavailable; release metadata will use commit-message summaries."
+            exit 0
+          fi
+          copilot -p "$(cat /tmp/shell-release-prompt.txt)" -s --no-ask-user > /tmp/shell-release-ai.txt
+
+      - name: Build shell release metadata
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        run: |
+          node scripts/generate-release-metadata.mjs build \
+            --context /tmp/shell-release-context.json \
+            --ai-output /tmp/shell-release-ai.txt \
+            --metadata-output public/release-metadata.json \
+            --notes-output /tmp/shell-release-notes.md
+          cat /tmp/shell-release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore OpenObserve browser SDK tarball cache
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
@@ -445,6 +491,25 @@ jobs:
           NEXT_PUBLIC_APP_BUILD_STAMP: ${{ steps.build_meta.outputs.app_build_version }}+${{ steps.build_meta.outputs.app_build_commit }}@${{ steps.build_meta.outputs.app_build_timestamp }}
           OPENOBSERVE_SOURCEMAPS_ENABLED: "true"
         run: npm run cf:build
+
+      - name: Publish shell build release
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        env:
+          DEPLOYMENT_ENVIRONMENT: ${{ steps.target.outputs.deployment_environment }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build_meta.outputs.app_build_version }}
+        run: |
+          release_args=(
+            "shell-build-${VERSION}"
+            --target "${GITHUB_SHA}"
+            --title "Shell ${VERSION}"
+            --notes-file /tmp/shell-release-notes.md
+          )
+          if [ "${DEPLOYMENT_ENVIRONMENT}" = "preview" ]; then
+            release_args+=(--prerelease)
+          fi
+          release_args+=(public/release-metadata.json)
+          gh release create "${release_args[@]}"
 
       - name: Bundle worker entrypoint with Wrangler
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}

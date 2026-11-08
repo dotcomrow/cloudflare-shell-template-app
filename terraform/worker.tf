@@ -54,6 +54,9 @@ resource "cloudflare_worker_version" "app_production" {
   assets = {
     directory = local.worker_assets_dir
     binding   = "ASSETS"
+    config = {
+      run_worker_first = ["/release-metadata.json"]
+    }
   }
 
   bindings = [

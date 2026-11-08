@@ -11,7 +11,8 @@
   ],
   "assets": {
     "directory": ".open-next/assets",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    "run_worker_first": ["/release-metadata.json"]
   },
   "env": {
     "production": {

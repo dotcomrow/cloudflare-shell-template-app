@@ -71,6 +71,10 @@ The npm package version and protocol version are distinct:
 
 See [compatibility rules](./docs/COMPATIBILITY.md).
 
+For ongoing status, progress, and messages, use the shell-owned snapshot plus
+subscription pattern in [realtime data](./docs/REALTIME.md). Modules declare
+exact subscription operation names and never receive WebSocket credentials.
+
 ## Durable synchronization
 
 Contract 1.1 adds a complete, observable synchronization queue boundary:

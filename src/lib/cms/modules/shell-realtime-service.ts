@@ -34,6 +34,8 @@ type CreateShellRealtimeServiceInput = {
   signal: AbortSignal;
   policy: ShellRealtimeCapabilityPolicy;
   resolveTargetBaseUrl(target: string): string;
+  resolveRealtimeUrl(target: string): string;
+  resolveAccessToken(target: string, signal: AbortSignal): Promise<string>;
 };
 
 const DEFAULT_ENDPOINT_PATH = "/api/realtime/events";
@@ -93,9 +95,12 @@ export function parseShellRealtimeCapabilityPolicy(value: JsonObject | undefined
 }
 
 export function shellRealtimeSupported(policy: ShellRealtimeCapabilityPolicy): boolean {
-  return typeof window !== "undefined"
-    && typeof window.EventSource === "function"
-    && policy.subscriptions.some((entry) => entry.transport === "sse");
+  if (typeof window === "undefined") return false;
+  return policy.subscriptions.some((entry) => (
+    entry.transport === "sse"
+      ? typeof window.EventSource === "function"
+      : typeof window.WebSocket === "function"
+  ));
 }
 
 function subscriptionId(): string {
@@ -143,17 +148,31 @@ export function createShellRealtimeService(input: CreateShellRealtimeServiceInpu
           ...(request.options?.correlationId ? { correlationId: request.options.correlationId } : {}),
         });
       }
-      if (request.transport !== "sse") {
+      if (request.transport === "websocket") {
         return contractFailure({
           code: "CAPABILITY_UNAVAILABLE",
-          message: `The shell realtime service does not yet enable ${request.transport} transport.`,
+          message: "Raw WebSocket subscriptions are not enabled; use an authorized graphql-ws operation or SSE channel.",
           retryable: false,
         });
       }
-      if (!shellRealtimeSupported(input.policy)) {
+      if (request.transport === "graphql-ws" && (
+        !asString(request.document)
+        || !asString(request.operationName)
+        || asString(request.operationName) !== channel
+      )) {
+        return contractFailure({
+          code: "INVALID_INPUT",
+          message: "A graphql-ws subscription requires a document and a manifest-allowlisted operationName/channel pair.",
+          retryable: false,
+        });
+      }
+      const browserTransportAvailable = request.transport === "sse"
+        ? typeof window.EventSource === "function"
+        : typeof window.WebSocket === "function";
+      if (!browserTransportAvailable) {
         return contractFailure({
           code: "CAPABILITY_UNAVAILABLE",
-          message: "Server-sent events are unavailable in this browser.",
+          message: `${request.transport} is unavailable in this browser.`,
           retryable: false,
         });
       }
@@ -164,8 +183,10 @@ export function createShellRealtimeService(input: CreateShellRealtimeServiceInpu
           retryable: false,
         });
       }
-      const baseUrl = input.resolveTargetBaseUrl(request.target);
-      if (!baseUrl) {
+      const endpointUrl = request.transport === "sse"
+        ? input.resolveTargetBaseUrl(request.target)
+        : input.resolveRealtimeUrl(request.target);
+      if (!endpointUrl) {
         return contractFailure({
           code: "NOT_FOUND",
           message: `Unknown or unconfigured realtime target: ${request.target}`,
@@ -176,10 +197,12 @@ export function createShellRealtimeService(input: CreateShellRealtimeServiceInpu
       const id = subscriptionId();
       let state: RealtimeState = "connecting";
       let source: EventSource | null = null;
+      let socket: WebSocket | null = null;
       let reconnectTimer: number | null = null;
       let connectTimer: number | null = null;
       let reconnectAttempts = 0;
       let closed = false;
+      let connectionGeneration = 0;
 
       const notifyState = (next: RealtimeState) => {
         if (state === next) return;
@@ -205,15 +228,25 @@ export function createShellRealtimeService(input: CreateShellRealtimeServiceInpu
         clearTimers();
         source?.close();
         source = null;
+        if (socket?.readyState === WebSocket.OPEN) {
+          try {
+            socket.send(JSON.stringify({ id, type: "complete" }));
+          } catch {
+            // Closing the socket below is sufficient if it changed state.
+          }
+        }
+        socket?.close(1000, "Realtime subscription closed");
+        socket = null;
+        connectionGeneration += 1;
         active.delete(id);
         notifyState("closed");
         input.signal.removeEventListener("abort", close);
         request.options?.signal?.removeEventListener("abort", close);
       };
 
-      const connect = () => {
+      const connectSse = () => {
         if (closed) return;
-        const url = new URL(allowed.endpointPath, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
+        const url = new URL(allowed.endpointPath, endpointUrl.endsWith("/") ? endpointUrl : `${endpointUrl}/`);
         url.searchParams.set("channel", channel);
         url.searchParams.set("subscription", id);
         try {
@@ -260,8 +293,103 @@ export function createShellRealtimeService(input: CreateShellRealtimeServiceInpu
         };
       };
 
-      const scheduleReconnect = () => {
+      const connectGraphqlWs = async () => {
         if (closed) return;
+        const generation = ++connectionGeneration;
+        try {
+          const accessToken = await input.resolveAccessToken(request.target, request.options?.signal ?? input.signal);
+          if (closed || generation !== connectionGeneration) return;
+          const nextSocket = new WebSocket(endpointUrl, "graphql-transport-ws");
+          socket = nextSocket;
+          const timeoutMs = boundedInteger(request.options?.timeoutMs, 15_000, 100, 300_000);
+          connectTimer = window.setTimeout(() => {
+            if (socket === nextSocket) nextSocket.close(4408, "Connection acknowledgement timeout");
+          }, timeoutMs);
+          nextSocket.onopen = () => {
+            nextSocket.send(JSON.stringify({
+              type: "connection_init",
+              payload: { headers: { Authorization: `Bearer ${accessToken}` } },
+            }));
+          };
+          nextSocket.onmessage = (event) => {
+            if (closed || socket !== nextSocket || typeof event.data !== "string") return;
+            if (new TextEncoder().encode(event.data).byteLength > input.policy.maxPayloadBytes) {
+              notifyError("Realtime payload exceeded the manifest policy limit.", false);
+              return;
+            }
+            let message: Record<string, unknown>;
+            try {
+              message = asRecord(JSON.parse(event.data));
+            } catch {
+              notifyError("The GraphQL WebSocket returned invalid JSON.", false);
+              return;
+            }
+            const messageType = asString(message.type);
+            if (messageType === "ping") {
+              nextSocket.send(JSON.stringify({ type: "pong", ...(message.payload === undefined ? {} : { payload: message.payload }) }));
+              return;
+            }
+            if (messageType === "connection_ack") {
+              if (connectTimer !== null) window.clearTimeout(connectTimer);
+              connectTimer = null;
+              reconnectAttempts = 0;
+              notifyState("open");
+              nextSocket.send(JSON.stringify({
+                id,
+                type: "subscribe",
+                payload: {
+                  query: request.document,
+                  operationName: request.operationName,
+                  variables: request.variables ?? {},
+                },
+              }));
+              return;
+            }
+            if (messageType === "next") {
+              const payload = asRecord(message.payload);
+              const data = payload.data;
+              safeCallback(() => request.onData((data ?? payload) as TPayload));
+              return;
+            }
+            if (messageType === "error") {
+              notifyError("The GraphQL subscription returned an error.", false);
+              nextSocket.close(4400, "GraphQL subscription error");
+              return;
+            }
+            if (messageType === "complete") close();
+          };
+          nextSocket.onerror = () => {
+            if (closed || socket !== nextSocket) return;
+            notifyError("GraphQL WebSocket connection failed.", true);
+          };
+          nextSocket.onclose = (event) => {
+            if (socket === nextSocket) socket = null;
+            if (connectTimer !== null) window.clearTimeout(connectTimer);
+            connectTimer = null;
+            if (closed || generation !== connectionGeneration) return;
+            if (event.code === 4401 || event.code === 4403) {
+              active.delete(id);
+              notifyState("failed");
+              notifyError("GraphQL WebSocket authentication or authorization failed.", false);
+              return;
+            }
+            notifyError("GraphQL WebSocket connection was interrupted.", true);
+            scheduleReconnect();
+          };
+        } catch (error) {
+          if (closed || generation !== connectionGeneration) return;
+          notifyError(error instanceof Error ? error.message : "Unable to authorize the GraphQL WebSocket.", true);
+          scheduleReconnect();
+        }
+      };
+
+      const connect = () => {
+        if (request.transport === "sse") connectSse();
+        else void connectGraphqlWs();
+      };
+
+      const scheduleReconnect = () => {
+        if (closed || reconnectTimer !== null) return;
         if (reconnectAttempts >= input.policy.reconnect.maxAttempts) {
           active.delete(id);
           notifyState("failed");

@@ -1110,6 +1110,8 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       signal: input.signal,
       policy: realtimePolicy,
       resolveTargetBaseUrl: (target) => targetBaseUrl(target, input.environment, input.targets),
+      resolveRealtimeUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
+      resolveAccessToken: targetAccessToken,
     }),
     operations,
     storage: createShellStorageService({

@@ -78,7 +78,7 @@ export interface GraphqlRequest<TVariables extends JsonObject = JsonObject> exte
   variables?: TVariables;
   idempotencyKey?: string;
   cacheMode?: "default" | "bypass" | "refresh";
-  /** Execute through the shell-owned shared GraphQL WebSocket when requested. */
+  /** Prefer the shell-owned shared WebSocket; use http only for a target without GraphQL WebSocket support. */
   transport?: "http" | "websocket";
 }
 
@@ -416,12 +416,13 @@ export type OperationsCapabilityConfiguration = JsonObject & {
   cancelOperationName?: string;
   retryOperationName?: string;
   streamOperationName: string;
-  /** Optional filtered multi-operation subscription. Hosts fall back to bounded polling when omitted. */
+  /** Optional filtered multi-operation subscription carried by the shared GraphQL WebSocket. */
   watchOperationsName?: string;
   operations: OperationDeclaration[];
   maxOutstandingOperations?: number;
   maxPayloadBytes?: number;
   maxResultBytes?: number;
+  /** @deprecated Retained for older manifests; current hosts reconnect the shared WebSocket without polling. */
   pollFallbackMs?: number;
   maxWatchItems?: number;
 };

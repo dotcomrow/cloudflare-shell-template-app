@@ -1039,6 +1039,20 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     http,
     resolveWebSocketUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
     resolveAccessToken: targetAccessToken,
+    subscribeCredentialChanges: (listener) => {
+      let initialized = false;
+      let identity = "";
+      return auth.subscribe((snapshot) => {
+        const nextIdentity = `${snapshot.status}:${snapshot.subject ?? ""}`;
+        if (!initialized) {
+          initialized = true;
+          identity = nextIdentity;
+        } else if (identity !== nextIdentity) {
+          identity = nextIdentity;
+          listener();
+        }
+      });
+    },
   });
   const root = rootElement();
   const identity = parseCacheIdentity(asString(root?.dataset.cacheKey, input.environment.cacheKey));
@@ -1072,8 +1086,7 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     moduleKey: input.moduleKey,
     auth,
     graphql,
-    resolveRealtimeUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
-    resolveAccessToken: targetAccessToken,
+    graphqlTransport: graphql,
   });
   const realtimePolicy = parseShellRealtimeCapabilityPolicy(input.realtimePolicy);
   return {
@@ -1084,8 +1097,7 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       signal: input.signal,
       policy: realtimePolicy,
       resolveTargetBaseUrl: (target) => targetBaseUrl(target, input.environment, input.targets),
-      resolveRealtimeUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
-      resolveAccessToken: targetAccessToken,
+      graphqlTransport: graphql,
     }),
     operations,
     storage: createShellStorageService({
@@ -1277,7 +1289,6 @@ function capabilities(
         maxOutstandingOperations: operationsPolicy.maxOutstandingOperations,
         maxPayloadBytes: operationsPolicy.maxPayloadBytes,
         maxResultBytes: operationsPolicy.maxResultBytes,
-        pollFallbackMs: operationsPolicy.pollFallbackMs,
         credentialOwner: "shell",
         routing: "manifest-declared-handler-and-operation",
       },

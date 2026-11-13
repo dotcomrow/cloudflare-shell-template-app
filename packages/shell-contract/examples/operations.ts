@@ -17,7 +17,6 @@ export const operationsCapabilityConfiguration: OperationsCapabilityConfiguratio
   maxOutstandingOperations: 25,
   maxPayloadBytes: 65_536,
   maxResultBytes: 262_144,
-  pollFallbackMs: 5_000,
   maxWatchItems: 100,
   operations: [{
     type: "example.background-task",

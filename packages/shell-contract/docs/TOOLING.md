@@ -45,7 +45,7 @@ Do not place authorization, cookie, token, or API-key headers in an execution de
 
 ## Generating durable operation code
 
-Use `runtime.services.operations` only for backend work that has its own durable lifecycle after request acceptance. Generate the manifest operation declaration, request/result/progress schemas, idempotency behavior, queued/running/terminal UI, cancellation behavior, state restoration, realtime subscription, and a polling fallback as one coherent unit. Do not expose Kafka topics, consumer groups, reply topics, or broker credentials to module code.
+Use `runtime.services.operations` only for backend work that has its own durable lifecycle after request acceptance. Generate the manifest operation declaration, request/result/progress schemas, idempotency behavior, queued/running/terminal UI, cancellation behavior, state restoration, and a realtime subscription over the shell-owned shared GraphQL WebSocket as one coherent unit. Do not generate a polling loop. Do not expose Kafka topics, consumer groups, reply topics, or broker credentials to module code.
 
 Offline-eligible operation submissions must first use `SyncService` with the same stable idempotency key. The local sync record is complete when the backend accepts the durable operation; the returned operation ID then owns all further progress and result tracking.
 

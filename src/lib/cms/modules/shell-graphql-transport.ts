@@ -9,6 +9,7 @@ import type {
   HttpService,
   JsonObject,
   JsonValue,
+  RealtimeSubscription,
 } from "@dotcomrow/shell-contract";
 
 type CreateShellGraphqlTransportInput = {
@@ -16,16 +17,65 @@ type CreateShellGraphqlTransportInput = {
   http: HttpService;
   resolveWebSocketUrl(target: string): string;
   resolveAccessToken(target: string, signal: AbortSignal): Promise<string>;
+  subscribeCredentialChanges(listener: () => void): () => void;
 };
 
-type PendingRequest = {
-  resolve(result: ContractResult<GraphqlResponse<JsonValue>>): void;
+type SocketState = ReturnType<RealtimeSubscription["getState"]>;
+type ReconnectPolicy = { maxAttempts: number; initialBackoffMs: number; maxBackoffMs: number };
+
+export type ShellGraphqlSubscriptionRequest<TPayload extends JsonValue = JsonValue> = {
+  target: string;
+  document: string;
+  operationName?: string;
+  variables?: JsonObject;
+  signal?: AbortSignal;
+  maxPayloadBytes?: number;
+  reconnect?: ReconnectPolicy;
+  onData(payload: TPayload): void;
+  onError?(error: { message: string; retryable: boolean; details?: JsonValue }): void;
+  onStateChange?(state: SocketState): void;
+};
+
+export interface ShellGraphqlTransport extends GraphqlService {
+  subscribe<TPayload extends JsonValue = JsonValue>(
+    request: ShellGraphqlSubscriptionRequest<TPayload>,
+  ): Promise<ContractResult<RealtimeSubscription<TPayload>>>;
+}
+
+type TransportOperation = {
+  id: string;
+  document: string;
+  operationName?: string;
+  variables: JsonObject;
+  persistent: boolean;
+  maxPayloadBytes: number;
+  reconnect: ReconnectPolicy;
+  reconnectAttempts: number;
+  sentGeneration: number;
+  state: SocketState;
+  onData(payload: JsonValue): void;
+  onError(error: { message: string; retryable: boolean; details?: JsonValue }): void;
+  onStateChange?(state: SocketState): void;
   dispose(): void;
 };
 
-function errorMessage(value: unknown): string {
-  return value instanceof Error ? value.message : String(value || "GraphQL WebSocket request failed.");
-}
+type SharedConnection = {
+  target: string;
+  endpoint: string;
+  socket: WebSocket | null;
+  generation: number;
+  acknowledged: boolean;
+  connecting: boolean;
+  acknowledgementTimer: ReturnType<typeof setTimeout> | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  operations: Map<string, TransportOperation>;
+};
+
+const DEFAULT_RECONNECT: ReconnectPolicy = {
+  maxAttempts: 8,
+  initialBackoffMs: 500,
+  maxBackoffMs: 10_000,
+};
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -33,131 +83,302 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export function createShellGraphqlTransport(input: CreateShellGraphqlTransportInput): GraphqlService {
-  let socket: WebSocket | null = null;
-  let socketTarget = "";
-  let acknowledged = false;
-  let connecting: Promise<void> | null = null;
-  let requestSequence = 0;
-  const pending = new Map<string, PendingRequest>();
+function errorMessage(value: unknown): string {
+  return value instanceof Error ? value.message : String(value || "GraphQL WebSocket request failed.");
+}
 
-  const failPending = (message: string) => {
-    for (const request of pending.values()) {
-      request.dispose();
-      request.resolve(contractFailure({
-        code: "NETWORK_UNAVAILABLE",
-        message,
-        retryable: true,
-      }));
-    }
-    pending.clear();
+function safeCallback(callback: (() => void) | undefined): void {
+  try {
+    callback?.();
+  } catch {
+    // Module callbacks cannot break shell-owned transport lifecycle handling.
+  }
+}
+
+export function createShellGraphqlTransport(input: CreateShellGraphqlTransportInput): ShellGraphqlTransport {
+  const connections = new Map<string, SharedConnection>();
+  let sequence = 0;
+  let stopped = false;
+  let credentialGeneration = 0;
+
+  const updateState = (operation: TransportOperation, state: SocketState) => {
+    if (operation.state === state) return;
+    operation.state = state;
+    safeCallback(operation.onStateChange ? () => operation.onStateChange?.(state) : undefined);
   };
 
-  const closeSocket = (reason = "Shell GraphQL transport closed") => {
-    const activeSocket = socket;
-    socket = null;
-    socketTarget = "";
-    acknowledged = false;
-    connecting = null;
-    if (activeSocket && activeSocket.readyState < 2) activeSocket.close(1000, reason);
-    failPending(reason);
+  const clearAcknowledgementTimer = (connection: SharedConnection) => {
+    if (connection.acknowledgementTimer !== null) clearTimeout(connection.acknowledgementTimer);
+    connection.acknowledgementTimer = null;
   };
 
-  input.signal.addEventListener("abort", () => closeSocket("Shell runtime stopped"), { once: true });
-
-  const ensureSocket = async (target: string, signal: AbortSignal): Promise<WebSocket> => {
-    if (socket && socketTarget === target && acknowledged && socket.readyState === WebSocket.OPEN) {
-      return socket;
+  const sendComplete = (connection: SharedConnection, operation: TransportOperation) => {
+    if (
+      connection.socket?.readyState === WebSocket.OPEN
+      && connection.acknowledged
+      && operation.sentGeneration === connection.generation
+    ) {
+      try {
+        connection.socket.send(JSON.stringify({ id: operation.id, type: "complete" }));
+      } catch {
+        // Local removal is sufficient if the socket changed state.
+      }
     }
-    if (socket && socketTarget !== target) closeSocket("GraphQL WebSocket target changed");
-    if (!connecting) {
-      connecting = (async () => {
-        if (typeof window === "undefined" || typeof window.WebSocket !== "function") {
-          throw new Error("GraphQL WebSocket is unavailable in this browser.");
+  };
+
+  const removeOperation = (
+    connection: SharedConnection,
+    operation: TransportOperation,
+    state: SocketState,
+    notifyServer = true,
+  ) => {
+    if (!connection.operations.delete(operation.id)) return;
+    if (notifyServer) sendComplete(connection, operation);
+    operation.dispose();
+    updateState(operation, state);
+  };
+
+  const sendOperation = (connection: SharedConnection, operation: TransportOperation) => {
+    const socket = connection.socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN || !connection.acknowledged) return;
+    socket.send(JSON.stringify({
+      id: operation.id,
+      type: "subscribe",
+      payload: {
+        query: operation.document,
+        ...(operation.operationName ? { operationName: operation.operationName } : {}),
+        variables: operation.variables,
+      },
+    }));
+    operation.sentGeneration = connection.generation;
+    operation.reconnectAttempts = 0;
+    updateState(operation, "open");
+  };
+
+  const scheduleReconnect = (connection: SharedConnection, message: string, retryable: boolean) => {
+    if (stopped) return;
+    let reconnectDelay = Number.POSITIVE_INFINITY;
+    for (const operation of Array.from(connection.operations.values())) {
+      operation.sentGeneration = 0;
+      if (!operation.persistent || !retryable) {
+        safeCallback(() => operation.onError({ message, retryable }));
+        removeOperation(connection, operation, "failed", false);
+        continue;
+      }
+      operation.reconnectAttempts += 1;
+      if (operation.reconnectAttempts > operation.reconnect.maxAttempts) {
+        safeCallback(() => operation.onError({
+          message: "GraphQL WebSocket reconnect attempts were exhausted.",
+          retryable: false,
+        }));
+        removeOperation(connection, operation, "failed", false);
+        continue;
+      }
+      updateState(operation, "reconnecting");
+      safeCallback(() => operation.onError({ message, retryable: true }));
+      reconnectDelay = Math.min(
+        reconnectDelay,
+        Math.min(
+          operation.reconnect.maxBackoffMs,
+          operation.reconnect.initialBackoffMs * 2 ** (operation.reconnectAttempts - 1),
+        ),
+      );
+    }
+    if (connection.operations.size === 0 || connection.reconnectTimer !== null) return;
+    connection.reconnectTimer = setTimeout(() => {
+      connection.reconnectTimer = null;
+      void connect(connection);
+    }, Number.isFinite(reconnectDelay) ? reconnectDelay : DEFAULT_RECONNECT.initialBackoffMs);
+  };
+
+  const endConnection = (
+    connection: SharedConnection,
+    socket: WebSocket | null,
+    message: string,
+    retryable: boolean,
+  ) => {
+    if (socket && connection.socket !== socket) return;
+    clearAcknowledgementTimer(connection);
+    connection.socket = null;
+    connection.acknowledged = false;
+    connection.connecting = false;
+    scheduleReconnect(connection, message, retryable);
+  };
+
+  const connect = async (connection: SharedConnection): Promise<void> => {
+    if (
+      stopped
+      || connection.connecting
+      || connection.reconnectTimer !== null
+      || (connection.socket?.readyState === WebSocket.OPEN && connection.acknowledged)
+      || connection.operations.size === 0
+    ) return;
+    if (typeof window === "undefined" || typeof window.WebSocket !== "function") {
+      scheduleReconnect(connection, "GraphQL WebSocket is unavailable in this browser.", false);
+      return;
+    }
+    connection.connecting = true;
+    const credentialSnapshot = credentialGeneration;
+    try {
+      const accessToken = await input.resolveAccessToken(connection.target, input.signal);
+      if (
+        stopped
+        || input.signal.aborted
+        || connection.operations.size === 0
+        || credentialSnapshot !== credentialGeneration
+      ) {
+        connection.connecting = false;
+        if (!stopped && connection.operations.size > 0) void connect(connection);
+        return;
+      }
+      const socket = new WebSocket(connection.endpoint, "graphql-transport-ws");
+      connection.socket = socket;
+      connection.generation += 1;
+      connection.acknowledged = false;
+      const generation = connection.generation;
+      socket.onopen = () => {
+        if (connection.socket !== socket || generation !== connection.generation) return;
+        socket.send(JSON.stringify({
+          type: "connection_init",
+          payload: { headers: { Authorization: `Bearer ${accessToken}` } },
+        }));
+        connection.acknowledgementTimer = setTimeout(() => {
+          if (connection.socket === socket && !connection.acknowledged) {
+            socket.close(4408, "Connection acknowledgement timeout");
+          }
+        }, 15_000);
+      };
+      socket.onmessage = (event) => {
+        if (connection.socket !== socket || generation !== connection.generation || typeof event.data !== "string") return;
+        let message: Record<string, unknown>;
+        try {
+          message = asRecord(JSON.parse(event.data));
+        } catch {
+          socket.close(4400, "Invalid GraphQL WebSocket message");
+          return;
         }
-        const endpoint = input.resolveWebSocketUrl(target);
-        if (!endpoint) throw new Error(`No GraphQL WebSocket endpoint is configured for ${target}.`);
-        const accessToken = await input.resolveAccessToken(target, signal);
-        if (signal.aborted || input.signal.aborted) throw new Error("GraphQL WebSocket request was aborted.");
-
-        await new Promise<void>((resolve, reject) => {
-          const nextSocket = new WebSocket(endpoint, "graphql-transport-ws");
-          socket = nextSocket;
-          socketTarget = target;
-          acknowledged = false;
-          let settled = false;
-          const settleError = (message: string) => {
-            if (!settled) {
-              settled = true;
-              reject(new Error(message));
-            }
-          };
-          nextSocket.onopen = () => {
-            nextSocket.send(JSON.stringify({
-              type: "connection_init",
-              payload: { headers: { Authorization: `Bearer ${accessToken}` } },
+        const type = String(message.type || "");
+        if (type === "ping") {
+          socket.send(JSON.stringify({
+            type: "pong",
+            ...(message.payload === undefined ? {} : { payload: message.payload }),
+          }));
+          return;
+        }
+        if (type === "connection_ack") {
+          clearAcknowledgementTimer(connection);
+          connection.connecting = false;
+          connection.acknowledged = true;
+          for (const operation of connection.operations.values()) sendOperation(connection, operation);
+          return;
+        }
+        const operation = connection.operations.get(String(message.id || ""));
+        if (!operation) return;
+        if (new TextEncoder().encode(event.data).byteLength > operation.maxPayloadBytes) {
+          safeCallback(() => operation.onError({
+            message: "GraphQL WebSocket payload exceeded the configured limit.",
+            retryable: false,
+          }));
+          removeOperation(connection, operation, "failed");
+          return;
+        }
+        if (type === "next") {
+          safeCallback(() => operation.onData(message.payload as JsonValue));
+        } else if (type === "error") {
+          safeCallback(() => operation.onError({
+            message: "The GraphQL WebSocket operation returned an error.",
+            retryable: false,
+            details: message.payload as JsonValue,
+          }));
+          removeOperation(connection, operation, "failed", false);
+        } else if (type === "complete") {
+          if (!operation.persistent) {
+            safeCallback(() => operation.onError({
+              message: "The GraphQL WebSocket operation completed without returning data.",
+              retryable: false,
             }));
-          };
-          nextSocket.onmessage = (event) => {
-            if (socket !== nextSocket || typeof event.data !== "string") return;
-            const message = asRecord(JSON.parse(event.data));
-            const type = String(message.type || "");
-            if (type === "ping") {
-              nextSocket.send(JSON.stringify({ type: "pong", ...(message.payload === undefined ? {} : { payload: message.payload }) }));
-              return;
-            }
-            if (type === "connection_ack") {
-              acknowledged = true;
-              if (!settled) {
-                settled = true;
-                resolve();
-              }
-              return;
-            }
-            const id = String(message.id || "");
-            const request = pending.get(id);
-            if (!request) return;
-            if (type === "next") {
-              const payload = asRecord(message.payload);
-              request.dispose();
-              pending.delete(id);
-              request.resolve(contractSuccess({
-                ...(payload as unknown as GraphqlResponse<JsonValue>),
-                fromCache: false,
-              }));
-              nextSocket.send(JSON.stringify({ id, type: "complete" }));
-            } else if (type === "error") {
-              request.dispose();
-              pending.delete(id);
-              request.resolve(contractFailure({
-                code: "SERVICE_UNAVAILABLE",
-                message: "The GraphQL WebSocket operation returned an error.",
-                retryable: false,
-                details: { response: message.payload as JsonValue },
-              }));
-            }
-          };
-          nextSocket.onerror = () => settleError("GraphQL WebSocket connection failed.");
-          nextSocket.onclose = () => {
-            if (socket === nextSocket) {
-              socket = null;
-              socketTarget = "";
-              acknowledged = false;
-              connecting = null;
-            }
-            settleError("GraphQL WebSocket connection closed before acknowledgement.");
-            failPending("GraphQL WebSocket connection closed before the operation completed.");
-          };
-        });
-      })().finally(() => {
-        connecting = null;
-      });
+          }
+          removeOperation(connection, operation, "closed", false);
+        }
+      };
+      socket.onerror = () => {
+        // The close event owns reconnect and failure handling.
+      };
+      socket.onclose = (event) => {
+        const retryable = event.code !== 4401 && event.code !== 4403;
+        endConnection(
+          connection,
+          socket,
+          retryable
+            ? "GraphQL WebSocket connection was interrupted."
+            : "GraphQL WebSocket authentication or authorization failed.",
+          retryable,
+        );
+      };
+    } catch (error) {
+      connection.connecting = false;
+      endConnection(connection, null, errorMessage(error), true);
     }
-    await connecting;
-    if (!socket || !acknowledged || socket.readyState !== WebSocket.OPEN) {
-      throw new Error("GraphQL WebSocket did not become ready.");
-    }
-    return socket;
+  };
+
+  const connectionFor = (target: string): SharedConnection | null => {
+    const endpoint = input.resolveWebSocketUrl(target);
+    if (!endpoint) return null;
+    const key = `${target}\n${endpoint}`;
+    const existing = connections.get(key);
+    if (existing) return existing;
+    const connection: SharedConnection = {
+      target,
+      endpoint,
+      socket: null,
+      generation: 0,
+      acknowledged: false,
+      connecting: false,
+      acknowledgementTimer: null,
+      reconnectTimer: null,
+      operations: new Map(),
+    };
+    connections.set(key, connection);
+    return connection;
+  };
+
+  const registerOperation = (
+    target: string,
+    document: string,
+    operationName: string | undefined,
+    variables: JsonObject,
+    persistent: boolean,
+    maxPayloadBytes: number,
+    reconnect: ReconnectPolicy,
+    onData: (payload: JsonValue) => void,
+    onError: TransportOperation["onError"],
+    onStateChange?: TransportOperation["onStateChange"],
+  ): { connection: SharedConnection; operation: TransportOperation } | null => {
+    const connection = connectionFor(target);
+    if (!connection) return null;
+    const id = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? `graphql:${crypto.randomUUID()}`
+      : `graphql:${Date.now()}:${++sequence}`;
+    const operation: TransportOperation = {
+      id,
+      document,
+      ...(operationName ? { operationName } : {}),
+      variables,
+      persistent,
+      maxPayloadBytes,
+      reconnect,
+      reconnectAttempts: 0,
+      sentGeneration: 0,
+      state: "connecting",
+      onData,
+      onError,
+      ...(onStateChange ? { onStateChange } : {}),
+      dispose: () => undefined,
+    };
+    connection.operations.set(id, operation);
+    if (connection.acknowledged && connection.socket?.readyState === WebSocket.OPEN) sendOperation(connection, operation);
+    else void connect(connection);
+    return { connection, operation };
   };
 
   const executeHttp = async <TData extends JsonValue, TVariables extends JsonObject>(
@@ -183,55 +404,151 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
     return contractSuccess({ ...result.value.data, fromCache: result.value.fromCache }, result.correlationId);
   };
 
-  return {
+  const transport: ShellGraphqlTransport = {
     async execute<TData extends JsonValue = JsonValue, TVariables extends JsonObject = JsonObject>(
       request: GraphqlRequest<TVariables>,
     ): Promise<ContractResult<GraphqlResponse<TData>>> {
-      if (request.transport !== "websocket") return executeHttp<TData, TVariables>(request);
+      if (request.transport === "http") return executeHttp<TData, TVariables>(request);
       const requestSignal = request.signal ?? input.signal;
       if (requestSignal.aborted) {
         return contractFailure({ code: "ABORTED", message: "GraphQL WebSocket request was aborted.", retryable: false });
       }
-      try {
-        const activeSocket = await ensureSocket(request.target, requestSignal);
-        const id = `graphql-${++requestSequence}`;
-        return await new Promise<ContractResult<GraphqlResponse<TData>>>((resolve) => {
-          let timer: ReturnType<typeof setTimeout> | null = null;
-          const abort = () => settle(contractFailure({ code: "ABORTED", message: "GraphQL WebSocket request was aborted.", retryable: false }));
-          const dispose = () => {
-            if (timer !== null) clearTimeout(timer);
-            requestSignal.removeEventListener("abort", abort);
-          };
-          const settle = (result: ContractResult<GraphqlResponse<JsonValue>>) => {
-            dispose();
-            pending.delete(id);
-            resolve(result as ContractResult<GraphqlResponse<TData>>);
-          };
-          pending.set(id, { resolve: settle, dispose });
-          requestSignal.addEventListener("abort", abort, { once: true });
-          timer = setTimeout(() => settle(contractFailure({
-            code: "TIMEOUT",
-            message: "GraphQL WebSocket operation timed out.",
-            retryable: true,
-          })), request.timeoutMs ?? 30_000);
-          activeSocket.send(JSON.stringify({
-            id,
-            type: "subscribe",
-            payload: {
-              query: request.document,
-              ...(request.operationName ? { operationName: request.operationName } : {}),
-              variables: request.variables ?? {},
-            },
+      return await new Promise<ContractResult<GraphqlResponse<TData>>>((resolve) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let registered: ReturnType<typeof registerOperation> = null;
+        const dispose = () => {
+          if (timer !== null) clearTimeout(timer);
+          requestSignal.removeEventListener("abort", abort);
+        };
+        const settle = (result: ContractResult<GraphqlResponse<TData>>) => {
+          if (settled) return;
+          settled = true;
+          dispose();
+          if (registered) removeOperation(registered.connection, registered.operation, "closed");
+          resolve(result);
+        };
+        const abort = () => settle(contractFailure({
+          code: "ABORTED",
+          message: "GraphQL WebSocket request was aborted.",
+          retryable: false,
+        }));
+        registered = registerOperation(
+          request.target,
+          request.document,
+          request.operationName,
+          request.variables ?? {},
+          false,
+          1024 * 1024,
+          DEFAULT_RECONNECT,
+          (payload) => settle(contractSuccess({
+            ...(asRecord(payload) as unknown as GraphqlResponse<TData>),
+            fromCache: false,
+          }, request.correlationId)),
+          (error) => settle(contractFailure({
+            code: error.retryable ? "NETWORK_UNAVAILABLE" : "SERVICE_UNAVAILABLE",
+            message: error.message,
+            retryable: error.retryable,
+            ...(error.details === undefined ? {} : { details: { response: error.details } }),
+          })),
+        );
+        if (!registered) {
+          settle(contractFailure({
+            code: "NOT_FOUND",
+            message: `No GraphQL WebSocket endpoint is configured for ${request.target}.`,
+            retryable: false,
           }));
-        });
-      } catch (error) {
+          return;
+        }
+        requestSignal.addEventListener("abort", abort, { once: true });
+        timer = setTimeout(() => settle(contractFailure({
+          code: "TIMEOUT",
+          message: "GraphQL WebSocket operation timed out.",
+          retryable: true,
+        })), request.timeoutMs ?? 30_000);
+      });
+    },
+
+    async subscribe<TPayload extends JsonValue = JsonValue>(
+      request: ShellGraphqlSubscriptionRequest<TPayload>,
+    ): Promise<ContractResult<RealtimeSubscription<TPayload>>> {
+      const requestSignal = request.signal ?? input.signal;
+      if (requestSignal.aborted) {
+        return contractFailure({ code: "ABORTED", message: "GraphQL WebSocket subscription was aborted.", retryable: false });
+      }
+      let registered: ReturnType<typeof registerOperation> = null;
+      const close = () => {
+        if (!registered) return;
+        const current = registered;
+        registered = null;
+        requestSignal.removeEventListener("abort", close);
+        removeOperation(current.connection, current.operation, "closed");
+      };
+      registered = registerOperation(
+        request.target,
+        request.document,
+        request.operationName,
+        request.variables ?? {},
+        true,
+        request.maxPayloadBytes ?? 1024 * 1024,
+        request.reconnect ?? DEFAULT_RECONNECT,
+        (payload) => safeCallback(() => request.onData(payload as TPayload)),
+        (error) => safeCallback(request.onError ? () => request.onError?.(error) : undefined),
+        request.onStateChange,
+      );
+      if (!registered) {
         return contractFailure({
-          code: requestSignal.aborted ? "ABORTED" : "NETWORK_UNAVAILABLE",
-          message: errorMessage(error),
-          retryable: !requestSignal.aborted,
-          details: { target: request.target },
+          code: "NOT_FOUND",
+          message: `No GraphQL WebSocket endpoint is configured for ${request.target}.`,
+          retryable: false,
         });
       }
+      registered.operation.dispose = () => requestSignal.removeEventListener("abort", close);
+      requestSignal.addEventListener("abort", close, { once: true });
+      return contractSuccess({
+        id: registered.operation.id,
+        close,
+        getState: () => registered?.operation.state ?? "closed",
+      });
     },
   };
+
+  const unsubscribeCredentialChanges = input.subscribeCredentialChanges(() => {
+    credentialGeneration += 1;
+    for (const connection of connections.values()) {
+      clearAcknowledgementTimer(connection);
+      if (connection.reconnectTimer !== null) clearTimeout(connection.reconnectTimer);
+      connection.reconnectTimer = null;
+      const socket = connection.socket;
+      connection.socket = null;
+      connection.acknowledged = false;
+      connection.connecting = false;
+      connection.generation += 1;
+      if (socket && socket.readyState < WebSocket.CLOSING) {
+        socket.close(1000, "Shell credentials changed");
+      }
+      if (connection.operations.size > 0) {
+        scheduleReconnect(connection, "Shell credentials changed; reconnecting GraphQL WebSocket.", true);
+      }
+    }
+  });
+
+  input.signal.addEventListener("abort", () => {
+    stopped = true;
+    unsubscribeCredentialChanges();
+    for (const connection of connections.values()) {
+      clearAcknowledgementTimer(connection);
+      if (connection.reconnectTimer !== null) clearTimeout(connection.reconnectTimer);
+      connection.reconnectTimer = null;
+      const socket = connection.socket;
+      connection.socket = null;
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "Shell runtime stopped");
+      for (const operation of Array.from(connection.operations.values())) {
+        removeOperation(connection, operation, "closed", false);
+      }
+    }
+    connections.clear();
+  }, { once: true });
+
+  return transport;
 }

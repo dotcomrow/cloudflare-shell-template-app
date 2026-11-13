@@ -61,6 +61,20 @@ async function waitForMessages(socket: FakeWebSocket, type: string, count: numbe
   assert.fail(`Expected ${count} ${type} WebSocket messages.`);
 }
 
+function createTestGraphqlTransport(signal: AbortSignal) {
+  return createShellGraphqlTransport({
+    signal,
+    http: {
+      async request() {
+        throw new Error("GraphQL HTTP must not be used by the shared WebSocket tests.");
+      },
+    },
+    resolveWebSocketUrl: () => "wss://example.test/graphql",
+    resolveAccessToken: async () => "shell-owned-token",
+    subscribeCredentialChanges: () => () => undefined,
+  });
+}
+
 test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket", async () => {
   FakeWebSocket.instances = [];
   const originalWindow = globalThis.window;
@@ -87,12 +101,12 @@ test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket
     assert.equal(shellRealtimeSupported(policy), true);
     const controller = new AbortController();
     const received: unknown[] = [];
+    const graphqlTransport = createTestGraphqlTransport(controller.signal);
     const service = createShellRealtimeService({
       signal: controller.signal,
       policy,
       resolveTargetBaseUrl: () => "https://example.test/graphql",
-      resolveRealtimeUrl: () => "wss://example.test/graphql",
-      resolveAccessToken: async () => "shell-owned-token",
+      graphqlTransport,
     });
     const result = await service.subscribe({
       target: "platform-graphql",
@@ -116,20 +130,22 @@ test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket
     });
 
     socket.message({ type: "connection_ack" });
-    assert.deepEqual(JSON.parse(socket.sent[1] ?? "{}"), {
-      id: result.ok ? result.value.id : "",
-      type: "subscribe",
-      payload: {
-        query: "subscription LiveStatus { status { id state } }",
-        operationName: "LiveStatus",
-        variables: {},
-      },
+    const [subscriptionRequest] = await waitForMessages(socket, "subscribe", 1);
+    assert.equal(typeof subscriptionRequest.id, "string");
+    assert.deepEqual(subscriptionRequest.payload, {
+      query: "subscription LiveStatus { status { id state } }",
+      operationName: "LiveStatus",
+      variables: {},
     });
-    socket.message({ type: "next", payload: { data: { status: [{ id: "1", state: "ready" }] } } });
+    socket.message({
+      type: "next",
+      id: subscriptionRequest.id,
+      payload: { data: { status: [{ id: "1", state: "ready" }] } },
+    });
     assert.deepEqual(received, [{ status: [{ id: "1", state: "ready" }] }]);
 
     socket.message({ type: "ping", payload: { at: 1 } });
-    assert.deepEqual(JSON.parse(socket.sent[2] ?? "{}"), { type: "pong", payload: { at: 1 } });
+    assert.deepEqual(JSON.parse(socket.sent.at(-1) ?? "{}"), { type: "pong", payload: { at: 1 } });
     if (result.ok) await result.value.close("test-complete");
   } finally {
     Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
@@ -145,12 +161,12 @@ test("rejects a GraphQL operation that is not the manifest channel", async () =>
       endpointPath: "/graphql",
     }],
   });
+  const controller = new AbortController();
   const service = createShellRealtimeService({
-    signal: new AbortController().signal,
+    signal: controller.signal,
     policy,
     resolveTargetBaseUrl: () => "https://example.test/graphql",
-    resolveRealtimeUrl: () => "wss://example.test/graphql",
-    resolveAccessToken: async () => "token",
+    graphqlTransport: createTestGraphqlTransport(controller.signal),
   });
   const result = await service.subscribe({
     target: "platform-graphql",
@@ -164,11 +180,13 @@ test("rejects a GraphQL operation that is not the manifest channel", async () =>
   if (!result.ok) assert.equal(result.error.code, "INVALID_INPUT");
 });
 
-test("durable operation subscriptions do not poll while opening a healthy socket", () => {
+test("all GraphQL owners delegate WebSocket creation to the shared transport", () => {
   const source = readFileSync("src/lib/cms/modules/shell-operation-service.ts", "utf8");
-  const eagerFallbackPattern = /if \(!closed\) \{\s*startPollingFallback\(\);\s*void connectRealtime\(\);\s*\}/g;
-  assert.doesNotMatch(source, eagerFallbackPattern);
-  assert.equal((source.match(/if \(!closed\) \{\s*void connectRealtime\(\);\s*\}/g) ?? []).length, 2);
+  const realtimeSource = readFileSync("src/lib/cms/modules/shell-realtime-service.ts", "utf8");
+  assert.doesNotMatch(source, /new WebSocket/);
+  assert.doesNotMatch(realtimeSource, /new WebSocket/);
+  assert.equal((source.match(/graphqlTransport\.subscribe/g) ?? []).length, 2);
+  assert.equal((realtimeSource.match(/graphqlTransport\.subscribe/g) ?? []).length, 1);
   const watchDocumentSource = source.slice(
     source.indexOf("function watchDocument"),
     source.indexOf("function streamDocument"),
@@ -177,7 +195,7 @@ test("durable operation subscriptions do not poll while opening a healthy socket
   assert.match(watchDocumentSource, /operation_type: \{_in: \$operationTypes\}/);
 });
 
-test("reuses one authenticated GraphQL WebSocket for request-response operations", async () => {
+test("defaults GraphQL request-response operations to one authenticated WebSocket", async () => {
   FakeWebSocket.instances = [];
   const originalWindow = globalThis.window;
   const originalWebSocket = globalThis.WebSocket;
@@ -199,11 +217,11 @@ test("reuses one authenticated GraphQL WebSocket for request-response operations
       },
       resolveWebSocketUrl: () => "wss://example.test/graphql",
       resolveAccessToken: async () => "shell-owned-token",
+      subscribeCredentialChanges: () => () => undefined,
     });
 
     const firstPromise = service.execute({
       target: "platform-graphql",
-      transport: "websocket",
       operationName: "RefreshData",
       document: "query RefreshData { first }",
     });
@@ -220,7 +238,6 @@ test("reuses one authenticated GraphQL WebSocket for request-response operations
 
     const secondPromise = service.execute({
       target: "platform-graphql",
-      transport: "websocket",
       operationName: "RefreshData",
       document: "query RefreshData { second }",
     });
@@ -230,6 +247,116 @@ test("reuses one authenticated GraphQL WebSocket for request-response operations
     assert.equal(second.ok, true);
     assert.equal(FakeWebSocket.instances.length, 1);
     assert.equal(httpCalls, 0);
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
+test("multiplexes queries and subscriptions over the same target connection", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    const transport = createTestGraphqlTransport(controller.signal);
+    const received: unknown[] = [];
+    const subscription = await transport.subscribe({
+      target: "platform-graphql",
+      operationName: "LiveStatus",
+      document: "subscription LiveStatus { status { id state } }",
+      onData: (payload) => received.push(payload),
+    });
+    assert.equal(subscription.ok, true);
+    const queryPromise = transport.execute({
+      target: "platform-graphql",
+      operationName: "LoadSummary",
+      document: "query LoadSummary { summary { count } }",
+    });
+    await Promise.resolve();
+
+    const socket = FakeWebSocket.instances[0];
+    assert.ok(socket);
+    socket.open();
+    socket.message({ type: "connection_ack" });
+    const requests = await waitForMessages(socket, "subscribe", 2);
+    const subscriptionRequest = requests.find((message) => {
+      const payload = message.payload as Record<string, unknown> | undefined;
+      return payload?.operationName === "LiveStatus";
+    });
+    const queryRequest = requests.find((message) => {
+      const payload = message.payload as Record<string, unknown> | undefined;
+      return payload?.operationName === "LoadSummary";
+    });
+    assert.ok(subscriptionRequest);
+    assert.ok(queryRequest);
+    socket.message({ type: "next", id: subscriptionRequest.id, payload: { data: { status: [{ id: "1", state: "ready" }] } } });
+    socket.message({ type: "next", id: queryRequest.id, payload: { data: { summary: { count: 1 } } } });
+
+    const query = await queryPromise;
+    assert.equal(query.ok, true);
+    assert.deepEqual(received, [{ data: { status: [{ id: "1", state: "ready" }] } }]);
+    assert.equal(FakeWebSocket.instances.length, 1);
+    if (subscription.ok) await subscription.value.close("test-complete");
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
+test("reconnects shared subscriptions when the authenticated identity changes", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    const credentialEvents: { listener?: () => void } = {};
+    const transport = createShellGraphqlTransport({
+      signal: controller.signal,
+      http: { async request() { throw new Error("HTTP must not be used."); } },
+      resolveWebSocketUrl: () => "wss://example.test/graphql",
+      resolveAccessToken: async () => "current-shell-token",
+      subscribeCredentialChanges(listener) {
+        credentialEvents.listener = listener;
+        return () => { delete credentialEvents.listener; };
+      },
+    });
+    const subscription = await transport.subscribe({
+      target: "platform-graphql",
+      operationName: "LiveStatus",
+      document: "subscription LiveStatus { status { id state } }",
+      reconnect: { maxAttempts: 2, initialBackoffMs: 1, maxBackoffMs: 1 },
+      onData: () => undefined,
+    });
+    assert.equal(subscription.ok, true);
+    await Promise.resolve();
+    const firstSocket = FakeWebSocket.instances[0];
+    assert.ok(firstSocket);
+    firstSocket.open();
+    firstSocket.message({ type: "connection_ack" });
+    await waitForMessages(firstSocket, "subscribe", 1);
+
+    assert.ok(credentialEvents.listener);
+    credentialEvents.listener();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const secondSocket = FakeWebSocket.instances[1];
+    assert.ok(secondSocket);
+    secondSocket.open();
+    secondSocket.message({ type: "connection_ack" });
+    await waitForMessages(secondSocket, "subscribe", 1);
+    assert.equal(FakeWebSocket.instances.length, 2);
+
+    if (subscription.ok) await subscription.value.close("test-complete");
     controller.abort();
   } finally {
     Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });

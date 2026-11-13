@@ -23,6 +23,7 @@ import type {
   OperationWatchOptions,
   RealtimeSubscription,
 } from "@dotcomrow/shell-contract";
+import type { ShellGraphqlTransport } from "./shell-graphql-transport";
 
 type OperationPolicy = {
   target: string;
@@ -38,7 +39,6 @@ type OperationPolicy = {
   maxOutstandingOperations: number;
   maxPayloadBytes: number;
   maxResultBytes: number;
-  pollFallbackMs: number;
   maxWatchItems: number;
 };
 
@@ -58,8 +58,7 @@ type CreateShellOperationServiceInput = {
     subscribe(listener: (snapshot: AuthSnapshot) => void): () => void;
   };
   graphql: GraphqlService;
-  resolveRealtimeUrl(target: string): string;
-  resolveAccessToken(target: string, signal: AbortSignal): Promise<string>;
+  graphqlTransport: ShellGraphqlTransport;
 };
 
 const TERMINAL_STATES = new Set<OperationState>([
@@ -259,7 +258,6 @@ export function parseShellOperationsCapabilityPolicy(value: JsonObject | undefin
     maxOutstandingOperations: boundedInteger(source.maxOutstandingOperations, 25, 1, 10_000),
     maxPayloadBytes: boundedInteger(source.maxPayloadBytes, 64 * 1024, 1024, 2 * 1024 * 1024),
     maxResultBytes: boundedInteger(source.maxResultBytes, 256 * 1024, 1024, 2 * 1024 * 1024),
-    pollFallbackMs: boundedInteger(source.pollFallbackMs, 5000, 1000, 300_000),
     maxWatchItems: boundedInteger(source.maxWatchItems, 100, 1, 500),
   };
 }
@@ -585,19 +583,16 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
     if (ownerSnapshot.status !== "authenticated" || !ownerSnapshot.subject) {
       return failure("AUTHENTICATION_REQUIRED", "Authentication is required to watch durable work.");
     }
+    const operationName = input.policy.watchOperationsName;
+    if (!operationName) {
+      return failure("CAPABILITY_UNAVAILABLE", "A durable-operation watch subscription is not declared by the module manifest.");
+    }
     let state: ReturnType<RealtimeSubscription["getState"]> = "connecting";
     let closed = false;
     let initialized = false;
-    let pollTimer: number | null = null;
-    let pollInFlight = false;
-    let connectTimer: number | null = null;
-    let reconnectTimer: number | null = null;
-    let socket: WebSocket | null = null;
-    let reconnectAttempts = 0;
+    let shared: RealtimeSubscription<JsonValue> | null = null;
     let unsubscribeAuth: (() => void) | null = null;
     const versions = new Map<string, string>();
-    const abortController = new AbortController();
-    const realtimeUrl = input.resolveRealtimeUrl(input.policy.realtimeTarget);
     const subscriptionId = `operations:${crypto.randomUUID()}`;
     const limit = Math.min(
       input.policy.maxWatchItems,
@@ -607,16 +602,6 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
       ?.map((entry) => asString(entry))
       .filter(Boolean) ?? [];
 
-    const clearPollTimer = () => {
-      if (pollTimer !== null) window.clearTimeout(pollTimer);
-      pollTimer = null;
-    };
-    const clearSocketTimers = () => {
-      if (connectTimer !== null) window.clearTimeout(connectTimer);
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      connectTimer = null;
-      reconnectTimer = null;
-    };
     const emitReceipt = (receipt: OperationReceipt<TResult, TProgress>, silent = false) => {
       if (!receiptMatches(receipt, options)) return;
       const version = `${receipt.updatedAt}:${receipt.state}:${receipt.progress?.sequence ?? -1}`;
@@ -638,158 +623,13 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
       if (closed) return;
       closed = true;
       state = "closed";
-      clearPollTimer();
-      clearSocketTimers();
-      abortController.abort();
-      if (socket?.readyState === WebSocket.OPEN) {
-        try {
-          socket.send(JSON.stringify({ id: subscriptionId, type: "complete" }));
-        } catch {
-          // Closing below is sufficient when the socket changed state.
-        }
-      }
-      socket?.close(1000, "Operation watch closed");
-      socket = null;
+      void shared?.close("Operation watch closed");
+      shared = null;
       unsubscribeAuth?.();
       unsubscribeAuth = null;
       input.signal.removeEventListener("abort", close);
       options?.signal?.removeEventListener("abort", close);
     };
-    const refresh = async () => {
-      if (closed || pollInFlight) return;
-      pollInFlight = true;
-      try {
-        const result = await listPageReceipts<TResult>({ ...options, cursor: undefined, limit });
-        if (closed) return;
-        if (!result.ok) {
-          state = result.error.retryable ? "reconnecting" : "failed";
-        } else {
-          const silent = !initialized && options?.emitInitial === false;
-          result.value.items.forEach((receipt) => emitReceipt(receipt as OperationReceipt<TResult, TProgress>, silent));
-          initialized = true;
-          if (socket?.readyState !== WebSocket.OPEN) state = "reconnecting";
-        }
-      } finally {
-        pollInFlight = false;
-        if (!closed && socket?.readyState !== WebSocket.OPEN && pollTimer === null) {
-          pollTimer = window.setTimeout(() => {
-            pollTimer = null;
-            void refresh();
-          }, input.policy.pollFallbackMs);
-        }
-      }
-    };
-    const startPollingFallback = () => {
-      if (closed || pollTimer !== null || pollInFlight) return;
-      void refresh();
-    };
-    const scheduleReconnect = () => {
-      if (closed || reconnectTimer !== null || !input.policy.watchOperationsName) return;
-      socket = null;
-      state = "reconnecting";
-      startPollingFallback();
-      const delay = Math.min(10_000, 500 * 2 ** Math.min(reconnectAttempts, 5));
-      reconnectAttempts += 1;
-      reconnectTimer = window.setTimeout(() => {
-        reconnectTimer = null;
-        void connectRealtime();
-      }, delay);
-    };
-    const connectRealtime = async () => {
-      const operationName = input.policy.watchOperationsName;
-      if (closed || !operationName || !realtimeUrl || typeof WebSocket !== "function") {
-        startPollingFallback();
-        return;
-      }
-      state = reconnectAttempts > 0 ? "reconnecting" : "connecting";
-      try {
-        const accessToken = await input.resolveAccessToken(input.policy.realtimeTarget, abortController.signal);
-        if (closed) return;
-        const nextSocket = new WebSocket(realtimeUrl, "graphql-transport-ws");
-        socket = nextSocket;
-        connectTimer = window.setTimeout(() => {
-          if (socket === nextSocket) nextSocket.close(4408, "Connection acknowledgement timeout");
-        }, boundedInteger(options?.timeoutMs, 15_000, 10_000, 300_000));
-        nextSocket.onopen = () => {
-          nextSocket.send(JSON.stringify({
-            type: "connection_init",
-            payload: { headers: { Authorization: `Bearer ${accessToken}` } },
-          }));
-        };
-        nextSocket.onmessage = (event) => {
-          if (closed || socket !== nextSocket || typeof event.data !== "string") return;
-          if (new TextEncoder().encode(event.data).byteLength > input.policy.maxResultBytes) {
-            nextSocket.close(4400, "Operation watch payload exceeds policy limit");
-            return;
-          }
-          let message: Record<string, unknown>;
-          try {
-            message = asRecord(JSON.parse(event.data));
-          } catch {
-            nextSocket.close(4400, "Invalid GraphQL subscription message");
-            return;
-          }
-          const messageType = asString(message.type);
-          if (messageType === "connection_ack") {
-            if (connectTimer !== null) window.clearTimeout(connectTimer);
-            connectTimer = null;
-            reconnectAttempts = 0;
-            state = "open";
-            clearPollTimer();
-            nextSocket.send(JSON.stringify({
-              id: subscriptionId,
-              type: "subscribe",
-              payload: {
-                query: watchDocument(operationName, operationTypes.length > 0),
-                operationName,
-                variables: {
-                  limit,
-                  ...(operationTypes.length > 0 ? { operationTypes } : {}),
-                },
-              },
-            }));
-            return;
-          }
-          if (messageType === "ping") {
-            nextSocket.send(JSON.stringify({ type: "pong", ...(message.payload ? { payload: message.payload } : {}) }));
-            return;
-          }
-          if (messageType === "next" && asString(message.id) === subscriptionId) {
-            const payload = asRecord(message.payload);
-            if (Array.isArray(payload.errors) && payload.errors.length > 0) {
-              nextSocket.close(1011, "GraphQL operation watch returned errors");
-              return;
-            }
-            const rows = asRecord(payload.data).graphql_client_async_messages;
-            if (Array.isArray(rows)) {
-              const silent = !initialized && options?.emitInitial === false;
-              rows.map((row) => toReceipt(row, input) as OperationReceipt<TResult, TProgress>)
-                .forEach((receipt) => emitReceipt(receipt, silent));
-              initialized = true;
-            }
-            return;
-          }
-          if (messageType === "error" && asString(message.id) === subscriptionId) {
-            nextSocket.close(1011, "GraphQL operation watch failed");
-            return;
-          }
-          if (messageType === "complete" && asString(message.id) === subscriptionId) {
-            nextSocket.close(1000, "GraphQL operation watch completed");
-          }
-        };
-        nextSocket.onerror = () => {
-          // The close event owns reconnect and fallback scheduling.
-        };
-        nextSocket.onclose = () => {
-          if (connectTimer !== null) window.clearTimeout(connectTimer);
-          connectTimer = null;
-          if (!closed && socket === nextSocket) scheduleReconnect();
-        };
-      } catch {
-        if (!closed) scheduleReconnect();
-      }
-    };
-
     input.signal.addEventListener("abort", close, { once: true });
     const stopAuthSubscription = input.auth.subscribe((snapshot) => {
       if (snapshot.status !== "authenticated" || snapshot.subject !== ownerSnapshot.subject) close();
@@ -799,7 +639,39 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
     if (options?.signal?.aborted) close();
     else options?.signal?.addEventListener("abort", close, { once: true });
     if (!closed) {
-      void connectRealtime();
+      const result = await input.graphqlTransport.subscribe<JsonValue>({
+        target: input.policy.realtimeTarget,
+        document: watchDocument(operationName, operationTypes.length > 0),
+        operationName,
+        variables: { limit, ...(operationTypes.length > 0 ? { operationTypes } : {}) },
+        signal: options?.signal ?? input.signal,
+        maxPayloadBytes: input.policy.maxResultBytes,
+        onData: (message) => {
+          const payload = asRecord(message);
+          if (Array.isArray(payload.errors) && payload.errors.length > 0) {
+            state = "failed";
+            return;
+          }
+          const rows = asRecord(payload.data).graphql_client_async_messages;
+          if (!Array.isArray(rows)) return;
+          const silent = !initialized && options?.emitInitial === false;
+          rows.map((row) => toReceipt(row, input) as OperationReceipt<TResult, TProgress>)
+            .forEach((receipt) => emitReceipt(receipt, silent));
+          initialized = true;
+        },
+        onError: (error) => {
+          state = error.retryable ? "reconnecting" : "failed";
+        },
+        onStateChange: (next) => {
+          if (!closed) state = next;
+        },
+      });
+      if (!result.ok) {
+        close();
+        return result;
+      }
+      shared = result.value;
+      if (closed) void shared.close("Operation watch closed");
     }
     return contractSuccess({ id: subscriptionId, close, getState: () => state });
   };
@@ -955,28 +827,9 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
       let state: ReturnType<RealtimeSubscription["getState"]> = "connecting";
       let closed = false;
       let lastVersion = "";
-      let pollTimer: number | null = null;
-      let pollInFlight = false;
-      let connectTimer: number | null = null;
-      let reconnectTimer: number | null = null;
-      let socket: WebSocket | null = null;
-      let socketGeneration = 0;
-      let reconnectAttempts = 0;
+      let shared: RealtimeSubscription<JsonValue> | null = null;
       let unsubscribeAuth: (() => void) | null = null;
-      const abortController = new AbortController();
-      const realtimeUrl = input.resolveRealtimeUrl(input.policy.realtimeTarget);
       const subscriptionId = `operation:${normalizedId}`;
-
-      const clearPollTimer = () => {
-        if (pollTimer !== null) window.clearTimeout(pollTimer);
-        pollTimer = null;
-      };
-      const clearSocketTimers = () => {
-        if (connectTimer !== null) window.clearTimeout(connectTimer);
-        if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-        connectTimer = null;
-        reconnectTimer = null;
-      };
       const emitReceipt = (receipt: OperationReceipt<TResult, TProgress>) => {
         const version = `${receipt.updatedAt}:${receipt.state}:${receipt.progress?.sequence ?? -1}`;
         if (version !== lastVersion) {
@@ -993,159 +846,12 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
         if (closed) return;
         closed = true;
         state = "closed";
-        clearPollTimer();
-        clearSocketTimers();
-        abortController.abort();
-        if (socket?.readyState === WebSocket.OPEN) {
-          try {
-            socket.send(JSON.stringify({ id: subscriptionId, type: "complete" }));
-          } catch {
-            // Closing the socket below is sufficient when it changed state between checks.
-          }
-        }
-        socket?.close(1000, "Operation subscription closed");
-        socket = null;
+        void shared?.close("Operation subscription closed");
+        shared = null;
         unsubscribeAuth?.();
         unsubscribeAuth = null;
         input.signal.removeEventListener("abort", close);
         options?.signal?.removeEventListener("abort", close);
-      };
-
-      const poll = async () => {
-        if (closed || pollInFlight) return;
-        pollInFlight = true;
-        try {
-          const result = await getReceipt(normalizedId, options);
-          if (closed) return;
-          if (!result.ok) {
-            state = result.error.retryable ? "reconnecting" : "failed";
-          } else if (!result.value) {
-            state = socket?.readyState === WebSocket.OPEN ? "open" : "reconnecting";
-          } else {
-            if (socket?.readyState !== WebSocket.OPEN) state = "reconnecting";
-            emitReceipt(result.value as OperationReceipt<TResult, TProgress>);
-          }
-        } finally {
-          pollInFlight = false;
-          if (!closed && socket?.readyState !== WebSocket.OPEN && pollTimer === null) {
-            pollTimer = window.setTimeout(() => {
-              pollTimer = null;
-              void poll();
-            }, input.policy.pollFallbackMs);
-          }
-        }
-      };
-
-      const startPollingFallback = () => {
-        if (closed || pollTimer !== null || pollInFlight) return;
-        void poll();
-      };
-
-      const scheduleReconnect = () => {
-        if (closed || reconnectTimer !== null) return;
-        socket = null;
-        state = "reconnecting";
-        startPollingFallback();
-        const delay = Math.min(10_000, 500 * 2 ** Math.min(reconnectAttempts, 5));
-        reconnectAttempts += 1;
-        reconnectTimer = window.setTimeout(() => {
-          reconnectTimer = null;
-          void connectRealtime();
-        }, delay);
-      };
-
-      const connectRealtime = async () => {
-        if (closed || !realtimeUrl || typeof WebSocket !== "function") {
-          startPollingFallback();
-          return;
-        }
-        const generation = ++socketGeneration;
-        state = reconnectAttempts > 0 ? "reconnecting" : "connecting";
-        try {
-          const accessToken = await input.resolveAccessToken(
-            input.policy.realtimeTarget,
-            abortController.signal,
-          );
-          if (closed || generation !== socketGeneration) return;
-          const nextSocket = new WebSocket(realtimeUrl, "graphql-transport-ws");
-          socket = nextSocket;
-          connectTimer = window.setTimeout(() => {
-            if (socket === nextSocket) nextSocket.close(4408, "Connection acknowledgement timeout");
-          }, boundedInteger(options?.timeoutMs, 15_000, 10_000, 300_000));
-
-          nextSocket.onopen = () => {
-            nextSocket.send(JSON.stringify({
-              type: "connection_init",
-              payload: { headers: { Authorization: `Bearer ${accessToken}` } },
-            }));
-          };
-          nextSocket.onmessage = (event) => {
-            if (closed || socket !== nextSocket || typeof event.data !== "string") return;
-            if (new TextEncoder().encode(event.data).byteLength > input.policy.maxResultBytes) {
-              nextSocket.close(4400, "Operation subscription payload exceeds policy limit");
-              return;
-            }
-            let message: Record<string, unknown>;
-            try {
-              message = asRecord(JSON.parse(event.data));
-            } catch {
-              nextSocket.close(4400, "Invalid GraphQL subscription message");
-              return;
-            }
-            const messageType = asString(message.type);
-            if (messageType === "connection_ack") {
-              if (connectTimer !== null) window.clearTimeout(connectTimer);
-              connectTimer = null;
-              reconnectAttempts = 0;
-              state = "open";
-              clearPollTimer();
-              nextSocket.send(JSON.stringify({
-                id: subscriptionId,
-                type: "subscribe",
-                payload: {
-                  query: streamDocument(input.policy.streamOperationName),
-                  operationName: input.policy.streamOperationName,
-                  variables: { operationId: normalizedId },
-                },
-              }));
-              return;
-            }
-            if (messageType === "ping") {
-              nextSocket.send(JSON.stringify({ type: "pong", ...(message.payload ? { payload: message.payload } : {}) }));
-              return;
-            }
-            if (messageType === "next" && asString(message.id) === subscriptionId) {
-              const payload = asRecord(message.payload);
-              if (Array.isArray(payload.errors) && payload.errors.length > 0) {
-                nextSocket.close(1011, "GraphQL subscription returned errors");
-                return;
-              }
-              const data = asRecord(payload.data);
-              const rows = data.graphql_client_async_messages;
-              if (Array.isArray(rows) && rows.length > 0) {
-                emitReceipt(toReceipt(rows[0], input) as OperationReceipt<TResult, TProgress>);
-              }
-              return;
-            }
-            if (messageType === "error" && asString(message.id) === subscriptionId) {
-              nextSocket.close(1011, "GraphQL subscription failed");
-              return;
-            }
-            if (messageType === "complete" && asString(message.id) === subscriptionId) {
-              nextSocket.close(1000, "GraphQL subscription completed");
-            }
-          };
-          nextSocket.onerror = () => {
-            // The close event owns reconnect and fallback scheduling.
-          };
-          nextSocket.onclose = () => {
-            if (connectTimer !== null) window.clearTimeout(connectTimer);
-            connectTimer = null;
-            if (!closed && socket === nextSocket) scheduleReconnect();
-          };
-        } catch {
-          if (!closed) scheduleReconnect();
-        }
       };
 
       input.signal.addEventListener("abort", close, { once: true });
@@ -1157,7 +863,37 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
       if (options?.signal?.aborted) close();
       else options?.signal?.addEventListener("abort", close, { once: true });
       if (!closed) {
-        void connectRealtime();
+        const result = await input.graphqlTransport.subscribe<JsonValue>({
+          target: input.policy.realtimeTarget,
+          document: streamDocument(input.policy.streamOperationName),
+          operationName: input.policy.streamOperationName,
+          variables: { operationId: normalizedId },
+          signal: options?.signal ?? input.signal,
+          maxPayloadBytes: input.policy.maxResultBytes,
+          onData: (message) => {
+            const payload = asRecord(message);
+            if (Array.isArray(payload.errors) && payload.errors.length > 0) {
+              state = "failed";
+              return;
+            }
+            const rows = asRecord(payload.data).graphql_client_async_messages;
+            if (Array.isArray(rows) && rows.length > 0) {
+              emitReceipt(toReceipt(rows[0], input) as OperationReceipt<TResult, TProgress>);
+            }
+          },
+          onError: (error) => {
+            state = error.retryable ? "reconnecting" : "failed";
+          },
+          onStateChange: (next) => {
+            if (!closed) state = next;
+          },
+        });
+        if (!result.ok) {
+          close();
+          return result;
+        }
+        shared = result.value;
+        if (closed) void shared.close("Operation subscription closed");
       }
       return contractSuccess({
         id: subscriptionId,

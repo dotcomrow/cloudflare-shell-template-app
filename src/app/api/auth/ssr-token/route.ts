@@ -5,6 +5,7 @@ import {
   SSR_ACCESS_TOKEN_COOKIE_NAME,
   SSR_ACCESS_TOKEN_SYNC_HEADER,
 } from "@lib/auth/ssr-token-cookie";
+import { serializeSsrAccessTokenCookieValue } from "@lib/auth/ssr-token-cookie.server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -65,7 +66,7 @@ function responseWithTokenCookie(token?: string): NextResponse {
   response.headers.set("Cache-Control", "no-store");
   response.cookies.set({
     name: SSR_ACCESS_TOKEN_COOKIE_NAME,
-    value: token ? Buffer.from(token, "utf8").toString("base64url") : "",
+    value: token ? serializeSsrAccessTokenCookieValue(token) : "",
     httpOnly: true,
     secure: true,
     sameSite: "lax",

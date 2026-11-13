@@ -15,7 +15,6 @@ import Script from "next/script";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { cookies } from "next/headers";
-import { Buffer } from "node:buffer";
 import { resolveAuthRuntimeConfig } from "@lib/auth/runtimeConfig";
 import {
   cmsIconRouteUrl,
@@ -37,6 +36,7 @@ import ShellUpdateToast from "./ShellUpdateToast";
 import ThemeModeSelector from "./ThemeModeSelector";
 import { renderServerRenderedSections } from "@lib/cms/server-rendered-section";
 import { SSR_ACCESS_TOKEN_COOKIE_NAME } from "@lib/auth/ssr-token-cookie";
+import { deserializeSsrAccessTokenCookieValue } from "@lib/auth/ssr-token-cookie.server";
 import {
   buildAppleSplashBootstrapScript,
   buildAppleStartupImages,
@@ -67,15 +67,8 @@ function resolveBearerAuthorization(value: string | null): string | undefined {
 }
 
 function resolveCookieBearerAuthorization(value: string | undefined): string | undefined {
-  if (!value) {
-    return undefined;
-  }
-  try {
-    const token = Buffer.from(value, "base64url").toString("utf8").trim();
-    return token ? `Bearer ${token}` : undefined;
-  } catch {
-    return undefined;
-  }
+  const token = deserializeSsrAccessTokenCookieValue(value);
+  return token ? `Bearer ${token}` : undefined;
 }
 
 function queryRecordFromSearchParams(

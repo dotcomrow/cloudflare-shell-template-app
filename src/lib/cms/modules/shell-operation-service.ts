@@ -95,11 +95,15 @@ query ListPlatformOperations($limit: Int!, $offset: Int!) {
   }
 }`;
 
-function watchDocument(operationName: string): string {
+function watchDocument(operationName: string, filterOperationTypes: boolean): string {
+  const variables = filterOperationTypes
+    ? "$limit: Int!, $operationTypes: [String!]!"
+    : "$limit: Int!";
+  const where = filterOperationTypes ? "where: {operation_type: {_in: $operationTypes}}, " : "";
   return `
-subscription ${operationName}($limit: Int!) {
-  graphql_client_async_messages(order_by: {updated_at: desc}, limit: $limit) {
-    request_id client_id status request_payload response_payload error_payload metadata
+subscription ${operationName}(${variables}) {
+  graphql_client_async_messages(${where}order_by: {updated_at: desc}, limit: $limit) {
+    request_id client_id status error_payload metadata
     created_at updated_at completed_at expires_at
     operation_type operation_version priority not_before
     attempt_count max_attempts cancel_requested_at leased_at started_at next_attempt_at
@@ -599,6 +603,9 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
       input.policy.maxWatchItems,
       boundedInteger(options?.limit, 50, 1, 500),
     );
+    const operationTypes = options?.operationTypes
+      ?.map((entry) => asString(entry))
+      .filter(Boolean) ?? [];
 
     const clearPollTimer = () => {
       if (pollTimer !== null) window.clearTimeout(pollTimer);
@@ -733,9 +740,12 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
               id: subscriptionId,
               type: "subscribe",
               payload: {
-                query: watchDocument(operationName),
+                query: watchDocument(operationName, operationTypes.length > 0),
                 operationName,
-                variables: { limit },
+                variables: {
+                  limit,
+                  ...(operationTypes.length > 0 ? { operationTypes } : {}),
+                },
               },
             }));
             return;
@@ -789,7 +799,6 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
     if (options?.signal?.aborted) close();
     else options?.signal?.addEventListener("abort", close, { once: true });
     if (!closed) {
-      startPollingFallback();
       void connectRealtime();
     }
     return contractSuccess({ id: subscriptionId, close, getState: () => state });
@@ -1148,7 +1157,6 @@ export function createShellOperationService(input: CreateShellOperationServiceIn
       if (options?.signal?.aborted) close();
       else options?.signal?.addEventListener("abort", close, { once: true });
       if (!closed) {
-        startPollingFallback();
         void connectRealtime();
       }
       return contractSuccess({

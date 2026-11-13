@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -149,4 +150,17 @@ test("rejects a GraphQL operation that is not the manifest channel", async () =>
   });
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.error.code, "INVALID_INPUT");
+});
+
+test("durable operation subscriptions do not poll while opening a healthy socket", () => {
+  const source = readFileSync("src/lib/cms/modules/shell-operation-service.ts", "utf8");
+  const eagerFallbackPattern = /if \(!closed\) \{\s*startPollingFallback\(\);\s*void connectRealtime\(\);\s*\}/g;
+  assert.doesNotMatch(source, eagerFallbackPattern);
+  assert.equal((source.match(/if \(!closed\) \{\s*void connectRealtime\(\);\s*\}/g) ?? []).length, 2);
+  const watchDocumentSource = source.slice(
+    source.indexOf("function watchDocument"),
+    source.indexOf("function streamDocument"),
+  );
+  assert.doesNotMatch(watchDocumentSource, /request_payload|response_payload/);
+  assert.match(watchDocumentSource, /operation_type: \{_in: \$operationTypes\}/);
 });

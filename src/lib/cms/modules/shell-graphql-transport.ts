@@ -17,6 +17,7 @@ type CreateShellGraphqlTransportInput = {
   http: HttpService;
   resolveWebSocketUrl(target: string): string;
   resolveAccessToken(target: string, signal: AbortSignal): Promise<string>;
+  invalidateAccessToken?(target: string): void;
   subscribeCredentialChanges(listener: () => void): () => void;
   healthCheck?: { intervalMs: number; timeoutMs: number };
   reportEvent?(name: string, attributes: JsonObject): void;
@@ -53,6 +54,7 @@ type TransportOperation = {
   maxPayloadBytes: number;
   reconnect: ReconnectPolicy;
   reconnectAttempts: number;
+  authenticationRetryAttempts: number;
   sentGeneration: number;
   state: SocketState;
   onData(payload: JsonValue): void;
@@ -92,6 +94,20 @@ function errorMessage(value: unknown): string {
   return value instanceof Error ? value.message : String(value || "GraphQL WebSocket request failed.");
 }
 
+function isUpstreamAuthenticationFailure(value: unknown): boolean {
+  const entries = Array.isArray(value) ? value : [value];
+  return entries.some((entry) => {
+    const error = asRecord(entry);
+    if (/\bupstream http 401\b/i.test(String(error.message ?? ""))) return true;
+    const extensions = asRecord(error.extensions);
+    if (String(extensions.code ?? "").toLowerCase() !== "upstream_http_error") return false;
+    const upstream = asRecord(extensions.upstream);
+    return upstream.status === 401
+      || String(upstream.status ?? "") === "401"
+      || String(upstream.http_status_code ?? "") === "401";
+  });
+}
+
 function safeCallback(callback: (() => void) | undefined): void {
   try {
     callback?.();
@@ -125,7 +141,68 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
     connection.heartbeatDeadlineTimer = null;
   };
 
-  let replaceConnection: (connection: SharedConnection, socket: WebSocket, message: string) => void;
+  function recoverConnectionAuthentication(
+    connection: SharedConnection,
+    socket: WebSocket,
+    operation: TransportOperation,
+    details: JsonValue,
+  ): void {
+    if (connection.socket !== socket) return;
+    if (operation.authenticationRetryAttempts >= 1) {
+      safeCallback(() => operation.onError({
+        message: "GraphQL WebSocket authentication failed after refreshing credentials.",
+        retryable: false,
+        details,
+      }));
+      removeOperation(connection, operation, "failed", false);
+      try {
+        if (socket.readyState < WebSocket.CLOSING) {
+          socket.close(4401, "GraphQL authentication retry failed");
+        }
+      } catch {
+        endConnection(connection, socket, "GraphQL WebSocket authentication failed.", false);
+      }
+      return;
+    }
+
+    input.reportEvent?.("authentication_recovery", {
+      target: connection.target,
+      generation: connection.generation,
+      activeOperationCount: connection.operations.size,
+    });
+    input.invalidateAccessToken?.(connection.target);
+    clearAcknowledgementTimer(connection);
+    clearHeartbeatTimers(connection);
+    if (connection.reconnectTimer !== null) clearTimeout(connection.reconnectTimer);
+    connection.reconnectTimer = null;
+    connection.socket = null;
+    connection.acknowledged = false;
+    connection.connecting = false;
+    connection.generation += 1;
+
+    for (const candidate of Array.from(connection.operations.values())) {
+      candidate.sentGeneration = 0;
+      if (candidate === operation || candidate.persistent) {
+        candidate.authenticationRetryAttempts += 1;
+        updateState(candidate, "reconnecting");
+        continue;
+      }
+      safeCallback(() => candidate.onError({
+        message: "GraphQL WebSocket credentials changed while the operation was in flight.",
+        retryable: true,
+      }));
+      removeOperation(connection, candidate, "failed", false);
+    }
+
+    try {
+      if (socket.readyState < WebSocket.CLOSING) {
+        socket.close(1000, "Refreshing GraphQL credentials");
+      }
+    } catch {
+      // The old connection is already detached locally.
+    }
+    if (connection.operations.size > 0) void connect(connection);
+  }
 
   const scheduleHeartbeat = (connection: SharedConnection, socket: WebSocket) => {
     clearHeartbeatTimers(connection);
@@ -250,7 +327,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
     scheduleReconnect(connection, message, retryable);
   };
 
-  replaceConnection = (connection, socket, message) => {
+  function replaceConnection(connection: SharedConnection, socket: WebSocket, message: string): void {
     if (connection.socket !== socket) return;
     input.reportEvent?.("connection_replaced", {
       target: connection.target,
@@ -269,7 +346,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       // Local invalidation and reconnect scheduling are sufficient.
     }
     scheduleReconnect(connection, message, true);
-  };
+  }
 
   const connect = async (connection: SharedConnection): Promise<void> => {
     if (
@@ -356,8 +433,18 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
           return;
         }
         if (type === "next") {
+          operation.authenticationRetryAttempts = 0;
           safeCallback(() => operation.onData(message.payload as JsonValue));
         } else if (type === "error") {
+          if (isUpstreamAuthenticationFailure(message.payload)) {
+            recoverConnectionAuthentication(
+              connection,
+              socket,
+              operation,
+              message.payload as JsonValue,
+            );
+            return;
+          }
           safeCallback(() => operation.onError({
             message: "The GraphQL WebSocket operation returned an error.",
             retryable: false,
@@ -451,6 +538,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       maxPayloadBytes,
       reconnect,
       reconnectAttempts: 0,
+      authenticationRetryAttempts: 0,
       sentGeneration: 0,
       state: "connecting",
       onData,
@@ -615,6 +703,9 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       connection.acknowledged = false;
       connection.connecting = false;
       connection.generation += 1;
+      for (const operation of connection.operations.values()) {
+        operation.authenticationRetryAttempts = 0;
+      }
       if (socket && socket.readyState < WebSocket.CLOSING) {
         socket.close(1000, "Shell credentials changed");
       }

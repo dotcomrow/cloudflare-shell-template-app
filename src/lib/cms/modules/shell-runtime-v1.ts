@@ -1039,17 +1039,23 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     http,
     resolveWebSocketUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
     resolveAccessToken: targetAccessToken,
+    invalidateAccessToken: (target) => {
+      if (target === "platform-graphql") {
+        platformGraphqlCredentialCache = null;
+      }
+    },
     reportEvent: (name, attributes) => telemetry.event(`shell.graphql_websocket.${name}`, attributes),
     subscribeCredentialChanges: (listener) => {
       let initialized = false;
-      let identity = "";
-      return auth.subscribe((snapshot) => {
-        const nextIdentity = `${snapshot.status}:${snapshot.subject ?? ""}`;
+      let credential = "";
+      return subscribeToAuthState((state) => {
+        const snapshot = toAuthSnapshot(state);
+        const nextCredential = `${snapshot.status}:${snapshot.subject ?? ""}:${state.accessToken}`;
         if (!initialized) {
           initialized = true;
-          identity = nextIdentity;
-        } else if (identity !== nextIdentity) {
-          identity = nextIdentity;
+          credential = nextCredential;
+        } else if (credential !== nextCredential) {
+          credential = nextCredential;
           listener();
         }
       });

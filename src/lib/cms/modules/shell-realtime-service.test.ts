@@ -372,6 +372,152 @@ test("reconnects shared subscriptions when the authenticated identity changes", 
   }
 });
 
+test("refreshes shared WebSocket credentials and retries an upstream 401 once", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    let accessToken = "stale-shell-token";
+    let invalidations = 0;
+    const transport = createShellGraphqlTransport({
+      signal: controller.signal,
+      http: { async request() { throw new Error("HTTP must not be used."); } },
+      resolveWebSocketUrl: () => "wss://example.test/graphql",
+      resolveAccessToken: async () => accessToken,
+      invalidateAccessToken() {
+        invalidations += 1;
+        accessToken = "fresh-shell-token";
+      },
+      subscribeCredentialChanges: () => () => undefined,
+    });
+
+    const request = transport.execute({
+      target: "platform-graphql",
+      operationName: "LoadApplications",
+      document: "query LoadApplications { applications { id } }",
+      variables: {},
+      timeoutMs: 1_000,
+    });
+    await Promise.resolve();
+    const firstSocket = FakeWebSocket.instances[0];
+    assert.ok(firstSocket);
+    firstSocket.open();
+    firstSocket.message({ type: "connection_ack" });
+    const [firstOperation] = await waitForMessages(firstSocket, "subscribe", 1);
+    assert.ok(firstOperation);
+
+    firstSocket.message({
+      type: "error",
+      id: firstOperation.id,
+      payload: [{
+        message: "Upstream HTTP 401",
+        extensions: {
+          code: "upstream_http_error",
+          upstream: { status: 401, message: "Request is terminated." },
+        },
+      }],
+    });
+
+    const [, secondSocket] = await waitForSocketCount(2);
+    assert.ok(secondSocket);
+    assert.equal(invalidations, 1);
+    secondSocket.open();
+    const [connectionInit] = await waitForMessages(secondSocket, "connection_init", 1);
+    assert.deepEqual(connectionInit.payload, {
+      headers: { Authorization: "Bearer fresh-shell-token" },
+    });
+    secondSocket.message({ type: "connection_ack" });
+    const [retriedOperation] = await waitForMessages(secondSocket, "subscribe", 1);
+    assert.equal(retriedOperation.id, firstOperation.id);
+    secondSocket.message({
+      type: "next",
+      id: retriedOperation.id,
+      payload: { data: { applications: [{ id: "app-1" }] } },
+    });
+
+    const result = await request;
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.deepEqual(result.value.data, { applications: [{ id: "app-1" }] });
+    }
+    assert.equal(FakeWebSocket.instances.length, 2);
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
+test("stops after one shared WebSocket authentication retry", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    let invalidations = 0;
+    const transport = createShellGraphqlTransport({
+      signal: controller.signal,
+      http: { async request() { throw new Error("HTTP must not be used."); } },
+      resolveWebSocketUrl: () => "wss://example.test/graphql",
+      resolveAccessToken: async () => invalidations ? "refreshed-token" : "stale-token",
+      invalidateAccessToken: () => { invalidations += 1; },
+      subscribeCredentialChanges: () => () => undefined,
+    });
+    const request = transport.execute({
+      target: "platform-graphql",
+      operationName: "LoadApplications",
+      document: "query LoadApplications { applications { id } }",
+      variables: {},
+      timeoutMs: 1_000,
+    });
+    const authenticationError = (id: unknown) => ({
+      type: "error",
+      id,
+      payload: [{
+        message: "Upstream HTTP 401",
+        extensions: { code: "upstream_http_error", upstream: { http_status_code: 401 } },
+      }],
+    });
+
+    await Promise.resolve();
+    const firstSocket = FakeWebSocket.instances[0];
+    assert.ok(firstSocket);
+    firstSocket.open();
+    firstSocket.message({ type: "connection_ack" });
+    const [firstOperation] = await waitForMessages(firstSocket, "subscribe", 1);
+    firstSocket.message(authenticationError(firstOperation.id));
+
+    const [, secondSocket] = await waitForSocketCount(2);
+    assert.ok(secondSocket);
+    secondSocket.open();
+    secondSocket.message({ type: "connection_ack" });
+    const [retriedOperation] = await waitForMessages(secondSocket, "subscribe", 1);
+    secondSocket.message(authenticationError(retriedOperation.id));
+
+    const result = await request;
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.error.retryable, false);
+      assert.match(result.error.message, /after refreshing credentials/i);
+    }
+    assert.equal(invalidations, 1);
+    assert.equal(FakeWebSocket.instances.length, 2);
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
 test("replaces a half-open socket when an operation times out", async () => {
   FakeWebSocket.instances = [];
   const originalWindow = globalThis.window;

@@ -14,6 +14,26 @@ export class BrowserNotificationRequestError extends Error {
   }
 }
 
+export function isValidBrowserNotificationEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+export function browserSubscriptionRegistrationEmail(input: {
+  profileEmail: string;
+  linkPersistent: boolean;
+  linkDisplayName: string;
+}): string {
+  const linkEmail = input.linkPersistent
+    ? input.linkDisplayName.trim().toLowerCase()
+    : "";
+  if (isValidBrowserNotificationEmail(linkEmail)) {
+    return linkEmail;
+  }
+
+  const profileEmail = input.profileEmail.trim().toLowerCase();
+  return isValidBrowserNotificationEmail(profileEmail) ? profileEmail : "";
+}
+
 export function parseRetryAfterMs(
   value: string | null,
   nowMs = Date.now(),

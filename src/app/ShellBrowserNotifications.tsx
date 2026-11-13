@@ -8,8 +8,10 @@ import type { WidgetDockPosition } from "./FloatingWidgetDock";
 import {
   BrowserNotificationRequestError,
   backendStatusRequiresBrowserSubscriptionRenewal,
+  browserSubscriptionRegistrationEmail,
   browserSubscriptionRecoveryAction,
   browserSubscriptionRetryDelayMs,
+  isValidBrowserNotificationEmail,
   parseRetryAfterMs,
   shouldAttemptBrowserSubscriptionKeepAlive,
   shouldAttemptBrowserSubscriptionStartupRecovery,
@@ -32,10 +34,6 @@ type NotificationLinkSettings = {
   identity_key: string;
   updated_at: string;
 };
-
-function isValidNotificationEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
-}
 
 type BrowserPushState = {
   supported: boolean;
@@ -487,6 +485,17 @@ function notificationLinkMetadata(
   };
 }
 
+function browserSubscriptionEmailFromLink(
+  user: NotificationUserHint,
+  linkMetadata: Record<string, unknown>,
+): string {
+  return browserSubscriptionRegistrationEmail({
+    profileEmail: user.email,
+    linkPersistent: linkMetadata.persistent === true,
+    linkDisplayName: asString(linkMetadata.display_name),
+  });
+}
+
 function createBaseBrowserPushState(): BrowserPushState {
   const notificationSupported = typeof window !== "undefined" && "Notification" in window;
   const permission = notificationSupported ? Notification.permission : "unsupported";
@@ -651,14 +660,13 @@ function buildBrowserCapabilityPayload(
     normalizedBrowserPush.browser_installation_id,
     !isAnonymous,
   );
+  const registrationEmail = browserSubscriptionEmailFromLink(user, linkMetadata);
   const payload: Record<string, unknown> = {
     source: "suncoast-shell-app",
     browser_subscription_id: normalizedBrowserPush.subscription_id || undefined,
     browser_installation_id: normalizedBrowserPush.browser_installation_id,
     user_id: user.user_id || undefined,
-    user_email: linkMetadata.persistent && isValidNotificationEmail(asString(linkMetadata.display_name))
-      ? asString(linkMetadata.display_name)
-      : user.email || undefined,
+    user_email: registrationEmail || undefined,
     user_phone: user.phone || undefined,
     user_agent: window.navigator.userAgent,
     permission: normalizedBrowserPush.permission,
@@ -1310,6 +1318,30 @@ export default function ShellBrowserNotifications({
       return nextState;
     }
 
+    const user = readUserHint(authState);
+    const linkSettings = readNotificationLinkSettings(
+      user,
+      nextBrowserPush.browser_installation_id,
+      authState.isAuthenticated,
+    );
+    const linkMetadata = notificationLinkMetadata(
+      linkSettings,
+      user,
+      nextBrowserPush.browser_installation_id,
+      authState.isAuthenticated,
+    );
+    if (!browserSubscriptionEmailFromLink(user, linkMetadata)) {
+      const waitingForEmailState = createState(withFallbackState({
+        ...nextBrowserPush,
+        available: false,
+        reason: "notification_email_required",
+        registration_status: "not_attempted",
+        registration_error: null,
+      }), authState);
+      publishState(waitingForEmailState);
+      return waitingForEmailState;
+    }
+
     try {
       let subscription = await getBrowserPushSubscriptionWithRetry(registration);
       if (forceBrowserSubscriptionRenewal && subscription) {
@@ -1336,7 +1368,6 @@ export default function ShellBrowserNotifications({
       if (!subscription) {
         throw new Error("Browser push subscription recovery did not produce an active subscription.");
       }
-      const user = readUserHint(authState);
       await hydrateNotificationLinkSettings(nextBrowserPush, user).catch((error) => {
         console.warn(
           "[suncoast-shell] browser notification link hydration failed",
@@ -1501,6 +1532,15 @@ export default function ShellBrowserNotifications({
         heartbeatBrowserPush.browser_installation_id,
         authState.isAuthenticated,
       );
+      const linkMetadata = notificationLinkMetadata(
+        linkSettings,
+        user,
+        heartbeatBrowserPush.browser_installation_id,
+        authState.isAuthenticated,
+      );
+      if (!browserSubscriptionEmailFromLink(user, linkMetadata)) {
+        return { ok: true };
+      }
       const response = await postJson<unknown>(
         BROWSER_SUBSCRIPTION_ENDPOINT,
         buildBrowserCapabilityPayload(
@@ -1571,7 +1611,7 @@ export default function ShellBrowserNotifications({
 
   const onSaveNotificationLink = useCallback(() => {
     const email = notificationLinkSettingsRef.current.display_name.trim().toLowerCase();
-    if (!isValidNotificationEmail(email)) {
+    if (!isValidBrowserNotificationEmail(email)) {
       setLastSuccess("");
       setLastError("Enter a valid email address before subscribing.");
       return;

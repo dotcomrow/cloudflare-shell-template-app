@@ -4,14 +4,51 @@ import {
   BROWSER_SUBSCRIPTION_RETRY_AFTER_MAX_MS,
   BROWSER_SUBSCRIPTION_RETRY_MAX_MS,
   backendStatusRequiresBrowserSubscriptionRenewal,
+  browserSubscriptionRegistrationEmail,
   browserSubscriptionRecoveryAction,
   browserSubscriptionRetryDelayMs,
+  isValidBrowserNotificationEmail,
   parseRetryAfterMs,
   shouldAttemptBrowserSubscriptionKeepAlive,
   shouldAttemptBrowserSubscriptionStartupRecovery,
   shouldEnableBrowserNotificationSubscribe,
   shouldReplaceBrowserSubscriptionAfterRegistrationFailure,
 } from "./browserNotificationRetry";
+
+test("validates browser notification email addresses", () => {
+  assert.equal(isValidBrowserNotificationEmail("person@example.com"), true);
+  assert.equal(isValidBrowserNotificationEmail("not-an-email"), false);
+  assert.equal(isValidBrowserNotificationEmail(""), false);
+});
+
+test("uses a saved external notification email before the authenticated profile", () => {
+  assert.equal(browserSubscriptionRegistrationEmail({
+    profileEmail: "profile@example.com",
+    linkPersistent: true,
+    linkDisplayName: " External@Example.com ",
+  }), "external@example.com");
+});
+
+test("uses the authenticated profile email when no persistent browser link exists", () => {
+  assert.equal(browserSubscriptionRegistrationEmail({
+    profileEmail: " Internal@Example.com ",
+    linkPersistent: false,
+    linkDisplayName: "",
+  }), "internal@example.com");
+});
+
+test("does not register an anonymous subscription without a saved valid email", () => {
+  assert.equal(browserSubscriptionRegistrationEmail({
+    profileEmail: "",
+    linkPersistent: false,
+    linkDisplayName: "visitor@example.com",
+  }), "");
+  assert.equal(browserSubscriptionRegistrationEmail({
+    profileEmail: "",
+    linkPersistent: true,
+    linkDisplayName: "invalid",
+  }), "");
+});
 
 test("parses Retry-After seconds and HTTP dates", () => {
   assert.equal(parseRetryAfterMs("30", 0), 30_000);

@@ -1039,6 +1039,7 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     http,
     resolveWebSocketUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
     resolveAccessToken: targetAccessToken,
+    reportEvent: (name, attributes) => telemetry.event(`shell.graphql_websocket.${name}`, attributes),
     subscribeCredentialChanges: (listener) => {
       let initialized = false;
       let identity = "";

@@ -18,6 +18,8 @@ type CreateShellGraphqlTransportInput = {
   resolveWebSocketUrl(target: string): string;
   resolveAccessToken(target: string, signal: AbortSignal): Promise<string>;
   subscribeCredentialChanges(listener: () => void): () => void;
+  healthCheck?: { intervalMs: number; timeoutMs: number };
+  reportEvent?(name: string, attributes: JsonObject): void;
 };
 
 type SocketState = ReturnType<RealtimeSubscription["getState"]>;
@@ -67,6 +69,8 @@ type SharedConnection = {
   acknowledged: boolean;
   connecting: boolean;
   acknowledgementTimer: ReturnType<typeof setTimeout> | null;
+  heartbeatTimer: ReturnType<typeof setTimeout> | null;
+  heartbeatDeadlineTimer: ReturnType<typeof setTimeout> | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   operations: Map<string, TransportOperation>;
 };
@@ -76,6 +80,7 @@ const DEFAULT_RECONNECT: ReconnectPolicy = {
   initialBackoffMs: 500,
   maxBackoffMs: 10_000,
 };
+const DEFAULT_HEALTH_CHECK = { intervalMs: 25_000, timeoutMs: 10_000 };
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -100,6 +105,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
   let sequence = 0;
   let stopped = false;
   let credentialGeneration = 0;
+  const healthCheck = input.healthCheck ?? DEFAULT_HEALTH_CHECK;
 
   const updateState = (operation: TransportOperation, state: SocketState) => {
     if (operation.state === state) return;
@@ -110,6 +116,39 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
   const clearAcknowledgementTimer = (connection: SharedConnection) => {
     if (connection.acknowledgementTimer !== null) clearTimeout(connection.acknowledgementTimer);
     connection.acknowledgementTimer = null;
+  };
+
+  const clearHeartbeatTimers = (connection: SharedConnection) => {
+    if (connection.heartbeatTimer !== null) clearTimeout(connection.heartbeatTimer);
+    if (connection.heartbeatDeadlineTimer !== null) clearTimeout(connection.heartbeatDeadlineTimer);
+    connection.heartbeatTimer = null;
+    connection.heartbeatDeadlineTimer = null;
+  };
+
+  let replaceConnection: (connection: SharedConnection, socket: WebSocket, message: string) => void;
+
+  const scheduleHeartbeat = (connection: SharedConnection, socket: WebSocket) => {
+    clearHeartbeatTimers(connection);
+    if (stopped || connection.socket !== socket || !connection.acknowledged) return;
+    connection.heartbeatTimer = setTimeout(() => {
+      connection.heartbeatTimer = null;
+      if (connection.socket !== socket || socket.readyState !== WebSocket.OPEN || !connection.acknowledged) return;
+      try {
+        socket.send(JSON.stringify({ type: "ping", payload: { source: "shell-health-check" } }));
+      } catch {
+        replaceConnection(connection, socket, "GraphQL WebSocket health check could not be sent.");
+        return;
+      }
+      connection.heartbeatDeadlineTimer = setTimeout(() => {
+        connection.heartbeatDeadlineTimer = null;
+        replaceConnection(connection, socket, "GraphQL WebSocket health check timed out.");
+      }, healthCheck.timeoutMs);
+    }, healthCheck.intervalMs);
+  };
+
+  const recordActivity = (connection: SharedConnection, socket: WebSocket) => {
+    if (connection.socket !== socket) return;
+    scheduleHeartbeat(connection, socket);
   };
 
   const sendComplete = (connection: SharedConnection, operation: TransportOperation) => {
@@ -141,15 +180,20 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
   const sendOperation = (connection: SharedConnection, operation: TransportOperation) => {
     const socket = connection.socket;
     if (!socket || socket.readyState !== WebSocket.OPEN || !connection.acknowledged) return;
-    socket.send(JSON.stringify({
-      id: operation.id,
-      type: "subscribe",
-      payload: {
-        query: operation.document,
-        ...(operation.operationName ? { operationName: operation.operationName } : {}),
-        variables: operation.variables,
-      },
-    }));
+    try {
+      socket.send(JSON.stringify({
+        id: operation.id,
+        type: "subscribe",
+        payload: {
+          query: operation.document,
+          ...(operation.operationName ? { operationName: operation.operationName } : {}),
+          variables: operation.variables,
+        },
+      }));
+    } catch {
+      replaceConnection(connection, socket, "GraphQL WebSocket operation could not be sent.");
+      return;
+    }
     operation.sentGeneration = connection.generation;
     operation.reconnectAttempts = 0;
     updateState(operation, "open");
@@ -199,10 +243,32 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
   ) => {
     if (socket && connection.socket !== socket) return;
     clearAcknowledgementTimer(connection);
+    clearHeartbeatTimers(connection);
     connection.socket = null;
     connection.acknowledged = false;
     connection.connecting = false;
     scheduleReconnect(connection, message, retryable);
+  };
+
+  replaceConnection = (connection, socket, message) => {
+    if (connection.socket !== socket) return;
+    input.reportEvent?.("connection_replaced", {
+      target: connection.target,
+      reason: message,
+      activeOperationCount: connection.operations.size,
+    });
+    clearAcknowledgementTimer(connection);
+    clearHeartbeatTimers(connection);
+    connection.socket = null;
+    connection.acknowledged = false;
+    connection.connecting = false;
+    connection.generation += 1;
+    try {
+      if (socket.readyState < WebSocket.CLOSING) socket.close(4408, message.slice(0, 120));
+    } catch {
+      // Local invalidation and reconnect scheduling are sufficient.
+    }
+    scheduleReconnect(connection, message, true);
   };
 
   const connect = async (connection: SharedConnection): Promise<void> => {
@@ -250,6 +316,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       };
       socket.onmessage = (event) => {
         if (connection.socket !== socket || generation !== connection.generation || typeof event.data !== "string") return;
+        recordActivity(connection, socket);
         let message: Record<string, unknown>;
         try {
           message = asRecord(JSON.parse(event.data));
@@ -269,6 +336,12 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
           clearAcknowledgementTimer(connection);
           connection.connecting = false;
           connection.acknowledged = true;
+          input.reportEvent?.("connection_open", {
+            target: connection.target,
+            generation: connection.generation,
+            activeOperationCount: connection.operations.size,
+          });
+          recordActivity(connection, socket);
           for (const operation of connection.operations.values()) sendOperation(connection, operation);
           return;
         }
@@ -292,20 +365,28 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
           }));
           removeOperation(connection, operation, "failed", false);
         } else if (type === "complete") {
-          if (!operation.persistent) {
+          if (operation.persistent) {
+            replaceConnection(connection, socket, "GraphQL subscription completed unexpectedly.");
+          } else {
             safeCallback(() => operation.onError({
               message: "The GraphQL WebSocket operation completed without returning data.",
               retryable: false,
             }));
+            removeOperation(connection, operation, "closed", false);
           }
-          removeOperation(connection, operation, "closed", false);
         }
       };
       socket.onerror = () => {
-        // The close event owns reconnect and failure handling.
+        replaceConnection(connection, socket, "GraphQL WebSocket reported a connection error.");
       };
       socket.onclose = (event) => {
         const retryable = event.code !== 4401 && event.code !== 4403;
+        input.reportEvent?.("connection_closed", {
+          target: connection.target,
+          code: event.code,
+          retryable,
+          activeOperationCount: connection.operations.size,
+        });
         endConnection(
           connection,
           socket,
@@ -335,6 +416,8 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       acknowledged: false,
       connecting: false,
       acknowledgementTimer: null,
+      heartbeatTimer: null,
+      heartbeatDeadlineTimer: null,
       reconnectTimer: null,
       operations: new Map(),
     };
@@ -461,11 +544,18 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
           return;
         }
         requestSignal.addEventListener("abort", abort, { once: true });
-        timer = setTimeout(() => settle(contractFailure({
-          code: "TIMEOUT",
-          message: "GraphQL WebSocket operation timed out.",
-          retryable: true,
-        })), request.timeoutMs ?? 30_000);
+        timer = setTimeout(() => {
+          const activeConnection = registered?.connection;
+          const activeSocket = activeConnection?.socket;
+          settle(contractFailure({
+            code: "TIMEOUT",
+            message: "GraphQL WebSocket operation timed out.",
+            retryable: true,
+          }));
+          if (activeConnection && activeSocket) {
+            replaceConnection(activeConnection, activeSocket, "GraphQL WebSocket operation timed out.");
+          }
+        }, request.timeoutMs ?? 30_000);
       });
     },
 
@@ -517,6 +607,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
     credentialGeneration += 1;
     for (const connection of connections.values()) {
       clearAcknowledgementTimer(connection);
+      clearHeartbeatTimers(connection);
       if (connection.reconnectTimer !== null) clearTimeout(connection.reconnectTimer);
       connection.reconnectTimer = null;
       const socket = connection.socket;
@@ -538,6 +629,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
     unsubscribeCredentialChanges();
     for (const connection of connections.values()) {
       clearAcknowledgementTimer(connection);
+      clearHeartbeatTimers(connection);
       if (connection.reconnectTimer !== null) clearTimeout(connection.reconnectTimer);
       connection.reconnectTimer = null;
       const socket = connection.socket;

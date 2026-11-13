@@ -61,6 +61,14 @@ async function waitForMessages(socket: FakeWebSocket, type: string, count: numbe
   assert.fail(`Expected ${count} ${type} WebSocket messages.`);
 }
 
+async function waitForSocketCount(count: number): Promise<FakeWebSocket[]> {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (FakeWebSocket.instances.length >= count) return FakeWebSocket.instances;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  assert.fail(`Expected ${count} WebSocket connections.`);
+}
+
 function createTestGraphqlTransport(signal: AbortSignal) {
   return createShellGraphqlTransport({
     signal,
@@ -147,6 +155,7 @@ test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket
     socket.message({ type: "ping", payload: { at: 1 } });
     assert.deepEqual(JSON.parse(socket.sent.at(-1) ?? "{}"), { type: "pong", payload: { at: 1 } });
     if (result.ok) await result.value.close("test-complete");
+    controller.abort();
   } finally {
     Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
   }
@@ -355,6 +364,100 @@ test("reconnects shared subscriptions when the authenticated identity changes", 
     secondSocket.message({ type: "connection_ack" });
     await waitForMessages(secondSocket, "subscribe", 1);
     assert.equal(FakeWebSocket.instances.length, 2);
+
+    if (subscription.ok) await subscription.value.close("test-complete");
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
+test("replaces a half-open socket when an operation times out", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    const transport = createTestGraphqlTransport(controller.signal);
+    const subscription = await transport.subscribe({
+      target: "platform-graphql",
+      operationName: "LiveStatus",
+      document: "subscription LiveStatus { status { id state } }",
+      reconnect: { maxAttempts: 2, initialBackoffMs: 1, maxBackoffMs: 1 },
+      onData: () => undefined,
+    });
+    assert.equal(subscription.ok, true);
+    const requestPromise = transport.execute({
+      target: "platform-graphql",
+      operationName: "LoadSummary",
+      document: "query LoadSummary { summary { count } }",
+      timeoutMs: 5,
+    });
+    await Promise.resolve();
+    const firstSocket = FakeWebSocket.instances[0];
+    assert.ok(firstSocket);
+    firstSocket.open();
+    firstSocket.message({ type: "connection_ack" });
+    await waitForMessages(firstSocket, "subscribe", 2);
+
+    const request = await requestPromise;
+    assert.equal(request.ok, false);
+    if (!request.ok) assert.equal(request.error.code, "TIMEOUT");
+    const sockets = await waitForSocketCount(2);
+    assert.equal(firstSocket.readyState, FakeWebSocket.CLOSED);
+    sockets[1].open();
+    sockets[1].message({ type: "connection_ack" });
+    await waitForMessages(sockets[1], "subscribe", 1);
+
+    if (subscription.ok) await subscription.value.close("test-complete");
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
+test("replaces a silent socket when its health check is unanswered", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    const transport = createShellGraphqlTransport({
+      signal: controller.signal,
+      http: { async request() { throw new Error("HTTP must not be used."); } },
+      resolveWebSocketUrl: () => "wss://example.test/graphql",
+      resolveAccessToken: async () => "shell-owned-token",
+      subscribeCredentialChanges: () => () => undefined,
+      healthCheck: { intervalMs: 2, timeoutMs: 2 },
+    });
+    const subscription = await transport.subscribe({
+      target: "platform-graphql",
+      operationName: "LiveStatus",
+      document: "subscription LiveStatus { status { id state } }",
+      reconnect: { maxAttempts: 2, initialBackoffMs: 1, maxBackoffMs: 1 },
+      onData: () => undefined,
+    });
+    assert.equal(subscription.ok, true);
+    await Promise.resolve();
+    const firstSocket = FakeWebSocket.instances[0];
+    assert.ok(firstSocket);
+    firstSocket.open();
+    firstSocket.message({ type: "connection_ack" });
+    await waitForMessages(firstSocket, "subscribe", 1);
+
+    const sockets = await waitForSocketCount(2);
+    assert.equal(firstSocket.readyState, FakeWebSocket.CLOSED);
+    assert.ok(sockets[0].sent.some((message) => JSON.parse(message).type === "ping"));
 
     if (subscription.ok) await subscription.value.close("test-complete");
     controller.abort();

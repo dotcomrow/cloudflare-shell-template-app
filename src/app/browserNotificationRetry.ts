@@ -1,16 +1,19 @@
 export const BROWSER_SUBSCRIPTION_RETRY_BASE_MS = 15_000;
 export const BROWSER_SUBSCRIPTION_RETRY_MAX_MS = 5 * 60_000;
 export const BROWSER_SUBSCRIPTION_RETRY_AFTER_MAX_MS = 15 * 60_000;
+export const BROWSER_SUBSCRIPTION_OWNERSHIP_STALE_ERROR_CODE = "browser_subscription_ownership_stale";
 
 export class BrowserNotificationRequestError extends Error {
   readonly status: number;
   readonly retryAfterMs?: number;
+  readonly code?: string;
 
-  constructor(message: string, status: number, retryAfterMs?: number) {
+  constructor(message: string, status: number, retryAfterMs?: number, code?: string) {
     super(message);
     this.name = "BrowserNotificationRequestError";
     this.status = status;
     this.retryAfterMs = retryAfterMs;
+    this.code = code;
   }
 }
 
@@ -146,8 +149,17 @@ export function browserSubscriptionRecoveryAction(input: {
 export function shouldReplaceBrowserSubscriptionAfterRegistrationFailure(input: {
   message: string;
   status?: number;
+  code?: string;
+  explicit: boolean;
 }): boolean {
   const message = input.message.trim().toLowerCase();
+  if (
+    input.explicit
+    && input.status === 403
+    && input.code === BROWSER_SUBSCRIPTION_OWNERSHIP_STALE_ERROR_CODE
+  ) {
+    return true;
+  }
   if (input.status !== undefined && input.status !== 409) return false;
   return message.includes("already registered")
     || message.includes("conflicts with another active browser endpoint")

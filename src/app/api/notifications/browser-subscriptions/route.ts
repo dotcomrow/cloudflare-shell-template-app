@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
+import { BROWSER_SUBSCRIPTION_OWNERSHIP_STALE_ERROR_CODE } from "../../../browserNotificationRetry";
 import {
   errorResponse,
   jsonResponse,
@@ -201,6 +202,13 @@ export async function POST(request: NextRequest): Promise<Response> {
     return response;
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
+    if (/Upstream HTTP 403\b/i.test(message)) {
+      return jsonResponse({
+        ok: false,
+        code: BROWSER_SUBSCRIPTION_OWNERSHIP_STALE_ERROR_CODE,
+        error: "This browser subscription no longer has a matching ownership proof. Subscribe again to replace it.",
+      }, { status: 403 });
+    }
     if (/Upstream HTTP 409\b/i.test(message)) {
       return errorResponse(
         new Error("This browser subscription conflicts with another active browser endpoint. Reset browser notifications and try again."),

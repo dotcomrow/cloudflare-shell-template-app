@@ -724,10 +724,10 @@ async function requestJson<TResponse>(url: string, init?: RequestInit): Promise<
     },
   });
   const responseText = await response.text();
-  let payload: (GraphQlEnvelope<TResponse> & { error?: string }) | Record<string, never> = {};
+  let payload: (GraphQlEnvelope<TResponse> & { error?: string; code?: string }) | Record<string, never> = {};
   if (responseText.trim()) {
     try {
-      payload = JSON.parse(responseText) as GraphQlEnvelope<TResponse> & { error?: string };
+      payload = JSON.parse(responseText) as GraphQlEnvelope<TResponse> & { error?: string; code?: string };
     } catch (error) {
       if (!response.ok) {
         throw new BrowserNotificationRequestError(
@@ -744,6 +744,7 @@ async function requestJson<TResponse>(url: string, init?: RequestInit): Promise<
       payload.error || `Request failed with HTTP ${response.status}.`,
       response.status,
       parseRetryAfterMs(response.headers.get("retry-after")),
+      asString(payload.code) || undefined,
     );
   }
   if (payload.errors?.length) {
@@ -1381,6 +1382,8 @@ export default function ShellBrowserNotifications({
         if (!shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
           message: error instanceof Error ? error.message : String(error),
           status: error instanceof BrowserNotificationRequestError ? error.status : undefined,
+          code: error instanceof BrowserNotificationRequestError ? error.code : undefined,
+          explicit: requestPermission,
         })) {
           throw error;
         }

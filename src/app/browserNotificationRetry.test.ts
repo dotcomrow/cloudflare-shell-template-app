@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   BROWSER_SUBSCRIPTION_RETRY_AFTER_MAX_MS,
   BROWSER_SUBSCRIPTION_RETRY_MAX_MS,
+  BROWSER_SUBSCRIPTION_OWNERSHIP_STALE_ERROR_CODE,
   backendStatusRequiresBrowserSubscriptionRenewal,
   browserSubscriptionRegistrationEmail,
   browserSubscriptionRecoveryAction,
@@ -186,14 +187,42 @@ test("replaces a browser subscription only for a proven endpoint conflict", () =
   assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
     message: "This browser subscription conflicts with another active browser endpoint.",
     status: 409,
+    explicit: false,
   }), true);
   assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
     message: "Browser subscription ownership proof does not match this browser.",
     status: 403,
+    explicit: true,
   }), false);
   assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
     message: "Internal error",
     status: 500,
+    explicit: true,
+  }), false);
+});
+
+test("replaces a stale ownership subscription only after an explicit subscribe action", () => {
+  const staleOwnershipFailure = {
+    message: "This browser subscription no longer has a matching ownership proof.",
+    status: 403,
+    code: BROWSER_SUBSCRIPTION_OWNERSHIP_STALE_ERROR_CODE,
+  };
+  assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
+    ...staleOwnershipFailure,
+    explicit: true,
+  }), true);
+  assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
+    ...staleOwnershipFailure,
+    explicit: false,
+  }), false);
+});
+
+test("does not rotate subscriptions for unrelated explicit 403 responses", () => {
+  assert.equal(shouldReplaceBrowserSubscriptionAfterRegistrationFailure({
+    message: "Forbidden",
+    status: 403,
+    code: "forbidden",
+    explicit: true,
   }), false);
 });
 

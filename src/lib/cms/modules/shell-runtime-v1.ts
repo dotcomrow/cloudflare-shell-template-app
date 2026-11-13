@@ -17,7 +17,6 @@ import type {
   ContractResult,
   DeviceSnapshot,
   EventEnvelope,
-  GraphqlResponse,
   HttpBody,
   HttpRequest,
   HttpResponse,
@@ -63,6 +62,7 @@ import {
   parseShellRealtimeCapabilityPolicy,
   shellRealtimeSupported,
 } from "./shell-realtime-service";
+import { createShellGraphqlTransport } from "./shell-graphql-transport";
 import {
   createShellOperationService,
   parseShellOperationsCapabilityPolicy,
@@ -1034,38 +1034,12 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       }
     },
   };
-  const graphql: ShellServices["graphql"] = {
-      async execute<TData extends JsonValue = JsonValue, TVariables extends JsonObject = JsonObject>(request: {
-        target: string;
-        document: string;
-        operationName?: string;
-        variables?: TVariables;
-        idempotencyKey?: string;
-        cacheMode?: "default" | "bypass" | "refresh";
-        signal?: AbortSignal;
-        timeoutMs?: number;
-        correlationId?: string;
-      }): Promise<ContractResult<GraphqlResponse<TData>>> {
-        const result = await http.request<GraphqlResponse<TData>>({
-          target: request.target,
-          path: "",
-          method: "POST",
-          headers: { accept: "application/json", "content-type": "application/json" },
-          body: {
-            query: request.document,
-            ...(request.operationName ? { operationName: request.operationName } : {}),
-            variables: request.variables ?? {},
-          },
-          idempotencyKey: request.idempotencyKey,
-          cacheMode: request.cacheMode,
-          signal: request.signal,
-          timeoutMs: request.timeoutMs,
-          correlationId: request.correlationId,
-        });
-        if (!result.ok) return result;
-        return contractSuccess({ ...result.value.data, fromCache: result.value.fromCache }, result.correlationId);
-      },
-  };
+  const graphql = createShellGraphqlTransport({
+    signal: input.signal,
+    http,
+    resolveWebSocketUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
+    resolveAccessToken: targetAccessToken,
+  });
   const root = rootElement();
   const identity = parseCacheIdentity(asString(root?.dataset.cacheKey, input.environment.cacheKey));
   const appId = asString(root?.dataset.appId, identity.appId);

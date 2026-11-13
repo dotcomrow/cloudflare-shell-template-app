@@ -78,6 +78,8 @@ export interface GraphqlRequest<TVariables extends JsonObject = JsonObject> exte
   variables?: TVariables;
   idempotencyKey?: string;
   cacheMode?: "default" | "bypass" | "refresh";
+  /** Execute through the shell-owned shared GraphQL WebSocket when requested. */
+  transport?: "http" | "websocket";
 }
 
 export interface GraphqlResponse<TData extends JsonValue = JsonValue> {

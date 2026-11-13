@@ -7,6 +7,7 @@ import {
   parseShellRealtimeCapabilityPolicy,
   shellRealtimeSupported,
 } from "./shell-realtime-service";
+import { createShellGraphqlTransport } from "./shell-graphql-transport";
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -47,6 +48,17 @@ class FakeWebSocket {
   message(value: unknown): void {
     this.onmessage?.({ data: JSON.stringify(value) });
   }
+}
+
+async function waitForMessages(socket: FakeWebSocket, type: string, count: number): Promise<Record<string, unknown>[]> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const messages = socket.sent
+      .map((message) => JSON.parse(message) as Record<string, unknown>)
+      .filter((message) => message.type === type);
+    if (messages.length >= count) return messages;
+    await Promise.resolve();
+  }
+  assert.fail(`Expected ${count} ${type} WebSocket messages.`);
 }
 
 test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket", async () => {
@@ -163,4 +175,63 @@ test("durable operation subscriptions do not poll while opening a healthy socket
   );
   assert.doesNotMatch(watchDocumentSource, /request_payload|response_payload/);
   assert.match(watchDocumentSource, /operation_type: \{_in: \$operationTypes\}/);
+});
+
+test("reuses one authenticated GraphQL WebSocket for request-response operations", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    let httpCalls = 0;
+    const service = createShellGraphqlTransport({
+      signal: controller.signal,
+      http: {
+        async request() {
+          httpCalls += 1;
+          throw new Error("HTTP must not be used for a WebSocket request.");
+        },
+      },
+      resolveWebSocketUrl: () => "wss://example.test/graphql",
+      resolveAccessToken: async () => "shell-owned-token",
+    });
+
+    const firstPromise = service.execute({
+      target: "platform-graphql",
+      transport: "websocket",
+      operationName: "RefreshData",
+      document: "query RefreshData { first }",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    const socket = FakeWebSocket.instances[0];
+    assert.ok(socket);
+    socket.open();
+    socket.message({ type: "connection_ack" });
+    const [firstRequest] = await waitForMessages(socket, "subscribe", 1);
+    socket.message({ type: "next", id: firstRequest.id, payload: { data: { first: true } } });
+    const first = await firstPromise;
+    assert.equal(first.ok, true);
+
+    const secondPromise = service.execute({
+      target: "platform-graphql",
+      transport: "websocket",
+      operationName: "RefreshData",
+      document: "query RefreshData { second }",
+    });
+    const [, secondRequest] = await waitForMessages(socket, "subscribe", 2);
+    socket.message({ type: "next", id: secondRequest.id, payload: { data: { second: true } } });
+    const second = await secondPromise;
+    assert.equal(second.ok, true);
+    assert.equal(FakeWebSocket.instances.length, 1);
+    assert.equal(httpCalls, 0);
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
 });

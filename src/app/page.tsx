@@ -35,8 +35,11 @@ import ShellToastHost from "./ShellToastHost";
 import ShellUpdateToast from "./ShellUpdateToast";
 import ThemeModeSelector from "./ThemeModeSelector";
 import { renderServerRenderedSections } from "@lib/cms/server-rendered-section";
-import { SSR_ACCESS_TOKEN_COOKIE_NAME } from "@lib/auth/ssr-token-cookie";
-import { deserializeSsrAccessTokenCookieValue } from "@lib/auth/ssr-token-cookie.server";
+import {
+  SSR_ACCESS_TOKEN_COOKIE_CHUNK_NAMES,
+  SSR_ACCESS_TOKEN_COOKIE_NAME,
+} from "@lib/auth/ssr-token-cookie";
+import { deserializeSsrAccessTokenCookieValues } from "@lib/auth/ssr-token-cookie.server";
 import {
   buildAppleSplashBootstrapScript,
   buildAppleStartupImages,
@@ -66,8 +69,11 @@ function resolveBearerAuthorization(value: string | null): string | undefined {
   return normalized && /^Bearer\s+\S+$/i.test(normalized) ? normalized : undefined;
 }
 
-function resolveCookieBearerAuthorization(value: string | undefined): string | undefined {
-  const token = deserializeSsrAccessTokenCookieValue(value);
+function resolveCookieBearerAuthorization(
+  chunkValues: ReadonlyArray<string | undefined>,
+  legacyValue: string | undefined,
+): string | undefined {
+  const token = deserializeSsrAccessTokenCookieValues(chunkValues, legacyValue);
   return token ? `Bearer ${token}` : undefined;
 }
 
@@ -1838,6 +1844,7 @@ export default async function HomePage(props: PageProps) {
   const authorization =
     resolveBearerAuthorization(requestHeaders.get("authorization"))
     ?? resolveCookieBearerAuthorization(
+      SSR_ACCESS_TOKEN_COOKIE_CHUNK_NAMES.map((name) => requestCookies.get(name)?.value),
       requestCookies.get(SSR_ACCESS_TOKEN_COOKIE_NAME)?.value,
     );
   const requestRenderedHtml = await renderRequestContextTemplates(

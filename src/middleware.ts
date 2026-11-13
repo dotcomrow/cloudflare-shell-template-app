@@ -12,7 +12,7 @@ import {
   DEFAULT_RELEASE_CHANNEL,
 } from "./lib/cms/directus/constants";
 import type { D1Database } from "./lib/cms/directus/types";
-import { SSR_ACCESS_TOKEN_COOKIE_NAME } from "./lib/auth/ssr-token-cookie";
+import { SSR_ACCESS_TOKEN_COOKIE_NAMES } from "./lib/auth/ssr-token-cookie";
 
 const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const DEFAULT_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -378,7 +378,7 @@ export async function middleware(request: NextRequest) {
 
   if (
     request.headers.has("authorization")
-    || request.cookies.has(SSR_ACCESS_TOKEN_COOKIE_NAME)
+    || SSR_ACCESS_TOKEN_COOKIE_NAMES.some((name) => request.cookies.has(name))
   ) {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
     appendVaryHeader(response, "Authorization");

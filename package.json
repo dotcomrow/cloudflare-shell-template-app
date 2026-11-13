@@ -21,7 +21,7 @@
     "test:shell-updates": "node --test src/lib/cms/modules/shell-update-policy.test.mjs",
     "test:release-metadata": "node --test scripts/generate-release-metadata.test.mjs",
     "test:cms-page-block-scope": "esbuild src/lib/cms/directus/page-block-filter.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-cms-page-block-filter.test.mjs && node --test /tmp/suncoast-cms-page-block-filter.test.mjs",
-    "test:ssr-token-cookie": "esbuild src/lib/auth/ssr-token-cookie.server.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-ssr-token-cookie.test.mjs && node --test /tmp/suncoast-ssr-token-cookie.test.mjs",
+    "test:ssr-token-cookie": "esbuild src/lib/auth/ssr-token-cookie.server.test.ts --bundle --platform=node --format=cjs --outfile=/tmp/suncoast-ssr-token-cookie.test.cjs && node --test /tmp/suncoast-ssr-token-cookie.test.cjs",
     "diagnose:hydration": "node scripts/diagnose-hydration-page.mjs",
     "prelint": "npm run contract:build",
     "lint": "eslint . --ext .js,.jsx,.ts,.tsx",

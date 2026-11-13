@@ -177,8 +177,8 @@ uses `module_key: server-rendered-section` and supports these props:
 - If the incoming page request contains a valid `Authorization: Bearer ...`
   header, the shell forwards that exact header to every server-render source.
   The browser auth runtime also mirrors its active access token into a secure,
-  HttpOnly, same-origin SSR cookie so subsequent document requests can use it
-  server-side. Logout clears that cookie. Without either token source, the shell
+  bounded HttpOnly, same-origin SSR cookie chunks so subsequent document requests
+  can use it server-side. Logout clears those cookies. Without either token source, the shell
   removes/omits `Authorization`.
 - Authenticated page responses are always `no-store` and vary on
   `Authorization`; the token is never included in template context or POST

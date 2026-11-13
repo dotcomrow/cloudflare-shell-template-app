@@ -2,17 +2,18 @@ import { Buffer } from "node:buffer";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import {
+  SSR_ACCESS_TOKEN_COOKIE_CHUNK_NAMES,
   SSR_ACCESS_TOKEN_COOKIE_NAME,
+  SSR_ACCESS_TOKEN_MAX_LENGTH,
   SSR_ACCESS_TOKEN_SYNC_HEADER,
 } from "@lib/auth/ssr-token-cookie";
-import { serializeSsrAccessTokenCookieValue } from "@lib/auth/ssr-token-cookie.server";
+import { serializeSsrAccessTokenCookieValues } from "@lib/auth/ssr-token-cookie.server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const DEFAULT_MAX_AGE_SECONDS = 60 * 60;
 const MAX_MAX_AGE_SECONDS = 24 * 60 * 60;
-const MAX_TOKEN_LENGTH = 6_000;
 
 function sameOriginRequest(request: NextRequest): boolean {
   const origin = request.headers.get("origin")?.trim();
@@ -64,14 +65,26 @@ function tokenMaxAgeSeconds(token: string): number {
 function responseWithTokenCookie(token?: string): NextResponse {
   const response = NextResponse.json({ ok: true });
   response.headers.set("Cache-Control", "no-store");
-  response.cookies.set({
-    name: SSR_ACCESS_TOKEN_COOKIE_NAME,
-    value: token ? serializeSsrAccessTokenCookieValue(token) : "",
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: token ? tokenMaxAgeSeconds(token) : 0,
+  const chunkValues = token ? serializeSsrAccessTokenCookieValues(token) : [];
+  const maxAge = token ? tokenMaxAgeSeconds(token) : 0;
+  const setCookie = (name: string, value: string, cookieMaxAge: number) => {
+    response.cookies.set({
+      name,
+      value,
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: cookieMaxAge,
+    });
+  };
+
+  // Clear the former single-cookie format during rollout, then set or clear
+  // every bounded chunk so a shorter refreshed token cannot retain stale data.
+  setCookie(SSR_ACCESS_TOKEN_COOKIE_NAME, "", 0);
+  SSR_ACCESS_TOKEN_COOKIE_CHUNK_NAMES.forEach((name, index) => {
+    const value = chunkValues[index] ?? "";
+    setCookie(name, value, value ? maxAge : 0);
   });
   return response;
 }
@@ -81,7 +94,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
   }
   const token = bearerToken(request);
-  if (!token || token.length > MAX_TOKEN_LENGTH) {
+  if (!token || token.length > SSR_ACCESS_TOKEN_MAX_LENGTH) {
     return NextResponse.json({ ok: false, error: "A valid bearer token is required." }, { status: 400 });
   }
   return responseWithTokenCookie(token);

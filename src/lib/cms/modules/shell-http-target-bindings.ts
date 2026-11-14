@@ -8,6 +8,8 @@ export type ResolvedShellHttpTargetBindings = {
   credentialModes: Record<string, ShellHttpCredentialMode>;
 };
 
+export type ShellHttpQuery = Record<string, string | number | boolean | null | undefined>;
+
 const TARGET_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]+$/;
 const CREDENTIAL_MODES = new Set<ShellHttpCredentialMode>([
   "session",
@@ -69,4 +71,26 @@ export function resolveShellHttpTargetBindings(
   }
 
   return { targets, credentialModes };
+}
+
+/** Joins a request path to either an absolute core target or a same-origin application binding. */
+export function buildShellHttpTargetUrl(
+  baseUrl: string,
+  path: string,
+  query: ShellHttpQuery | undefined,
+  shellOrigin: string,
+): string {
+  const normalizedBase = baseUrl.trim();
+  if (!normalizedBase) return "";
+  const absoluteBase = new URL(
+    normalizedBase.endsWith("/") ? normalizedBase : `${normalizedBase}/`,
+    shellOrigin,
+  );
+  const url = path.trim()
+    ? new URL(path.replace(/^\/+/, ""), absoluteBase)
+    : new URL(normalizedBase, shellOrigin);
+  for (const [key, value] of Object.entries(query ?? {})) {
+    if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+  }
+  return url.toString();
 }

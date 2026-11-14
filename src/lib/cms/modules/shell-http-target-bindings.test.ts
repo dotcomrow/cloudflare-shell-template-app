@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveShellHttpTargetBindings } from "./shell-http-target-bindings";
+import { buildShellHttpTargetUrl, resolveShellHttpTargetBindings } from "./shell-http-target-bindings";
 
 test("resolves only declared same-origin named targets", () => {
   const resolved = resolveShellHttpTargetBindings({
@@ -40,4 +40,18 @@ test("falls back to the session credential mode for unknown modes", () => {
     targetBindings: { service: { baseUrl: "/service", credentialMode: "custom-secret" } },
   });
   assert.equal(resolved.credentialModes.service, "session");
+});
+
+test("joins same-origin base paths without dropping the application prefix", () => {
+  assert.equal(
+    buildShellHttpTargetUrl("/research", "/v1/workspaces", { limit: 25, archived: false }, "https://research.suncoast.systems"),
+    "https://research.suncoast.systems/research/v1/workspaces?limit=25&archived=false",
+  );
+});
+
+test("continues to support absolute core targets", () => {
+  assert.equal(
+    buildShellHttpTargetUrl("https://registry.suncoast.systems/api", "modules/current", undefined, "https://research.suncoast.systems"),
+    "https://registry.suncoast.systems/api/modules/current",
+  );
 });

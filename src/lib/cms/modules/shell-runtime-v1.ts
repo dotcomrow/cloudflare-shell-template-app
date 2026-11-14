@@ -73,6 +73,7 @@ import {
   setShellDirtyState,
 } from "./shell-dirty-state";
 import { createShellToastService } from "./shell-toast-service";
+import { buildShellHttpTargetUrl } from "./shell-http-target-bindings";
 import type { ShellHttpCredentialMode } from "./shell-http-target-bindings";
 
 type LegacyEnvironment = {
@@ -371,22 +372,6 @@ function targetWebSocketUrl(
   }
 }
 
-function requestUrl(baseUrl: string, path: string, query?: HttpRequest["query"]): string {
-  const normalizedBase = baseUrl.trim();
-  if (!normalizedBase) return "";
-  let url: URL;
-  if (!path.trim()) {
-    url = new URL(normalizedBase, window.location.origin);
-  } else {
-    const base = normalizedBase.endsWith("/") ? normalizedBase : `${normalizedBase}/`;
-    url = new URL(path.replace(/^\/+/, ""), base);
-  }
-  for (const [key, value] of Object.entries(query ?? {})) {
-    if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
-  }
-  return url.toString();
-}
-
 function linkedSignal(runtimeSignal: AbortSignal, options?: ContractCallOptions): {
   signal: AbortSignal;
   dispose(): void;
@@ -600,7 +585,7 @@ function createHttpService(
       if (!baseUrl) {
         return failure("NOT_FOUND", `Unknown or unconfigured HTTP target: ${request.target}`);
       }
-      const url = requestUrl(baseUrl, request.path, request.query);
+      const url = buildShellHttpTargetUrl(baseUrl, request.path, request.query, window.location.origin);
       const linked = linkedSignal(runtimeSignal, request);
       try {
         const baseHeaders = new Headers(request.headers);

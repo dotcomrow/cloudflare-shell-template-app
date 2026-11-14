@@ -10,12 +10,12 @@ test("scopes page blocks by page id when applications share a route", () => {
       slug: "home",
       useSlugFilter: true,
     },
-    "research-page-id",
+    "application-page-id",
   );
 
   assert.deepEqual(filter, {
     _and: [
-      { page_id: { _eq: "research-page-id" } },
+      { page_id: { _eq: "application-page-id" } },
       { site_key: { _eq: "external" } },
       { release_channel: { _eq: "prod" } },
       { page_slug: { _eq: "home" } },

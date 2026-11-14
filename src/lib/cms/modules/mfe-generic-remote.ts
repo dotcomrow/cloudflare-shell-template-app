@@ -18,6 +18,7 @@ import {
   summarizeUrlForLog,
 } from "@lib/cms/logging";
 import { registerMfeBuildInfo } from "@lib/telemetry/mfe-runtime";
+import { resolveShellHttpTargetBindings } from "./shell-http-target-bindings";
 
 type PublishChannel = "preview" | "prod";
 
@@ -1102,47 +1103,36 @@ function buildRemoteModuleProps(props: GenericRemoteProps): CmsModuleProps {
   });
 }
 
-function resolveVmStatisticsTarget(props: CmsModuleProps): string {
-  const source = asRecord(props);
-  const properties = asRecord(source.properties);
-  const configKeys = [
-    "vmStats",
-    "vm_stats",
-    "vmStatsConfig",
-    "vm_stats_config",
-    "vmStatsService",
-    "vm_stats_service",
-  ];
-  for (const parent of [source, properties]) {
-    for (const key of configKeys) {
-      const config = asRecord(parent[key]);
-      const baseUrl = asString(config.baseUrl) || asString(config.base_url);
-      if (baseUrl) return baseUrl;
-    }
-  }
-  return "/vm-stats";
-}
+const SHELL_RESERVED_HTTP_TARGETS = new Set([
+  "shell",
+  "platform-graphql",
+  "module-registry",
+  "auth-gateway",
+]);
 
 function createRemoteContractRuntime(
   context: CmsModuleMountContext,
   moduleProps: GenericRemoteProps,
-  resolvedProps: CmsModuleProps,
   moduleVersion: string,
   manifest?: ModuleManifestV1,
 ): ShellRuntimeV1 {
   const syncPolicy = manifest?.capabilities.find((capability) => capability.name === "sync")?.configuration;
   const operationsPolicy = manifest?.capabilities.find((capability) => capability.name === "operations")?.configuration;
   const realtimePolicy = manifest?.capabilities.find((capability) => capability.name === "realtime")?.configuration;
+  const httpConfiguration = manifest?.capabilities.find((capability) => capability.name === "http")?.configuration;
+  const declaredHttp = resolveShellHttpTargetBindings(httpConfiguration, SHELL_RESERVED_HTTP_TARGETS);
+  const targets: Record<string, string> = {
+    "module-registry": resolveRegistryBaseUrl(moduleProps),
+    ...declaredHttp.targets,
+  };
   return createShellRuntimeV1({
     moduleKey: moduleProps.registryKey,
     moduleVersion,
     instanceId: `${context.contractRuntime.module.instanceId}:${moduleProps.registryKey}`,
     signal: context.signal,
     environment: context.environment,
-    targets: {
-      "module-registry": resolveRegistryBaseUrl(moduleProps),
-      "vm-statistics": resolveVmStatisticsTarget(resolvedProps),
-    },
+    targets,
+    targetCredentialModes: declaredHttp.credentialModes,
     ...(syncPolicy ? { syncPolicy } : {}),
     ...(operationsPolicy ? { operationsPolicy } : {}),
     ...(realtimePolicy ? { realtimePolicy } : {}),
@@ -1248,7 +1238,6 @@ async function mountContractRemoteModule(
   const runtime = createRemoteContractRuntime(
     context,
     moduleProps,
-    remoteProps,
     publishedManifest.identity.version,
     publishedManifest,
   );

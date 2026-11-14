@@ -249,7 +249,7 @@ test("rejects unsafe offline and destructive durable operations", () => {
     type: "platform.application.delete",
     version: "1.0.0",
     description: "Deletes an application.",
-    handler: "platform-deploy",
+    handler: "generic-worker",
     operation: "application.delete",
     requestSchema: { uri: "./schemas/delete-request.schema.json" },
     resultSchema: { uri: "./schemas/delete-result.schema.json" },

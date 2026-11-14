@@ -73,6 +73,7 @@ import {
   setShellDirtyState,
 } from "./shell-dirty-state";
 import { createShellToastService } from "./shell-toast-service";
+import type { ShellHttpCredentialMode } from "./shell-http-target-bindings";
 
 type LegacyEnvironment = {
   cacheKey?: string;
@@ -92,6 +93,8 @@ export type CreateShellRuntimeV1Input = {
   environment: LegacyEnvironment;
   /** Host-resolved service targets available only to this module instance. */
   targets?: Record<string, string>;
+  /** Credential strategy for each host-resolved target. Defaults to the login session. */
+  targetCredentialModes?: Record<string, ShellHttpCredentialMode>;
   /** Manifest-declared synchronization limits and operation allowlist. */
   syncPolicy?: JsonObject;
   /** Manifest-declared durable server-operation routes, schemas, and safety limits. */
@@ -434,7 +437,7 @@ async function parseResponseBody(response: Response): Promise<unknown> {
   return text;
 }
 
-function isGraviteeUpstreamAuthenticationFailure(payload: unknown): boolean {
+function isUpstreamAuthenticationFailure(payload: unknown): boolean {
   const errors = asRecord(payload).errors;
   if (!Array.isArray(errors)) return false;
   return errors.some((rawError) => {
@@ -576,8 +579,10 @@ async function platformGraphqlAccessToken(
 async function targetAccessToken(
   target: string,
   signal: AbortSignal,
+  credentialModes?: Record<string, ShellHttpCredentialMode>,
 ): Promise<string> {
-  if (target === "platform-graphql") return platformGraphqlAccessToken(signal);
+  const mode = credentialModes?.[target] ?? (target === "platform-graphql" ? "platform-graphql" : "session");
+  if (mode === "platform-graphql") return platformGraphqlAccessToken(signal);
   const auth = getSuncoastAuth();
   await auth.ensureFreshToken(30);
   return auth.getAccessToken();
@@ -587,6 +592,7 @@ function createHttpService(
   runtimeSignal: AbortSignal,
   environment: LegacyEnvironment,
   targets?: Record<string, string>,
+  credentialModes?: Record<string, ShellHttpCredentialMode>,
 ): ShellServices["http"] {
   return {
     async request<T = JsonValue>(request: HttpRequest): Promise<ContractResult<HttpResponse<T>>> {
@@ -598,9 +604,7 @@ function createHttpService(
       const linked = linkedSignal(runtimeSignal, request);
       try {
         const baseHeaders = new Headers(request.headers);
-        if (request.target === "platform-graphql" || request.target === "vm-statistics") {
-          baseHeaders.delete("authorization");
-        }
+        baseHeaders.delete("authorization");
         if (request.idempotencyKey) baseHeaders.set("idempotency-key", request.idempotencyKey);
         if (request.cacheMode === "bypass" || request.cacheMode === "refresh") {
           baseHeaders.set("cache-control", "no-store");
@@ -619,12 +623,14 @@ function createHttpService(
           return { response, data: await parseResponseBody(response) };
         };
 
-        const accessToken = await targetAccessToken(request.target, linked.signal);
+        const credentialMode = credentialModes?.[request.target]
+          ?? (request.target === "platform-graphql" ? "platform-graphql" : "session");
+        const accessToken = await targetAccessToken(request.target, linked.signal, credentialModes);
         let attempt = await execute(accessToken);
         if (
-          request.target === "vm-statistics"
+          credentialMode === "session-then-platform-graphql"
           && attempt.response.status === 401
-          && isGraviteeUpstreamAuthenticationFailure(attempt.data)
+          && isUpstreamAuthenticationFailure(attempt.data)
         ) {
           const exchangedToken = await platformGraphqlAccessToken(linked.signal);
           if (exchangedToken && exchangedToken !== accessToken) {
@@ -931,7 +937,12 @@ function createNavigationService(runtimeSignal: AbortSignal): ShellServices["nav
 }
 
 function createServices(input: CreateShellRuntimeV1Input): ShellServices {
-  const http = createHttpService(input.signal, input.environment, input.targets);
+  const http = createHttpService(
+    input.signal,
+    input.environment,
+    input.targets,
+    input.targetCredentialModes,
+  );
   const unsubscribeCredentialCache = subscribeToAuthState((state) => {
     if (platformGraphqlCredentialCache?.sourceToken !== state.accessToken) {
       platformGraphqlCredentialCache = null;

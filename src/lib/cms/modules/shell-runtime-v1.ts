@@ -63,6 +63,7 @@ import {
   shellRealtimeSupported,
 } from "./shell-realtime-service";
 import { createShellGraphqlTransport } from "./shell-graphql-transport";
+import { registerSharedShellGraphqlTransport } from "./shared-shell-graphql-transport";
 import {
   createShellOperationService,
   parseShellOperationsCapabilityPolicy,
@@ -1057,6 +1058,11 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       });
     },
   });
+  const unregisterSharedGraphql = registerSharedShellGraphqlTransport(graphql, {
+    signal: input.signal,
+    priority: input.operationsPolicy || input.realtimePolicy ? 100 : 0,
+  });
+  input.signal.addEventListener("abort", unregisterSharedGraphql, { once: true });
   const root = rootElement();
   const identity = parseCacheIdentity(asString(root?.dataset.cacheKey, input.environment.cacheKey));
   const appId = asString(root?.dataset.appId, identity.appId);

@@ -260,6 +260,13 @@ function resolveRequestOrigin(requestHeaders: Headers): string {
 }
 
 function resolveRuntimeGraphqlWsUrl(httpUrl: string): string {
+  const proxyThroughShell = parseBooleanFlag(
+    process.env.APP_GRAPHQL_WS_SAME_ORIGIN_PROXY,
+    true,
+  );
+  if (proxyThroughShell) {
+    return toWebSocketUrl(httpUrl);
+  }
   const explicit = asNonEmptyString(process.env.APP_GRAPHQL_WS_URL);
   if (explicit) {
     return explicit;

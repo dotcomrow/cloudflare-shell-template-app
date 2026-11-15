@@ -1,9 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { JsonObject } from "@dotcomrow/shell-contract";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import { installBrowserNotificationRuntime } from "@lib/notifications/browser-runtime";
+import {
+  getSharedShellGraphqlTransport,
+  refreshSharedShellGraphqlConnectionContext,
+} from "@lib/cms/modules/shared-shell-graphql-transport";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
 import {
   BrowserNotificationRequestError,
@@ -134,10 +139,27 @@ const SERVICE_WORKER_UPDATE_TIMEOUT_MS = 8000;
 const SERVICE_WORKER_PREPARATION_RETRY_MS = 1000;
 const SERVICE_WORKER_PREPARATION_RETRY_MAX_MS = 15000;
 const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INITIAL_DELAY_MS = 5000;
-const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INTERVAL_MS = 60000;
+const BROWSER_SUBSCRIPTION_KEEP_ALIVE_INTERVAL_MS = 15 * 60_000;
+const BROWSER_SUBSCRIPTION_CHANGED_MESSAGE = "suncoast-shell:browser-subscription-changed";
 const BROWSER_SUBSCRIPTION_LOOKUP_RETRY_DELAYS_MS = [0, 250, 750] as const;
 const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
 const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
+const BROWSER_SUBSCRIPTION_GRAPHQL_TARGET = "platform-graphql";
+const BROWSER_SUBSCRIPTION_RESOLVE_OPERATION = `
+  mutation ShellBrowserSubscriptionResolve($input: json!) {
+    shellNotificationAction: gravitee_platform_notification_api_resolvebrowsersubscription(input: $input)
+  }
+`;
+const BROWSER_SUBSCRIPTION_RECONCILE_OPERATION = `
+  mutation ShellBrowserSubscriptionReconcile($input: json!) {
+    shellNotificationAction: gravitee_platform_notification_api_reconcilebrowsersubscription(input: $input)
+  }
+`;
+const BROWSER_SUBSCRIPTION_UPSERT_OPERATION = `
+  mutation ShellBrowserSubscriptionUpsert($input: json!) {
+    shellNotificationAction: gravitee_platform_notification_api_upsertbrowsersubscription(input: $input)
+  }
+`;
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
 const BROWSER_ID_COOKIE_NAME = "suncoast_browser_id";
 const BROWSER_ID_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
@@ -769,6 +791,38 @@ async function patchJson<TResponse>(url: string, body: Record<string, unknown>):
   });
 }
 
+async function requestBrowserSubscriptionActionOverSharedWebSocket<TResponse>(input: {
+  document: string;
+  operationName: string;
+  body: Record<string, unknown>;
+}): Promise<TResponse> {
+  const transport = getSharedShellGraphqlTransport();
+  if (!transport) {
+    throw new Error("The shared shell GraphQL WebSocket is not initialized.");
+  }
+  const result = await transport.execute({
+    target: BROWSER_SUBSCRIPTION_GRAPHQL_TARGET,
+    document: input.document,
+    operationName: input.operationName,
+    variables: { input: { body: input.body as JsonObject } },
+    cacheMode: "bypass",
+    timeoutMs: 15_000,
+    transport: "websocket",
+  });
+  if (!result.ok) {
+    throw new Error(result.error.message);
+  }
+  if (result.value.errors?.length) {
+    throw new Error(result.value.errors.map((entry) => entry.message).filter(Boolean).join("; "));
+  }
+  const data = asRecord(result.value.data) ?? {};
+  const payload = data.shellNotificationAction;
+  if (payload === undefined || payload === null) {
+    throw new Error("The browser subscription WebSocket action returned an empty response.");
+  }
+  return payload as TResponse;
+}
+
 function isMissingBrowserSubscriptionError(error: unknown): boolean {
   return error instanceof BrowserNotificationRequestError && error.status === 404;
 }
@@ -1031,14 +1085,38 @@ export default function ShellBrowserNotifications({
   const hydrateNotificationLinkSettings = useCallback(async (
     browserPush: BrowserPushState,
     user: NotificationUserHint,
+    allowWebSocket = true,
   ): Promise<BrowserPushState | null> => {
     if (!browserPush.subscription_id || !browserPush.browser_installation_id) {
       return null;
     }
-    const response = await requestJson<unknown>(browserSubscriptionDetailsEndpoint(
-      browserPush.subscription_id,
-      browserPush.browser_installation_id,
-    ));
+    let response: unknown;
+    let webSocketAttempted = false;
+    if (allowWebSocket && authState.accessToken && getSharedShellGraphqlTransport()) {
+      webSocketAttempted = true;
+      try {
+        response = await requestBrowserSubscriptionActionOverSharedWebSocket<unknown>({
+          document: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
+          operationName: "ShellBrowserSubscriptionResolve",
+          body: {
+            browser_subscription_id: browserPush.subscription_id,
+            browser_installation_id: browserPush.browser_installation_id,
+          },
+        });
+      } catch (error) {
+        console.warn(
+          "[suncoast-shell] browser subscription WebSocket resolve failed; using same-origin fallback",
+          error instanceof Error ? error.message : error,
+        );
+      }
+    }
+    if (response === undefined) {
+      response = await requestJson<unknown>(browserSubscriptionDetailsEndpoint(
+        browserPush.subscription_id,
+        browserPush.browser_installation_id,
+      ));
+      if (webSocketAttempted) refreshSharedShellGraphqlConnectionContext();
+    }
     const envelope = asRecord(response) ?? {};
     const body = asRecord(envelope.body) ?? envelope;
     const notificationLink = asRecord(body.notification_link);
@@ -1071,7 +1149,7 @@ export default function ShellBrowserNotifications({
         browserPush.routine_notifications_enabled,
       ),
     };
-  }, [authState.isAuthenticated, publishNotificationLinkSettings]);
+  }, [authState.accessToken, authState.isAuthenticated, publishNotificationLinkSettings]);
 
   const loadPublicKey = useCallback(async (): Promise<string> => {
     if (!publicKeyPromiseRef.current) {
@@ -1143,20 +1221,44 @@ export default function ShellBrowserNotifications({
       registeredBrowserPush.browser_installation_id,
       authState.isAuthenticated,
     );
-    const response = await postJson<unknown>(
-      BROWSER_SUBSCRIPTION_ENDPOINT,
-      buildBrowserCapabilityPayload(
-        registeredBrowserPush,
-        user,
-        !authState.accessToken,
-        linkSettings,
-        {
-          endpoint,
-          expirationTime: subscriptionJson.expirationTime ?? null,
-          keys,
-        },
-      ),
+    const payload = buildBrowserCapabilityPayload(
+      registeredBrowserPush,
+      user,
+      !authState.accessToken,
+      linkSettings,
+      {
+        endpoint,
+        expirationTime: subscriptionJson.expirationTime ?? null,
+        keys,
+      },
     );
+    let response: unknown;
+    let webSocketAttempted = false;
+    if (
+      authState.accessToken
+      && registeredBrowserPush.subscription_id
+      && getSharedShellGraphqlTransport()
+    ) {
+      webSocketAttempted = true;
+      try {
+        response = await requestBrowserSubscriptionActionOverSharedWebSocket<unknown>({
+          document: BROWSER_SUBSCRIPTION_UPSERT_OPERATION,
+          operationName: "ShellBrowserSubscriptionUpsert",
+          body: payload,
+        });
+      } catch (error) {
+        console.warn(
+          "[suncoast-shell] browser subscription WebSocket upsert failed; using same-origin fallback",
+          error instanceof Error ? error.message : error,
+        );
+      }
+    }
+    if (response === undefined) {
+      response = await postJson<unknown>(BROWSER_SUBSCRIPTION_ENDPOINT, payload);
+      if (webSocketAttempted || registeredBrowserPush.subscription_id === null) {
+        refreshSharedShellGraphqlConnectionContext();
+      }
+    }
     const envelope = asRecord(response) ?? {};
     const body = asRecord(envelope.body) ?? envelope;
     if (body.ok === false) {
@@ -1498,27 +1600,37 @@ export default function ShellBrowserNotifications({
 
       const user = readUserHint(authState);
       const currentBrowserPush = stateRef.current.browser_push;
-      try {
-        const resolved = await hydrateNotificationLinkSettings(currentBrowserPush, user);
-        if (!resolved) {
+      const verifyForHttpFallback = async (): Promise<BrowserNotificationState | null> => {
+        try {
+          const resolved = await hydrateNotificationLinkSettings(currentBrowserPush, user, false);
+          if (resolved) return null;
           clearMissingBrowserSubscription(currentBrowserPush, user);
           const recovered = await ensureRegistered(false, true);
-          if (recovered.status === "ready") return { ok: true };
+          if (recovered.status === "ready") return recovered;
           throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be recreated.");
+        } catch (error) {
+          if (error instanceof BrowserSubscriptionRenewalRequiredError) {
+            const recovered = await ensureRegistered(false, true);
+            if (recovered.status === "ready") return recovered;
+            throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be renewed.");
+          }
+          if (isMissingBrowserSubscriptionError(error)) {
+            clearMissingBrowserSubscription(currentBrowserPush, user);
+            const recovered = await ensureRegistered(false, true);
+            if (recovered.status === "ready") return recovered;
+            throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be recreated.");
+          }
+          throw error;
         }
-      } catch (error) {
-        if (error instanceof BrowserSubscriptionRenewalRequiredError) {
-          const recovered = await ensureRegistered(false, true);
-          if (recovered.status === "ready") return { ok: true };
-          throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be renewed.");
-        }
-        if (isMissingBrowserSubscriptionError(error)) {
-          clearMissingBrowserSubscription(currentBrowserPush, user);
-          const recovered = await ensureRegistered(false, true);
-          if (recovered.status === "ready") return { ok: true };
-          throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be recreated.");
-        }
-        throw error;
+      };
+      const sharedWebSocketAvailable = Boolean(
+        authState.accessToken && getSharedShellGraphqlTransport(),
+      );
+      let httpFallbackVerified = false;
+      if (!sharedWebSocketAvailable) {
+        const recovered = await verifyForHttpFallback();
+        if (recovered) return { ok: true };
+        httpFallbackVerified = true;
       }
       const heartbeatBrowserPush = withFallbackState({
         ...currentBrowserPush,
@@ -1544,20 +1656,56 @@ export default function ShellBrowserNotifications({
       if (!browserSubscriptionEmailFromLink(user, linkMetadata)) {
         return { ok: true };
       }
-      const response = await postJson<unknown>(
-        BROWSER_SUBSCRIPTION_ENDPOINT,
-        buildBrowserCapabilityPayload(
-          heartbeatBrowserPush,
-          user,
-          !authState.accessToken,
-          linkSettings,
-          pushSubscriptionPayload(subscription),
-        ),
+      const heartbeatPayload = buildBrowserCapabilityPayload(
+        heartbeatBrowserPush,
+        user,
+        !authState.accessToken,
+        linkSettings,
+        pushSubscriptionPayload(subscription),
       );
+      let response: unknown;
+      let webSocketAttempted = false;
+      if (sharedWebSocketAvailable) {
+        webSocketAttempted = true;
+        try {
+          response = await requestBrowserSubscriptionActionOverSharedWebSocket<unknown>({
+            document: BROWSER_SUBSCRIPTION_RECONCILE_OPERATION,
+            operationName: "ShellBrowserSubscriptionReconcile",
+            body: heartbeatPayload,
+          });
+        } catch (error) {
+          console.warn(
+            "[suncoast-shell] browser subscription WebSocket keep-alive failed; using same-origin fallback",
+            error instanceof Error ? error.message : error,
+          );
+        }
+      }
+      if (response === undefined) {
+        if (!httpFallbackVerified) {
+          const recovered = await verifyForHttpFallback();
+          if (recovered) return { ok: true };
+        }
+        response = await postJson<unknown>(BROWSER_SUBSCRIPTION_ENDPOINT, heartbeatPayload);
+        if (webSocketAttempted) refreshSharedShellGraphqlConnectionContext();
+      }
       const envelope = asRecord(response) ?? {};
       const body = asRecord(envelope.body) ?? envelope;
       if (body.ok === false) {
         throw new Error(asString(body.error) || "Notification service rejected the browser keep-alive.");
+      }
+      if (body.recreation_required === true) {
+        clearMissingBrowserSubscription(currentBrowserPush, user);
+        const recovered = await ensureRegistered(false, true);
+        if (recovered.status === "ready") return { ok: true };
+        throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be recreated.");
+      }
+      if (
+        body.renewal_required === true
+        || backendStatusRequiresBrowserSubscriptionRenewal(asString(body.status))
+      ) {
+        const recovered = await ensureRegistered(false, true);
+        if (recovered.status === "ready") return { ok: true };
+        throw new Error(recovered.browser_push.registration_error || "Browser subscription could not be renewed.");
       }
 
       const subscriptionId =
@@ -1890,12 +2038,19 @@ export default function ShellBrowserNotifications({
         scheduleImmediateTick();
       }
     };
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      const payload = asRecord(event.data);
+      if (payload?.type === BROWSER_SUBSCRIPTION_CHANGED_MESSAGE) {
+        scheduleImmediateTick();
+      }
+    };
 
     scheduleTick(BROWSER_SUBSCRIPTION_KEEP_ALIVE_INITIAL_DELAY_MS);
     window.addEventListener("online", scheduleImmediateTick);
     window.addEventListener("focus", scheduleImmediateTick);
     window.addEventListener("pageshow", scheduleImmediateTick);
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    navigator.serviceWorker?.addEventListener("message", handleServiceWorkerMessage);
 
     return () => {
       cancelled = true;
@@ -1904,6 +2059,7 @@ export default function ShellBrowserNotifications({
       window.removeEventListener("focus", scheduleImmediateTick);
       window.removeEventListener("pageshow", scheduleImmediateTick);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      navigator.serviceWorker?.removeEventListener("message", handleServiceWorkerMessage);
     };
   }, [runKeepAlive]);
 

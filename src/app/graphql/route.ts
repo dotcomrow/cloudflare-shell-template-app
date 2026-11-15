@@ -1,6 +1,11 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type { NextRequest } from "next/server";
 import type { ServiceBindingFetcher } from "@lib/cms/directus/types";
+import {
+  BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME,
+  BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME,
+  browserSubscriptionProofHeaderValue,
+} from "./browser-subscription-proof";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -158,6 +163,15 @@ function copyHeaders(request: NextRequest, isWebSocketUpgrade: boolean): Headers
     headers.set(BROWSER_ID_HEADER_NAME, browserId);
   }
 
+  if (isWebSocketUpgrade) {
+    const browserSubscriptionProof = browserSubscriptionProofHeaderValue(
+      request.cookies.get(BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME)?.value,
+    );
+    if (browserSubscriptionProof) {
+      headers.set(BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME, browserSubscriptionProof);
+    }
+  }
+
   const cfConnectingIp = request.headers.get("CF-Connecting-IP");
   if (cfConnectingIp) {
     headers.set("X-Client-IP", cfConnectingIp);
@@ -234,6 +248,12 @@ async function proxyRequest(request: NextRequest): Promise<Response> {
       : await fetch(targetUrl, requestInit);
   } catch {
     return createErrorResponse(spanId, 502, "Upstream request failed");
+  }
+
+  // Cloudflare upgrade responses carry a non-standard `webSocket` handle.
+  // Reconstructing the Response drops that handle and breaks the upgraded stream.
+  if (isWebSocket) {
+    return upstreamResponse;
   }
 
   const responseHeaders = new Headers(upstreamResponse.headers);

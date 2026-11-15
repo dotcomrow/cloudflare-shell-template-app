@@ -24,6 +24,7 @@
       "vars": {
         "ENVIRONMENT": "prod",
         "APP_GRAPHQL_WS_URL": "wss://cf-suncoast-graphql-proxy.prod.suncoast.systems/graphql",
+        "APP_GRAPHQL_WS_SAME_ORIGIN_PROXY": "true",
         "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "false",
         "DIRECTUS_CACHE_SEED_ON_MISS": "true",
         "DIRECTUS_MEDIA_PROXY_ENDPOINT": "https://graphql.internal",
@@ -65,6 +66,7 @@
       "vars": {
         "ENVIRONMENT": "dev",
         "APP_GRAPHQL_WS_URL": "wss://cf-suncoast-graphql-proxy.dev.suncoast.systems/graphql",
+        "APP_GRAPHQL_WS_SAME_ORIGIN_PROXY": "true",
         "DIRECTUS_CACHE_ALLOW_RUNTIME_REFRESH": "false",
         "DIRECTUS_CACHE_SEED_ON_MISS": "true",
         "DIRECTUS_MEDIA_PROXY_ENDPOINT": "https://graphql.internal",

@@ -28,7 +28,7 @@ The facade currently provides:
 - typed events, navigation, device, network, notifications, updates, and telemetry
 - stable contract result and error envelopes
 
-Realtime subscriptions are enabled only when a module manifest declares an exact target, transport, and channel allowlist. General module realtime initially uses same-origin server-sent events; connection URLs, lifecycle, limits, and reconnect behavior remain shell-owned, and an undeclared subscription fails closed. Durable operation receipts use a shell-owned authenticated `graphql-transport-ws` connection to the manifest-declared `platform-graphql` target, with an initial authoritative read and polling only while the socket is unavailable. Durable synchronization uses an IndexedDB queue scoped by app, site, release channel, module, and authenticated subject. Modules may queue only operation types declared by their published manifest; credentials are reacquired at execution time and never persisted. Read and idempotent operations can replay through service-worker, startup, and connectivity triggers, while destructive administrative mutations remain foreground-only and require confirmation. Public cache entries are scoped by app, site, release channel, locale, and module; private entries add tenant/user/session scope and are purged on identity change. Sensitive data remains network-only.
+Realtime subscriptions are enabled only when a module manifest declares an exact target, transport, and channel allowlist. General module realtime initially uses same-origin server-sent events; connection URLs, lifecycle, limits, and reconnect behavior remain shell-owned, and an undeclared subscription fails closed. Durable operation receipts and authenticated browser-subscription reconciliation share a shell-owned `graphql-transport-ws` connection to the manifest-declared `platform-graphql` target. The connection defaults through the same-origin `/graphql` proxy so the Worker can attach the existing HttpOnly browser ownership proof without exposing it to browser JavaScript; anonymous clients and unavailable sockets retain the same-origin HTTP fallback. Durable synchronization uses an IndexedDB queue scoped by app, site, release channel, module, and authenticated subject. Modules may queue only operation types declared by their published manifest; credentials are reacquired at execution time and never persisted. Read and idempotent operations can replay through service-worker, startup, and connectivity triggers, while destructive administrative mutations remain foreground-only and require confirmation. Public cache entries are scoped by app, site, release channel, locale, and module; private entries add tenant/user/session scope and are purged on identity change. Sensitive data remains network-only.
 
 Shell updates use a single waiting service worker rather than activating in the middle of an administrative workflow. The update service observes installation, coordinates state across tabs, supports session or explicit-time deferral, blocks activation while an MFE reports dirty work, waits for the new controller, and then reloads only the tab that requested activation. Update discovery runs at startup and is throttled when the installed app returns online or to the foreground. The first deployment from the legacy auto-activation worker self-activates once and records a Cache Storage marker; later workers wait for the managed activation path.
 
@@ -411,6 +411,12 @@ handles shell synchronization tags. It can replay declared, non-destructive,
 same-origin shell HTTP operations directly and wakes open clients for named-target
 HTTP or GraphQL work that must reacquire the active shell credential.
 
+Authenticated subscription reconciliation uses the page's preferred shared
+GraphQL WebSocket transport. It runs at startup, when the app returns online or
+to the foreground, when the service worker observes `pushsubscriptionchange`,
+and on a 15-minute safety interval. Anonymous clients or a failed socket retain
+the ownership-protected same-origin HTTP fallback.
+
 The Cloudflare build runs `cf:patch-service-worker` after OpenNext finishes. That
 patch copies the final `public/sw.js`, `public/workbox-*.js`, and
 `public/worker-*.js` assets into `.open-next/assets`, removes stale custom-worker
@@ -549,7 +555,8 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_allow_client_header_auth_fallback` (default `false`; set true only if you want non-bearer fallback)
 - `app_auth_enabled` (optional; defaults to true when gateway or OIDC browser auth config is present)
 - `app_auth_gateway_url` (optional; default `https://login.suncoast.systems`)
-- `app_graphql_ws_url` (optional; shell-owned `graphql-transport-ws` endpoint for push-first operation receipts; defaults to `wss://<graphql-service-name-with-.prod-or-.dev>.<domain>/graphql`)
+- `app_graphql_ws_same_origin_proxy` (default `true`; routes the shared GraphQL WebSocket through this shell's `/graphql` proxy so server-owned browser-subscription proof can be attached without exposing it to JavaScript)
+- `app_graphql_ws_url` (optional direct `graphql-transport-ws` endpoint used only when `app_graphql_ws_same_origin_proxy=false`; otherwise the request host's `/graphql` route is used)
 - `app_auth_gateway_admin_url` (optional; default `https://login.suncoast.systems`; used by Terraform agent for auth-gateway app registration)
 - `app_auth_gateway_admin_token` (sensitive; required when `manage_auth_gateway_app_registrations=true`; bearer token used by Terraform agent for auth-gateway app registration)
 - `manage_auth_gateway_app_registrations` (default `true`; when enabled, Terraform agent keeps auth-gateway app slugs/base URLs up to date via `/v1/apps`)

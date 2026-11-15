@@ -101,7 +101,7 @@ variable "app_auth_gateway_url" {
 }
 
 variable "app_graphql_ws_url" {
-  description = "Optional public graphql-transport-ws endpoint used by the shell for push-first operation receipts. Defaults to the public hostname derived from graphql_service_name_production or graphql_service_name_preview."
+  description = "Optional direct graphql-transport-ws endpoint used only when app_graphql_ws_same_origin_proxy is false."
   type        = string
   default     = ""
   nullable    = false
@@ -110,6 +110,13 @@ variable "app_graphql_ws_url" {
     condition     = trimspace(var.app_graphql_ws_url) == "" || can(regex("^wss://[^\\s]+$", trimspace(var.app_graphql_ws_url)))
     error_message = "app_graphql_ws_url must be a valid wss URL."
   }
+}
+
+variable "app_graphql_ws_same_origin_proxy" {
+  description = "Route the shared GraphQL WebSocket through this shell's same-origin /graphql proxy so HttpOnly browser-subscription ownership context can be attached server-side."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "app_auth_gateway_admin_url" {

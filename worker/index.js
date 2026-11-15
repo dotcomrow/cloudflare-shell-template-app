@@ -10,6 +10,7 @@ const SUNCOAST_UPDATE_CONTROL_CACHE = "suncoast-shell-update-control-v1";
 const SUNCOAST_UPDATE_CONTROL_MARKER = "/__suncoast/update-lifecycle-v1";
 const SUNCOAST_NOTIFICATION_MESSAGE = "suncoast-shell:notification-received";
 const SUNCOAST_NOTIFICATION_INTERACTION_MESSAGE = "suncoast-shell:notification-interaction";
+const SUNCOAST_BROWSER_SUBSCRIPTION_CHANGED_MESSAGE = "suncoast-shell:browser-subscription-changed";
 const SUNCOAST_MAX_NOTIFICATION_ACTIONS = 3;
 
 self.addEventListener("install", (event) => {
@@ -133,6 +134,16 @@ self.addEventListener("notificationclick", (event) => {
         });
       }
       return self.clients.openWindow(targetUrl);
+    }),
+  );
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        client.postMessage({ type: SUNCOAST_BROWSER_SUBSCRIPTION_CHANGED_MESSAGE });
+      }
     }),
   );
 });

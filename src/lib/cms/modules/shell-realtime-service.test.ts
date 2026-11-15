@@ -7,7 +7,12 @@ import {
   parseShellRealtimeCapabilityPolicy,
   shellRealtimeSupported,
 } from "./shell-realtime-service";
-import { createShellGraphqlTransport } from "./shell-graphql-transport";
+import { createShellGraphqlTransport, type ShellGraphqlTransport } from "./shell-graphql-transport";
+import {
+  getSharedShellGraphqlTransport,
+  refreshSharedShellGraphqlConnectionContext,
+  registerSharedShellGraphqlTransport,
+} from "./shared-shell-graphql-transport";
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -82,6 +87,34 @@ function createTestGraphqlTransport(signal: AbortSignal) {
     subscribeCredentialChanges: () => () => undefined,
   });
 }
+
+test("selects the preferred registered transport and refreshes every active connection context", () => {
+  let baseRefreshCount = 0;
+  let preferredRefreshCount = 0;
+  const base = {
+    refreshConnectionContext: () => { baseRefreshCount += 1; },
+  } as unknown as ShellGraphqlTransport;
+  const preferred = {
+    refreshConnectionContext: () => { preferredRefreshCount += 1; },
+  } as unknown as ShellGraphqlTransport;
+  const baseController = new AbortController();
+  const preferredController = new AbortController();
+  registerSharedShellGraphqlTransport(base, { signal: baseController.signal });
+  registerSharedShellGraphqlTransport(preferred, {
+    signal: preferredController.signal,
+    priority: 100,
+  });
+
+  assert.equal(getSharedShellGraphqlTransport(), preferred);
+  refreshSharedShellGraphqlConnectionContext();
+  assert.equal(baseRefreshCount, 1);
+  assert.equal(preferredRefreshCount, 1);
+
+  preferredController.abort();
+  assert.equal(getSharedShellGraphqlTransport(), base);
+  baseController.abort();
+  assert.equal(getSharedShellGraphqlTransport(), null);
+});
 
 test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket", async () => {
   FakeWebSocket.instances = [];

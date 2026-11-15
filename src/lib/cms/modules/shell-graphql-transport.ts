@@ -43,6 +43,8 @@ export interface ShellGraphqlTransport extends GraphqlService {
   subscribe<TPayload extends JsonValue = JsonValue>(
     request: ShellGraphqlSubscriptionRequest<TPayload>,
   ): Promise<ContractResult<RealtimeSubscription<TPayload>>>;
+  /** Reconnects active sockets so server-side handshake context such as HttpOnly cookies is refreshed. */
+  refreshConnectionContext(): void;
 }
 
 type TransportOperation = {
@@ -575,6 +577,31 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
     return contractSuccess({ ...result.value.data, fromCache: result.value.fromCache }, result.correlationId);
   };
 
+  const refreshConnections = (reason: string) => {
+    credentialGeneration += 1;
+    for (const connection of connections.values()) {
+      clearAcknowledgementTimer(connection);
+      clearHeartbeatTimers(connection);
+      if (connection.reconnectTimer !== null) clearTimeout(connection.reconnectTimer);
+      connection.reconnectTimer = null;
+      const socket = connection.socket;
+      connection.socket = null;
+      connection.acknowledged = false;
+      connection.connecting = false;
+      connection.generation += 1;
+      for (const operation of connection.operations.values()) {
+        operation.authenticationRetryAttempts = 0;
+        operation.sentGeneration = 0;
+      }
+      if (socket && socket.readyState < WebSocket.CLOSING) {
+        socket.close(1000, reason);
+      }
+      if (connection.operations.size > 0) {
+        scheduleReconnect(connection, `${reason}; reconnecting GraphQL WebSocket.`, true);
+      }
+    }
+  };
+
   const transport: ShellGraphqlTransport = {
     async execute<TData extends JsonValue = JsonValue, TVariables extends JsonObject = JsonObject>(
       request: GraphqlRequest<TVariables>,
@@ -689,30 +716,14 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
         getState: () => registered?.operation.state ?? "closed",
       });
     },
+
+    refreshConnectionContext(): void {
+      refreshConnections("Shell connection context changed");
+    },
   };
 
   const unsubscribeCredentialChanges = input.subscribeCredentialChanges(() => {
-    credentialGeneration += 1;
-    for (const connection of connections.values()) {
-      clearAcknowledgementTimer(connection);
-      clearHeartbeatTimers(connection);
-      if (connection.reconnectTimer !== null) clearTimeout(connection.reconnectTimer);
-      connection.reconnectTimer = null;
-      const socket = connection.socket;
-      connection.socket = null;
-      connection.acknowledged = false;
-      connection.connecting = false;
-      connection.generation += 1;
-      for (const operation of connection.operations.values()) {
-        operation.authenticationRetryAttempts = 0;
-      }
-      if (socket && socket.readyState < WebSocket.CLOSING) {
-        socket.close(1000, "Shell credentials changed");
-      }
-      if (connection.operations.size > 0) {
-        scheduleReconnect(connection, "Shell credentials changed; reconnecting GraphQL WebSocket.", true);
-      }
-    }
+    refreshConnections("Shell credentials changed");
   });
 
   input.signal.addEventListener("abort", () => {

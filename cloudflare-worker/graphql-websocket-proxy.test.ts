@@ -2,11 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  graphqlWebSocketConnectionInit,
+  graphqlWebSocketClientMessage,
   graphqlWebSocketHeaders,
   isGraphqlWebSocketUpgrade,
   proxyGraphqlWebSocketUpgrade,
 } from "./graphql-websocket-proxy";
+import {
+  BROWSER_SUBSCRIPTION_RECONCILE_OPERATION,
+  BROWSER_SUBSCRIPTION_RECONCILE_OPERATION_NAME,
+  BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
+  BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
+  BROWSER_SUBSCRIPTION_UPSERT_OPERATION,
+  BROWSER_SUBSCRIPTION_UPSERT_OPERATION_NAME,
+} from "../src/app/graphql/browser-subscription-operations";
 
 class FakeWebSocket extends EventTarget {
   accepted = false;
@@ -70,7 +78,7 @@ test("creates an allowlisted upgrade request with server-held browser identity",
   assert.equal(headers.get("Upgrade"), "websocket");
   assert.equal(headers.get("Sec-WebSocket-Protocol"), "graphql-transport-ws");
   assert.equal(headers.get("X-Suncoast-Browser-Id"), "browser-1");
-  assert.equal(headers.get("X-Suncoast-Browser-Subscription-Proof"), proof);
+  assert.equal(headers.get("X-Suncoast-Browser-Subscription-Proof"), null);
   assert.equal(headers.get("Cookie"), null);
   assert.equal(headers.get("SpanId"), "span-1");
 });
@@ -83,9 +91,9 @@ test("does not forward an invalid cookie proof or a client-supplied proof header
   assert.equal(headers.get("X-Suncoast-Browser-Subscription-Proof"), null);
 });
 
-test("injects the server-held proof into connection_init", () => {
+test("removes client-supplied proof from connection_init", () => {
   const proof = ownershipProof();
-  const result = graphqlWebSocketConnectionInit(JSON.stringify({
+  const result = graphqlWebSocketClientMessage(JSON.stringify({
     type: "connection_init",
     payload: {
       headers: {
@@ -97,12 +105,12 @@ test("injects the server-held proof into connection_init", () => {
   const parsed = JSON.parse(String(result));
 
   assert.equal(parsed.payload.headers.Authorization, "Bearer token");
-  assert.equal(parsed.payload.headers["X-Suncoast-Browser-Subscription-Proof"], proof);
+  assert.equal(parsed.payload.headers["X-Suncoast-Browser-Subscription-Proof"], undefined);
   assert.equal(parsed.payload.headers["x-suncoast-browser-subscription-proof"], undefined);
 });
 
 test("removes a spoofed proof when the browser has no ownership cookie", () => {
-  const result = graphqlWebSocketConnectionInit(JSON.stringify({
+  const result = graphqlWebSocketClientMessage(JSON.stringify({
     type: "connection_init",
     payload: { headers: { "X-Suncoast-Browser-Subscription-Proof": "client-spoof" } },
   }), "");
@@ -111,7 +119,84 @@ test("removes a spoofed proof when the browser has no ownership cookie", () => {
   assert.deepEqual(parsed.payload.headers, {});
 });
 
-test("bridges the service-binding socket, preserves the query, and injects proof", async () => {
+test("injects the server-held secret into only allowlisted browser-subscription mutations", () => {
+  const operations = [
+    [BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME, BROWSER_SUBSCRIPTION_RESOLVE_OPERATION],
+    [BROWSER_SUBSCRIPTION_RECONCILE_OPERATION_NAME, BROWSER_SUBSCRIPTION_RECONCILE_OPERATION],
+    [BROWSER_SUBSCRIPTION_UPSERT_OPERATION_NAME, BROWSER_SUBSCRIPTION_UPSERT_OPERATION],
+  ] as const;
+
+  for (const [operationName, query] of operations) {
+    const result = graphqlWebSocketClientMessage(JSON.stringify({
+      id: `graphql:${operationName}`,
+      type: "subscribe",
+      payload: {
+        operationName,
+        query,
+        variables: {
+          input: {
+            body: {
+              browser_subscription_id: "subscription-1",
+              browser_installation_id: "installation-1",
+              browser_subscription_client_secret: "client-spoof",
+            },
+          },
+        },
+      },
+    }), ownershipProof());
+    const parsed = JSON.parse(String(result));
+
+    assert.equal(
+      parsed.payload.variables.input.body.browser_subscription_client_secret,
+      "a".repeat(64),
+    );
+  }
+});
+
+test("strips a spoofed secret when ownership identifiers do not match", () => {
+  const result = graphqlWebSocketClientMessage(JSON.stringify({
+    id: "graphql:mismatch",
+    type: "subscribe",
+    payload: {
+      operationName: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
+      query: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
+      variables: {
+        input: {
+          body: {
+            browser_subscription_id: "different-subscription",
+            browser_installation_id: "installation-1",
+            browser_subscription_client_secret: "client-spoof",
+          },
+        },
+      },
+    },
+  }), ownershipProof());
+  const parsed = JSON.parse(String(result));
+
+  assert.equal(
+    parsed.payload.variables.input.body.browser_subscription_client_secret,
+    undefined,
+  );
+});
+
+test("does not inject ownership secret into an unrecognized GraphQL document", () => {
+  const message = JSON.stringify({
+    id: "graphql:other",
+    type: "subscribe",
+    payload: {
+      operationName: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
+      query: "query Other { __typename }",
+      variables: { input: { body: {
+        browser_subscription_id: "subscription-1",
+        browser_installation_id: "installation-1",
+      } } },
+    },
+  });
+
+  assert.equal(graphqlWebSocketClientMessage(message, ownershipProof()), message);
+});
+
+test("bridges the service-binding socket and injects proof only into an allowlisted mutation", async () => {
   const upstreamSocket = new FakeWebSocket();
   const clientSocket = new FakeWebSocket();
   const serverSocket = new FakeWebSocket();
@@ -156,9 +241,24 @@ test("bridges the service-binding socket, preserves the query, and injects proof
   }));
   const forwarded = JSON.parse(String(upstreamSocket.sent[0]));
   assert.equal(forwarded.payload.headers.Authorization, "Bearer token");
+  assert.equal(forwarded.payload.headers["X-Suncoast-Browser-Subscription-Proof"], undefined);
+
+  serverSocket.receive(JSON.stringify({
+    id: "graphql:resolve",
+    type: "subscribe",
+    payload: {
+      operationName: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
+      query: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
+      variables: { input: { body: {
+        browser_subscription_id: "subscription-1",
+        browser_installation_id: "installation-1",
+      } } },
+    },
+  }));
+  const browserAction = JSON.parse(String(upstreamSocket.sent[1]));
   assert.equal(
-    forwarded.payload.headers["X-Suncoast-Browser-Subscription-Proof"],
-    ownershipProof(),
+    browserAction.payload.variables.input.body.browser_subscription_client_secret,
+    "a".repeat(64),
   );
 
   upstreamSocket.receive(JSON.stringify({ type: "connection_ack" }));

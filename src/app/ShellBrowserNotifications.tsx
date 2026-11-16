@@ -24,6 +24,14 @@ import {
   shouldReplaceBrowserSubscriptionAfterRegistrationFailure,
 } from "./browserNotificationRetry";
 import { formatShellUiText, getShellUiText, type ShellUiTextOverrides } from "./shellUiText";
+import {
+  BROWSER_SUBSCRIPTION_RECONCILE_OPERATION,
+  BROWSER_SUBSCRIPTION_RECONCILE_OPERATION_NAME,
+  BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
+  BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
+  BROWSER_SUBSCRIPTION_UPSERT_OPERATION,
+  BROWSER_SUBSCRIPTION_UPSERT_OPERATION_NAME,
+} from "./graphql/browser-subscription-operations";
 
 type NotificationPermissionValue = NotificationPermission | "unsupported";
 type RegistrationStatus = "not_attempted" | "registered" | "failed" | "disabled";
@@ -145,21 +153,6 @@ const BROWSER_SUBSCRIPTION_LOOKUP_RETRY_DELAYS_MS = [0, 250, 750] as const;
 const BROWSER_PUSH_PUBLIC_KEY_ENDPOINT = "/api/notifications/browser-push-public-key";
 const BROWSER_SUBSCRIPTION_ENDPOINT = "/api/notifications/browser-subscriptions";
 const BROWSER_SUBSCRIPTION_GRAPHQL_TARGET = "platform-graphql";
-const BROWSER_SUBSCRIPTION_RESOLVE_OPERATION = `
-  mutation ShellBrowserSubscriptionResolve($input: json!) {
-    shellNotificationAction: gravitee_platform_notification_api_resolvebrowsersubscription(input: $input)
-  }
-`;
-const BROWSER_SUBSCRIPTION_RECONCILE_OPERATION = `
-  mutation ShellBrowserSubscriptionReconcile($input: json!) {
-    shellNotificationAction: gravitee_platform_notification_api_reconcilebrowsersubscription(input: $input)
-  }
-`;
-const BROWSER_SUBSCRIPTION_UPSERT_OPERATION = `
-  mutation ShellBrowserSubscriptionUpsert($input: json!) {
-    shellNotificationAction: gravitee_platform_notification_api_upsertbrowsersubscription(input: $input)
-  }
-`;
 const INSTALLATION_ID_STORAGE_KEY = "suncoast:shell:browser-notifications:installation-id:v1";
 const BROWSER_ID_COOKIE_NAME = "suncoast_browser_id";
 const BROWSER_ID_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
@@ -1097,7 +1090,7 @@ export default function ShellBrowserNotifications({
       try {
         response = await requestBrowserSubscriptionActionOverSharedWebSocket<unknown>({
           document: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
-          operationName: "ShellBrowserSubscriptionResolve",
+          operationName: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
           body: {
             browser_subscription_id: browserPush.subscription_id,
             browser_installation_id: browserPush.browser_installation_id,
@@ -1243,7 +1236,7 @@ export default function ShellBrowserNotifications({
       try {
         response = await requestBrowserSubscriptionActionOverSharedWebSocket<unknown>({
           document: BROWSER_SUBSCRIPTION_UPSERT_OPERATION,
-          operationName: "ShellBrowserSubscriptionUpsert",
+          operationName: BROWSER_SUBSCRIPTION_UPSERT_OPERATION_NAME,
           body: payload,
         });
       } catch (error) {
@@ -1670,7 +1663,7 @@ export default function ShellBrowserNotifications({
         try {
           response = await requestBrowserSubscriptionActionOverSharedWebSocket<unknown>({
             document: BROWSER_SUBSCRIPTION_RECONCILE_OPERATION,
-            operationName: "ShellBrowserSubscriptionReconcile",
+            operationName: BROWSER_SUBSCRIPTION_RECONCILE_OPERATION_NAME,
             body: heartbeatPayload,
           });
         } catch (error) {

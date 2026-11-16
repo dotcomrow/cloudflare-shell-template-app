@@ -425,11 +425,15 @@ queries, while pooling the general lane prevents per-module socket fan-out.
 
 Same-origin `GET /graphql` WebSocket upgrades are handled by the outer
 Cloudflare Worker entry before OpenNext. The entry forwards the upgrade through
-the `GRAPHQL` service binding and returns its response without reconstructing
-it, preserving Cloudflare's WebSocket handle and `101 Switching Protocols`
-response. It converts the HttpOnly browser-subscription proof and browser ID
-cookies into their internal upstream headers without forwarding browser cookies.
-Ordinary GraphQL HTTP requests continue through the Next route.
+the `GRAPHQL` service binding and bridges the returned WebSocket handle while
+preserving its `101 Switching Protocols` response. Hasura does not forward
+`connection_init` headers to action webhooks, so the bridge injects the secret
+from the HttpOnly ownership cookie directly into only the exact allowlisted
+resolve, reconcile, and upsert mutation payloads after matching both the
+subscription and browser-installation identifiers. Client-supplied proof headers
+and secrets are stripped from those operations. The browser ID is forwarded as
+an internal upgrade header without forwarding browser cookies. Ordinary GraphQL
+HTTP requests continue through the Next route.
 
 The Cloudflare build runs `cf:patch-service-worker` after OpenNext finishes. That
 patch copies the final `public/sw.js`, `public/workbox-*.js`, and

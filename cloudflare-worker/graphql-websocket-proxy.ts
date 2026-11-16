@@ -3,6 +3,14 @@ import {
   BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME,
   browserSubscriptionProofHeaderValue,
 } from "../src/app/graphql/browser-subscription-proof";
+import {
+  BROWSER_SUBSCRIPTION_RECONCILE_OPERATION,
+  BROWSER_SUBSCRIPTION_RECONCILE_OPERATION_NAME,
+  BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
+  BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
+  BROWSER_SUBSCRIPTION_UPSERT_OPERATION,
+  BROWSER_SUBSCRIPTION_UPSERT_OPERATION_NAME,
+} from "../src/app/graphql/browser-subscription-operations";
 
 const GRAPHQL_ROUTE_PATH = "/graphql";
 const GRAPHQL_SERVICE_URL = "https://graphql.internal/graphql";
@@ -42,6 +50,20 @@ type WebSocketBridgeRuntime = {
   createUpgradeResponse(client: WebSocket): Response;
 };
 
+type JsonRecord = Record<string, unknown>;
+
+type BrowserSubscriptionOwnershipProof = {
+  subscriptionId: string;
+  installationId: string;
+  secret: string;
+};
+
+const BROWSER_SUBSCRIPTION_OPERATION_DOCUMENTS = new Map<string, string>([
+  [BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME, BROWSER_SUBSCRIPTION_RESOLVE_OPERATION.trim()],
+  [BROWSER_SUBSCRIPTION_RECONCILE_OPERATION_NAME, BROWSER_SUBSCRIPTION_RECONCILE_OPERATION.trim()],
+  [BROWSER_SUBSCRIPTION_UPSERT_OPERATION_NAME, BROWSER_SUBSCRIPTION_UPSERT_OPERATION.trim()],
+]);
+
 function nonEmpty(value: string | null | undefined): string {
   return value?.trim() ?? "";
 }
@@ -68,7 +90,56 @@ function cookieValue(cookieHeader: string | null, name: string): string {
   return "";
 }
 
-export function graphqlWebSocketConnectionInit(
+function asRecord(value: unknown): JsonRecord | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as JsonRecord
+    : null;
+}
+
+function browserSubscriptionOwnershipProof(
+  encodedValue: string,
+): BrowserSubscriptionOwnershipProof | null {
+  const encoded = browserSubscriptionProofHeaderValue(encodedValue);
+  if (!encoded) {
+    return null;
+  }
+  try {
+    const base64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+    const parsed = asRecord(JSON.parse(new TextDecoder().decode(bytes)));
+    const subscriptionId = nonEmpty(parsed?.subscriptionId as string | undefined);
+    const installationId = nonEmpty(parsed?.installationId as string | undefined);
+    const secret = nonEmpty(parsed?.secret as string | undefined);
+    if (
+      !subscriptionId
+      || subscriptionId.length > 256
+      || !installationId
+      || installationId.length > 256
+      || secret.length < 32
+      || secret.length > 512
+    ) {
+      return null;
+    }
+    return { subscriptionId, installationId, secret };
+  } catch {
+    return null;
+  }
+}
+
+function stripClientProofHeader(payloadValue: unknown): JsonRecord {
+  const payload = { ...(asRecord(payloadValue) ?? {}) };
+  const headers = { ...(asRecord(payload.headers) ?? {}) };
+  for (const name of Object.keys(headers)) {
+    if (name.toLowerCase() === BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME.toLowerCase()) {
+      delete headers[name];
+    }
+  }
+  payload.headers = headers;
+  return payload;
+}
+
+export function graphqlWebSocketClientMessage(
   message: string | ArrayBuffer,
   browserSubscriptionProof: string,
 ): string | ArrayBuffer {
@@ -82,29 +153,45 @@ export function graphqlWebSocketConnectionInit(
   } catch {
     return message;
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  const envelope = asRecord(parsed);
+  if (!envelope) {
     return message;
   }
 
-  const envelope = parsed as Record<string, unknown>;
-  if (envelope.type !== "connection_init") {
+  if (envelope.type === "connection_init") {
+    envelope.payload = stripClientProofHeader(envelope.payload);
+    return JSON.stringify(envelope);
+  }
+  if (envelope.type !== "subscribe") {
     return message;
   }
-  const payload = envelope.payload && typeof envelope.payload === "object" && !Array.isArray(envelope.payload)
-    ? { ...(envelope.payload as Record<string, unknown>) }
-    : {};
-  const headers = payload.headers && typeof payload.headers === "object" && !Array.isArray(payload.headers)
-    ? { ...(payload.headers as Record<string, unknown>) }
-    : {};
-  for (const name of Object.keys(headers)) {
-    if (name.toLowerCase() === BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME.toLowerCase()) {
-      delete headers[name];
-    }
+
+  const payload = asRecord(envelope.payload);
+  const operationName = nonEmpty(payload?.operationName as string | undefined);
+  const query = nonEmpty(payload?.query as string | undefined);
+  const expectedDocument = BROWSER_SUBSCRIPTION_OPERATION_DOCUMENTS.get(operationName);
+  if (!payload || !expectedDocument || query !== expectedDocument) {
+    return message;
   }
-  if (browserSubscriptionProof) {
-    headers[BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME] = browserSubscriptionProof;
+
+  const variables = { ...(asRecord(payload.variables) ?? {}) };
+  const input = { ...(asRecord(variables.input) ?? {}) };
+  const body = { ...(asRecord(input.body) ?? {}) };
+  delete body.browser_subscription_client_secret;
+
+  const proof = browserSubscriptionOwnershipProof(browserSubscriptionProof);
+  const subscriptionId = nonEmpty(body.browser_subscription_id as string | undefined);
+  const installationId = nonEmpty(body.browser_installation_id as string | undefined);
+  if (
+    proof
+    && subscriptionId === proof.subscriptionId
+    && installationId === proof.installationId
+  ) {
+    body.browser_subscription_client_secret = proof.secret;
   }
-  payload.headers = headers;
+  input.body = body;
+  variables.input = input;
+  payload.variables = variables;
   envelope.payload = payload;
   return JSON.stringify(envelope);
 }
@@ -146,7 +233,7 @@ function bridgeGraphqlWebSockets(
       const data = event.data;
       upstream.send(
         typeof data === "string" || data instanceof ArrayBuffer
-          ? graphqlWebSocketConnectionInit(data, browserSubscriptionProof)
+          ? graphqlWebSocketClientMessage(data, browserSubscriptionProof)
           : data,
       );
     } catch {
@@ -197,13 +284,6 @@ export function graphqlWebSocketHeaders(request: Request, spanId: string): Heade
     && /^[\x21-\x7e]+$/.test(browserId)
   ) {
     headers.set(BROWSER_ID_HEADER_NAME, browserId);
-  }
-
-  const proof = browserSubscriptionProofHeaderValue(
-    cookieValue(cookies, BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME),
-  );
-  if (proof) {
-    headers.set(BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME, proof);
   }
 
   headers.set("SpanId", spanId);

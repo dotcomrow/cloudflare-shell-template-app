@@ -18,6 +18,36 @@ The shell owns the access token, token exchange, WebSocket URL,
 `graphql-transport-ws` protocol, keepalive response, reconnect backoff, quotas,
 and lifecycle cleanup. An MFE must not open its own credential-bearing socket.
 
+## Shared connection architecture
+
+The intended steady state is at most two shared `platform-graphql` WebSocket
+connections per page and endpoint:
+
+1. A shell-only browser-subscription lane for resolve, upsert, reconcile, and
+   keep-alive operations that require server-held browser ownership proof.
+2. One general lane that multiplexes every MFE/runtime GraphQL query, mutation,
+   durable-operation watch, and realtime subscription.
+
+MFE code must use `runtime.services.graphql.execute(...)` for GraphQL
+request/response work and `runtime.services.realtime.subscribe(...)` for ongoing
+updates. Do not instantiate `WebSocket`, create an application-owned GraphQL
+client, or fetch `/graphql` directly. `graphql.execute(...)` defaults to the
+shared WebSocket; select `transport: "http"` only for a declared target that does
+not support GraphQL WebSockets, not as the normal `platform-graphql` path.
+
+The separate browser lane prevents ownership-proof context refreshes from
+interrupting application operations. The pooled general lane prevents
+per-module socket fan-out. The shell owns heartbeat detection, bounded reconnect
+backoff, credential-rotation reconnects, safe operation replay, limits, and
+cleanup. A module must still refresh its authoritative snapshot after the
+realtime state returns to `open`.
+
+During validation, count active connections rather than historical rows retained
+by browser developer tools. Multiple MFE operations must remain multiplexed on
+the general lane, the browser-subscription operations must remain on their
+dedicated lane, and a forced close or credential refresh must recover without
+sustained growth beyond the two intended active connections.
+
 ## Manifest authorization
 
 A GraphQL subscription declares its named target, `graphql-ws` transport, and

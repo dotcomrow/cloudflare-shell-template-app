@@ -74,6 +74,11 @@ See [compatibility rules](./docs/COMPATIBILITY.md).
 For ongoing status, progress, and messages, use the shell-owned snapshot plus
 subscription pattern in [realtime data](./docs/REALTIME.md). Modules declare
 exact subscription operation names and never receive WebSocket credentials.
+All GraphQL request/response and realtime work shares the shell-owned general
+`platform-graphql` WebSocket; modules must not create their own GraphQL sockets.
+The only second lane is reserved by the shell for browser-subscription ownership
+operations. See the realtime guide for the two-lane architecture and recovery
+validation requirements.
 
 ## Durable synchronization
 

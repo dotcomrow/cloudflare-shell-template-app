@@ -47,7 +47,7 @@ type UpgradeResponse = Response & {
 
 type WebSocketBridgeRuntime = {
   createPair(): { client: WebSocket; server: WebSocket };
-  createUpgradeResponse(client: WebSocket): Response;
+  createUpgradeResponse(client: WebSocket, headers: Headers): Response;
 };
 
 type JsonRecord = Record<string, unknown>;
@@ -202,9 +202,11 @@ function defaultBridgeRuntime(): WebSocketBridgeRuntime {
       const pair = new WebSocketPair();
       return { client: pair[0], server: pair[1] };
     },
-    createUpgradeResponse(client) {
+    createUpgradeResponse(client, headers) {
       return new Response(null, {
         status: 101,
+        statusText: "Switching Protocols",
+        headers,
         webSocket: client,
       } as ResponseInit & { webSocket: WebSocket });
     },
@@ -222,6 +224,7 @@ function closeSocket(socket: WebSocket, code = 1011, reason = "WebSocket proxy c
 function bridgeGraphqlWebSockets(
   upstream: WebSocket,
   browserSubscriptionProof: string,
+  upstreamHeaders: Headers,
   runtime: WebSocketBridgeRuntime,
 ): Response {
   const { client, server } = runtime.createPair();
@@ -254,7 +257,16 @@ function bridgeGraphqlWebSockets(
   server.addEventListener("error", () => closeSocket(upstream));
   upstream.addEventListener("error", () => closeSocket(server));
 
-  return runtime.createUpgradeResponse(client);
+  const responseHeaders = new Headers({
+    Connection: "Upgrade",
+    Upgrade: "websocket",
+  });
+  const acceptedProtocol = nonEmpty(upstreamHeaders.get("Sec-WebSocket-Protocol"));
+  if (acceptedProtocol) {
+    responseHeaders.set("Sec-WebSocket-Protocol", acceptedProtocol);
+  }
+
+  return runtime.createUpgradeResponse(client, responseHeaders);
 }
 
 export function isGraphqlWebSocketUpgrade(request: Request): boolean {
@@ -345,7 +357,12 @@ export async function proxyGraphqlWebSocketUpgrade(
     const proof = browserSubscriptionProofHeaderValue(
       cookieValue(request.headers.get("Cookie"), BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME),
     );
-    return bridgeGraphqlWebSockets(upstreamSocket, proof, bridgeRuntime);
+    return bridgeGraphqlWebSockets(
+      upstreamSocket,
+      proof,
+      upstreamResponse.headers,
+      bridgeRuntime,
+    );
   } catch (error) {
     console.error("[cloudflare-worker] GraphQL WebSocket service binding failed", {
       spanId,

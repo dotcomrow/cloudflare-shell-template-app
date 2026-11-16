@@ -200,10 +200,15 @@ test("bridges the service-binding socket and injects proof only into an allowlis
   const upstreamSocket = new FakeWebSocket();
   const clientSocket = new FakeWebSocket();
   const serverSocket = new FakeWebSocket();
-  const upstreamResponse = { status: 101, webSocket: upstreamSocket } as unknown as Response;
+  const upstreamResponse = {
+    status: 101,
+    headers: new Headers({ "Sec-WebSocket-Protocol": "graphql-transport-ws" }),
+    webSocket: upstreamSocket,
+  } as unknown as Response;
   const clientResponse = { status: 101, webSocket: clientSocket } as unknown as Response;
   let requestedUrl = "";
   let requestedProtocol = "";
+  let responseProtocol = "";
   const request = websocketRequest({
     cookie: `suncoast_browser_subscription_proof=${ownershipProof()}`,
     path: "/graphql?client=research",
@@ -225,13 +230,17 @@ test("bridges the service-binding socket and injects proof only into an allowlis
         client: clientSocket as unknown as WebSocket,
         server: serverSocket as unknown as WebSocket,
       }),
-      createUpgradeResponse: () => clientResponse,
+      createUpgradeResponse: (_client, headers) => {
+        responseProtocol = headers.get("Sec-WebSocket-Protocol") ?? "";
+        return clientResponse;
+      },
     },
   );
 
   assert.equal(response, clientResponse);
   assert.equal(requestedUrl, "https://graphql.internal/graphql?client=research");
   assert.equal(requestedProtocol, "graphql-transport-ws");
+  assert.equal(responseProtocol, "graphql-transport-ws");
   assert.equal(upstreamSocket.accepted, true);
   assert.equal(serverSocket.accepted, true);
 

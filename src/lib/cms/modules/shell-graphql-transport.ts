@@ -53,6 +53,7 @@ type TransportOperation = {
   operationName?: string;
   variables: JsonObject;
   persistent: boolean;
+  retryOnReconnect: boolean;
   maxPayloadBytes: number;
   reconnect: ReconnectPolicy;
   reconnectAttempts: number;
@@ -108,6 +109,11 @@ function isUpstreamAuthenticationFailure(value: unknown): boolean {
       || String(upstream.status ?? "") === "401"
       || String(upstream.http_status_code ?? "") === "401";
   });
+}
+
+function isReadOnlyGraphqlDocument(document: string): boolean {
+  const normalized = document.replace(/^\s*(?:#[^\n]*(?:\n|$)\s*)*/u, "");
+  return normalized.startsWith("{") || /^query\b/iu.test(normalized);
 }
 
 function safeCallback(callback: (() => void) | undefined): void {
@@ -184,7 +190,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
 
     for (const candidate of Array.from(connection.operations.values())) {
       candidate.sentGeneration = 0;
-      if (candidate === operation || candidate.persistent) {
+      if (candidate === operation || candidate.persistent || candidate.retryOnReconnect) {
         candidate.authenticationRetryAttempts += 1;
         updateState(candidate, "reconnecting");
         continue;
@@ -283,7 +289,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
     let reconnectDelay = Number.POSITIVE_INFINITY;
     for (const operation of Array.from(connection.operations.values())) {
       operation.sentGeneration = 0;
-      if (!operation.persistent || !retryable) {
+      if ((!operation.persistent && !operation.retryOnReconnect) || !retryable) {
         safeCallback(() => operation.onError({ message, retryable }));
         removeOperation(connection, operation, "failed", false);
         continue;
@@ -537,6 +543,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       ...(operationName ? { operationName } : {}),
       variables,
       persistent,
+      retryOnReconnect: persistent || isReadOnlyGraphqlDocument(document),
       maxPayloadBytes,
       reconnect,
       reconnectAttempts: 0,

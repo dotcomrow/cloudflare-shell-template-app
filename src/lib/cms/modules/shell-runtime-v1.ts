@@ -62,8 +62,14 @@ import {
   parseShellRealtimeCapabilityPolicy,
   shellRealtimeSupported,
 } from "./shell-realtime-service";
-import { createShellGraphqlTransport } from "./shell-graphql-transport";
-import { registerSharedShellGraphqlTransport } from "./shared-shell-graphql-transport";
+import {
+  createShellGraphqlTransport,
+  type ShellGraphqlTransport,
+} from "./shell-graphql-transport";
+import {
+  acquireSharedShellGraphqlTransport,
+  registerSharedShellGraphqlTransport,
+} from "./shared-shell-graphql-transport";
 import {
   createShellOperationService,
   parseShellOperationsCapabilityPolicy,
@@ -1031,11 +1037,21 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       }
     },
   };
-  const graphql = createShellGraphqlTransport({
-    signal: input.signal,
-    http,
-    resolveWebSocketUrl: (target) => targetWebSocketUrl(target, input.environment, input.targets),
-    resolveAccessToken: targetAccessToken,
+  const createGraphqlTransport = (
+    signal: AbortSignal,
+    transportHttp: ShellServices["http"],
+    platformOnly: boolean,
+  ) => createShellGraphqlTransport({
+    signal,
+    http: transportHttp,
+    resolveWebSocketUrl: (target) => platformOnly && target !== "platform-graphql"
+      ? ""
+      : targetWebSocketUrl(target, input.environment, input.targets),
+    resolveAccessToken: (target, requestSignal) => targetAccessToken(
+      target,
+      requestSignal,
+      input.targetCredentialModes,
+    ),
     invalidateAccessToken: (target) => {
       if (target === "platform-graphql") {
         platformGraphqlCredentialCache = null;
@@ -1058,10 +1074,65 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
       });
     },
   });
-  const unregisterSharedGraphql = registerSharedShellGraphqlTransport(graphql, {
-    signal: input.signal,
-    priority: input.operationsPolicy || input.realtimePolicy ? 100 : 0,
-  });
+  const localGraphql = createGraphqlTransport(input.signal, http, false);
+  const platformEndpoint = targetWebSocketUrl(
+    "platform-graphql",
+    input.environment,
+    input.targets,
+  );
+  const pooledPlatform = acquireSharedShellGraphqlTransport(
+    `platform-graphql-general\n${platformEndpoint}`,
+    input.signal,
+    (signal) => createGraphqlTransport(
+      signal,
+      createHttpService(
+        signal,
+        input.environment,
+        input.targets,
+        input.targetCredentialModes,
+      ),
+      true,
+    ),
+  );
+  const pooledBrowserNotifications = acquireSharedShellGraphqlTransport(
+    `platform-graphql-browser-subscriptions\n${platformEndpoint}`,
+    input.signal,
+    (signal) => createGraphqlTransport(
+      signal,
+      createHttpService(
+        signal,
+        input.environment,
+        input.targets,
+        input.targetCredentialModes,
+      ),
+      true,
+    ),
+  );
+  const graphql: ShellGraphqlTransport = {
+    execute(request) {
+      return request.target === "platform-graphql"
+        ? pooledPlatform.transport.execute(request)
+        : localGraphql.execute(request);
+    },
+    subscribe(request) {
+      return request.target === "platform-graphql"
+        ? pooledPlatform.transport.subscribe(request)
+        : localGraphql.subscribe(request);
+    },
+    refreshConnectionContext() {
+      pooledPlatform.transport.refreshConnectionContext();
+      localGraphql.refreshConnectionContext();
+    },
+  };
+  // Browser-subscription reconciliation has a dedicated shared lane. Its
+  // HttpOnly proof-cookie refreshes must not replace the general MFE socket.
+  const unregisterSharedGraphql = registerSharedShellGraphqlTransport(
+    pooledBrowserNotifications.sharedTransport,
+    {
+      signal: input.signal,
+      priority: input.operationsPolicy || input.realtimePolicy ? 100 : 0,
+    },
+  );
   input.signal.addEventListener("abort", unregisterSharedGraphql, { once: true });
   const root = rootElement();
   const identity = parseCacheIdentity(asString(root?.dataset.cacheKey, input.environment.cacheKey));

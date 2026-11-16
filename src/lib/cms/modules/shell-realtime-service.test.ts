@@ -9,6 +9,7 @@ import {
 } from "./shell-realtime-service";
 import { createShellGraphqlTransport, type ShellGraphqlTransport } from "./shell-graphql-transport";
 import {
+  acquireSharedShellGraphqlTransport,
   getSharedShellGraphqlTransport,
   refreshSharedShellGraphqlConnectionContext,
   registerSharedShellGraphqlTransport,
@@ -114,6 +115,23 @@ test("selects the preferred registered transport and refreshes every active conn
   assert.equal(getSharedShellGraphqlTransport(), base);
   baseController.abort();
   assert.equal(getSharedShellGraphqlTransport(), null);
+});
+
+test("refreshes a multiply registered shared transport only once", () => {
+  let refreshCount = 0;
+  const transport = {
+    refreshConnectionContext: () => { refreshCount += 1; },
+  } as unknown as ShellGraphqlTransport;
+  const first = new AbortController();
+  const second = new AbortController();
+  registerSharedShellGraphqlTransport(transport, { signal: first.signal });
+  registerSharedShellGraphqlTransport(transport, { signal: second.signal, priority: 100 });
+
+  refreshSharedShellGraphqlConnectionContext();
+  assert.equal(refreshCount, 1);
+
+  first.abort();
+  second.abort();
 });
 
 test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket", async () => {
@@ -290,6 +308,126 @@ test("defaults GraphQL request-response operations to one authenticated WebSocke
     assert.equal(FakeWebSocket.instances.length, 1);
     assert.equal(httpCalls, 0);
     controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
+test("pools platform GraphQL consumers onto one WebSocket", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    let createCount = 0;
+    const key = `platform-graphql-test:${Date.now()}`;
+    const acquire = (signal: AbortSignal) => acquireSharedShellGraphqlTransport(
+      key,
+      signal,
+      (sharedSignal) => {
+        createCount += 1;
+        return createTestGraphqlTransport(sharedSignal);
+      },
+    ).transport;
+    const firstTransport = acquire(firstController.signal);
+    const secondTransport = acquire(secondController.signal);
+    const firstResult = firstTransport.execute({
+      target: "platform-graphql",
+      operationName: "FirstApplicationList",
+      document: "query FirstApplicationList { applications { id } }",
+    });
+    const secondResult = secondTransport.execute({
+      target: "platform-graphql",
+      operationName: "SecondApplicationList",
+      document: "query SecondApplicationList { applications { id } }",
+    });
+    await Promise.resolve();
+
+    const socket = FakeWebSocket.instances[0];
+    assert.ok(socket);
+    socket.open();
+    socket.message({ type: "connection_ack" });
+    const operations = await waitForMessages(socket, "subscribe", 2);
+    for (const operation of operations) {
+      socket.message({
+        type: "next",
+        id: operation.id,
+        payload: { data: { applications: [] } },
+      });
+    }
+
+    assert.equal((await firstResult).ok, true);
+    assert.equal((await secondResult).ok, true);
+    assert.equal(createCount, 1);
+    assert.equal(FakeWebSocket.instances.length, 1);
+    firstController.abort();
+    secondController.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
+test("keeps one general socket and one browser-subscription socket", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const generalController = new AbortController();
+    const browserController = new AbortController();
+    const suffix = Date.now();
+    const general = acquireSharedShellGraphqlTransport(
+      `platform-graphql-general-test:${suffix}`,
+      generalController.signal,
+      createTestGraphqlTransport,
+    ).transport;
+    const browser = acquireSharedShellGraphqlTransport(
+      `platform-graphql-browser-test:${suffix}`,
+      browserController.signal,
+      createTestGraphqlTransport,
+    ).transport;
+    const appList = general.execute({
+      target: "platform-graphql",
+      operationName: "LoadApplications",
+      document: "query LoadApplications { applications { id } }",
+    });
+    const reconcile = browser.execute({
+      target: "platform-graphql",
+      operationName: "ReconcileBrowserSubscription",
+      document: "mutation ReconcileBrowserSubscription { reconcileBrowserSubscription { ok } }",
+    });
+    await Promise.resolve();
+
+    assert.equal(FakeWebSocket.instances.length, 2);
+    for (const socket of FakeWebSocket.instances) {
+      socket.open();
+      socket.message({ type: "connection_ack" });
+      const [operation] = await waitForMessages(socket, "subscribe", 1);
+      const operationName = (operation.payload as Record<string, unknown>).operationName;
+      socket.message({
+        type: "next",
+        id: operation.id,
+        payload: operationName === "LoadApplications"
+          ? { data: { applications: [] } }
+          : { data: { reconcileBrowserSubscription: { ok: true } } },
+      });
+    }
+
+    assert.equal((await appList).ok, true);
+    assert.equal((await reconcile).ok, true);
+    assert.equal(FakeWebSocket.instances.length, 2);
+    generalController.abort();
+    browserController.abort();
   } finally {
     Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
   }
@@ -479,6 +617,82 @@ test("refreshes shared WebSocket credentials and retries an upstream 401 once", 
     if (result.ok) {
       assert.deepEqual(result.value.data, { applications: [{ id: "app-1" }] });
     }
+    assert.equal(FakeWebSocket.instances.length, 2);
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
+test("keeps concurrent read operations on one replacement socket during authentication recovery", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    let accessToken = "stale-token";
+    const transport = createShellGraphqlTransport({
+      signal: controller.signal,
+      http: { async request() { throw new Error("HTTP must not be used."); } },
+      resolveWebSocketUrl: () => "wss://example.test/graphql",
+      resolveAccessToken: async () => accessToken,
+      invalidateAccessToken: () => { accessToken = "fresh-token"; },
+      subscribeCredentialChanges: () => () => undefined,
+    });
+    const applications = transport.execute({
+      target: "platform-graphql",
+      operationName: "LoadApplications",
+      document: "query LoadApplications { applications { id } }",
+      timeoutMs: 1_000,
+    });
+    const organizations = transport.execute({
+      target: "platform-graphql",
+      operationName: "LoadOrganizations",
+      document: "query LoadOrganizations { organizations { id } }",
+      timeoutMs: 1_000,
+    });
+    await Promise.resolve();
+    const firstSocket = FakeWebSocket.instances[0];
+    assert.ok(firstSocket);
+    firstSocket.open();
+    firstSocket.message({ type: "connection_ack" });
+    const firstOperations = await waitForMessages(firstSocket, "subscribe", 2);
+    firstSocket.message({
+      type: "error",
+      id: firstOperations[0]?.id,
+      payload: [{
+        message: "Upstream HTTP 401",
+        extensions: { code: "upstream_http_error", upstream: { status: 401 } },
+      }],
+    });
+
+    const [, replacementSocket] = await waitForSocketCount(2);
+    assert.ok(replacementSocket);
+    replacementSocket.open();
+    replacementSocket.message({ type: "connection_ack" });
+    const retriedOperations = await waitForMessages(replacementSocket, "subscribe", 2);
+    assert.deepEqual(
+      retriedOperations.map((operation) => (operation.payload as Record<string, unknown>).operationName).sort(),
+      ["LoadApplications", "LoadOrganizations"],
+    );
+    for (const operation of retriedOperations) {
+      const operationName = (operation.payload as Record<string, unknown>).operationName;
+      replacementSocket.message({
+        type: "next",
+        id: operation.id,
+        payload: operationName === "LoadApplications"
+          ? { data: { applications: [] } }
+          : { data: { organizations: [] } },
+      });
+    }
+
+    assert.equal((await applications).ok, true);
+    assert.equal((await organizations).ok, true);
     assert.equal(FakeWebSocket.instances.length, 2);
     controller.abort();
   } finally {

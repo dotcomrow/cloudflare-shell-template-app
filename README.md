@@ -411,11 +411,17 @@ handles shell synchronization tags. It can replay declared, non-destructive,
 same-origin shell HTTP operations directly and wakes open clients for named-target
 HTTP or GraphQL work that must reacquire the active shell credential.
 
-Authenticated subscription reconciliation uses the page's preferred shared
-GraphQL WebSocket transport. It runs at startup, when the app returns online or
-to the foreground, when the service worker observes `pushsubscriptionchange`,
-and on a 15-minute safety interval. Anonymous clients or a failed socket retain
-the ownership-protected same-origin HTTP fallback.
+Authenticated subscription reconciliation uses a dedicated, page-shared GraphQL
+WebSocket transport. It runs at startup, when the app returns online or to the
+foreground, when the service worker observes `pushsubscriptionchange`, and on a
+15-minute safety interval. Anonymous clients or a failed socket retain the
+ownership-protected same-origin HTTP fallback.
+
+The shell maintains at most two shared `platform-graphql` WebSocket lanes per
+endpoint: one for browser-subscription reconciliation and one general lane that
+multiplexes every MFE/runtime query and subscription. Keeping the browser lane
+separate prevents proof-cookie context refreshes from interrupting application
+queries, while pooling the general lane prevents per-module socket fan-out.
 
 Same-origin `GET /graphql` WebSocket upgrades are handled by the outer
 Cloudflare Worker entry before OpenNext. The entry forwards the upgrade through

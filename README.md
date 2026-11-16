@@ -417,6 +417,14 @@ to the foreground, when the service worker observes `pushsubscriptionchange`,
 and on a 15-minute safety interval. Anonymous clients or a failed socket retain
 the ownership-protected same-origin HTTP fallback.
 
+Same-origin `GET /graphql` WebSocket upgrades are handled by the outer
+Cloudflare Worker entry before OpenNext. The entry forwards the upgrade through
+the `GRAPHQL` service binding and returns its response without reconstructing
+it, preserving Cloudflare's WebSocket handle and `101 Switching Protocols`
+response. It converts the HttpOnly browser-subscription proof and browser ID
+cookies into their internal upstream headers without forwarding browser cookies.
+Ordinary GraphQL HTTP requests continue through the Next route.
+
 The Cloudflare build runs `cf:patch-service-worker` after OpenNext finishes. That
 patch copies the final `public/sw.js`, `public/workbox-*.js`, and
 `public/worker-*.js` assets into `.open-next/assets`, removes stale custom-worker
@@ -453,7 +461,9 @@ each subscription.
 
 Deployments are Terraform-first:
 
-1. GitHub Action builds OpenNext output (`.open-next/*`).
+1. GitHub Action builds OpenNext output (`.open-next/*`). The Wrangler entry at
+   `cloudflare-worker/worker.js` wraps the generated OpenNext Worker so raw
+   GraphQL WebSocket upgrades can bypass the Next request/response adapter.
    - Build runs a post-step patch (`scripts/patch-prefetch-hints-loader.mjs`) so generated Workers accept new Next.js 16.2 manifest lookups (for example `prefetch-hints` and `subresource-integrity`).
 2. GitHub Action runs `wrangler deploy --dry-run` to produce a bundled `worker.js`.
 3. Worker bundle + assets are copied into `terraform/.open-next`.

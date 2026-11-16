@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "suncoast-systems-cf-www-home-app",
-  "main": ".open-next/worker.js",
+  "main": "cloudflare-worker/worker.js",
   "compatibility_date": "2026-02-17",
   "compatibility_flags": ["nodejs_compat"],
   "worker_loaders": [

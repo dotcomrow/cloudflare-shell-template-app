@@ -33,6 +33,15 @@ type RuntimeEnv = {
   GRAPHQL?: ServiceBindingFetcher;
 };
 
+type UpgradeResponse = Response & {
+  webSocket?: WebSocket;
+};
+
+type WebSocketBridgeRuntime = {
+  createPair(): { client: WebSocket; server: WebSocket };
+  createUpgradeResponse(client: WebSocket): Response;
+};
+
 function nonEmpty(value: string | null | undefined): string {
   return value?.trim() ?? "";
 }
@@ -57,6 +66,108 @@ function cookieValue(cookieHeader: string | null, name: string): string {
     return pair.slice(separator + 1).trim();
   }
   return "";
+}
+
+export function graphqlWebSocketConnectionInit(
+  message: string | ArrayBuffer,
+  browserSubscriptionProof: string,
+): string | ArrayBuffer {
+  if (typeof message !== "string") {
+    return message;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(message);
+  } catch {
+    return message;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return message;
+  }
+
+  const envelope = parsed as Record<string, unknown>;
+  if (envelope.type !== "connection_init") {
+    return message;
+  }
+  const payload = envelope.payload && typeof envelope.payload === "object" && !Array.isArray(envelope.payload)
+    ? { ...(envelope.payload as Record<string, unknown>) }
+    : {};
+  const headers = payload.headers && typeof payload.headers === "object" && !Array.isArray(payload.headers)
+    ? { ...(payload.headers as Record<string, unknown>) }
+    : {};
+  for (const name of Object.keys(headers)) {
+    if (name.toLowerCase() === BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME.toLowerCase()) {
+      delete headers[name];
+    }
+  }
+  if (browserSubscriptionProof) {
+    headers[BROWSER_SUBSCRIPTION_PROOF_HEADER_NAME] = browserSubscriptionProof;
+  }
+  payload.headers = headers;
+  envelope.payload = payload;
+  return JSON.stringify(envelope);
+}
+
+function defaultBridgeRuntime(): WebSocketBridgeRuntime {
+  return {
+    createPair() {
+      const pair = new WebSocketPair();
+      return { client: pair[0], server: pair[1] };
+    },
+    createUpgradeResponse(client) {
+      return new Response(null, {
+        status: 101,
+        webSocket: client,
+      } as ResponseInit & { webSocket: WebSocket });
+    },
+  };
+}
+
+function closeSocket(socket: WebSocket, code = 1011, reason = "WebSocket proxy closed"): void {
+  try {
+    socket.close(code, reason);
+  } catch {
+    // The peer may already be closed.
+  }
+}
+
+function bridgeGraphqlWebSockets(
+  upstream: WebSocket,
+  browserSubscriptionProof: string,
+  runtime: WebSocketBridgeRuntime,
+): Response {
+  const { client, server } = runtime.createPair();
+  server.accept();
+  upstream.accept();
+
+  server.addEventListener("message", (event) => {
+    try {
+      const data = event.data;
+      upstream.send(
+        typeof data === "string" || data instanceof ArrayBuffer
+          ? graphqlWebSocketConnectionInit(data, browserSubscriptionProof)
+          : data,
+      );
+    } catch {
+      closeSocket(server);
+      closeSocket(upstream);
+    }
+  });
+  upstream.addEventListener("message", (event) => {
+    try {
+      server.send(event.data);
+    } catch {
+      closeSocket(server);
+      closeSocket(upstream);
+    }
+  });
+  server.addEventListener("close", (event) => closeSocket(upstream, event.code, event.reason));
+  upstream.addEventListener("close", (event) => closeSocket(server, event.code, event.reason));
+  server.addEventListener("error", () => closeSocket(upstream));
+  upstream.addEventListener("error", () => closeSocket(server));
+
+  return runtime.createUpgradeResponse(client);
 }
 
 export function isGraphqlWebSocketUpgrade(request: Request): boolean {
@@ -128,6 +239,7 @@ function errorResponse(status: number, message: string, spanId: string): Respons
 export async function proxyGraphqlWebSocketUpgrade(
   request: Request,
   env: RuntimeEnv,
+  bridgeRuntime: WebSocketBridgeRuntime = defaultBridgeRuntime(),
 ): Promise<Response | null> {
   if (!isGraphqlWebSocketUpgrade(request)) {
     return null;
@@ -142,12 +254,18 @@ export async function proxyGraphqlWebSocketUpgrade(
   target.search = new URL(request.url).search;
 
   try {
-    // Return the binding response itself. A Cloudflare 101 response carries a
-    // non-standard `webSocket` handle that is lost if the response is rebuilt.
-    return await env.GRAPHQL.fetch(target, {
+    const upstreamResponse = await env.GRAPHQL.fetch(target, {
       method: "GET",
       headers: graphqlWebSocketHeaders(request, spanId),
     });
+    const upstreamSocket = (upstreamResponse as UpgradeResponse).webSocket;
+    if (upstreamResponse.status !== 101 || !upstreamSocket) {
+      return upstreamResponse;
+    }
+    const proof = browserSubscriptionProofHeaderValue(
+      cookieValue(request.headers.get("Cookie"), BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME),
+    );
+    return bridgeGraphqlWebSockets(upstreamSocket, proof, bridgeRuntime);
   } catch (error) {
     console.error("[cloudflare-worker] GraphQL WebSocket service binding failed", {
       spanId,

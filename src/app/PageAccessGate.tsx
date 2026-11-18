@@ -5,6 +5,12 @@ import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import { hasRequiredRole } from "@lib/auth/roles";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import {
+  clearInteractiveLogoutMarker,
+  consumeInteractiveLogoutMarker,
+  markInteractiveLogout,
+  resolvePostLogoutReturnUrl,
+} from "@lib/auth/logoutIntent";
+import {
   createClientLogger,
   summarizeAuthConfigForLog,
   summarizeAuthStateForLog,
@@ -18,7 +24,6 @@ const DEFAULT_CALLBACK_PATH = "/auth/callback";
 const FORCE_LOGIN_ATTEMPT_MARKER_KEY = "suncoast.force_login.bootstrap_attempt";
 const FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS = 60000;
 const SESSION_KEY_RETURN_TO = "suncoast.auth.return_to";
-const ACCESS_DENIED_TERMINAL_MARKER_KEY = "suncoast.force_login.access_denied_terminal";
 const log = createClientLogger("page-access-gate");
 
 type ForceLoginAttemptMarker = {
@@ -131,36 +136,6 @@ function rememberReturnToCurrentPage(): void {
   }
 }
 
-function normalizeUrlForMarker(value: string): string {
-  const source = value.trim();
-  if (!source) {
-    return "";
-  }
-  if (typeof window === "undefined") {
-    return source;
-  }
-  try {
-    const parsed = new URL(source, window.location.origin);
-    return `${parsed.origin}${parsed.pathname}`;
-  } catch {
-    return source;
-  }
-}
-
-function markTerminalAccessDenied(url: string): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    window.sessionStorage.setItem(
-      ACCESS_DENIED_TERMINAL_MARKER_KEY,
-      JSON.stringify({ url: normalizeUrlForMarker(url), ts: Date.now() }),
-    );
-  } catch {
-    // Ignore storage write errors.
-  }
-}
-
 function markForceLoginAttempt(url: string, reason: string): void {
   if (typeof window === "undefined") {
     return;
@@ -179,42 +154,6 @@ function markForceLoginAttempt(url: string, reason: string): void {
   }
 }
 
-function consumeTerminalAccessDenied(url: string): boolean {
-  if (typeof window === "undefined") {
-    return false;
-  }
-
-  let raw = "";
-  try {
-    raw = window.sessionStorage.getItem(ACCESS_DENIED_TERMINAL_MARKER_KEY) ?? "";
-  } catch {
-    return false;
-  }
-
-  if (!raw) {
-    return false;
-  }
-
-  try {
-    window.sessionStorage.removeItem(ACCESS_DENIED_TERMINAL_MARKER_KEY);
-  } catch {
-    // Ignore storage write errors.
-  }
-
-  try {
-    const parsed = JSON.parse(raw) as { url?: unknown } | null;
-    if (!parsed || typeof parsed !== "object") {
-      return false;
-    }
-    if (typeof parsed.url !== "string") {
-      return false;
-    }
-    return parsed.url.trim() === normalizeUrlForMarker(url);
-  } catch {
-    return false;
-  }
-}
-
 function normalizeActionValue(value: string | undefined): string {
   const normalized = (value ?? "").trim();
   return normalized.length > 0 ? normalized : "";
@@ -226,7 +165,7 @@ function clearAccessGateMarkers(): void {
   }
   try {
     window.sessionStorage.removeItem(FORCE_LOGIN_ATTEMPT_MARKER_KEY);
-    window.sessionStorage.removeItem(ACCESS_DENIED_TERMINAL_MARKER_KEY);
+    clearInteractiveLogoutMarker();
   } catch {
     // Ignore storage write errors.
   }
@@ -514,7 +453,7 @@ export default function PageAccessGate({
       attemptedLoginRef.current = true;
     }
 
-    if (!terminalDenied && consumeTerminalAccessDenied(window.location.href)) {
+    if (!terminalDenied && consumeInteractiveLogoutMarker(window.location.href)) {
       attemptedLoginRef.current = true;
       loginInFlightRef.current = true;
       logoutInFlightRef.current = false;
@@ -654,13 +593,14 @@ export default function PageAccessGate({
     attemptedLoginRef.current = true;
     loginInFlightRef.current = true;
     logoutInFlightRef.current = true;
-    markTerminalAccessDenied(window.location.href);
+    markInteractiveLogout(resolvePostLogoutReturnUrl(config));
     setPhase("redirecting");
     setMessage("Signing out...");
     log.info("gate_signout_requested");
     try {
       await auth.logout();
     } catch (error) {
+      clearInteractiveLogoutMarker();
       log.error("gate_signout_failed", {
         error: error instanceof Error ? error.message : "Unknown error",
       });

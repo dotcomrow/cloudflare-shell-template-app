@@ -2231,6 +2231,7 @@ export default async function HomePage(props: PageProps) {
               position={themeSwitcherPosition}
               siteTag={siteTag}
               buildStamp={shellBuildStamp}
+              forceLoginForPageAccess={forceLoginForPageAccess}
             />
           }
         >

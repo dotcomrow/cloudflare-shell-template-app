@@ -4,6 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import { keycloakAccountUrlForRealm } from "@lib/auth/keycloakRealm";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
+import {
+  clearInteractiveLogoutMarker,
+  markInteractiveLogout,
+  resolvePostLogoutReturnUrl,
+} from "@lib/auth/logoutIntent";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
 import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
 
@@ -292,11 +297,13 @@ export default function ShellAuthProfileButton({
   position,
   siteTag,
   buildStamp,
+  forceLoginForPageAccess = false,
 }: {
   config: AuthRuntimeConfig;
   position: string | null | undefined;
   siteTag?: string;
   buildStamp?: string;
+  forceLoginForPageAccess?: boolean;
 }) {
   const resolvedPosition = normalizePosition(position);
   const normalizedSiteTag = normalizeSiteTag(siteTag);
@@ -524,10 +531,18 @@ export default function ShellAuthProfileButton({
   const onSignOut = () => {
     setMenuOpen(false);
     setLocalError("");
+    if (forceLoginForPageAccess) {
+      markInteractiveLogout(resolvePostLogoutReturnUrl(config));
+    }
     const auth = ensureSuncoastAuth(config);
     void auth
       .logout()
-      .catch((error) => setLocalError(error instanceof Error ? error.message : "Sign-out failed."));
+      .catch((error) => {
+        if (forceLoginForPageAccess) {
+          clearInteractiveLogoutMarker();
+        }
+        setLocalError(error instanceof Error ? error.message : "Sign-out failed.");
+      });
   };
 
   const onOpenInternalPreferences = () => {

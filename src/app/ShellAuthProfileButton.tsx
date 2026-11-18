@@ -10,6 +10,7 @@ import {
   resolvePostLogoutReturnUrl,
 } from "@lib/auth/logoutIntent";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
+import { shouldShowProfilePreferences } from "./profilePreferences";
 import { formatShellUiText, getBrowserLanguageTag, getShellUiText } from "./shellUiText";
 
 const initialState: AuthState = {
@@ -296,12 +297,14 @@ export default function ShellAuthProfileButton({
   config,
   position,
   siteTag,
+  profilePreferencesEnabled = false,
   buildStamp,
   forceLoginForPageAccess = false,
 }: {
   config: AuthRuntimeConfig;
   position: string | null | undefined;
   siteTag?: string;
+  profilePreferencesEnabled?: boolean;
   buildStamp?: string;
   forceLoginForPageAccess?: boolean;
 }) {
@@ -402,6 +405,10 @@ export default function ShellAuthProfileButton({
     normalizedSiteTag,
   ]);
   const buttonLabel = state.isAuthenticated ? uiText.authProfileLabel : uiText.authGuestLabel;
+  const showProfilePreferences = shouldShowProfilePreferences(
+    state.isAuthenticated,
+    profilePreferencesEnabled,
+  );
   const activeError = state.error || localError;
   const normalizedBuildStamp = (buildStamp ?? "").trim();
   const effectiveBuildStamp = useMemo(() => {
@@ -617,7 +624,7 @@ export default function ShellAuthProfileButton({
                   {uiText.authProfile}
                 </a>
               ) : null}
-              {normalizedSiteTag === "internal" ? (
+              {showProfilePreferences ? (
                 <button
                   type="button"
                   className="shell-auth-control__menu-action"

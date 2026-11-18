@@ -493,6 +493,7 @@ function buildContentHash(
     | "themePackageKey"
     | "themeMode"
     | "widgetDockEnabled"
+    | "profilePreferencesEnabled"
     | "shellWidgetText"
     | "themeSwitcherPosition"
     | "themeSwitcherDockDirection"
@@ -545,6 +546,7 @@ function buildContentHash(
     themeMode: content.themeMode ?? "",
     widgetDockEnabled:
       typeof content.widgetDockEnabled === "boolean" ? content.widgetDockEnabled : "",
+    profilePreferencesEnabled: content.profilePreferencesEnabled === true,
     shellWidgetText: content.shellWidgetText ?? {},
     themeSwitcherPosition: content.themeSwitcherPosition ?? "",
     themeSwitcherDockDirection: content.themeSwitcherDockDirection ?? "",
@@ -5194,6 +5196,22 @@ async function fetchThemePackageRecord(
   });
 }
 
+async function fetchProfilePreferencesEnabled(
+  queryConfig: CmsQueryConfig,
+): Promise<boolean> {
+  const record = await fetchSingleCollectionRecord(
+    "cms_app_sites",
+    ["id", "app_id", "site_key", "profile_preferences_enabled"],
+    {
+      _and: [
+        { app_id: { _eq: queryConfig.appId } },
+        { site_key: { _eq: queryConfig.siteKey } },
+      ],
+    },
+  );
+  return record?.profile_preferences_enabled === true;
+}
+
 async function fetchOriginContent(
   queryConfig: CmsQueryConfig,
   cacheConfig: CmsCacheConfig,
@@ -5618,6 +5636,7 @@ async function fetchOriginContent(
   const renderedCss =
     cssParts.length > 0 ? rewriteAbsoluteDirectusAssetUrls(cssParts.join("\n\n")) : undefined;
   const shellWidgetText = await fetchShellWidgetTextContent(queryConfig);
+  const profilePreferencesEnabled = await fetchProfilePreferencesEnabled(queryConfig);
 
   const contentHash = buildContentHash({
     hero,
@@ -5634,6 +5653,7 @@ async function fetchOriginContent(
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
     widgetDockEnabled,
+    profilePreferencesEnabled,
     shellWidgetText,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
@@ -5689,6 +5709,7 @@ async function fetchOriginContent(
     themePackageKey: themePackageKey ?? undefined,
     themeMode,
     widgetDockEnabled,
+    profilePreferencesEnabled,
     shellWidgetText,
     themeSwitcherPosition,
     themeSwitcherDockDirection,
@@ -5817,6 +5838,7 @@ function sanitizeCachedContent(
     typeof raw.themePackageKey === "string" ? raw.themePackageKey : undefined;
   const themeMode = normalizeThemeMode(raw.themeMode);
   const widgetDockEnabled = normalizeWidgetDockEnabled(raw.widgetDockEnabled);
+  const profilePreferencesEnabled = raw.profilePreferencesEnabled === true;
   const shellWidgetText = normalizeShellWidgetTextContent(
     raw.shellWidgetText ?? raw.shell_widget_text,
     languageCode,
@@ -5915,6 +5937,7 @@ function sanitizeCachedContent(
           themePackageKey,
           themeMode,
           widgetDockEnabled,
+          profilePreferencesEnabled,
           shellWidgetText,
           themeSwitcherPosition,
           themeSwitcherDockDirection,
@@ -5970,6 +5993,7 @@ function sanitizeCachedContent(
     themePackageKey,
     themeMode,
     widgetDockEnabled,
+    profilePreferencesEnabled,
     shellWidgetText,
     themeSwitcherPosition,
     themeSwitcherDockDirection,

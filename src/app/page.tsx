@@ -2230,6 +2230,7 @@ export default async function HomePage(props: PageProps) {
               config={authConfig}
               position={themeSwitcherPosition}
               siteTag={siteTag}
+              profilePreferencesEnabled={content.profilePreferencesEnabled === true}
               buildStamp={shellBuildStamp}
               forceLoginForPageAccess={forceLoginForPageAccess}
             />

@@ -171,6 +171,7 @@ export type AppShellContent = {
   themePackageKey?: string;
   themeMode?: "auto" | "light" | "dark";
   widgetDockEnabled?: boolean;
+  profilePreferencesEnabled?: boolean;
   shellWidgetText?: AppShellWidgetTextContent;
   themeSwitcherPosition?: "top-right" | "top-left" | "bottom-right" | "bottom-left";
   themeSwitcherDockDirection?: "vertical" | "horizontal";

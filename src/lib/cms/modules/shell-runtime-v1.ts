@@ -111,6 +111,11 @@ export type CreateShellRuntimeV1Input = {
   realtimePolicy?: JsonObject;
 };
 
+export type InstallShellGraphqlTransportHostInput = {
+  signal: AbortSignal;
+  environment: LegacyEnvironment;
+};
+
 const log = createClientLogger("shell-runtime-v1");
 const eventLatest = new Map<string, EventEnvelope>();
 const navigationListeners = new Set<(target: NavigationTarget) => void>();
@@ -673,6 +678,89 @@ function createHttpService(
   };
 }
 
+function createRuntimeGraphqlTransport(input: {
+  signal: AbortSignal;
+  http: ShellServices["http"];
+  environment: LegacyEnvironment;
+  targets?: Record<string, string>;
+  targetCredentialModes?: Record<string, ShellHttpCredentialMode>;
+  platformOnly: boolean;
+  reportEvent(name: string, attributes: JsonObject): void;
+}): ShellGraphqlTransport {
+  return createShellGraphqlTransport({
+    signal: input.signal,
+    http: input.http,
+    resolveWebSocketUrl: (target) => input.platformOnly && target !== "platform-graphql"
+      ? ""
+      : targetWebSocketUrl(target, input.environment, input.targets),
+    resolveAccessToken: (target, requestSignal) => targetAccessToken(
+      target,
+      requestSignal,
+      input.targetCredentialModes,
+    ),
+    invalidateAccessToken: (target) => {
+      if (target === "platform-graphql") {
+        platformGraphqlCredentialCache = null;
+      }
+    },
+    reportEvent: input.reportEvent,
+    subscribeCredentialChanges: (listener) => {
+      let initialized = false;
+      let credential = "";
+      return subscribeToAuthState((state) => {
+        const snapshot = toAuthSnapshot(state);
+        const nextCredential = `${snapshot.status}:${snapshot.subject ?? ""}:${state.accessToken}`;
+        if (!initialized) {
+          initialized = true;
+          credential = nextCredential;
+        } else if (credential !== nextCredential) {
+          credential = nextCredential;
+          listener();
+        }
+      });
+    },
+  });
+}
+
+/**
+ * Keeps the two platform GraphQL lanes alive for the shell page itself.
+ * CMS modules acquire the same pool keys, but they are consumers rather than
+ * owners of the shell-wide transport lifecycle.
+ */
+export function installShellGraphqlTransportHost(
+  input: InstallShellGraphqlTransportHostInput,
+): void {
+  const platformEndpoint = targetWebSocketUrl(
+    "platform-graphql",
+    input.environment,
+  );
+  const createPlatformTransport = (signal: AbortSignal) => createRuntimeGraphqlTransport({
+    signal,
+    http: createHttpService(signal, input.environment),
+    environment: input.environment,
+    platformOnly: true,
+    reportEvent: (name, attributes) => log.info(
+      `shell.graphql_websocket.${name}`,
+      attributes,
+    ),
+  });
+
+  acquireSharedShellGraphqlTransport(
+    `platform-graphql-general\n${platformEndpoint}`,
+    input.signal,
+    createPlatformTransport,
+  );
+  const browserNotifications = acquireSharedShellGraphqlTransport(
+    `platform-graphql-browser-subscriptions\n${platformEndpoint}`,
+    input.signal,
+    createPlatformTransport,
+  );
+  registerSharedShellGraphqlTransport(
+    browserNotifications.sharedTransport,
+    { signal: input.signal, priority: 1_000 },
+  );
+}
+
 function notificationContext(state: BrowserNotificationRuntimeState): NotificationContext {
   const push = state.browser_push;
   return {
@@ -1041,38 +1129,17 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     signal: AbortSignal,
     transportHttp: ShellServices["http"],
     platformOnly: boolean,
-  ) => createShellGraphqlTransport({
+  ) => createRuntimeGraphqlTransport({
     signal,
     http: transportHttp,
-    resolveWebSocketUrl: (target) => platformOnly && target !== "platform-graphql"
-      ? ""
-      : targetWebSocketUrl(target, input.environment, input.targets),
-    resolveAccessToken: (target, requestSignal) => targetAccessToken(
-      target,
-      requestSignal,
-      input.targetCredentialModes,
+    environment: input.environment,
+    targets: input.targets,
+    targetCredentialModes: input.targetCredentialModes,
+    platformOnly,
+    reportEvent: (name, attributes) => telemetry.event(
+      `shell.graphql_websocket.${name}`,
+      attributes,
     ),
-    invalidateAccessToken: (target) => {
-      if (target === "platform-graphql") {
-        platformGraphqlCredentialCache = null;
-      }
-    },
-    reportEvent: (name, attributes) => telemetry.event(`shell.graphql_websocket.${name}`, attributes),
-    subscribeCredentialChanges: (listener) => {
-      let initialized = false;
-      let credential = "";
-      return subscribeToAuthState((state) => {
-        const snapshot = toAuthSnapshot(state);
-        const nextCredential = `${snapshot.status}:${snapshot.subject ?? ""}:${state.accessToken}`;
-        if (!initialized) {
-          initialized = true;
-          credential = nextCredential;
-        } else if (credential !== nextCredential) {
-          credential = nextCredential;
-          listener();
-        }
-      });
-    },
   });
   const localGraphql = createGraphqlTransport(input.signal, http, false);
   const platformEndpoint = targetWebSocketUrl(

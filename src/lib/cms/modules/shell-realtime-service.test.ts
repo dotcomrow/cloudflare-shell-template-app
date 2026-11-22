@@ -255,6 +255,22 @@ test("all GraphQL owners delegate WebSocket creation to the shared transport", (
   assert.match(watchDocumentSource, /operation_type: \{_in: \$operationTypes\}/);
 });
 
+test("the shell page owns the shared GraphQL lanes without requiring a CMS module", () => {
+  const pageSource = readFileSync("src/app/page.tsx", "utf8");
+  const hostSource = readFileSync("src/app/ShellGraphqlTransportHost.tsx", "utf8");
+  const runtimeSource = readFileSync("src/lib/cms/modules/shell-runtime-v1.ts", "utf8");
+
+  assert.match(pageSource, /<ShellGraphqlTransportHost\s*\/>/);
+  assert.ok(
+    pageSource.indexOf("<ShellGraphqlTransportHost") < pageSource.indexOf("<CmsModuleHydrator"),
+    "the page-level transport host must initialize before optional CMS modules hydrate",
+  );
+  assert.match(hostSource, /installShellGraphqlTransportHost/);
+  assert.match(runtimeSource, /platform-graphql-general\\n\$\{platformEndpoint\}/);
+  assert.match(runtimeSource, /platform-graphql-browser-subscriptions\\n\$\{platformEndpoint\}/);
+  assert.match(runtimeSource, /priority:\s*1_000/);
+});
+
 test("defaults GraphQL request-response operations to one authenticated WebSocket", async () => {
   FakeWebSocket.instances = [];
   const originalWindow = globalThis.window;

@@ -30,6 +30,7 @@ import FloatingWidgetDock from "./FloatingWidgetDock";
 import OpenObserveTelemetry from "./OpenObserveTelemetry";
 import PageAccessGate from "./PageAccessGate";
 import ShellBrowserNotifications from "./ShellBrowserNotifications";
+import ShellGraphqlTransportHost from "./ShellGraphqlTransportHost";
 import ShellAuthProfileButton from "./ShellAuthProfileButton";
 import ShellToastHost from "./ShellToastHost";
 import ShellUpdateToast from "./ShellUpdateToast";
@@ -2211,6 +2212,7 @@ export default async function HomePage(props: PageProps) {
         allowSsoBootstrap={forceLoginForPageAccess}
         config={authConfig}
       />
+      <ShellGraphqlTransportHost />
       <PageAccessGate
         config={authConfig}
         forceLoginForPageAccess={forceLoginForPageAccess}

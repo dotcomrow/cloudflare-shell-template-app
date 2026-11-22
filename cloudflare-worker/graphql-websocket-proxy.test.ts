@@ -196,6 +196,73 @@ test("does not inject ownership secret into an unrecognized GraphQL document", (
   assert.equal(graphqlWebSocketClientMessage(message, ownershipProof()), message);
 });
 
+test("locks the browser-subscription lane to its service credential and ownership proof", () => {
+  const initialized = graphqlWebSocketClientMessage(JSON.stringify({
+    type: "connection_init",
+    payload: {
+      headers: {
+        Authorization: "Bearer client-token",
+        "X-Hasura-Role": "admin",
+      },
+    },
+  }), ownershipProof(), {
+    browserSubscriptionLane: true,
+    serviceAccessToken: "service-token",
+  });
+  assert.deepEqual(JSON.parse(String(initialized)).payload, {
+    headers: { Authorization: "Bearer service-token" },
+  });
+
+  const allowed = graphqlWebSocketClientMessage(JSON.stringify({
+    id: "graphql:resolve",
+    type: "subscribe",
+    payload: {
+      operationName: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
+      query: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
+      variables: { input: { body: {
+        browser_subscription_id: "subscription-1",
+        browser_installation_id: "installation-1",
+      } } },
+    },
+  }), ownershipProof(), {
+    browserSubscriptionLane: true,
+    serviceAccessToken: "service-token",
+  });
+  assert.equal(
+    JSON.parse(String(allowed)).payload.variables.input.body.browser_subscription_client_secret,
+    "a".repeat(64),
+  );
+
+  assert.equal(graphqlWebSocketClientMessage(JSON.stringify({
+    id: "graphql:other",
+    type: "subscribe",
+    payload: {
+      operationName: "Other",
+      query: "query Other { __typename }",
+      variables: {},
+    },
+  }), ownershipProof(), {
+    browserSubscriptionLane: true,
+    serviceAccessToken: "service-token",
+  }), null);
+
+  assert.equal(graphqlWebSocketClientMessage(JSON.stringify({
+    id: "graphql:mismatch",
+    type: "subscribe",
+    payload: {
+      operationName: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME,
+      query: BROWSER_SUBSCRIPTION_RESOLVE_OPERATION,
+      variables: { input: { body: {
+        browser_subscription_id: "other-subscription",
+        browser_installation_id: "installation-1",
+      } } },
+    },
+  }), ownershipProof(), {
+    browserSubscriptionLane: true,
+    serviceAccessToken: "service-token",
+  }), null);
+});
+
 test("bridges the service-binding socket and injects proof only into an allowlisted mutation", async () => {
   const upstreamSocket = new FakeWebSocket();
   const clientSocket = new FakeWebSocket();
@@ -272,6 +339,98 @@ test("bridges the service-binding socket and injects proof only into an allowlis
 
   upstreamSocket.receive(JSON.stringify({ type: "connection_ack" }));
   assert.deepEqual(serverSocket.sent, [JSON.stringify({ type: "connection_ack" })]);
+});
+
+test("authenticates the anonymous browser-subscription lane with a server token", async () => {
+  const originalFetch = globalThis.fetch;
+  const upstreamSocket = new FakeWebSocket();
+  const clientSocket = new FakeWebSocket();
+  const serverSocket = new FakeWebSocket();
+  let requestedUrl = "";
+  let tokenBody = "";
+  globalThis.fetch = async (_input, init) => {
+    tokenBody = String(init?.body ?? "");
+    return new Response(JSON.stringify({ access_token: "service-token", expires_in: 300 }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  try {
+    const response = await proxyGraphqlWebSocketUpgrade(
+      websocketRequest({
+        cookie: `suncoast_browser_subscription_proof=${ownershipProof()}`,
+        path: "/graphql?shell_lane=browser-subscriptions",
+      }),
+      {
+        DIRECTUS_AUTH_AUDIENCE: "graphql-api",
+        DIRECTUS_AUTH_SCOPE: "openid",
+        DIRECTUS_AUTH_TOKEN_URL: "https://auth.suncoast.systems/token",
+        DIRECTUS_CLIENT_ID: "shell-client",
+        DIRECTUS_CLIENT_SECRET: "shell-secret",
+        GRAPHQL: {
+          async fetch(input) {
+            requestedUrl = String(input);
+            return {
+              status: 101,
+              headers: new Headers({ "Sec-WebSocket-Protocol": "graphql-transport-ws" }),
+              webSocket: upstreamSocket,
+            } as unknown as Response;
+          },
+        },
+      },
+      {
+        createPair: () => ({
+          client: clientSocket as unknown as WebSocket,
+          server: serverSocket as unknown as WebSocket,
+        }),
+        createUpgradeResponse: () => ({
+          status: 101,
+          webSocket: clientSocket,
+        } as unknown as Response),
+      },
+    );
+
+    assert.equal(response?.status, 101);
+    assert.equal(requestedUrl, "https://graphql.internal/graphql");
+    assert.match(tokenBody, /grant_type=client_credentials/);
+    assert.match(tokenBody, /audience=graphql-api/);
+    serverSocket.receive(JSON.stringify({
+      type: "connection_init",
+      payload: { headers: { Authorization: "Bearer browser-token" } },
+    }));
+    assert.deepEqual(JSON.parse(String(upstreamSocket.sent[0])).payload, {
+      headers: { Authorization: "Bearer service-token" },
+    });
+
+    serverSocket.receive(JSON.stringify({
+      id: "graphql:other",
+      type: "subscribe",
+      payload: { operationName: "Other", query: "query Other { __typename }" },
+    }));
+    assert.equal(serverSocket.closed?.code, 4403);
+    assert.equal(upstreamSocket.closed?.code, 4403);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("rejects a browser-subscription lane without same-origin ownership", async () => {
+  let called = false;
+  const response = await proxyGraphqlWebSocketUpgrade(
+    websocketRequest({ path: "/graphql?shell_lane=browser-subscriptions" }),
+    {
+      GRAPHQL: {
+        async fetch() {
+          called = true;
+          return new Response();
+        },
+      },
+    },
+  );
+
+  assert.equal(response?.status, 403);
+  assert.equal(called, false);
 });
 
 test("leaves ordinary requests for OpenNext", async () => {

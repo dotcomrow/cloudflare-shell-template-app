@@ -258,6 +258,7 @@ test("all GraphQL owners delegate WebSocket creation to the shared transport", (
 test("the shell page owns the shared GraphQL lanes without requiring a CMS module", () => {
   const pageSource = readFileSync("src/app/page.tsx", "utf8");
   const hostSource = readFileSync("src/app/ShellGraphqlTransportHost.tsx", "utf8");
+  const notificationsSource = readFileSync("src/app/ShellBrowserNotifications.tsx", "utf8");
   const runtimeSource = readFileSync("src/lib/cms/modules/shell-runtime-v1.ts", "utf8");
 
   assert.match(pageSource, /<ShellGraphqlTransportHost\s*\/>/);
@@ -267,8 +268,22 @@ test("the shell page owns the shared GraphQL lanes without requiring a CMS modul
   );
   assert.match(hostSource, /installShellGraphqlTransportHost/);
   assert.match(runtimeSource, /platform-graphql-general\\n\$\{platformEndpoint\}/);
-  assert.match(runtimeSource, /platform-graphql-browser-subscriptions\\n\$\{platformEndpoint\}/);
+  assert.match(runtimeSource, /platform-graphql-browser-subscriptions\\n\$\{browserSubscriptionWebSocketUrl\(platformEndpoint\)\}/);
+  assert.match(runtimeSource, /shell_lane/);
+  assert.match(runtimeSource, /browser-subscriptions/);
   assert.match(runtimeSource, /priority:\s*1_000/);
+  assert.match(
+    notificationsSource,
+    /allowWebSocket && getSharedShellGraphqlTransport\(\)/,
+  );
+  assert.match(
+    notificationsSource,
+    /sharedWebSocketAvailable = Boolean\(getSharedShellGraphqlTransport\(\)\)/,
+  );
+  assert.doesNotMatch(
+    notificationsSource,
+    /authState\.accessToken && getSharedShellGraphqlTransport\(\)/,
+  );
 });
 
 test("defaults GraphQL request-response operations to one authenticated WebSocket", async () => {

@@ -1085,7 +1085,7 @@ export default function ShellBrowserNotifications({
     }
     let response: unknown;
     let webSocketAttempted = false;
-    if (allowWebSocket && authState.accessToken && getSharedShellGraphqlTransport()) {
+    if (allowWebSocket && getSharedShellGraphqlTransport()) {
       webSocketAttempted = true;
       try {
         response = await requestBrowserSubscriptionActionOverSharedWebSocket<unknown>({
@@ -1142,7 +1142,7 @@ export default function ShellBrowserNotifications({
         browserPush.routine_notifications_enabled,
       ),
     };
-  }, [authState.accessToken, authState.isAuthenticated, publishNotificationLinkSettings]);
+  }, [authState.isAuthenticated, publishNotificationLinkSettings]);
 
   const loadPublicKey = useCallback(async (): Promise<string> => {
     if (!publicKeyPromiseRef.current) {
@@ -1228,8 +1228,7 @@ export default function ShellBrowserNotifications({
     let response: unknown;
     let webSocketAttempted = false;
     if (
-      authState.accessToken
-      && registeredBrowserPush.subscription_id
+      registeredBrowserPush.subscription_id
       && getSharedShellGraphqlTransport()
     ) {
       webSocketAttempted = true;
@@ -1616,9 +1615,7 @@ export default function ShellBrowserNotifications({
           throw error;
         }
       };
-      const sharedWebSocketAvailable = Boolean(
-        authState.accessToken && getSharedShellGraphqlTransport(),
-      );
+      const sharedWebSocketAvailable = Boolean(getSharedShellGraphqlTransport());
       let httpFallbackVerified = false;
       if (!sharedWebSocketAvailable) {
         const recovered = await verifyForHttpFallback();

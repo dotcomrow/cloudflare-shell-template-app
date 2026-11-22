@@ -384,6 +384,17 @@ function targetWebSocketUrl(
   }
 }
 
+function browserSubscriptionWebSocketUrl(endpoint: string): string {
+  if (!endpoint) return "";
+  try {
+    const url = new URL(endpoint, window.location.origin);
+    url.searchParams.set("shell_lane", "browser-subscriptions");
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
 function linkedSignal(runtimeSignal: AbortSignal, options?: ContractCallOptions): {
   signal: AbortSignal;
   dispose(): void;
@@ -685,14 +696,19 @@ function createRuntimeGraphqlTransport(input: {
   targets?: Record<string, string>;
   targetCredentialModes?: Record<string, ShellHttpCredentialMode>;
   platformOnly: boolean;
+  platformEndpoint?: string;
   reportEvent(name: string, attributes: JsonObject): void;
 }): ShellGraphqlTransport {
   return createShellGraphqlTransport({
     signal: input.signal,
     http: input.http,
-    resolveWebSocketUrl: (target) => input.platformOnly && target !== "platform-graphql"
-      ? ""
-      : targetWebSocketUrl(target, input.environment, input.targets),
+    resolveWebSocketUrl: (target) => {
+      if (input.platformOnly && target !== "platform-graphql") return "";
+      if (target === "platform-graphql" && input.platformEndpoint) {
+        return input.platformEndpoint;
+      }
+      return targetWebSocketUrl(target, input.environment, input.targets);
+    },
     resolveAccessToken: (target, requestSignal) => targetAccessToken(
       target,
       requestSignal,
@@ -734,11 +750,15 @@ export function installShellGraphqlTransportHost(
     "platform-graphql",
     input.environment,
   );
-  const createPlatformTransport = (signal: AbortSignal) => createRuntimeGraphqlTransport({
+  const createPlatformTransport = (
+    signal: AbortSignal,
+    endpoint = platformEndpoint,
+  ) => createRuntimeGraphqlTransport({
     signal,
     http: createHttpService(signal, input.environment),
     environment: input.environment,
     platformOnly: true,
+    platformEndpoint: endpoint,
     reportEvent: (name, attributes) => log.info(
       `shell.graphql_websocket.${name}`,
       attributes,
@@ -751,9 +771,12 @@ export function installShellGraphqlTransportHost(
     createPlatformTransport,
   );
   const browserNotifications = acquireSharedShellGraphqlTransport(
-    `platform-graphql-browser-subscriptions\n${platformEndpoint}`,
+    `platform-graphql-browser-subscriptions\n${browserSubscriptionWebSocketUrl(platformEndpoint)}`,
     input.signal,
-    createPlatformTransport,
+    (signal) => createPlatformTransport(
+      signal,
+      browserSubscriptionWebSocketUrl(platformEndpoint),
+    ),
   );
   registerSharedShellGraphqlTransport(
     browserNotifications.sharedTransport,
@@ -1162,18 +1185,26 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     ),
   );
   const pooledBrowserNotifications = acquireSharedShellGraphqlTransport(
-    `platform-graphql-browser-subscriptions\n${platformEndpoint}`,
+    `platform-graphql-browser-subscriptions\n${browserSubscriptionWebSocketUrl(platformEndpoint)}`,
     input.signal,
-    (signal) => createGraphqlTransport(
+    (signal) => createRuntimeGraphqlTransport({
       signal,
-      createHttpService(
+      http: createHttpService(
         signal,
         input.environment,
         input.targets,
         input.targetCredentialModes,
       ),
-      true,
-    ),
+      environment: input.environment,
+      targets: input.targets,
+      targetCredentialModes: input.targetCredentialModes,
+      platformOnly: true,
+      platformEndpoint: browserSubscriptionWebSocketUrl(platformEndpoint),
+      reportEvent: (name, attributes) => telemetry.event(
+        `shell.graphql_websocket.${name}`,
+        attributes,
+      ),
+    }),
   );
   const graphql: ShellGraphqlTransport = {
     execute(request) {

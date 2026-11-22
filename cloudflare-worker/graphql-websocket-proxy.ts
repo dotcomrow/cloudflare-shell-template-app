@@ -14,6 +14,8 @@ import {
 
 const GRAPHQL_ROUTE_PATH = "/graphql";
 const GRAPHQL_SERVICE_URL = "https://graphql.internal/graphql";
+const BROWSER_SUBSCRIPTION_LANE_PARAM = "shell_lane";
+const BROWSER_SUBSCRIPTION_LANE_VALUE = "browser-subscriptions";
 const BROWSER_ID_COOKIE_NAME = "suncoast_browser_id";
 const BROWSER_ID_HEADER_NAME = "X-Suncoast-Browser-Id";
 const FORWARDED_HEADERS = [
@@ -38,6 +40,12 @@ type ServiceBindingFetcher = {
 };
 
 type RuntimeEnv = {
+  DIRECTUS_AUTH_AUDIENCE?: string;
+  DIRECTUS_AUTH_SCOPE?: string;
+  DIRECTUS_AUTH_TOKEN_URL?: string;
+  DIRECTUS_CLIENT_ID?: string;
+  DIRECTUS_CLIENT_SECRET?: string;
+  DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS?: string;
   GRAPHQL?: ServiceBindingFetcher;
 };
 
@@ -57,6 +65,15 @@ type BrowserSubscriptionOwnershipProof = {
   installationId: string;
   secret: string;
 };
+
+type BrowserSubscriptionServiceToken = {
+  cacheKey: string;
+  expiresAt: number;
+  token: string;
+};
+
+let cachedBrowserSubscriptionServiceToken: BrowserSubscriptionServiceToken | null = null;
+let inFlightBrowserSubscriptionServiceToken: Promise<string> | null = null;
 
 const BROWSER_SUBSCRIPTION_OPERATION_DOCUMENTS = new Map<string, string>([
   [BROWSER_SUBSCRIPTION_RESOLVE_OPERATION_NAME, BROWSER_SUBSCRIPTION_RESOLVE_OPERATION.trim()],
@@ -142,27 +159,47 @@ function stripClientProofHeader(payloadValue: unknown): JsonRecord {
 export function graphqlWebSocketClientMessage(
   message: string | ArrayBuffer,
   browserSubscriptionProof: string,
-): string | ArrayBuffer {
+  options: {
+    browserSubscriptionLane?: boolean;
+    serviceAccessToken?: string;
+  } = {},
+): string | ArrayBuffer | null {
   if (typeof message !== "string") {
-    return message;
+    return options.browserSubscriptionLane ? null : message;
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(message);
   } catch {
-    return message;
+    return options.browserSubscriptionLane ? null : message;
   }
   const envelope = asRecord(parsed);
   if (!envelope) {
-    return message;
+    return options.browserSubscriptionLane ? null : message;
   }
 
   if (envelope.type === "connection_init") {
-    envelope.payload = stripClientProofHeader(envelope.payload);
+    if (options.browserSubscriptionLane) {
+      const serviceAccessToken = nonEmpty(options.serviceAccessToken);
+      if (!serviceAccessToken) return null;
+      envelope.payload = {
+        headers: { Authorization: `Bearer ${serviceAccessToken}` },
+      };
+    } else {
+      envelope.payload = stripClientProofHeader(envelope.payload);
+    }
     return JSON.stringify(envelope);
   }
   if (envelope.type !== "subscribe") {
+    if (
+      options.browserSubscriptionLane
+      && envelope.type !== "complete"
+      && envelope.type !== "ping"
+      && envelope.type !== "pong"
+    ) {
+      return null;
+    }
     return message;
   }
 
@@ -171,7 +208,7 @@ export function graphqlWebSocketClientMessage(
   const query = nonEmpty(payload?.query as string | undefined);
   const expectedDocument = BROWSER_SUBSCRIPTION_OPERATION_DOCUMENTS.get(operationName);
   if (!payload || !expectedDocument || query !== expectedDocument) {
-    return message;
+    return options.browserSubscriptionLane ? null : message;
   }
 
   const variables = { ...(asRecord(payload.variables) ?? {}) };
@@ -182,10 +219,17 @@ export function graphqlWebSocketClientMessage(
   const proof = browserSubscriptionOwnershipProof(browserSubscriptionProof);
   const subscriptionId = nonEmpty(body.browser_subscription_id as string | undefined);
   const installationId = nonEmpty(body.browser_installation_id as string | undefined);
-  if (
+  const ownershipMatches = Boolean(
     proof
     && subscriptionId === proof.subscriptionId
     && installationId === proof.installationId
+  );
+  if (options.browserSubscriptionLane && !ownershipMatches) {
+    return null;
+  }
+  if (
+    ownershipMatches
+    && proof
   ) {
     body.browser_subscription_client_secret = proof.secret;
   }
@@ -194,6 +238,92 @@ export function graphqlWebSocketClientMessage(
   payload.variables = variables;
   envelope.payload = payload;
   return JSON.stringify(envelope);
+}
+
+function isBrowserSubscriptionLane(request: Request): boolean {
+  return new URL(request.url).searchParams.get(BROWSER_SUBSCRIPTION_LANE_PARAM)
+    === BROWSER_SUBSCRIPTION_LANE_VALUE;
+}
+
+function hasSameOrigin(request: Request): boolean {
+  const requestUrl = new URL(request.url);
+  const origin = nonEmpty(request.headers.get("Origin"));
+  return origin === requestUrl.origin;
+}
+
+function positiveInteger(value: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(nonEmpty(value), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+async function browserSubscriptionServiceAccessToken(env: RuntimeEnv): Promise<string> {
+  const tokenUrl = nonEmpty(env.DIRECTUS_AUTH_TOKEN_URL);
+  const clientId = nonEmpty(env.DIRECTUS_CLIENT_ID);
+  const clientSecret = nonEmpty(env.DIRECTUS_CLIENT_SECRET);
+  const audience = nonEmpty(env.DIRECTUS_AUTH_AUDIENCE);
+  const scope = nonEmpty(env.DIRECTUS_AUTH_SCOPE);
+  if (!tokenUrl || !clientId || !clientSecret) {
+    throw new Error("Browser-subscription WebSocket credentials are not configured.");
+  }
+
+  const cacheKey = `${tokenUrl}\n${clientId}\n${audience}\n${scope}`;
+  if (
+    cachedBrowserSubscriptionServiceToken?.cacheKey === cacheKey
+    && Date.now() + 30_000 < cachedBrowserSubscriptionServiceToken.expiresAt
+  ) {
+    return cachedBrowserSubscriptionServiceToken.token;
+  }
+  if (inFlightBrowserSubscriptionServiceToken) {
+    return inFlightBrowserSubscriptionServiceToken;
+  }
+
+  inFlightBrowserSubscriptionServiceToken = (async () => {
+    const body = new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+    });
+    if (audience) body.set("audience", audience);
+    if (scope) body.set("scope", scope);
+
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      Math.min(60_000, positiveInteger(env.DIRECTUS_TOKEN_REQUEST_TIMEOUT_MS, 15_000)),
+    );
+    try {
+      const response = await fetch(tokenUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`Browser-subscription token request returned ${response.status}.`);
+      }
+      const payload = asRecord(await response.json()) ?? {};
+      const token = nonEmpty(payload.access_token as string | undefined);
+      if (!token) {
+        throw new Error("Browser-subscription token response did not include an access token.");
+      }
+      const expiresIn = positiveInteger(String(payload.expires_in ?? ""), 300);
+      cachedBrowserSubscriptionServiceToken = {
+        cacheKey,
+        token,
+        expiresAt: Date.now() + Math.max(60, expiresIn) * 1_000,
+      };
+      return token;
+    } finally {
+      clearTimeout(timeout);
+    }
+  })();
+
+  try {
+    return await inFlightBrowserSubscriptionServiceToken;
+  } finally {
+    inFlightBrowserSubscriptionServiceToken = null;
+  }
 }
 
 function defaultBridgeRuntime(): WebSocketBridgeRuntime {
@@ -224,6 +354,10 @@ function closeSocket(socket: WebSocket, code = 1011, reason = "WebSocket proxy c
 function bridgeGraphqlWebSockets(
   upstream: WebSocket,
   browserSubscriptionProof: string,
+  options: {
+    browserSubscriptionLane: boolean;
+    serviceAccessToken: string;
+  },
   upstreamHeaders: Headers,
   runtime: WebSocketBridgeRuntime,
 ): Response {
@@ -234,11 +368,15 @@ function bridgeGraphqlWebSockets(
   server.addEventListener("message", (event) => {
     try {
       const data = event.data;
-      upstream.send(
-        typeof data === "string" || data instanceof ArrayBuffer
-          ? graphqlWebSocketClientMessage(data, browserSubscriptionProof)
-          : data,
-      );
+      const transformed = typeof data === "string" || data instanceof ArrayBuffer
+        ? graphqlWebSocketClientMessage(data, browserSubscriptionProof, options)
+        : options.browserSubscriptionLane ? null : data;
+      if (transformed === null) {
+        closeSocket(server, 4403, "Browser-subscription WebSocket operation is not allowed");
+        closeSocket(upstream, 4403, "Browser-subscription WebSocket operation is not allowed");
+        return;
+      }
+      upstream.send(transformed);
     } catch {
       closeSocket(server);
       closeSocket(upstream);
@@ -338,12 +476,37 @@ export async function proxyGraphqlWebSocketUpgrade(
   }
 
   const spanId = createSpanId();
+  const browserSubscriptionLane = isBrowserSubscriptionLane(request);
   if (!env.GRAPHQL) {
     return errorResponse(503, "GraphQL service binding is unavailable", spanId);
   }
 
+  const proof = browserSubscriptionProofHeaderValue(
+    cookieValue(request.headers.get("Cookie"), BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME),
+  );
+  if (
+    browserSubscriptionLane
+    && (!hasSameOrigin(request) || !browserSubscriptionOwnershipProof(proof))
+  ) {
+    return errorResponse(403, "Browser-subscription WebSocket ownership is required", spanId);
+  }
+
+  let serviceAccessToken = "";
+  if (browserSubscriptionLane) {
+    try {
+      serviceAccessToken = await browserSubscriptionServiceAccessToken(env);
+    } catch (error) {
+      console.error("[cloudflare-worker] browser-subscription WebSocket token failed", {
+        spanId,
+        error: error instanceof Error ? error.message : "Unknown token error",
+      });
+      return errorResponse(503, "Browser-subscription WebSocket credentials are unavailable", spanId);
+    }
+  }
+
   const target = new URL(GRAPHQL_SERVICE_URL);
   target.search = new URL(request.url).search;
+  target.searchParams.delete(BROWSER_SUBSCRIPTION_LANE_PARAM);
 
   try {
     const upstreamResponse = await env.GRAPHQL.fetch(target, {
@@ -354,12 +517,10 @@ export async function proxyGraphqlWebSocketUpgrade(
     if (upstreamResponse.status !== 101 || !upstreamSocket) {
       return upstreamResponse;
     }
-    const proof = browserSubscriptionProofHeaderValue(
-      cookieValue(request.headers.get("Cookie"), BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME),
-    );
     return bridgeGraphqlWebSockets(
       upstreamSocket,
       proof,
+      { browserSubscriptionLane, serviceAccessToken },
       upstreamResponse.headers,
       bridgeRuntime,
     );

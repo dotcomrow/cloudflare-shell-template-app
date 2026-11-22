@@ -28,7 +28,7 @@ The facade currently provides:
 - typed events, navigation, device, network, notifications, updates, and telemetry
 - stable contract result and error envelopes
 
-Realtime subscriptions are enabled only when a module manifest declares an exact target, transport, and channel allowlist. General module realtime initially uses same-origin server-sent events; connection URLs, lifecycle, limits, and reconnect behavior remain shell-owned, and an undeclared subscription fails closed. Durable operation receipts and authenticated browser-subscription reconciliation share a shell-owned `graphql-transport-ws` connection to the manifest-declared `platform-graphql` target. The connection defaults through the same-origin `/graphql` proxy so the Worker can attach the existing HttpOnly browser ownership proof without exposing it to browser JavaScript; anonymous clients and unavailable sockets retain the same-origin HTTP fallback. Durable synchronization uses an IndexedDB queue scoped by app, site, release channel, module, and authenticated subject. Modules may queue only operation types declared by their published manifest; credentials are reacquired at execution time and never persisted. Read and idempotent operations can replay through service-worker, startup, and connectivity triggers, while destructive administrative mutations remain foreground-only and require confirmation. Public cache entries are scoped by app, site, release channel, locale, and module; private entries add tenant/user/session scope and are purged on identity change. Sensitive data remains network-only.
+Realtime subscriptions are enabled only when a module manifest declares an exact target, transport, and channel allowlist. General module realtime initially uses same-origin server-sent events; connection URLs, lifecycle, limits, and reconnect behavior remain shell-owned, and an undeclared subscription fails closed. Durable operation receipts and browser-subscription reconciliation use shell-owned `graphql-transport-ws` connections to the manifest-declared `platform-graphql` target. The connections default through the same-origin `/graphql` proxy so the Worker can attach the existing HttpOnly browser ownership proof without exposing it to browser JavaScript. Both anonymous and authenticated browser-subscription reconciliation use the dedicated shared socket after initial registration; an unavailable socket retains the same-origin HTTP fallback. Durable synchronization uses an IndexedDB queue scoped by app, site, release channel, module, and authenticated subject. Modules may queue only operation types declared by their published manifest; credentials are reacquired at execution time and never persisted. Read and idempotent operations can replay through service-worker, startup, and connectivity triggers, while destructive administrative mutations remain foreground-only and require confirmation. Public cache entries are scoped by app, site, release channel, locale, and module; private entries add tenant/user/session scope and are purged on identity change. Sensitive data remains network-only.
 
 Shell updates use a single waiting service worker rather than activating in the middle of an administrative workflow. The update service observes installation, coordinates state across tabs, supports session or explicit-time deferral, blocks activation while an MFE reports dirty work, waits for the new controller, and then reloads only the tab that requested activation. Update discovery runs at startup and is throttled when the installed app returns online or to the foreground. The first deployment from the legacy auto-activation worker self-activates once and records a Cache Storage marker; later workers wait for the managed activation path.
 
@@ -411,11 +411,12 @@ handles shell synchronization tags. It can replay declared, non-destructive,
 same-origin shell HTTP operations directly and wakes open clients for named-target
 HTTP or GraphQL work that must reacquire the active shell credential.
 
-Authenticated subscription reconciliation uses a dedicated, page-shared GraphQL
-WebSocket transport. It runs at startup, when the app returns online or to the
-foreground, when the service worker observes `pushsubscriptionchange`, and on a
-15-minute safety interval. Anonymous clients or a failed socket retain the
-ownership-protected same-origin HTTP fallback.
+Browser-subscription reconciliation uses a dedicated, page-shared GraphQL
+WebSocket transport for anonymous and authenticated shell sessions. It runs at
+startup, when the app returns online or to the foreground, when the service
+worker observes `pushsubscriptionchange`, and on a 15-minute safety interval.
+Initial registration and a failed socket retain the ownership-protected
+same-origin HTTP fallback.
 
 The shell maintains at most two shared `platform-graphql` WebSocket lanes per
 endpoint: one for browser-subscription reconciliation and one general lane that
@@ -434,6 +435,13 @@ subscription and browser-installation identifiers. Client-supplied proof headers
 and secrets are stripped from those operations. The browser ID is forwarded as
 an internal upgrade header without forwarding browser cookies. Ordinary GraphQL
 HTTP requests continue through the Next route.
+
+The browser-subscription lane is marked separately from the general MFE lane.
+The Worker accepts it only from the same origin with a valid HttpOnly ownership
+proof, replaces browser-supplied connection credentials with its short-lived
+service token, and rejects binary frames plus every GraphQL document outside the
+three exact browser-subscription operations. Each operation must match the
+subscription and installation identifiers in the proof before it is forwarded.
 
 The Cloudflare build runs `cf:patch-service-worker` after OpenNext finishes. That
 patch copies the final `public/sw.js`, `public/workbox-*.js`, and

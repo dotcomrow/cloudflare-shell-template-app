@@ -1160,7 +1160,9 @@ function buildOpenObserveRumBootstrapScript(
         return null;
       }
       var id = "";
-      if (typeof profile.sub === "string" && profile.sub.trim()) {
+      if (typeof profile.suncoast_identity_id === "string" && profile.suncoast_identity_id.trim()) {
+        id = profile.suncoast_identity_id.trim();
+      } else if (typeof profile.sub === "string" && profile.sub.trim()) {
         id = profile.sub.trim();
       } else if (typeof profile.email === "string" && profile.email.trim()) {
         id = profile.email.trim();

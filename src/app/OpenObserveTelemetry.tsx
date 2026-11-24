@@ -454,6 +454,7 @@ function userFromProfile(profile: AuthProfile | null | undefined): OpenObserveUs
     return null;
   }
   const id =
+    asNonEmptyString(profile.suncoast_identity_id) ||
     asNonEmptyString(profile.sub) ||
     asNonEmptyString(profile.email) ||
     asNonEmptyString(profile.preferredUsername);

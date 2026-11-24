@@ -417,7 +417,7 @@ function readUserHint(authState: AuthState): NotificationUserHint {
   const email = stringFromRecords(records, ["email", "user_email", "mail"]);
   const preferredUsername = stringFromRecords(records, ["preferred_username", "username"]);
   return {
-    user_id: stringFromRecords(records, ["x-hasura-user-id", "sub", "user_id", "userId", "id"]),
+    user_id: stringFromRecords(records, ["suncoast_identity_id", "x-hasura-user-id", "sub", "user_id", "userId", "id"]),
     email: email || (preferredUsername.includes("@") ? preferredUsername : ""),
     phone: stringFromRecords(records, ["phone_number", "phoneNumber", "phone", "mobile", "mobile_phone"]),
     display_name: stringFromRecords(records, ["name", "display_name", "displayName"]) || preferredUsername,

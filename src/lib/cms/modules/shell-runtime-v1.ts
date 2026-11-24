@@ -282,6 +282,12 @@ function toAuthSnapshot(state = getAuthState()): AuthSnapshot {
   const { roles, permissions } = rolesAndPermissions(state);
   const claims = decodeJwtPayload(state.accessToken || state.idToken);
   const profile = toJsonValue(state.profile);
+  const stableSubject = asString(
+    state.profile?.suncoast_identity_id ??
+    claims.suncoast_identity_id ??
+    state.profile?.sub ??
+    claims.sub,
+  );
   const now = Date.now();
   const expired = Boolean(state.expiresAt && state.expiresAt <= now);
   return {
@@ -292,7 +298,7 @@ function toAuthSnapshot(state = getAuthState()): AuthSnapshot {
         : state.status === "idle"
           ? "unknown"
           : "anonymous",
-    ...(asString(state.profile?.sub ?? claims.sub) ? { subject: asString(state.profile?.sub ?? claims.sub) } : {}),
+    ...(stableSubject ? { subject: stableSubject } : {}),
     ...(profile && typeof profile === "object" && !Array.isArray(profile) ? { profile } : {}),
     roles,
     permissions,

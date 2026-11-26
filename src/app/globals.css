@@ -31,7 +31,7 @@ html.shell-startup-loading body {
   position: fixed;
   inset: 0;
   z-index: 2147483647;
-  display: none;
+  display: grid;
   place-items: center;
   padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
     max(1.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
@@ -41,6 +41,14 @@ html.shell-startup-loading body {
   pointer-events: none;
   touch-action: none;
   transition: opacity 240ms ease, visibility 0s linear 240ms;
+}
+
+.shell-startup-splash[data-active="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: all;
+  transition: opacity 120ms ease;
+  animation: shell-startup-failsafe 1ms linear 6s forwards;
 }
 
 .shell-startup-splash__image {
@@ -86,33 +94,6 @@ html.shell-startup-loading body {
   100% {
     transform: translate3d(285%, 0, 0);
   }
-}
-
-@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: window-controls-overlay) {
-  .shell-startup-splash {
-    display: grid;
-  }
-
-  .shell-startup-splash[data-active="true"] {
-    opacity: 1;
-    visibility: visible;
-    pointer-events: all;
-    transition: opacity 120ms ease;
-    animation: shell-startup-failsafe 1ms linear 6s forwards;
-  }
-}
-
-/* navigator.standalone covers iOS versions that do not match display-mode. */
-.shell-startup-splash[data-standalone="true"] {
-  display: grid;
-}
-
-.shell-startup-splash[data-standalone="true"][data-active="true"] {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: all;
-  transition: opacity 120ms ease;
-  animation: shell-startup-failsafe 1ms linear 6s forwards;
 }
 
 @keyframes shell-startup-failsafe {

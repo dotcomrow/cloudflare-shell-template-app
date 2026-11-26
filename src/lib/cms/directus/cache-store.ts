@@ -1,6 +1,6 @@
 import type { AppShellContent, CacheRow, D1Database } from "./types";
 
-export const APP_SHELL_CACHE_PAYLOAD_VERSION = 9;
+export const APP_SHELL_CACHE_PAYLOAD_VERSION = 10;
 const PERSISTENT_CACHE_EXPIRES_AT_EPOCH = 253402300799; // 9999-12-31T23:59:59Z
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -81,6 +81,7 @@ export async function writeCache(
     headManifestShortName: content.headManifestShortName,
     headManifestScreenshotWideUrl: content.headManifestScreenshotWideUrl,
     headManifestScreenshotNarrowUrl: content.headManifestScreenshotNarrowUrl,
+    headSplashImageUrl: content.headSplashImageUrl,
     headIconUrl: content.headIconUrl,
     headAppleTouchIconUrl: content.headAppleTouchIconUrl,
     headShortcutIconUrl: content.headShortcutIconUrl,

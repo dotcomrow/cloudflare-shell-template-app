@@ -6,18 +6,6 @@ const MINIMUM_VISIBLE_MS = 350;
 const MAXIMUM_VISIBLE_MS = 5_000;
 const EXIT_TRANSITION_MS = 260;
 
-type NavigatorWithStandalone = Navigator & {
-  standalone?: boolean;
-};
-
-function isStandaloneDisplayMode(): boolean {
-  const navigatorWithStandalone = window.navigator as NavigatorWithStandalone;
-  return navigatorWithStandalone.standalone === true
-    || window.matchMedia("(display-mode: standalone)").matches
-    || window.matchMedia("(display-mode: fullscreen)").matches
-    || window.matchMedia("(display-mode: window-controls-overlay)").matches;
-}
-
 type ShellStartupSplashProps = {
   backgroundColor?: string;
   imageUrl: string;
@@ -39,19 +27,12 @@ export default function ShellStartupSplash({
       return undefined;
     }
 
-    if (!isStandaloneDisplayMode()) {
-      overlay.setAttribute("data-standalone", "false");
-      overlay.setAttribute("data-active", "false");
-      return undefined;
-    }
-
     let pageReady = document.readyState === "complete";
     let imageSettled = image.complete;
     let minimumElapsed = false;
     let dismissed = false;
     let exitTimer: ReturnType<typeof setTimeout> | undefined;
 
-    overlay.setAttribute("data-standalone", "true");
     overlay.setAttribute("aria-hidden", "false");
     document.documentElement.classList.add("shell-startup-loading");
 
@@ -119,7 +100,6 @@ export default function ShellStartupSplash({
       className="shell-startup-splash"
       data-active="true"
       data-image-ready="false"
-      data-standalone="unknown"
       aria-hidden="true"
       style={backgroundColor ? { backgroundColor } : undefined}
     >

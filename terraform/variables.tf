@@ -696,7 +696,7 @@ variable "directus_content_collection" {
 variable "directus_content_fields" {
   description = "Comma-separated Directus collection fields to request through GraphQL"
   type        = string
-  default     = "id,slug,title,status,app_id,site_key,seo_title,seo_description,layout_template_key,theme_package_key,theme_mode,theme_switcher_position,theme_switcher_dock_direction,analytics_google_measurement_id,analytics_openobserve_rum_script_url,analytics_openobserve_rum_config,blocks"
+  default     = "id,slug,title,status,app_id,site_key,release_channel,seo_title,seo_description,layout_template_key,layout_chrome,theme_package_key,theme_mode,widget_dock_enabled,theme_switcher_position,theme_switcher_dock_direction,analytics_google_measurement_id,analytics_openobserve_rum_script_url,analytics_openobserve_rum_config,page_cache_enabled,page_cache_browser_max_age_seconds,page_cache_cdn_max_age_seconds,page_cache_stale_while_revalidate_seconds,head_title,head_description,head_theme_color,head_manifest_url,head_manifest_short_name,head_manifest_screenshot_wide_url,head_manifest_screenshot_narrow_url,head_splash_image_url,head_icon_url,head_apple_touch_icon_url,head_icon_shortcut_url,head_icon_svg_url,head_icon_16_url,head_icon_32_url,head_icon_180_url,head_icon_192_url,head_icon_512_url,head_icon_mask_url,head_icon_mask_color,head_canonical_url,head_robots,head_generator,force_login_for_page_access,required_role_for_page_access,blocks"
   nullable    = false
 }
 

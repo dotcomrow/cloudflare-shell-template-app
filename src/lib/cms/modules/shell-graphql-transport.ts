@@ -86,6 +86,8 @@ const DEFAULT_RECONNECT: ReconnectPolicy = {
   maxBackoffMs: 10_000,
 };
 const DEFAULT_HEALTH_CHECK = { intervalMs: 25_000, timeoutMs: 10_000 };
+const DEFAULT_REQUEST_MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
+const DEFAULT_SUBSCRIPTION_MAX_PAYLOAD_BYTES = 1024 * 1024;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -644,7 +646,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
           request.operationName,
           request.variables ?? {},
           false,
-          1024 * 1024,
+          DEFAULT_REQUEST_MAX_PAYLOAD_BYTES,
           DEFAULT_RECONNECT,
           (payload) => settle(contractSuccess({
             ...(asRecord(payload) as unknown as GraphqlResponse<TData>),
@@ -702,7 +704,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
         request.operationName,
         request.variables ?? {},
         true,
-        request.maxPayloadBytes ?? 1024 * 1024,
+        request.maxPayloadBytes ?? DEFAULT_SUBSCRIPTION_MAX_PAYLOAD_BYTES,
         request.reconnect ?? DEFAULT_RECONNECT,
         (payload) => safeCallback(() => request.onData(payload as TPayload)),
         (error) => safeCallback(request.onError ? () => request.onError?.(error) : undefined),

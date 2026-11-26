@@ -344,6 +344,59 @@ test("defaults GraphQL request-response operations to one authenticated WebSocke
   }
 });
 
+test("accepts bounded request responses above one MiB and rejects responses above two MiB", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: { WebSocket: FakeWebSocket, setTimeout, clearTimeout },
+  });
+
+  try {
+    const controller = new AbortController();
+    const transport = createTestGraphqlTransport(controller.signal);
+    const acceptedPromise = transport.execute({
+      target: "platform-graphql",
+      operationName: "LoadLargeResearchResult",
+      document: "query LoadLargeResearchResult { research }",
+    });
+    await Promise.resolve();
+    const socket = FakeWebSocket.instances[0];
+    assert.ok(socket);
+    socket.open();
+    socket.message({ type: "connection_ack" });
+    const [acceptedRequest] = await waitForMessages(socket, "subscribe", 1);
+    socket.message({
+      type: "next",
+      id: acceptedRequest.id,
+      payload: { data: { research: "x".repeat(1_100_000) } },
+    });
+    assert.equal((await acceptedPromise).ok, true);
+
+    const rejectedPromise = transport.execute({
+      target: "platform-graphql",
+      operationName: "LoadOversizedResearchResult",
+      document: "query LoadOversizedResearchResult { research }",
+    });
+    const [, rejectedRequest] = await waitForMessages(socket, "subscribe", 2);
+    socket.message({
+      type: "next",
+      id: rejectedRequest.id,
+      payload: { data: { research: "x".repeat(2_100_000) } },
+    });
+    const rejected = await rejectedPromise;
+    assert.equal(rejected.ok, false);
+    if (!rejected.ok) {
+      assert.equal(rejected.error.message, "GraphQL WebSocket payload exceeded the configured limit.");
+      assert.equal(rejected.error.retryable, false);
+    }
+    controller.abort();
+  } finally {
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
 test("pools platform GraphQL consumers onto one WebSocket", async () => {
   FakeWebSocket.instances = [];
   const originalWindow = globalThis.window;

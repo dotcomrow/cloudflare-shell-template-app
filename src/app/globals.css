@@ -280,6 +280,18 @@ svg {
   box-shadow: none;
 }
 
+/*
+ * Contract-native full-screen modules can raise an active modal/flyout above
+ * the shell dock without permanently covering shell-owned controls.
+ */
+.layout.layout-fullscreen-mfe:has([data-shell-overlay-active="true"]) {
+  z-index: 2147483500;
+}
+
+.layout.layout-fullscreen-mfe:has([data-shell-overlay-active="true"]) .layout__main {
+  transform: none;
+}
+
 .cms-page-empty {
   padding: 1.5rem;
   font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;

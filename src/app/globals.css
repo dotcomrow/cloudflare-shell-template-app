@@ -289,6 +289,7 @@ svg {
 }
 
 .layout.layout-fullscreen-mfe:has([data-shell-overlay-active="true"]) .layout__main {
+  overflow: hidden;
   transform: none;
 }
 

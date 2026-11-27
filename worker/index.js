@@ -1,4 +1,5 @@
 import { deliverNotificationToVisibleClient } from "./notification-delivery.js";
+import { cachedNotificationAssetDataUrl } from "./notification-assets.js";
 
 const SUNCOAST_SYNC_DATABASE = "suncoast-shell-sync-v1";
 const SUNCOAST_SYNC_STORE = "operations";
@@ -12,6 +13,8 @@ const SUNCOAST_NOTIFICATION_MESSAGE = "suncoast-shell:notification-received";
 const SUNCOAST_NOTIFICATION_INTERACTION_MESSAGE = "suncoast-shell:notification-interaction";
 const SUNCOAST_BROWSER_SUBSCRIPTION_CHANGED_MESSAGE = "suncoast-shell:browser-subscription-changed";
 const SUNCOAST_MAX_NOTIFICATION_ACTIONS = 3;
+const SUNCOAST_DEFAULT_NOTIFICATION_ICON = "/api/cms/icon?kind=icon-192";
+const SUNCOAST_DEFAULT_NOTIFICATION_BADGE = "/api/cms/icon?kind=icon-32";
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -52,14 +55,16 @@ self.addEventListener("push", (event) => {
   const url = sameOriginUrl(textValue(payload.url) || textValue(options.url) || textValue(data.url) || "/");
   const actions = notificationActions(payload.actions || options.actions || data.actions);
   const imageUrl = textValue(options.image) || textValue(payload.image) || textValue(data.image_url);
+  const configuredIconUrl = textValue(options.icon) || textValue(payload.icon);
+  const configuredBadgeUrl = textValue(options.badge) || textValue(payload.badge);
   const notification = {
     id: textValue(data.notification_request_id) || undefined,
     source: textValue(data.source) || "platform_notification",
     title,
     body,
     url,
-    iconUrl: textValue(options.icon) || textValue(payload.icon) || "/api/cms/icon?kind=icon-192",
-    badgeUrl: textValue(options.badge) || textValue(payload.badge) || "/api/cms/icon?kind=icon-32",
+    iconUrl: configuredIconUrl || SUNCOAST_DEFAULT_NOTIFICATION_ICON,
+    badgeUrl: configuredBadgeUrl || SUNCOAST_DEFAULT_NOTIFICATION_BADGE,
     imageUrl: imageUrl || undefined,
     imageAlt: textValue(options.imageAlt) || textValue(payload.image_alt) || "",
     tag: textValue(options.tag) || textValue(payload.tag) || textValue(data.tag) || textValue(data.notification_request_id) || textValue(payload.correlation_id) || undefined,
@@ -80,14 +85,22 @@ self.addEventListener("push", (event) => {
       ? Math.max(0, Math.floor(Notification.maxActions))
       : SUNCOAST_MAX_NOTIFICATION_ACTIONS;
     const nativeActions = actions.slice(0, Math.min(SUNCOAST_MAX_NOTIFICATION_ACTIONS, runtimeMaximum));
+    const [nativeIconUrl, nativeBadgeUrl] = await Promise.all([
+      configuredIconUrl
+        ? Promise.resolve(configuredIconUrl)
+        : cachedNotificationAssetDataUrl(SUNCOAST_DEFAULT_NOTIFICATION_ICON),
+      configuredBadgeUrl
+        ? Promise.resolve(configuredBadgeUrl)
+        : cachedNotificationAssetDataUrl(SUNCOAST_DEFAULT_NOTIFICATION_BADGE),
+    ]);
     await self.registration.showNotification(title, {
       body,
       tag: notification.tag,
       renotify: booleanValue(options.renotify, booleanValue(payload.renotify, true)),
       requireInteraction: booleanValue(options.requireInteraction, false),
       silent: booleanValue(options.silent, false),
-      icon: notification.iconUrl,
-      badge: notification.badgeUrl,
+      icon: nativeIconUrl,
+      badge: nativeBadgeUrl,
       image: notification.imageUrl,
       actions: nativeActions.map((action) => ({
         action: action.id,

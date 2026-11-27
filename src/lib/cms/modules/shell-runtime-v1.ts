@@ -34,6 +34,7 @@ import {
   getSuncoastAuth,
   subscribeToAuthState,
 } from "@lib/auth/runtime";
+import { createKeyedRequestCoalescer } from "@lib/auth/request-coalescer";
 import type { AuthState } from "@lib/auth/types";
 import { createClientLogger } from "@lib/cms/logging";
 import {
@@ -144,6 +145,8 @@ class TargetCredentialError extends Error {
 }
 
 let platformGraphqlCredentialCache: PlatformGraphqlCredentialCache | null = null;
+const platformGraphqlCredentialRequestCoalescer = createKeyedRequestCoalescer<string>();
+let platformGraphqlCredentialSourceToken = "";
 
 function failure<T>(
   code: ContractErrorCode,
@@ -486,16 +489,26 @@ function gatewayTokenExchangeUrl(gatewayUrl: string, configuredPath?: string): s
 async function platformGraphqlAccessToken(
   signal: AbortSignal,
 ): Promise<string> {
+  signal.throwIfAborted();
   const auth = getSuncoastAuth();
   await auth.ensureFreshToken(30);
+  signal.throwIfAborted();
   const sourceToken = auth.getAccessToken();
 
   if (!sourceToken) {
     platformGraphqlCredentialCache = null;
+    platformGraphqlCredentialRequestCoalescer.clear();
+    platformGraphqlCredentialSourceToken = "";
     return "";
+  }
+  if (platformGraphqlCredentialSourceToken !== sourceToken) {
+    platformGraphqlCredentialCache = null;
+    platformGraphqlCredentialRequestCoalescer.clear();
+    platformGraphqlCredentialSourceToken = sourceToken;
   }
   if (tokenContainsHasuraClaims(sourceToken)) {
     platformGraphqlCredentialCache = null;
+    platformGraphqlCredentialRequestCoalescer.clear();
     return sourceToken;
   }
 
@@ -523,71 +536,75 @@ async function platformGraphqlAccessToken(
     return cached.accessToken;
   }
 
-  log.info("graphql_credential_exchange_start", { target: "platform-graphql", appSlug });
-  const response = await fetch(exchangeUrl, {
-    method: "POST",
-    credentials: "omit",
-    cache: "no-store",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-      authorization: `Bearer ${sourceToken}`,
-    },
-    body: JSON.stringify({
-      app_slug: appSlug,
-      subject_token: sourceToken,
-      request_hasura_claims: true,
-    }),
-    signal,
-  });
-  const payload = await parseResponseBody(response);
-  if (!response.ok) {
-    const code: ContractErrorCode = response.status === 401
-      ? "AUTHENTICATION_REQUIRED"
-      : response.status === 403
-        ? "AUTHORIZATION_DENIED"
-        : "SERVICE_UNAVAILABLE";
-    log.warn("graphql_credential_exchange_failed", {
-      target: "platform-graphql",
-      appSlug,
-      status: response.status,
+  const requestKey = `${exchangeUrl}\n${appSlug}\n${sourceToken}`;
+  return platformGraphqlCredentialRequestCoalescer.run(requestKey, async () => {
+    log.info("graphql_credential_exchange_start", { target: "platform-graphql", appSlug });
+    const response = await fetch(exchangeUrl, {
+      method: "POST",
+      credentials: "omit",
+      cache: "no-store",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        authorization: `Bearer ${sourceToken}`,
+      },
+      body: JSON.stringify({
+        app_slug: appSlug,
+        subject_token: sourceToken,
+        request_hasura_claims: true,
+      }),
     });
-    throw new TargetCredentialError(
-      code,
-      `Hasura credential exchange returned ${response.status}.`,
-      response.status === 408 || response.status === 429 || response.status >= 500,
-      { target: "platform-graphql", status: response.status },
-    );
-  }
+    const payload = await parseResponseBody(response);
+    if (!response.ok) {
+      const code: ContractErrorCode = response.status === 401
+        ? "AUTHENTICATION_REQUIRED"
+        : response.status === 403
+          ? "AUTHORIZATION_DENIED"
+          : "SERVICE_UNAVAILABLE";
+      log.warn("graphql_credential_exchange_failed", {
+        target: "platform-graphql",
+        appSlug,
+        status: response.status,
+      });
+      throw new TargetCredentialError(
+        code,
+        `Hasura credential exchange returned ${response.status}.`,
+        response.status === 408 || response.status === 429 || response.status >= 500,
+        { target: "platform-graphql", status: response.status },
+      );
+    }
 
-  const payloadRecord = asRecord(payload);
-  const exchangedToken = asString(payloadRecord.access_token, asString(payloadRecord.token));
-  if (!exchangedToken || !tokenContainsHasuraClaims(exchangedToken)) {
-    throw new TargetCredentialError(
-      "SERVICE_UNAVAILABLE",
-      "Hasura credential exchange did not return a token with Hasura claims.",
-      false,
-      { target: "platform-graphql" },
-    );
-  }
+    const payloadRecord = asRecord(payload);
+    const exchangedToken = asString(payloadRecord.access_token, asString(payloadRecord.token));
+    if (!exchangedToken || !tokenContainsHasuraClaims(exchangedToken)) {
+      throw new TargetCredentialError(
+        "SERVICE_UNAVAILABLE",
+        "Hasura credential exchange did not return a token with Hasura claims.",
+        false,
+        { target: "platform-graphql" },
+      );
+    }
 
-  const expiresInSeconds = typeof payloadRecord.expires_in === "number"
-    ? payloadRecord.expires_in
-    : Number.parseInt(asString(payloadRecord.expires_in), 10);
-  const expiresAt = jwtExpiryMs(exchangedToken)
-    ?? (Number.isFinite(expiresInSeconds) && expiresInSeconds > 0
-      ? Date.now() + Math.floor(expiresInSeconds * 1000)
-      : Date.now() + 60_000);
+    const expiresInSeconds = typeof payloadRecord.expires_in === "number"
+      ? payloadRecord.expires_in
+      : Number.parseInt(asString(payloadRecord.expires_in), 10);
+    const expiresAt = jwtExpiryMs(exchangedToken)
+      ?? (Number.isFinite(expiresInSeconds) && expiresInSeconds > 0
+        ? Date.now() + Math.floor(expiresInSeconds * 1000)
+        : Date.now() + 60_000);
 
-  platformGraphqlCredentialCache = {
-    sourceToken,
-    exchangeUrl,
-    appSlug,
-    accessToken: exchangedToken,
-    expiresAt,
-  };
-  log.info("graphql_credential_exchange_success", { target: "platform-graphql", appSlug });
-  return exchangedToken;
+    if (getAuthState().accessToken === sourceToken) {
+      platformGraphqlCredentialCache = {
+        sourceToken,
+        exchangeUrl,
+        appSlug,
+        accessToken: exchangedToken,
+        expiresAt,
+      };
+    }
+    log.info("graphql_credential_exchange_success", { target: "platform-graphql", appSlug });
+    return exchangedToken;
+  });
 }
 
 async function targetAccessToken(
@@ -723,6 +740,7 @@ function createRuntimeGraphqlTransport(input: {
     invalidateAccessToken: (target) => {
       if (target === "platform-graphql") {
         platformGraphqlCredentialCache = null;
+        platformGraphqlCredentialRequestCoalescer.clear();
       }
     },
     reportEvent: input.reportEvent,
@@ -1053,8 +1071,10 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     input.targetCredentialModes,
   );
   const unsubscribeCredentialCache = subscribeToAuthState((state) => {
-    if (platformGraphqlCredentialCache?.sourceToken !== state.accessToken) {
+    if (platformGraphqlCredentialSourceToken !== state.accessToken) {
       platformGraphqlCredentialCache = null;
+      platformGraphqlCredentialRequestCoalescer.clear();
+      platformGraphqlCredentialSourceToken = state.accessToken;
     }
   });
   input.signal.addEventListener("abort", unsubscribeCredentialCache, { once: true });

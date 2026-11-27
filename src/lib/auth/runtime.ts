@@ -18,6 +18,7 @@ import {
   summarizeTokenForLog,
   summarizeUrlForLog,
 } from "@lib/cms/logging";
+import { createKeyedRequestCoalescer } from "./request-coalescer";
 
 const STORAGE_KEY_ACCESS_TOKEN = "suncoast.auth.access_token";
 const STORAGE_KEY_REFRESH_TOKEN = "suncoast.auth.refresh_token";
@@ -42,6 +43,8 @@ const EXPIRY_SAFETY_MS = 20_000;
 const SHARED_AUTH_COOKIE_NAME = "suncoast_auth_present";
 const SHARED_AUTH_COOKIE_DOMAIN = ".suncoast.systems";
 const SHARED_AUTH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+
+const userInfoRequestCoalescer = createKeyedRequestCoalescer<AuthProfile | null>();
 
 type RuntimeDeviceOrientation = "portrait" | "landscape" | "unknown";
 type RuntimePointerMode = "fine" | "coarse" | "none" | "mixed" | "unknown";
@@ -1909,35 +1912,39 @@ async function fetchUserInfo(accessToken: string): Promise<AuthProfile | null> {
   if (!accessToken || !config.userInfoUrl) {
     return null;
   }
-  log.debug("userinfo_fetch_start", {
-    userInfoUrl: summarizeUrlForLog(config.userInfoUrl),
-    accessToken: summarizeTokenForLog(accessToken),
-  });
-  try {
-    const response = await fetch(config.userInfoUrl, {
-      method: "GET",
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${accessToken}`,
-      },
-      cache: "no-store",
+  const userInfoUrl = config.userInfoUrl;
+  const requestKey = `${userInfoUrl}\n${accessToken}`;
+  return userInfoRequestCoalescer.run(requestKey, async () => {
+    log.debug("userinfo_fetch_start", {
+      userInfoUrl: summarizeUrlForLog(userInfoUrl),
+      accessToken: summarizeTokenForLog(accessToken),
     });
-    if (!response.ok) {
-      log.warn("userinfo_fetch_failed_status", {
-        status: response.status,
-        userInfoUrl: summarizeUrlForLog(config.userInfoUrl),
+    try {
+      const response = await fetch(userInfoUrl, {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${accessToken}`,
+        },
+        cache: "no-store",
       });
+      if (!response.ok) {
+        log.warn("userinfo_fetch_failed_status", {
+          status: response.status,
+          userInfoUrl: summarizeUrlForLog(userInfoUrl),
+        });
+        return null;
+      }
+      const payload = (await response.json()) as Record<string, unknown>;
+      log.debug("userinfo_fetch_success", {
+        profileKeyCount: Object.keys(payload).length,
+      });
+      return normalizeProfile(payload);
+    } catch {
+      log.warn("userinfo_fetch_failed_exception");
       return null;
     }
-    const payload = (await response.json()) as Record<string, unknown>;
-    log.debug("userinfo_fetch_success", {
-      profileKeyCount: Object.keys(payload).length,
-    });
-    return normalizeProfile(payload);
-  } catch {
-    log.warn("userinfo_fetch_failed_exception");
-    return null;
-  }
+  });
 }
 
 function mapTokenResponseToStateUpdate(response: Partial<AuthTokenResponse>): Partial<AuthState> {
@@ -2523,6 +2530,8 @@ async function logout(options?: AuthLogoutOptions): Promise<void> {
     accessTokenClientId,
   });
 
+  userInfoRequestCoalescer.clear();
+
   applyState({
     status: "ready",
     isAuthenticated: false,
@@ -2615,6 +2624,7 @@ function createApi(): SuncoastAuthApi {
     handleRedirectCallback: (callbackUrl) => completeLoginFromCallback(callbackUrl),
     setTokens: (tokens) => setTokens(tokens),
     clear: () => {
+      userInfoRequestCoalescer.clear();
       applyState({
         status: "ready",
         isAuthenticated: false,

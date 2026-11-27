@@ -38,9 +38,20 @@ export default withPWAInit({
   // The active shell must fetch the newly deployed release metadata from the
   // network while its previous service worker is still controlling the page.
   publicExcludes: ["!release-metadata.json"],
+  extendDefaultRuntimeCaching: true,
   workboxOptions: {
     // Updates are prepared in the waiting state and activated through UpdateService.
     skipWaiting: false,
     clientsClaim: true,
+    runtimeCaching: [
+      {
+        urlPattern: ({ sameOrigin, url: { pathname } }) =>
+          !sameOrigin &&
+          (pathname.includes("/protocol/openid-connect/") ||
+            pathname.startsWith("/v1/auth/")),
+        handler: "NetworkOnly",
+        method: "GET",
+      },
+    ],
   },
 })(nextConfig);

@@ -77,6 +77,14 @@ function normalizeModuleKeyForClass(moduleKey: string): string {
   return normalized.replace(/^-+/, "").replace(/-+$/, "") || "module";
 }
 
+function stableModuleInstanceId(section: AppShellSection, moduleKey: string): string {
+  const sectionId = asOptionalString(section.id)?.trim();
+  if (sectionId) return `cms-section:${sectionId}`;
+  const templateKey = asOptionalString(section.template_key)?.trim();
+  const slot = resolveSlotName(section);
+  return `cms-module:${moduleKey}:${templateKey || slot || "default"}`;
+}
+
 function renderModulePlaceholder(section: AppShellSection): string | null {
   const moduleKey = asOptionalString(section.module_key)?.trim();
   if (!moduleKey) {
@@ -86,7 +94,8 @@ function renderModulePlaceholder(section: AppShellSection): string | null {
   const rawProps = parseJsonIfString(section.props_json);
   const encodedProps = encodeModuleProps(normalizeModuleProps(rawProps));
   const classKey = normalizeModuleKeyForClass(moduleKey);
-  return `<div class="cms-module-slot cms-module-slot--${escapeHtml(classKey)}" data-cms-module-key="${escapeHtml(moduleKey)}" data-cms-module-props="${escapeHtml(encodedProps)}"></div>`;
+  const instanceId = stableModuleInstanceId(section, moduleKey);
+  return `<div class="cms-module-slot cms-module-slot--${escapeHtml(classKey)}" data-cms-module-key="${escapeHtml(moduleKey)}" data-shell-module-instance-id="${escapeHtml(instanceId)}" data-cms-module-props="${escapeHtml(encodedProps)}"></div>`;
 }
 
 function renderSectionHtml(section: AppShellSection): string {

@@ -9,7 +9,7 @@ import type {
   JsonObject,
   JsonValue,
 } from "@dotcomrow/shell-contract";
-import { contractSuccess } from "@dotcomrow/shell-contract";
+import { contractFailure, contractSuccess } from "@dotcomrow/shell-contract";
 import { createShellPreferencesService } from "./shell-preferences-service";
 
 const ACTIONS = {
@@ -199,6 +199,32 @@ test("treats missing preferences as an empty state and maps conflicts", async ()
   const result = await serviceWith(conflict).create({});
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.error.code, "CONFLICT");
+});
+
+test("preserves an upstream 404 returned through the WebSocket transport", async () => {
+  const graphql: GraphqlService = {
+    async execute() {
+      return contractFailure({
+        code: "SERVICE_UNAVAILABLE",
+        message: "The GraphQL WebSocket operation returned an error.",
+        retryable: false,
+        details: {
+          response: [{
+            message: "Upstream HTTP 404",
+            extensions: { upstream: { status: 404 } },
+          }],
+        },
+      });
+    },
+  };
+
+  const result = await serviceWith(graphql).set("/applications/internal", { sorting: "newest" });
+
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.error.code, "NOT_FOUND");
+    assert.deepEqual(result.error.details?.upstreamStatus, 404);
+  }
 });
 
 test("supports null values, validates paths locally, and deletes the complete entry", async () => {

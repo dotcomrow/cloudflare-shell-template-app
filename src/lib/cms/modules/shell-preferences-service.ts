@@ -154,6 +154,27 @@ function graphqlError(
   }) as ContractFailure;
 }
 
+function transportError(
+  error: ContractError,
+  options?: ContractCallOptions,
+): ContractFailure {
+  const status = statusFromUnknown(error.details);
+  if (!status) return contractFailure(error) as ContractFailure;
+  const mapping: Record<number, ContractErrorCode> = {
+    400: "INVALID_INPUT",
+    401: "AUTHENTICATION_REQUIRED",
+    403: "AUTHORIZATION_DENIED",
+    404: "NOT_FOUND",
+    409: "CONFLICT",
+    429: "RATE_LIMITED",
+  };
+  const code = mapping[status] ?? (status >= 500 ? "SERVICE_UNAVAILABLE" : "UNKNOWN");
+  return failure(code, error.message, options, error.retryable, {
+    ...error.details,
+    upstreamStatus: status,
+  }) as ContractFailure;
+}
+
 function preferenceObject(
   response: GraphqlResponse,
   action: string,
@@ -249,7 +270,7 @@ export function createShellPreferencesService(
       transport: "websocket",
       ...requestOptions(input.signal, options),
     });
-    if (!result.ok) return contractFailure(result.error);
+    if (!result.ok) return transportError(result.error, options);
     return contractSuccess({ response: result.value, userId }, options?.correlationId);
   }
 

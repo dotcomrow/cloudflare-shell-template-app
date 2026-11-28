@@ -3937,7 +3937,7 @@ export async function renderRequestContextTemplates(
       const content = isRecord(payload.content) ? payload.content : {};
       const system = await resolveTemplateFunctionOutboundValues(
         isRecord(payload.system) ? payload.system : {},
-        { page, authorization },
+        { page, authorization, templateHtml: payload.templateHtml },
         {
           executeGraphQL,
           logInfo: ({ event, ...details }) => logInfo(event, details),

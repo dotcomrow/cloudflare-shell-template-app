@@ -1,0 +1,25 @@
+name: CMS changelog SSR tests
+on:
+  pull_request:
+    paths:
+      - 'src/lib/cms/changelog-feed*'
+      - 'src/lib/cms/template-function-outbound*'
+      - 'src/lib/cms/directus.ts'
+      - '.github/workflows/cms-changelog-ssr.yml'
+      - 'package.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run test:cms-changelog
+      - run: npm run test:cms-template-outbound
+      - run: npm run typecheck

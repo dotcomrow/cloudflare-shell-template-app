@@ -1,5 +1,8 @@
+import { requestChangelog, unavailableChangelogResult, normalizeChangelogQuery } from "./changelog-feed";
+
 const OUTBOUND_DESCRIPTOR_KEY = "__suncoastCmsTemplateFunctionOutbound";
 const CMS_UPDATES_SERVICE = "cms_updates";
+const CMS_CHANGELOG_SERVICE = "cms_changelog";
 const CMS_UPDATES_ACTION = "gravitee_cms_content_resolver_api_list_cms_updates_updates_get";
 const CMS_UPDATES_TIMEOUT_MS = 5_000;
 const CMS_UPDATES_MAX_RESPONSE_BYTES = 1_048_576;
@@ -54,6 +57,7 @@ type OutboundLogDetails = {
 export type TemplateFunctionOutboundContext = {
   page: Record<string, unknown>;
   authorization?: string;
+  templateHtml?: string;
 };
 
 export type TemplateFunctionOutboundDependencies = {
@@ -69,6 +73,7 @@ export type TemplateFunctionOutboundDependencies = {
       authorization?: string;
     },
   ) => Promise<Record<string, unknown>>;
+  requestChangelog?: typeof requestChangelog;
   logInfo?: (details: OutboundLogDetails) => void;
   logError?: (details: OutboundLogDetails) => void;
 };
@@ -421,7 +426,8 @@ export function createTemplateFunctionOutboundDescriptor(
   }
   const service = asNonEmptyString(outbound.service);
   const authentication = normalizeAuthenticationMode(outbound.authentication);
-  if (service !== CMS_UPDATES_SERVICE || !authentication || !isRecord(outbound.query)) {
+  if ((service !== CMS_UPDATES_SERVICE && service !== CMS_CHANGELOG_SERVICE) || !authentication || !isRecord(outbound.query) ||
+      (service === CMS_CHANGELOG_SERVICE && authentication !== SERVICE_AUTHENTICATION)) {
     return undefined;
   }
   return {
@@ -504,6 +510,31 @@ export async function resolveTemplateFunctionOutboundValues(
     const configuredQuery = isRecord(descriptor.query) ? descriptor.query : {};
     let resolvedQuery: Record<string, unknown> = {};
     const startedAt = Date.now();
+    if (service === CMS_CHANGELOG_SERVICE) {
+      // Avoid an outbound request on blocks that do not reference this system token.
+      if (context.templateHtml !== undefined && tokenKey?.startsWith("system.") &&
+          !context.templateHtml.includes(tokenKey)) return undefined;
+      try {
+        if (authentication !== SERVICE_AUTHENTICATION) throw new OutboundRequestError("forbidden_authentication_mode");
+        const input = Object.fromEntries(Object.entries(configuredQuery).map(([key, val]) => [key, resolveRequestTemplateValue(val, context.page)]));
+        resolvedQuery = normalizeChangelogQuery(input);
+        const key = JSON.stringify({ service, query: resolvedQuery });
+        let pending = memo.get(key);
+        const cacheHit = Boolean(pending);
+        if (!pending) {
+          // Fixed public feed; no user or service credentials are forwarded.
+          pending = (dependencies.requestChangelog ?? requestChangelog)(resolvedQuery);
+          memo.set(key, pending);
+        }
+        const result = await pending;
+        dependencies.logInfo?.({ event: "template_function_outbound_success", service, tokenKey, authentication, cacheHit,
+          durationMs: Date.now() - startedAt, ...describeOutboundResult(result) });
+        return result;
+      } catch {
+        dependencies.logError?.({ event: "template_function_outbound_failed", service, tokenKey, code: "service_request_failed", durationMs: Date.now() - startedAt });
+        return unavailableChangelogResult(resolvedQuery);
+      }
+    }
     try {
       if (service !== CMS_UPDATES_SERVICE) {
         throw new OutboundRequestError("forbidden_service");

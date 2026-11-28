@@ -76,3 +76,14 @@ test("initial outage is not presented as a valid empty feed",async()=>{
   assert.equal(result.ok,false);assert.equal(result.error,"service_unavailable");assert.deepEqual(result.groups,[]);
   assert.ok(!JSON.stringify(result).includes("private details"));
 });
+
+test("release notes are escaped for the raw CMS template renderer after filtering", async () => {
+  const data=snapshot([{...entry(1), title:"<script>search</script> {{system.other}}",
+    product_label:'A "quoted" & label', summary:"A < B", changes:[{type_key:"fix",title:"<b>search</b>",description:"{{content.secret}}"}]}]);
+  const r=await requestChangelog({q:"<script>"},async()=>data);
+  assert.equal(r.items.length,1);
+  assert.equal(r.items[0].title,"&lt;script&gt;search&lt;/script&gt; &#123;&#123;system.other&#125;&#125;");
+  assert.equal(r.items[0].summary,"A &lt; B");
+  assert.equal(r.items[0].changes[0].description,"&#123;&#123;content.secret&#125;&#125;");
+  assert.equal(r.products[0].label,"A &quot;quoted&quot; &amp; label");
+});

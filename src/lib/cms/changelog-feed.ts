@@ -120,12 +120,19 @@ function href(q: Query, override: Partial<Query> = {}): string {
 }
 const monthFormat = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+// The CMS template renderer performs raw substitution, including repeated passes.
+// Encode HTML and template delimiters at the presentation boundary, not in storage/search.
+function escapeTemplateText(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;").replaceAll("{", "&#123;").replaceAll("}", "&#125;");
+}
 function release(e: Entry, changes: Change[]) {
   return {
-    slug: e.slug, product_key: e.product_key, product_label: e.product_label,
-    version: e.version, title: e.title, summary: e.summary,
+    slug: e.slug, product_key: e.product_key, product_label: escapeTemplateText(e.product_label),
+    version: e.version, title: escapeTemplateText(e.title), summary: escapeTemplateText(e.summary),
     date: dateFormat.format(new Date(e.released_at)), datetime: e.released_at,
-    changes: changes.map(c => ({ ...c, type_label: TYPE_LABELS[c.type_key] })),
+    changes: changes.map(c => ({ type_key: c.type_key, type_label: TYPE_LABELS[c.type_key], title: escapeTemplateText(c.title),
+      ...(c.description === undefined ? {} : { description: escapeTemplateText(c.description) }) })),
   };
 }
 export function buildChangelogResult(snapshot: FeedSnapshot, q: Query, unavailable = false) {
@@ -156,7 +163,8 @@ export function buildChangelogResult(snapshot: FeedSnapshot, q: Query, unavailab
       value, label, href: href(q, { type: value, page: 1 }),
     })),
     products: [...products].map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value)),
+      .sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value))
+      .map(p => ({ ...p, label: escapeTemplateText(p.label) })),
     clear_href: "/changelog",
     pagination: {
       count: items.length, total, limit: q.limit, offset, page, page_count: pageCount,

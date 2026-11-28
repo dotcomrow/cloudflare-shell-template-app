@@ -76,8 +76,69 @@ test("returns preferences with the provider-prefixed authenticated identity", as
   assert.deepEqual(graphql.requests[0]?.variables, { input: {} });
 });
 
+test("loads the complete preference document once and serves later reads from cache", async () => {
+  const graphql = fakeGraphql(() => ({
+    data: { [ACTIONS.get]: { applications: { internal: { sorting: "newest" } } } },
+    fromCache: false,
+  }));
+  const service = serviceWith(graphql);
+
+  const first = await service.get();
+  const second = await service.get();
+
+  assert.deepEqual(second, first);
+  assert.equal(graphql.requests.length, 1);
+  if (first.ok && first.value) {
+    first.value.preferences.applications = {};
+  }
+  const third = await service.get();
+  assert.equal(graphql.requests.length, 1);
+  assert.deepEqual(third, {
+    ok: true,
+    value: {
+      userId: "github:5787234",
+      preferences: { applications: { internal: { sorting: "newest" } } },
+    },
+  });
+});
+
+test("flushes and reloads the complete preference cache after a mutation", async () => {
+  let theme = "light";
+  const graphql = fakeGraphql((request) => {
+    const data: JsonObject = request.operationName === "ShellSetUserPreference"
+      ? { [ACTIONS.set]: { applications: { internal: { theme: "dark" } } } }
+      : { [ACTIONS.get]: { applications: { internal: { theme } } } };
+    if (request.operationName === "ShellSetUserPreference") {
+      theme = "dark";
+    }
+    return { data, fromCache: false };
+  });
+  const service = serviceWith(graphql);
+
+  await service.get();
+  const updated = await service.set("/applications/internal/theme", "dark");
+  const cached = await service.get();
+
+  assert.deepEqual(graphql.requests.map((request) => request.operationName), [
+    "ShellGetUserPreferences",
+    "ShellSetUserPreference",
+    "ShellGetUserPreferences",
+  ]);
+  assert.deepEqual(updated, cached);
+  assert.deepEqual(cached, {
+    ok: true,
+    value: {
+      userId: "github:5787234",
+      preferences: { applications: { internal: { theme: "dark" } } },
+    },
+  });
+});
+
 test("never accepts or sends a caller-provided user id", async () => {
   const graphql = fakeGraphql((request) => {
+    if (request.operationName === "ShellGetUserPreferences") {
+      return { data: { [ACTIONS.get]: {} }, fromCache: false };
+    }
     const operation = request.operationName?.replace("Shell", "").replace("User", "") ?? "";
     const action = operation.startsWith("Create")
       ? ACTIONS.create
@@ -92,7 +153,9 @@ test("never accepts or sends a caller-provided user id", async () => {
   await service.set("/appearance/theme", "dark");
   await service.delete("/appearance/theme");
 
-  assert.deepEqual(graphql.requests.map((request) => request.variables), [
+  assert.deepEqual(graphql.requests
+    .filter((request) => request.operationName !== "ShellGetUserPreferences")
+    .map((request) => request.variables), [
     { input: { body: { locale: "en-US" } } },
     { input: { body: { path: "/appearance/theme", value: "dark" } } },
     { input: { query: { path: "/appearance/theme" } } },
@@ -139,26 +202,34 @@ test("treats missing preferences as an empty state and maps conflicts", async ()
 });
 
 test("supports null values, validates paths locally, and deletes the complete entry", async () => {
-  const graphql = fakeGraphql((request) => ({
-    data: {
-      [request.operationName === "ShellSetUserPreference" ? ACTIONS.set : ACTIONS.delete]:
-        request.operationName === "ShellSetUserPreference" ? { nullable: null } : null,
-    },
-    fromCache: false,
-  }));
+  let exists = true;
+  const graphql = fakeGraphql((request) => {
+    if (request.operationName === "ShellDeleteUserPreference") {
+      exists = false;
+      return { data: { [ACTIONS.delete]: null }, fromCache: false };
+    }
+    if (request.operationName === "ShellGetUserPreferences" && !exists) {
+      return {
+        errors: [{ message: "Upstream HTTP 404", extensions: { upstream: { status: 404 } } }],
+        fromCache: false,
+      };
+    }
+    const action = request.operationName === "ShellSetUserPreference" ? ACTIONS.set : ACTIONS.get;
+    return { data: { [action]: { nullable: null } }, fromCache: false };
+  });
   const service = serviceWith(graphql);
 
   const set = await service.set("/nullable", null);
   assert.equal(set.ok, true);
-  assert.deepEqual(graphql.requests[0]?.variables, {
+  assert.deepEqual(graphql.requests.find((request) => request.operationName === "ShellSetUserPreference")?.variables, {
     input: { body: { path: "/nullable", value: null } },
   });
 
   const invalid = await service.set("not-a-pointer", true);
   assert.equal(invalid.ok, false);
   if (!invalid.ok) assert.equal(invalid.error.code, "INVALID_INPUT");
-  assert.equal(graphql.requests.length, 1);
+  assert.equal(graphql.requests.filter((request) => request.operationName === "ShellSetUserPreference").length, 1);
 
   assert.deepEqual(await service.delete(), { ok: true, value: null });
-  assert.deepEqual(graphql.requests[1]?.variables, { input: {} });
+  assert.deepEqual(graphql.requests.find((request) => request.operationName === "ShellDeleteUserPreference")?.variables, { input: {} });
 });

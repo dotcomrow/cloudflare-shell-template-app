@@ -183,11 +183,13 @@ function requestOptions(signal: AbortSignal, options?: ContractCallOptions): Con
 export function createShellPreferencesService(
   input: CreateShellPreferencesServiceInput,
 ): PreferencesService {
-  async function execute(
-    operation: keyof typeof ACTIONS,
-    variables: JsonObject,
-    options?: ContractCallOptions,
-  ): Promise<ContractResult<{ response: GraphqlResponse; userId: string }>> {
+  let cacheUserId: string | null = null;
+  let cacheLoaded = false;
+  let cachedPreferences: UserPreferencesSnapshot | null = null;
+  let cacheLoad: Promise<ContractResult<UserPreferencesSnapshot | null>> | null = null;
+  let cacheGeneration = 0;
+
+  function currentUserId(options?: ContractCallOptions): ContractResult<string> {
     const snapshot = input.auth.getSnapshot();
     if (snapshot.status !== "authenticated") {
       return failure(
@@ -204,6 +206,41 @@ export function createShellPreferencesService(
         options,
       );
     }
+    return contractSuccess(userId, options?.correlationId);
+  }
+
+  function cloneSnapshot(value: UserPreferencesSnapshot | null): UserPreferencesSnapshot | null {
+    return value === null
+      ? null
+      : { userId: value.userId, preferences: structuredClone(value.preferences) };
+  }
+
+  function alignCacheIdentity(userId: string): void {
+    if (cacheUserId === userId) return;
+    cacheUserId = userId;
+    cacheLoaded = false;
+    cachedPreferences = null;
+    cacheLoad = null;
+    cacheGeneration += 1;
+  }
+
+  function invalidateCache(userId: string): void {
+    alignCacheIdentity(userId);
+    cacheLoaded = false;
+    cachedPreferences = null;
+    cacheLoad = null;
+    cacheGeneration += 1;
+  }
+
+  async function execute(
+    operation: keyof typeof ACTIONS,
+    variables: JsonObject,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<{ response: GraphqlResponse; userId: string }>> {
+    const identity = currentUserId(options);
+    if (!identity.ok) return identity;
+    const userId = identity.value;
+    alignCacheIdentity(userId);
     const result = await input.graphql.execute({
       target: "platform-graphql",
       document: DOCUMENTS[operation],
@@ -216,17 +253,78 @@ export function createShellPreferencesService(
     return contractSuccess({ response: result.value, userId }, options?.correlationId);
   }
 
-  return {
-    async get(options) {
+  async function loadCompletePreferences(
+    userId: string,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<UserPreferencesSnapshot | null>> {
+    alignCacheIdentity(userId);
+    if (cacheLoaded) {
+      return contractSuccess(cloneSnapshot(cachedPreferences), options?.correlationId);
+    }
+    if (cacheLoad) {
+      const pending = await cacheLoad;
+      return pending.ok
+        ? contractSuccess(cloneSnapshot(pending.value), options?.correlationId)
+        : pending;
+    }
+
+    const generation = cacheGeneration;
+    const pending = (async (): Promise<ContractResult<UserPreferencesSnapshot | null>> => {
       const result = await execute("get", {}, options);
       if (!result.ok) return result;
       const error = graphqlError(result.value.response, options);
       if (error) {
-        return error.error.code === "NOT_FOUND"
-          ? contractSuccess(null, options?.correlationId)
-          : error;
+        if (error.error.code !== "NOT_FOUND") return error;
+        if (cacheUserId === userId && cacheGeneration === generation) {
+          cachedPreferences = null;
+          cacheLoaded = true;
+        }
+        return contractSuccess(null, options?.correlationId);
       }
-      return preferenceObject(result.value.response, ACTIONS.get, result.value.userId, options);
+      const parsed = preferenceObject(result.value.response, ACTIONS.get, result.value.userId, options);
+      if (!parsed.ok) return parsed;
+      if (cacheUserId === userId && cacheGeneration === generation) {
+        cachedPreferences = cloneSnapshot(parsed.value);
+        cacheLoaded = true;
+      }
+      return contractSuccess(cloneSnapshot(parsed.value), options?.correlationId);
+    })();
+    cacheLoad = pending;
+    try {
+      return await pending;
+    } finally {
+      if (cacheLoad === pending) cacheLoad = null;
+    }
+  }
+
+  async function reloadAfterMutation(
+    userId: string,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<UserPreferencesSnapshot | null>> {
+    invalidateCache(userId);
+    return loadCompletePreferences(userId, options);
+  }
+
+  async function reloadRequiredAfterMutation(
+    userId: string,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<UserPreferencesSnapshot>> {
+    const reloaded = await reloadAfterMutation(userId, options);
+    if (!reloaded.ok) return reloaded;
+    return reloaded.value
+      ? contractSuccess(reloaded.value, options?.correlationId)
+      : failure(
+          "SCHEMA_MISMATCH",
+          "The preference document was missing after a successful mutation.",
+          options,
+        );
+  }
+
+  return {
+    async get(options) {
+      const identity = currentUserId(options);
+      if (!identity.ok) return identity;
+      return loadCompletePreferences(identity.value, options);
     },
 
     async create(preferences, options) {
@@ -234,7 +332,9 @@ export function createShellPreferencesService(
       if (!result.ok) return result;
       const error = graphqlError(result.value.response, options);
       if (error) return error;
-      return preferenceObject(result.value.response, ACTIONS.create, result.value.userId, options);
+      const written = preferenceObject(result.value.response, ACTIONS.create, result.value.userId, options);
+      if (!written.ok) return written;
+      return reloadRequiredAfterMutation(result.value.userId, options);
     },
 
     async set(path, value, options) {
@@ -244,7 +344,9 @@ export function createShellPreferencesService(
       if (!result.ok) return result;
       const error = graphqlError(result.value.response, options);
       if (error) return error;
-      return preferenceObject(result.value.response, ACTIONS.set, result.value.userId, options);
+      const written = preferenceObject(result.value.response, ACTIONS.set, result.value.userId, options);
+      if (!written.ok) return written;
+      return reloadRequiredAfterMutation(result.value.userId, options);
     },
 
     async delete(path, options) {
@@ -264,8 +366,11 @@ export function createShellPreferencesService(
           options,
         );
       }
-      if (data[ACTIONS.delete] === null) return contractSuccess(null, options?.correlationId);
-      return preferenceObject(result.value.response, ACTIONS.delete, result.value.userId, options);
+      if (data[ACTIONS.delete] !== null) {
+        const written = preferenceObject(result.value.response, ACTIONS.delete, result.value.userId, options);
+        if (!written.ok) return written;
+      }
+      return reloadAfterMutation(result.value.userId, options);
     },
   };
 }

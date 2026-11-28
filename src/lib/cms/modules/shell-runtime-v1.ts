@@ -81,6 +81,7 @@ import {
   setShellDirtyState,
 } from "./shell-dirty-state";
 import { createShellToastService } from "./shell-toast-service";
+import { createShellPreferencesService } from "./shell-preferences-service";
 import { buildShellHttpTargetUrl } from "./shell-http-target-bindings";
 import type { ShellHttpCredentialMode } from "./shell-http-target-bindings";
 
@@ -1297,6 +1298,11 @@ function createServices(input: CreateShellRuntimeV1Input): ShellServices {
     auth,
     http,
     graphql,
+    preferences: createShellPreferencesService({
+      signal: input.signal,
+      auth,
+      graphql,
+    }),
     realtime: createShellRealtimeService({
       signal: input.signal,
       policy: realtimePolicy,
@@ -1459,6 +1465,20 @@ function capabilities(
     { name: "navigation", available: browser, version: "1.0.0" },
     { name: "network", available: browser, version: "1.0.0" },
     { name: "notifications", available: browser && "Notification" in window, version: "1.0.0" },
+    {
+      name: "preferences",
+      available: browser,
+      version: "1.0.0",
+      limits: {
+        backend: "user-preferences-service",
+        transport: "platform-graphql",
+        credentialOwner: "shell",
+        identityClaim: "suncoast_identity_id",
+        identityFormat: "provider:subject",
+        userIdInput: false,
+        jsonPointerUpdates: true,
+      },
+    },
     {
       name: "toasts",
       available: browser,

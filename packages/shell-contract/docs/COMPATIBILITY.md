@@ -25,6 +25,8 @@ Protocol 1.5 extends the existing `operations` capability with additive resource
 
 Protocol 1.6 adds normalized foreground notification delivery, native-click interaction subscriptions, portable declarative URLs/actions, notification presentation capabilities, and optional toast imagery. Modules using these fields or methods should declare a minimum of `1.6.0`. Existing notification registration and toast calls remain valid.
 
+Protocol 1.7 adds the `preferences` capability. It exposes shell-owned durable preferences keyed only by the authenticated provider-prefixed `suncoast_identity_id`; modules cannot select a user ID or access raw credentials. Modules using `runtime.services.preferences` should declare a minimum of `1.7.0`.
+
 ## Enforcement rollout
 
 New rules begin in audit mode. Hosts record warnings but continue through an explicit legacy adapter. Enforcement starts only after current manifests pass conformance tests and production telemetry shows no legacy dependency. Removal of an adapter requires a separate major-version decision.

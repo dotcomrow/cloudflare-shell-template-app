@@ -23,7 +23,7 @@ GitHub Packages requires the package scope to be mapped to its registry:
 Then install a pinned compatible version:
 
 ```bash
-npm install @dotcomrow/shell-contract@0.8.0
+npm install @dotcomrow/shell-contract@0.9.0
 ```
 
 GitHub Packages requires authenticated package reads even when the package visibility is public. Consumers need a GitHub token with `read:packages`; never commit that token to `.npmrc` or source control.
@@ -93,6 +93,12 @@ Contract 1.1 adds a complete, observable synchronization queue boundary:
 
 See [offline and synchronization rules](./docs/OFFLINE.md) for the host and module requirements.
 
+## Shared user preferences
+
+Contract 1.7 adds `runtime.services.preferences` so every application reads and updates durable preferences through the same shell-owned facade. The shell derives ownership from the authenticated `suncoast_identity_id` claim (for example, `github:5787234`); modules never provide a user ID or receive credentials. `set` and path-scoped `delete` use RFC 6901 JSON Pointers and return the complete updated preference object.
+
+See [the preferences example](./examples/preferences.ts).
+
 ## Shell-owned toasts
 
 Contract 1.4 adds `runtime.services.toasts` for consistent, accessible in-application feedback. Modules provide plain-text subject/body content, a semantic tone, bounded duration or persistence, an optional module-scoped deduplication key, and up to three actions. The shell owns placement, color, responsive layout, safe-area handling, stacking, timers, and accessibility.
@@ -152,7 +158,7 @@ npm run check
 Create a tag that exactly matches the package version:
 
 ```text
-shell-contract-v0.8.0
+shell-contract-v0.9.0
 ```
 
 The `Shell Contract` GitHub Actions workflow validates the package on pull requests and pushes, then publishes matching tags to GitHub Packages using the repository's built-in `GITHUB_TOKEN`.

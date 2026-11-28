@@ -46,12 +46,15 @@ const validManifest = {
 };
 
 test("publishes the expected protocol version", () => {
-  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.6.0");
+  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.7.0");
 });
 
 test("publishes the shell-owned toast capability in the machine-readable catalog", async () => {
   const catalog = JSON.parse(await readFile(new URL("../catalog/contract.catalog.json", import.meta.url), "utf8"));
-  assert.equal(catalog.packageVersion, "0.8.0");
+  assert.equal(catalog.packageVersion, "0.9.0");
+  assert.deepEqual(catalog.capabilities.preferences.methods, ["get", "create", "set", "delete"]);
+  assert.equal(catalog.capabilities.preferences.identity.claim, "suncoast_identity_id");
+  assert.equal(catalog.capabilities.preferences.identity.callerSuppliedUserId, false);
   assert.deepEqual(catalog.capabilities.operations.methods, ["submit", "get", "list", "listPage", "cancel", "retry", "subscribe", "watch"]);
   assert.deepEqual(catalog.capabilities.toasts.tones, ["neutral", "info", "success", "warning", "error"]);
   assert.deepEqual(catalog.capabilities.toasts.methods, ["getSnapshot", "show", "update", "dismiss", "clear", "subscribe"]);
@@ -67,6 +70,17 @@ test("accepts a declared optional toast capability", () => {
     name: "toasts",
     level: "optional",
     reason: "Shows shell-owned feedback after user actions.",
+  }];
+  assert.equal(validateModuleManifest(manifest).valid, true);
+});
+
+test("accepts a declared preferences capability", () => {
+  const manifest = structuredClone(validManifest);
+  manifest.contract.supported.minimum = "1.7.0";
+  manifest.capabilities = [{
+    name: "preferences",
+    level: "required",
+    reason: "Stores durable preferences for the authenticated external identity.",
   }];
   assert.equal(validateModuleManifest(manifest).valid, true);
 });

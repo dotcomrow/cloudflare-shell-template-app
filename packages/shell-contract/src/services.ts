@@ -95,6 +95,33 @@ export interface GraphqlService {
   ): Promise<ContractResult<GraphqlResponse<TData>>>;
 }
 
+/** Complete durable preference state for the authenticated external identity. */
+export interface UserPreferencesSnapshot {
+  /** Provider-prefixed stable identity, for example `github:5787234`. */
+  userId: string;
+  preferences: JsonObject;
+}
+
+export interface PreferencesService {
+  /** Returns null when the authenticated user has not created preferences yet. */
+  get(options?: ContractCallOptions): Promise<ContractResult<UserPreferencesSnapshot | null>>;
+  create(
+    preferences: JsonObject,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<UserPreferencesSnapshot>>;
+  /** Atomically sets one RFC 6901 JSON Pointer without replacing unrelated values. */
+  set(
+    path: string,
+    value: JsonValue,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<UserPreferencesSnapshot>>;
+  /** Omit path to delete the complete preference entry. */
+  delete(
+    path?: string,
+    options?: ContractCallOptions,
+  ): Promise<ContractResult<UserPreferencesSnapshot | null>>;
+}
+
 export interface RealtimeSubscription<TPayload extends JsonValue = JsonValue> {
   id: string;
   close(reason?: string): Promise<void> | void;
@@ -839,6 +866,7 @@ export interface ShellServices {
   auth: AuthService;
   http: HttpService;
   graphql: GraphqlService;
+  preferences: PreferencesService;
   realtime: RealtimeService;
   storage: StorageService;
   cache: CacheService;

@@ -1,8 +1,8 @@
 {
   "catalogVersion": "1.0",
   "name": "@dotcomrow/shell-contract",
-  "contractVersion": "1.6.0",
-  "packageVersion": "0.8.0",
+  "contractVersion": "1.7.0",
+  "packageVersion": "0.9.0",
   "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
   "principles": [
     "The shell owns authentication lifecycle and credentials.",
@@ -142,6 +142,20 @@
       "resultRetentionMaximumSeconds": 604800,
       "offlineBehavior": "The browser SyncService may retain an eligible idempotent submission only until the backend durably accepts it. Server operation state is restored with list/get after reconnect.",
       "security": "The shell validates every request against an exact manifest declaration. The backend remains authoritative for identity, tenant, authorization, quota, idempotency, and admission control."
+    },
+    "preferences": {
+      "purpose": "Durable preferences shared consistently by every application for the authenticated external identity.",
+      "methods": ["get", "create", "set", "delete"],
+      "identity": {
+        "claim": "suncoast_identity_id",
+        "format": "provider:subject",
+        "example": "github:5787234",
+        "callerSuppliedUserId": false,
+        "backendAuthoritative": true
+      },
+      "transport": "Shell-owned platform-graphql connection through fixed user-preferences-service actions.",
+      "updates": "Atomic nested updates and deletes use RFC 6901 JSON Pointers.",
+      "offlineBehavior": "Preferences require the authenticated network service; callers receive explicit contract failures while offline."
     },
     "events": {
       "purpose": "Versioned, schema-described, correlated communication between the shell and modules.",

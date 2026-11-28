@@ -2,7 +2,7 @@ import type { JsonObject } from "./json.js";
 import type { ShellServices, ToastService } from "./services.js";
 
 export const SUNCOAST_SHELL_CONTRACT_NAME = "@dotcomrow/shell-contract" as const;
-export const SUNCOAST_SHELL_CONTRACT_VERSION = "1.6.0" as const;
+export const SUNCOAST_SHELL_CONTRACT_VERSION = "1.7.0" as const;
 export const SUNCOAST_SHELL_BROWSER_API_READY_EVENT = "suncoast-shell:browser-api-ready" as const;
 
 /**
@@ -33,6 +33,7 @@ export type ShellCapabilityName =
   | "network"
   | "notifications"
   | "operations"
+  | "preferences"
   | "realtime"
   | "storage"
   | "sync"

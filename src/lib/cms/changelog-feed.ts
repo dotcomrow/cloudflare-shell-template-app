@@ -159,6 +159,9 @@ export function buildChangelogResult(snapshot: FeedSnapshot, q: Query, unavailab
   return {
     ok: !unavailable, stale: snapshot.stale, ...(unavailable ? { error: "service_unavailable" } : {}),
     items, groups,
+    // Values exposed to HTML attributes are validated and encoded; templates must not interpolate raw request query text.
+    selected: { type: q.type, product: q.product, q: escapeTemplateText(q.q) },
+    has_pagination: pageCount > 1,
     filters: Object.entries(FILTER_LABELS).map(([value, label]) => ({
       value, label, href: href(q, { type: value, page: 1 }),
     })),

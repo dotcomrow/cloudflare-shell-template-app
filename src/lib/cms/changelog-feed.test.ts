@@ -87,3 +87,13 @@ test("release notes are escaped for the raw CMS template renderer after filterin
   assert.equal(r.items[0].changes[0].description,"&#123;&#123;content.secret&#125;&#125;");
   assert.equal(r.products[0].label,"A &quot;quoted&quot; &amp; label");
 });
+
+test("selected filters are safe for raw-rendered form attributes", async () => {
+  const q = '" onfocus="alert(1) {{system.other}}';
+  const result = await requestChangelog({q, type:"fix",product:"website"},async()=>snapshot([]));
+  assert.equal(result.selected.type,"fix");
+  assert.equal(result.selected.product,"website");
+  assert.equal(result.selected.q,"&quot; onfocus=&quot;alert(1) &#123;&#123;system.other&#125;&#125;");
+  assert.equal(result.has_pagination,false);
+  assert.ok(result.filters[0].href.includes(encodeURIComponent('"')));
+});

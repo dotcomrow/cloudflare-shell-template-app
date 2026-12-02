@@ -154,19 +154,14 @@ export async function purgeCacheEntry(
   return extractAffectedRows(result);
 }
 
-function escapeSqlLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (match) => `\\${match}`);
-}
-
 export async function purgeCacheEntriesByPrefix(
   db: D1Database,
   cacheKeyPrefix: string,
 ): Promise<number | undefined> {
   await ensureCacheTable(db);
-  const pattern = `${escapeSqlLikePattern(cacheKeyPrefix)}%`;
   const result = await db
-    .prepare("DELETE FROM cms_cache WHERE cache_key LIKE ?1 ESCAPE '\\'")
-    .bind(pattern)
+    .prepare("DELETE FROM cms_cache WHERE substr(cache_key, 1, length(?1)) = ?1")
+    .bind(cacheKeyPrefix)
     .run();
   return extractAffectedRows(result);
 }

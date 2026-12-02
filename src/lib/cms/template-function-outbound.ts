@@ -2,14 +2,18 @@ import { requestChangelog, unavailableChangelogResult, normalizeChangelogQuery }
 
 const OUTBOUND_DESCRIPTOR_KEY = "__suncoastCmsTemplateFunctionOutbound";
 const CMS_UPDATES_SERVICE = "cms_updates";
+const CMS_PRODUCTS_SERVICE = "cms_products";
 const CMS_CHANGELOG_SERVICE = "cms_changelog";
 const CMS_UPDATES_ACTION = "gravitee_cms_content_resolver_api_list_cms_updates_updates_get";
+const CMS_PRODUCTS_ACTION = "gravitee_cms_content_resolver_api_list_cms_products_products_get";
 const CMS_UPDATES_TIMEOUT_MS = 5_000;
 const CMS_UPDATES_MAX_RESPONSE_BYTES = 1_048_576;
 const CMS_UPDATES_PAGE_SIZE = 5;
 const CMS_UPDATES_DEFAULT_LIMIT = CMS_UPDATES_PAGE_SIZE;
 const CMS_UPDATES_MAX_CONFIGURED_LIMIT = 100;
 const CMS_UPDATES_MAX_OFFSET = 100_000;
+const CMS_PRODUCTS_DEFAULT_LIMIT = 12;
+const CMS_PRODUCTS_MAX_LIMIT = 50;
 const SERVICE_AUTHENTICATION = "service";
 const USER_OR_SERVICE_AUTHENTICATION = "user-or-service";
 
@@ -20,6 +24,12 @@ export type TemplateFunctionOutboundAuthentication =
 const CMS_UPDATES_MUTATION = `
   mutation SearchCmsUpdates($input: json) {
     ${CMS_UPDATES_ACTION}(input: $input)
+  }
+`;
+
+const CMS_PRODUCTS_MUTATION = `
+  mutation ListCmsProducts($input: json) {
+    ${CMS_PRODUCTS_ACTION}(input: $input)
   }
 `;
 
@@ -333,6 +343,59 @@ function buildCmsUpdatesQuery(
   };
 }
 
+function normalizeScopeKey(value: unknown, field: "app_key" | "site_key"): string {
+  const normalized = asNonEmptyString(value);
+  const maximumLength = field === "app_key" ? 80 : 64;
+  if (
+    !normalized
+    || normalized.length > maximumLength
+    || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalized)
+  ) {
+    throw new OutboundRequestError(`invalid_${field}`);
+  }
+  return normalized;
+}
+
+function buildCmsProductsQuery(
+  configuredQuery: Record<string, unknown>,
+  page: Record<string, unknown>,
+): Record<string, unknown> {
+  const allowedKeys = new Set(["app_key", "site_key", "release_channel", "limit"]);
+  const forbiddenKey = Object.keys(configuredQuery).find((key) => !allowedKeys.has(key));
+  if (forbiddenKey) {
+    throw new OutboundRequestError("unsupported_query_field");
+  }
+
+  const appKey = normalizeScopeKey(
+    resolveRequestTemplateValue(configuredQuery.app_key, page),
+    "app_key",
+  );
+  const siteKey = normalizeScopeKey(
+    resolveRequestTemplateValue(configuredQuery.site_key, page),
+    "site_key",
+  );
+  const releaseChannel = asNonEmptyString(
+    resolveRequestTemplateValue(configuredQuery.release_channel, page),
+  );
+  if (releaseChannel !== "preview" && releaseChannel !== "prod") {
+    throw new OutboundRequestError("invalid_release_channel");
+  }
+  const limit = normalizeSafeInteger(
+    resolveRequestTemplateValue(configuredQuery.limit, page),
+    "limit",
+    CMS_PRODUCTS_DEFAULT_LIMIT,
+    1,
+    CMS_PRODUCTS_MAX_LIMIT,
+  );
+
+  return {
+    app_key: appKey,
+    site_key: siteKey,
+    release_channel: releaseChannel,
+    limit,
+  };
+}
+
 function emptyCmsUpdatesResult(query: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     items: [],
@@ -342,6 +405,15 @@ function emptyCmsUpdatesResult(query: Record<string, unknown> = {}): Record<stri
       limit: typeof query.limit === "number" ? query.limit : CMS_UPDATES_DEFAULT_LIMIT,
       offset: typeof query.offset === "number" ? query.offset : 0,
     },
+  };
+}
+
+function emptyCmsProductsResult(): Record<string, unknown> {
+  return {
+    ok: false,
+    items: [],
+    featured: [],
+    currently_building: null,
   };
 }
 
@@ -413,6 +485,59 @@ async function callCmsUpdates(
   }
 }
 
+function extractCmsProductsResult(data: unknown, limit: number): Record<string, unknown> {
+  if (!isRecord(data)) {
+    throw new OutboundRequestError("invalid_graphql_response");
+  }
+  let result = data[CMS_PRODUCTS_ACTION];
+  if (typeof result === "string") {
+    try {
+      result = JSON.parse(result) as unknown;
+    } catch {
+      throw new OutboundRequestError("invalid_action_json");
+    }
+  }
+  if (
+    !isRecord(result)
+    || result.ok !== true
+    || !Array.isArray(result.items)
+    || !Array.isArray(result.featured)
+    || (result.currently_building !== null && !isRecord(result.currently_building))
+  ) {
+    throw new OutboundRequestError("invalid_action_result");
+  }
+  return {
+    ok: true,
+    items: result.items.slice(0, limit),
+    featured: result.featured.slice(0, limit),
+    currently_building: result.currently_building,
+  };
+}
+
+async function callCmsProducts(
+  configuredQuery: Record<string, unknown>,
+  authentication: TemplateFunctionOutboundAuthentication,
+  context: TemplateFunctionOutboundContext,
+  executeGraphQL: NonNullable<TemplateFunctionOutboundDependencies["executeGraphQL"]>,
+): Promise<{ result: unknown; query: Record<string, unknown> }> {
+  const query = buildCmsProductsQuery(configuredQuery, context.page);
+  try {
+    const data = await executeOutboundGraphQL(
+      CMS_PRODUCTS_MUTATION,
+      { input: { query } },
+      authentication,
+      context,
+      executeGraphQL,
+    );
+    return {
+      result: extractCmsProductsResult(data, query.limit as number),
+      query,
+    };
+  } catch {
+    throw new OutboundRequestError("service_request_failed");
+  }
+}
+
 export function createTemplateFunctionOutboundDescriptor(
   functionConfig: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
@@ -426,8 +551,8 @@ export function createTemplateFunctionOutboundDescriptor(
   }
   const service = asNonEmptyString(outbound.service);
   const authentication = normalizeAuthenticationMode(outbound.authentication);
-  if ((service !== CMS_UPDATES_SERVICE && service !== CMS_CHANGELOG_SERVICE) || !authentication || !isRecord(outbound.query) ||
-      (service === CMS_CHANGELOG_SERVICE && authentication !== SERVICE_AUTHENTICATION)) {
+  if ((service !== CMS_UPDATES_SERVICE && service !== CMS_PRODUCTS_SERVICE && service !== CMS_CHANGELOG_SERVICE) || !authentication || !isRecord(outbound.query) ||
+      ((service === CMS_CHANGELOG_SERVICE || service === CMS_PRODUCTS_SERVICE) && authentication !== SERVICE_AUTHENTICATION)) {
     return undefined;
   }
   return {
@@ -535,6 +660,73 @@ export async function resolveTemplateFunctionOutboundValues(
         return unavailableChangelogResult(resolvedQuery);
       }
     }
+    if (service === CMS_PRODUCTS_SERVICE) {
+      // The product function is globally registered for this site/channel, but
+      // only homepage blocks that reference its token should execute it.
+      if (
+        context.templateHtml !== undefined
+        && tokenKey?.startsWith("system.")
+        && !context.templateHtml.includes(tokenKey)
+      ) {
+        return undefined;
+      }
+      try {
+        if (authentication !== SERVICE_AUTHENTICATION) {
+          throw new OutboundRequestError("forbidden_authentication_mode");
+        }
+        if (!dependencies.executeGraphQL) {
+          throw new OutboundRequestError("service_executor_unavailable");
+        }
+        resolvedQuery = buildCmsProductsQuery(configuredQuery, context.page);
+        const memoKey = JSON.stringify({ service, authentication, query: resolvedQuery });
+        let pending = memo.get(memoKey);
+        const cacheHit = Boolean(pending);
+        dependencies.logInfo?.({
+          event: "template_function_outbound_start",
+          service,
+          tokenKey,
+          authentication,
+          credentialSource: "service",
+          cacheHit,
+          limit: resolvedQuery.limit as number,
+        });
+        if (!pending) {
+          pending = callCmsProducts(
+            configuredQuery,
+            authentication,
+            context,
+            dependencies.executeGraphQL,
+          ).then(({ result }) => result);
+          memo.set(memoKey, pending);
+        }
+        const result = await pending;
+        dependencies.logInfo?.({
+          event: "template_function_outbound_success",
+          service,
+          tokenKey,
+          authentication,
+          credentialSource: "service",
+          cacheHit,
+          durationMs: Date.now() - startedAt,
+          ...describeOutboundResult(result),
+        });
+        return result;
+      } catch (error) {
+        const outboundError = error instanceof OutboundRequestError
+          ? error
+          : new OutboundRequestError("unexpected_error");
+        dependencies.logError?.({
+          event: "template_function_outbound_failed",
+          service,
+          tokenKey,
+          ...(authentication ? { authentication } : {}),
+          credentialSource: "service",
+          durationMs: Date.now() - startedAt,
+          code: outboundError.code,
+        });
+        return emptyCmsProductsResult();
+      }
+    }
     try {
       if (service !== CMS_UPDATES_SERVICE) {
         throw new OutboundRequestError("forbidden_service");
@@ -620,6 +812,7 @@ export async function resolveTemplateFunctionOutboundValues(
 
 export const templateFunctionOutboundTestConstants = {
   action: CMS_UPDATES_ACTION,
+  productsAction: CMS_PRODUCTS_ACTION,
   timeoutMs: CMS_UPDATES_TIMEOUT_MS,
   maxResponseBytes: CMS_UPDATES_MAX_RESPONSE_BYTES,
   pageSize: CMS_UPDATES_PAGE_SIZE,

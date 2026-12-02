@@ -37,6 +37,10 @@ function graphQLData(result: unknown): Record<string, unknown> {
   return { [templateFunctionOutboundTestConstants.action]: result };
 }
 
+function productGraphQLData(result: unknown): Record<string, unknown> {
+  return { [templateFunctionOutboundTestConstants.productsAction]: result };
+}
+
 test("uses manual redirect handling with a Cloudflare service binding", async () => {
   let capturedInit: RequestInit | undefined;
   const response = await fetchGraphQLResponse({
@@ -195,6 +199,153 @@ test("returns the CMS updates action result", async () => {
   assert.equal((infos[1] as { event: string }).event, "template_function_outbound_success");
   assert.equal((infos[1] as { itemCount: number }).itemCount, 1);
   assert.equal((infos[1] as { total: number }).total, 1);
+});
+
+test("resolves the scoped CMS product catalog through the SSR action", async () => {
+  const config = {
+    outbound: {
+      service: "cms_products",
+      authentication: "service",
+      query: {
+        app_key: "suncoast-systems",
+        site_key: "external",
+        release_channel: "preview",
+        limit: 12,
+      },
+    },
+  };
+  const descriptor = createTemplateFunctionOutboundDescriptor(config);
+  assert.ok(descriptor);
+  const product = {
+    id: "product-1",
+    slug: "snapspot",
+    name: "SnapSpot",
+    href: "/snapspot",
+    description: "Request location photos.",
+    featured: true,
+    currently_building: true,
+  };
+  const requests: CapturedRequest[] = [];
+  const result = await resolveTemplateFunctionOutboundValues(
+    { product_catalog: descriptor },
+    {
+      page: { path: "/", query: {} },
+      templateHtml: "{{#each system.product_catalog.featured}}{{this.name}}{{/each}}",
+    },
+    {
+      executeGraphQL: async (query, variables, options) => {
+        requests.push({ query, variables, options });
+        return productGraphQLData({
+          ok: true,
+          items: [product],
+          featured: [product],
+          currently_building: product,
+        });
+      },
+    },
+    new Map(),
+    "system",
+  ) as { product_catalog: Record<string, unknown> };
+
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].query, new RegExp(templateFunctionOutboundTestConstants.productsAction));
+  assert.deepEqual(requests[0].variables, {
+    input: {
+      query: {
+        app_key: "suncoast-systems",
+        site_key: "external",
+        release_channel: "preview",
+        limit: 12,
+      },
+    },
+  });
+  assert.deepEqual(result.product_catalog, {
+    ok: true,
+    items: [product],
+    featured: [product],
+    currently_building: product,
+  });
+});
+
+test("does not execute CMS products for templates that do not reference its SSR token", async () => {
+  const descriptor = createTemplateFunctionOutboundDescriptor({
+    outbound: {
+      service: "cms_products",
+      authentication: "service",
+      query: {
+        app_key: "suncoast-systems",
+        site_key: "external",
+        release_channel: "preview",
+        limit: 12,
+      },
+    },
+  });
+  assert.ok(descriptor);
+  let calls = 0;
+  const result = await resolveTemplateFunctionOutboundValues(
+    { product_catalog: descriptor },
+    { page: { query: {} }, templateHtml: "{{content.title}}" },
+    { executeGraphQL: async () => { calls += 1; return {}; } },
+    new Map(),
+    "system",
+  );
+  assert.equal(calls, 0);
+  assert.deepEqual(result, { product_catalog: undefined });
+});
+
+test("fails closed for invalid CMS product scope and upstream failures", async () => {
+  for (const query of [
+    { app_key: "../unsafe", site_key: "external", release_channel: "preview", limit: 12 },
+    { app_key: "suncoast-systems", site_key: "external", release_channel: "staging", limit: 12 },
+    { app_key: "suncoast-systems", site_key: "external", release_channel: "preview", limit: 51 },
+  ]) {
+    const descriptor = createTemplateFunctionOutboundDescriptor({
+      outbound: { service: "cms_products", authentication: "service", query },
+    });
+    assert.ok(descriptor);
+    let calls = 0;
+    const result = await resolveTemplateFunctionOutboundValues(
+      { product_catalog: descriptor },
+      { page: { query: {} }, templateHtml: "{{system.product_catalog.ok}}" },
+      { executeGraphQL: async () => { calls += 1; return {}; } },
+      new Map(),
+      "system",
+    ) as { product_catalog: Record<string, unknown> };
+    assert.equal(calls, 0);
+    assert.deepEqual(result.product_catalog, {
+      ok: false,
+      items: [],
+      featured: [],
+      currently_building: null,
+    });
+  }
+
+  const descriptor = createTemplateFunctionOutboundDescriptor({
+    outbound: {
+      service: "cms_products",
+      authentication: "service",
+      query: {
+        app_key: "suncoast-systems",
+        site_key: "external",
+        release_channel: "preview",
+        limit: 12,
+      },
+    },
+  });
+  assert.ok(descriptor);
+  const result = await resolveTemplateFunctionOutboundValues(
+    { product_catalog: descriptor },
+    { page: { query: {} }, templateHtml: "{{system.product_catalog.ok}}" },
+    { executeGraphQL: async () => { throw new Error("upstream details"); } },
+    new Map(),
+    "system",
+  ) as { product_catalog: Record<string, unknown> };
+  assert.deepEqual(result.product_catalog, {
+    ok: false,
+    items: [],
+    featured: [],
+    currently_building: null,
+  });
 });
 
 test("preserves complete CMS update records and related collections during SSR", async () => {

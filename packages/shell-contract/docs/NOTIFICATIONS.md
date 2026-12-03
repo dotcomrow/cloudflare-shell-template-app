@@ -2,6 +2,12 @@
 
 `runtime.services.notifications` owns permission, installation registration, native Web Push presentation, foreground delivery, and click routing for one installed shell application. A notification may include a default application URL, a large image, and up to three declarative actions.
 
+## Email enrollment and routine communications
+
+Protocol 1.8 adds `enroll({ email })` and `setRoutineNotificationsEnabled(enabled)`. The shell owns the browser permission prompt, installation ownership proof, and persistent browser-to-email link; modules receive only the normalized email, validation state, and reversible routine-communication state in `NotificationContext`.
+
+Enrollment remains pending until the CRM confirmation event validates the email. Disabling routine notifications preserves the browser endpoint for high-priority and urgent delivery. Modules must call `enroll` directly from a user gesture when permission may be requested and must not persist browser ownership proofs themselves.
+
 ## Portable payload
 
 Send plain-text `title` and optional `body`. Put presentation fields in `message.options` and navigation data in `message.data`:

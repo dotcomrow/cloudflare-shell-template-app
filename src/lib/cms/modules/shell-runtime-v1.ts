@@ -809,7 +809,10 @@ export function installShellGraphqlTransportHost(
   );
 }
 
-function notificationContext(state: BrowserNotificationRuntimeState): NotificationContext {
+function notificationContext(
+  state: BrowserNotificationRuntimeState,
+  enrollment?: ReturnType<NonNullable<ReturnType<typeof getBrowserNotificationRuntime>>["getEnrollment"]>,
+): NotificationContext {
   const push = state.browser_push;
   return {
     available: push.available === true,
@@ -817,6 +820,12 @@ function notificationContext(state: BrowserNotificationRuntimeState): Notificati
     ...(asString(push.browser_installation_id) ? { installationId: asString(push.browser_installation_id) } : {}),
     ...(asString(push.subscription_id) ? { subscriptionId: asString(push.subscription_id) } : {}),
     ...(asString(push.reason) ? { reason: asString(push.reason) } : {}),
+    ...(asString(enrollment?.email) ? { email: asString(enrollment?.email) } : {}),
+    ...(asString(enrollment?.emailValidationId) ? { emailValidationId: asString(enrollment?.emailValidationId) } : {}),
+    ...(enrollment?.emailValidationStatus ? { emailValidationStatus: enrollment.emailValidationStatus } : {}),
+    ...(typeof enrollment?.routineNotificationsEnabled === "boolean"
+      ? { routineNotificationsEnabled: enrollment.routineNotificationsEnabled }
+      : {}),
   };
 }
 
@@ -884,14 +893,14 @@ function createNotificationService(runtimeSignal: AbortSignal): ShellServices["n
     async getContext() {
       const api = getBrowserNotificationRuntime();
       return api
-        ? contractSuccess(notificationContext(api.getState()))
+        ? contractSuccess(notificationContext(api.getState(), api.getEnrollment()))
         : failure("CAPABILITY_UNAVAILABLE", "Browser notification service is not initialized.");
     },
     async requestPermission() {
       const api = getBrowserNotificationRuntime();
       if (!api) return failure("CAPABILITY_UNAVAILABLE", "Browser notification service is not initialized.");
       try {
-        return contractSuccess(notificationContext(await api.requestPermissionAndRegister()));
+        return contractSuccess(notificationContext(await api.requestPermissionAndRegister(), api.getEnrollment()));
       } catch (error) {
         return failure("SERVICE_UNAVAILABLE", errorMessage(error), true);
       }
@@ -900,7 +909,28 @@ function createNotificationService(runtimeSignal: AbortSignal): ShellServices["n
       const api = getBrowserNotificationRuntime();
       if (!api) return failure("CAPABILITY_UNAVAILABLE", "Browser notification service is not initialized.");
       try {
-        return contractSuccess(notificationContext(await api.ensureRegistered()));
+        return contractSuccess(notificationContext(await api.ensureRegistered(), api.getEnrollment()));
+      } catch (error) {
+        return failure("SERVICE_UNAVAILABLE", errorMessage(error), true);
+      }
+    },
+    async enroll(input) {
+      const api = getBrowserNotificationRuntime();
+      if (!api) return failure("CAPABILITY_UNAVAILABLE", "Browser notification service is not initialized.");
+      try {
+        return contractSuccess(notificationContext(await api.enroll(input), api.getEnrollment()));
+      } catch (error) {
+        return failure("SERVICE_UNAVAILABLE", errorMessage(error), true);
+      }
+    },
+    async setRoutineNotificationsEnabled(enabled) {
+      const api = getBrowserNotificationRuntime();
+      if (!api) return failure("CAPABILITY_UNAVAILABLE", "Browser notification service is not initialized.");
+      try {
+        return contractSuccess(notificationContext(
+          await api.setRoutineNotificationsEnabled(enabled),
+          api.getEnrollment(),
+        ));
       } catch (error) {
         return failure("SERVICE_UNAVAILABLE", errorMessage(error), true);
       }
@@ -928,7 +958,7 @@ function createNotificationService(runtimeSignal: AbortSignal): ShellServices["n
     subscribe(listener) {
       const api = getBrowserNotificationRuntime();
       if (!api) return () => undefined;
-      const unsubscribe = api.subscribe((state) => listener(notificationContext(state)));
+      const unsubscribe = api.subscribe((state) => listener(notificationContext(state, api.getEnrollment())));
       runtimeSignal.addEventListener("abort", unsubscribe, { once: true });
       return unsubscribe;
     },

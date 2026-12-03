@@ -4,7 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JsonObject } from "@dotcomrow/shell-contract";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
-import { installBrowserNotificationRuntime } from "@lib/notifications/browser-runtime";
+import {
+  installBrowserNotificationRuntime,
+  type BrowserNotificationEnrollmentState,
+} from "@lib/notifications/browser-runtime";
 import {
   getSharedShellGraphqlTransport,
   refreshSharedShellGraphqlConnectionContext,
@@ -114,10 +117,13 @@ type BrowserNotificationSupport = {
 
 type BrowserNotificationApi = {
   getState: () => BrowserNotificationState;
+  getEnrollment: () => BrowserNotificationEnrollmentState;
   getSupport: () => BrowserNotificationSupport;
   getContext: (input?: { threadId?: string; fallbackChannels?: FallbackChannel[] }) => BrowserNotificationContext;
   ensureRegistered: () => Promise<BrowserNotificationState>;
   requestPermissionAndRegister: () => Promise<BrowserNotificationState>;
+  enroll: (input: { email: string; tags?: string[] }) => Promise<BrowserNotificationState>;
+  setRoutineNotificationsEnabled: (enabled: boolean) => Promise<BrowserNotificationState>;
   subscribe: (listener: (state: BrowserNotificationState) => void) => () => void;
 };
 
@@ -1750,12 +1756,46 @@ export default function ShellBrowserNotifications({
     }
   }, [authState, clearMissingBrowserSubscription, ensureRegistered, hydrateNotificationLinkSettings, publishState]);
 
-  const onSaveNotificationLink = useCallback(() => {
-    const email = notificationLinkSettingsRef.current.display_name.trim().toLowerCase();
+  const setRoutineNotificationsEnabled = useCallback(async (enabled: boolean): Promise<BrowserNotificationState> => {
+    const currentBrowserPush = stateRef.current.browser_push;
+    const subscriptionId = currentBrowserPush.subscription_id || readStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
+    const browserInstallationId = currentBrowserPush.browser_installation_id || getOrCreateInstallationId();
+    if (!subscriptionId) {
+      throw new Error("Browser subscription identity is unavailable.");
+    }
+    const response = await patchJson<unknown>(browserSubscriptionPreferenceEndpoint(subscriptionId), {
+      browser_installation_id: browserInstallationId,
+      routine_notifications_enabled: enabled,
+    });
+    const envelope = asRecord(response) ?? {};
+    const body = asRecord(envelope.body) ?? envelope;
+    if (body.ok === false) {
+      throw new Error(asString(body.error) || "Unable to update communication preferences.");
+    }
+    removeStorageValue(DISABLED_BY_USER_STORAGE_KEY);
+    const updatedBrowserPush = withFallbackState({
+      ...currentBrowserPush,
+      browser_installation_id: browserInstallationId,
+      available: true,
+      reason: enabled ? "browser_push_registered" : "routine_notifications_disabled",
+      subscription_id: subscriptionId,
+      registration_status: "registered",
+      registration_error: null,
+      disabled_by_user: false,
+      routine_notifications_enabled: enabled,
+    });
+    const nextState = createState(updatedBrowserPush, authState);
+    publishState(nextState);
+    return nextState;
+  }, [authState, publishState]);
+
+  const enrollNotificationEmail = useCallback(async (input: {
+    email: string;
+    tags?: string[];
+  }): Promise<BrowserNotificationState> => {
+    const email = input.email.trim().toLowerCase();
     if (!isValidBrowserNotificationEmail(email)) {
-      setLastSuccess("");
-      setLastError("Enter a valid email address before subscribing.");
-      return;
+      throw new Error("Enter a valid email address before subscribing.");
     }
     publishNotificationLinkSettings(normalizeNotificationLinkSettings({
       ...notificationLinkSettingsRef.current,
@@ -1763,42 +1803,41 @@ export default function ShellBrowserNotifications({
       display_name: email,
       updated_at: new Date().toISOString(),
     }, readUserHint(authState), getOrCreateInstallationId(), authState.isAuthenticated));
+    let nextState = await ensureRegistered(true, true);
+    if (nextState.status !== "ready") {
+      if (nextState.browser_push.registration_error) {
+        throw new Error(nextState.browser_push.registration_error);
+      }
+      if (nextState.browser_push.permission === "default") {
+        throw new Error("Notification permission was not granted. Choose Allow in the browser prompt and try again.");
+      }
+      if (nextState.browser_push.permission === "denied") {
+        throw new Error("Notification permission is blocked for this site. Allow notifications in the browser settings and try again.");
+      }
+      throw new Error(uiText.notificationsErrorText);
+    }
+    if (
+      nextState.browser_push.subscription_id
+      && !nextState.browser_push.routine_notifications_enabled
+      && nextState.browser_push.email_validation_status === "validated"
+    ) {
+      nextState = await setRoutineNotificationsEnabled(true);
+    }
+    return nextState;
+  }, [authState, ensureRegistered, publishNotificationLinkSettings, setRoutineNotificationsEnabled, uiText.notificationsErrorText]);
+
+  const onSaveNotificationLink = useCallback(() => {
+    const email = notificationLinkSettingsRef.current.display_name.trim().toLowerCase();
+    if (!isValidBrowserNotificationEmail(email)) {
+      setLastSuccess("");
+      setLastError("Enter a valid email address before subscribing.");
+      return;
+    }
     setActionBusy("save");
     setLastError("");
     setLastSuccess("");
-    void ensureRegistered(true, true)
-      .then(async (nextState) => {
-        if (nextState.status !== "ready") {
-          if (nextState.browser_push.registration_error) {
-            setLastError(nextState.browser_push.registration_error);
-          } else if (nextState.browser_push.permission === "default") {
-            setLastError("Notification permission was not granted. Press Subscribe again and choose Allow in the browser prompt.");
-          } else if (nextState.browser_push.permission === "denied") {
-            setLastError("Notification permission is blocked for this site. Allow notifications in the browser site settings, then press Subscribe again.");
-          } else {
-            setLastError(nextState.browser_push.registration_error || uiText.notificationsErrorText);
-          }
-          return;
-        }
-        const subscriptionId = nextState.browser_push.subscription_id || readStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
-        const browserInstallationId = nextState.browser_push.browser_installation_id || getOrCreateInstallationId();
-        if (subscriptionId && !nextState.browser_push.routine_notifications_enabled) {
-          const response = await patchJson<unknown>(browserSubscriptionPreferenceEndpoint(subscriptionId), {
-            browser_installation_id: browserInstallationId,
-            routine_notifications_enabled: true,
-          });
-          const envelope = asRecord(response) ?? {};
-          const body = asRecord(envelope.body) ?? envelope;
-          if (body.ok === false) {
-            throw new Error(asString(body.error) || "Unable to enable routine notifications.");
-          }
-          const enabledState = createState({
-            ...nextState.browser_push,
-            routine_notifications_enabled: true,
-          }, authState);
-          publishState(enabledState);
-          nextState = enabledState;
-        }
+    void enrollNotificationEmail({ email })
+      .then((nextState) => {
         if (nextState.browser_push.email_validation_status === "pending") {
           setLastSuccess("Browser notifications are active. Check your email to confirm email notifications.");
           setMenuOpen(true);
@@ -1814,47 +1853,20 @@ export default function ShellBrowserNotifications({
         setLastError(error instanceof Error ? error.message : "Unable to save notification settings.");
       })
       .finally(() => setActionBusy(null));
-  }, [authState, ensureRegistered, publishNotificationLinkSettings, publishState, uiText.notificationsErrorText]);
+  }, [enrollNotificationEmail]);
 
   const onDisableNotifications = useCallback(() => {
     setActionBusy("disable");
     setLastError("");
-    void (async () => {
-      const currentBrowserPush = stateRef.current.browser_push;
-      const subscriptionId = currentBrowserPush.subscription_id || readStorageValue(SUBSCRIPTION_ID_STORAGE_KEY);
-      const browserInstallationId = currentBrowserPush.browser_installation_id || getOrCreateInstallationId();
-      if (!subscriptionId) {
-        throw new Error("Browser subscription identity is unavailable.");
-      }
-      const response = await patchJson<unknown>(browserSubscriptionPreferenceEndpoint(subscriptionId), {
-        browser_installation_id: browserInstallationId,
-        routine_notifications_enabled: false,
-      });
-      const envelope = asRecord(response) ?? {};
-      const body = asRecord(envelope.body) ?? envelope;
-      if (body.ok === false) {
-        throw new Error(asString(body.error) || "Unable to update communication preferences.");
-      }
-      removeStorageValue(DISABLED_BY_USER_STORAGE_KEY);
-      const retainedBrowserPush = withFallbackState({
-        ...currentBrowserPush,
-        browser_installation_id: browserInstallationId,
-        available: true,
-        reason: "routine_notifications_disabled",
-        subscription_id: subscriptionId,
-        registration_status: "registered",
-        registration_error: null,
-        disabled_by_user: false,
-        routine_notifications_enabled: false,
-      });
-      publishState(createState(retainedBrowserPush, authState));
+    void setRoutineNotificationsEnabled(false)
+      .then(() => {
       setLastSuccess("Routine communications are off. This browser remains available for high-priority and urgent notifications.");
-    })()
+      })
       .catch((error) => {
         setLastError(error instanceof Error ? error.message : "Unable to update communication preferences.");
       })
       .finally(() => setActionBusy(null));
-  }, [authState, publishState]);
+  }, [setRoutineNotificationsEnabled]);
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
@@ -1980,10 +1992,18 @@ export default function ShellBrowserNotifications({
   useEffect(() => {
     const api: BrowserNotificationApi = {
       getState: () => stateRef.current,
+      getEnrollment: () => ({
+        email: notificationLinkSettingsRef.current.display_name.trim().toLowerCase(),
+        emailValidationId: stateRef.current.browser_push.email_validation_id,
+        emailValidationStatus: stateRef.current.browser_push.email_validation_status,
+        routineNotificationsEnabled: stateRef.current.browser_push.routine_notifications_enabled,
+      }),
       getSupport: () => supportFromState(stateRef.current),
       getContext: (input) => contextFromState(stateRef.current, input),
       ensureRegistered: () => ensureRegistered(false),
       requestPermissionAndRegister: () => ensureRegistered(true),
+      enroll: enrollNotificationEmail,
+      setRoutineNotificationsEnabled,
       subscribe: (listener) => {
         listenersRef.current.add(listener);
         listener(stateRef.current);
@@ -1993,7 +2013,7 @@ export default function ShellBrowserNotifications({
       },
     };
     return installBrowserNotificationRuntime(api);
-  }, [ensureRegistered]);
+  }, [enrollNotificationEmail, ensureRegistered, setRoutineNotificationsEnabled]);
 
   useEffect(() => {
     let cancelled = false;

@@ -1,8 +1,8 @@
 {
   "catalogVersion": "1.0",
   "name": "@dotcomrow/shell-contract",
-  "contractVersion": "1.7.0",
-  "packageVersion": "0.9.0",
+  "contractVersion": "1.8.0",
+  "packageVersion": "0.10.0",
   "description": "Machine-readable index for humans, code generators, validation tools, and AI-assisted application development.",
   "principles": [
     "The shell owns authentication lifecycle and credentials.",
@@ -169,7 +169,7 @@
     },
     "notifications": {
       "purpose": "One shell-owned service worker registration and browser-push identity per installed application.",
-      "methods": ["getContext", "requestPermission", "ensureRegistered", "setBadge", "clearBadge", "subscribe", "getPresentationCapabilities", "subscribeReceived", "subscribeInteraction"],
+      "methods": ["getContext", "requestPermission", "ensureRegistered", "enroll", "setRoutineNotificationsEnabled", "setBadge", "clearBadge", "subscribe", "getPresentationCapabilities", "subscribeReceived", "subscribeInteraction"],
       "presentation": {
         "maximumContractActions": 3,
         "nativeActions": "best-effort and truncated to the runtime Notification.maxActions value",

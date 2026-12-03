@@ -27,6 +27,8 @@ Protocol 1.6 adds normalized foreground notification delivery, native-click inte
 
 Protocol 1.7 adds the `preferences` capability. It exposes shell-owned durable preferences keyed only by the authenticated provider-prefixed `suncoast_identity_id`; modules cannot select a user ID or access raw credentials. Modules using `runtime.services.preferences` should declare a minimum of `1.7.0`.
 
+Protocol 1.8 extends the shell-owned `notifications` capability with generic email enrollment and reversible routine-notification preferences. It exposes the browser-linked email and validation state without exposing browser ownership proofs. Modules using `notifications.enroll` or `notifications.setRoutineNotificationsEnabled` should declare a minimum of `1.8.0`.
+
 ## Enforcement rollout
 
 New rules begin in audit mode. Hosts record warnings but continue through an explicit legacy adapter. Enforcement starts only after current manifests pass conformance tests and production telemetry shows no legacy dependency. Removal of an adapter requires a separate major-version decision.

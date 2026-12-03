@@ -46,12 +46,12 @@ const validManifest = {
 };
 
 test("publishes the expected protocol version", () => {
-  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.7.0");
+  assert.equal(SUNCOAST_SHELL_CONTRACT_VERSION, "1.8.0");
 });
 
 test("publishes the shell-owned toast capability in the machine-readable catalog", async () => {
   const catalog = JSON.parse(await readFile(new URL("../catalog/contract.catalog.json", import.meta.url), "utf8"));
-  assert.equal(catalog.packageVersion, "0.9.0");
+  assert.equal(catalog.packageVersion, "0.10.0");
   assert.deepEqual(catalog.capabilities.preferences.methods, ["get", "create", "set", "delete"]);
   assert.equal(catalog.capabilities.preferences.identity.claim, "suncoast_identity_id");
   assert.equal(catalog.capabilities.preferences.identity.callerSuppliedUserId, false);

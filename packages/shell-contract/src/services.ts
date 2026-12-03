@@ -661,6 +661,15 @@ export interface NotificationContext {
   installationId?: string;
   subscriptionId?: string;
   reason?: string;
+  email?: string;
+  emailValidationId?: string;
+  emailValidationStatus?: "pending" | "validated" | "failed" | "expired";
+  routineNotificationsEnabled?: boolean;
+}
+
+export interface NotificationEnrollmentInput {
+  email: string;
+  tags?: string[];
 }
 
 /** A declarative notification action. Hosts execute only the associated URL; arbitrary code is never transported. */
@@ -714,6 +723,8 @@ export interface NotificationService {
   getContext(): Promise<ContractResult<NotificationContext>>;
   requestPermission(): Promise<ContractResult<NotificationContext>>;
   ensureRegistered(input?: { appId?: string; tags?: string[] }): Promise<ContractResult<NotificationContext>>;
+  enroll(input: NotificationEnrollmentInput): Promise<ContractResult<NotificationContext>>;
+  setRoutineNotificationsEnabled(enabled: boolean): Promise<ContractResult<NotificationContext>>;
   setBadge(count?: number): Promise<ContractResult<void>>;
   clearBadge(): Promise<ContractResult<void>>;
   subscribe(listener: (context: NotificationContext) => void): Unsubscribe;

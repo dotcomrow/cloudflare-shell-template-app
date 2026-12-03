@@ -14,7 +14,7 @@
     "start": "npm run cf:preview",
     "prebuild": "npm run contract:build && npm run validate:credential-boundary && node scripts/vendor-openobserve-browser-sdk.mjs",
     "build": "next build --webpack",
-    "test": "npm run test:auth-request-coalescer && npm run test:auth-logout-intent && npm run test:profile-preferences && npm run test:browser-notifications && npm run test:graphql-websocket-proof && npm run test:cloudflare-graphql-websocket && npm run test:worker-notifications && npm run test:worker-notification-assets && npm run test:shell-http-targets && npm run test:shell-preferences && npm run test:shell-realtime && npm run test:shell-updates && npm run test:release-metadata && npm run test:cms-page-block-scope && npm run test:cms-cache-store && npm run test:module-instance-storage && npm run test:splash-screen && npm run test:ssr-token-cookie && npm run test:cms-template-runtime",
+    "test": "npm run test:auth-request-coalescer && npm run test:auth-logout-intent && npm run test:profile-preferences && npm run test:browser-notifications && npm run test:graphql-websocket-proof && npm run test:cloudflare-graphql-websocket && npm run test:worker-notifications && npm run test:worker-notification-assets && npm run test:shell-http-targets && npm run test:shell-preferences && npm run test:shell-realtime && npm run test:shell-updates && npm run test:release-metadata && npm run test:cms-page-block-scope && npm run test:cms-cache-store && npm run test:module-instance-storage && npm run test:splash-screen && npm run test:ssr-token-cookie && npm run test:cms-template-runtime && npm run test:cms-module-server-state",
     "test:auth-request-coalescer": "esbuild src/lib/auth/request-coalescer.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-auth-request-coalescer.test.mjs && node --test /tmp/suncoast-auth-request-coalescer.test.mjs",
     "test:auth-logout-intent": "esbuild src/lib/auth/logoutIntent.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-auth-logout-intent.test.mjs && node --test /tmp/suncoast-auth-logout-intent.test.mjs",
     "test:profile-preferences": "esbuild src/app/profilePreferences.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-profile-preferences.test.mjs && node --test /tmp/suncoast-profile-preferences.test.mjs",
@@ -52,7 +52,8 @@
     "mobile:open:ios": "npx cap open ios",
     "mobile:open:android": "npx cap open android",
     "cache:worker:deploy": "WRANGLER_LOG=error wrangler deploy --config workers/cache-refresher/wrangler.toml",
-    "test:cms-template-runtime": "esbuild src/lib/cms/template-function-runtime.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-cms-template-runtime.test.mjs && node --test /tmp/suncoast-cms-template-runtime.test.mjs"
+    "test:cms-template-runtime": "esbuild src/lib/cms/template-function-runtime.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-cms-template-runtime.test.mjs && node --test /tmp/suncoast-cms-template-runtime.test.mjs",
+    "test:cms-module-server-state": "esbuild src/lib/cms/module-server-state.test.ts --bundle --platform=node --format=esm --outfile=/tmp/suncoast-cms-module-server-state.test.mjs && node --test /tmp/suncoast-cms-module-server-state.test.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^8.1.0",

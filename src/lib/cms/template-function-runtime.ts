@@ -17,6 +17,7 @@ export type TemplateFunctionRuntimeContext = {
   releaseChannel: "preview" | "prod";
   page: JsonRecord;
   authorization?: string;
+  browserSubscriptionProof?: string;
   templateHtml?: string;
 };
 
@@ -118,6 +119,7 @@ function stableMemoKey(descriptor: RuntimeDescriptor, context: TemplateFunctionR
     releaseChannel: context.releaseChannel,
     page: context.page,
     hasAuthorization: Boolean(context.authorization),
+    hasBrowserSubscriptionProof: Boolean(context.browserSubscriptionProof),
   });
 }
 
@@ -153,6 +155,9 @@ export async function resolveTemplateFunctionRuntimeValues(
           now: new Date().toISOString(),
           page: context.page,
           ...(context.authorization ? { authorization: context.authorization } : {}),
+          ...(context.browserSubscriptionProof
+            ? { browserSubscriptionProof: context.browserSubscriptionProof }
+            : {}),
         },
       });
       memo.set(key, pending);

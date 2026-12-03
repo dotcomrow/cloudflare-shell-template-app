@@ -5,6 +5,7 @@ import {
   matchCmsContentRoutePattern,
   normalizeCmsContentSlug,
   resolveCmsLanguageFromAcceptLanguage,
+  renderRequestContextModuleState,
   renderRequestContextTemplates,
   type AppShellContent,
 } from "@lib/cms/directus";
@@ -46,6 +47,10 @@ import {
   buildAppleStartupImages,
 } from "@lib/cms/splash-screen";
 import ShellStartupSplash from "./ShellStartupSplash";
+import {
+  BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME,
+  browserSubscriptionProofHeaderValue,
+} from "./graphql/browser-subscription-proof";
 
 export const dynamic = "force-dynamic";
 
@@ -1857,6 +1862,11 @@ export default async function HomePage(props: PageProps) {
       SSR_ACCESS_TOKEN_COOKIE_CHUNK_NAMES.map((name) => requestCookies.get(name)?.value),
       requestCookies.get(SSR_ACCESS_TOKEN_COOKIE_NAME)?.value,
     );
+  const browserSubscriptionProof = browserSubscriptionProofHeaderValue(
+    requestCookies.get(BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME)?.value,
+  );
+  const contentSiteKey = content.siteKey ?? process.env.DIRECTUS_CONTENT_SITE_KEY?.trim();
+  if (!contentSiteKey) throw new Error("CMS site scope is unavailable for request-time state.");
   const requestRenderedHtml = await renderRequestContextTemplates(
     content.renderedHtml,
     {
@@ -1868,8 +1878,23 @@ export default async function HomePage(props: PageProps) {
       query: pageQuery,
     },
     authorization,
+    browserSubscriptionProof,
   );
-  const serverRenderedHtml = await renderServerRenderedSections(requestRenderedHtml, {
+  const requestStateRenderedHtml = await renderRequestContextModuleState(
+    requestRenderedHtml,
+    {
+      slug: content.slug,
+      params: routeParams,
+      languageCode: content.resolvedLanguageCode ?? content.languageCode,
+      path: pagePath,
+      url: pageUrl,
+      query: pageQuery,
+    },
+    { siteKey: contentSiteKey, releaseChannel: content.releaseChannel },
+    authorization,
+    browserSubscriptionProof,
+  );
+  const serverRenderedHtml = await renderServerRenderedSections(requestStateRenderedHtml, {
     slug: content.slug,
     params: routeParams,
     languageCode: content.resolvedLanguageCode ?? content.languageCode,

@@ -213,6 +213,44 @@ variable "graphql_service_name_preview" {
   nullable    = false
 }
 
+variable "ssr_functions_service_name_production" {
+  description = "Shared SSR function runtime Worker service name used by production shells."
+  type        = string
+  default     = "suncoast-ssr-functions"
+  nullable    = false
+}
+
+variable "ssr_functions_service_name_preview" {
+  description = "Shared SSR function runtime Worker service name used by preview shells."
+  type        = string
+  default     = "suncoast-ssr-functions-preview"
+  nullable    = false
+}
+
+variable "cms_template_function_runtime_timeout_ms" {
+  description = "Maximum time allowed for one shared SSR runtime invocation."
+  type        = number
+  default     = 7000
+  nullable    = false
+
+  validation {
+    condition     = var.cms_template_function_runtime_timeout_ms >= 100 && var.cms_template_function_runtime_timeout_ms <= 30000
+    error_message = "cms_template_function_runtime_timeout_ms must be between 100 and 30000."
+  }
+}
+
+variable "cms_template_function_runtime_max_response_bytes" {
+  description = "Maximum JSON response size accepted from the shared SSR runtime."
+  type        = number
+  default     = 1048576
+  nullable    = false
+
+  validation {
+    condition     = var.cms_template_function_runtime_max_response_bytes >= 1024 && var.cms_template_function_runtime_max_response_bytes <= 10485760
+    error_message = "cms_template_function_runtime_max_response_bytes must be between 1024 and 10485760."
+  }
+}
+
 variable "worker_compatibility_date" {
   description = "Cloudflare Workers compatibility date for app deployments."
   type        = string

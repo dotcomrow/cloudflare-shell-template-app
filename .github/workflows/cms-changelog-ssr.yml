@@ -1,9 +1,8 @@
-name: CMS changelog SSR tests
+name: CMS shared SSR runtime client tests
 on:
   pull_request:
     paths:
-      - 'src/lib/cms/changelog-feed*'
-      - 'src/lib/cms/template-function-outbound*'
+      - 'src/lib/cms/template-function-runtime*'
       - 'src/lib/cms/directus.ts'
       - '.github/workflows/cms-changelog-ssr.yml'
       - 'package.json'
@@ -20,6 +19,5 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - run: npm ci
-      - run: npm run test:cms-changelog
-      - run: npm run test:cms-template-outbound
+      - run: npm run test:cms-template-runtime
       - run: npm run typecheck

@@ -41,6 +41,7 @@ locals {
   active_content_release_channel = local.is_preview_deployment ? "preview" : "prod"
   active_auth_gateway_app_slug = local.is_preview_deployment ? local.app_auth_app_slug_preview_effective : local.app_auth_app_slug_production_effective
   active_graphql_service_name = local.is_preview_deployment ? var.graphql_service_name_preview : var.graphql_service_name_production
+  active_ssr_functions_service_name = local.is_preview_deployment ? var.ssr_functions_service_name_preview : var.ssr_functions_service_name_production
   default_graphql_ws_hostname = "${replace(local.active_graphql_service_name, "/-(prod|dev)$/", ".$1")}.${var.domain}"
   app_graphql_ws_url_effective = trimspace(var.app_graphql_ws_url) != "" ? trimspace(var.app_graphql_ws_url) : "wss://${local.default_graphql_ws_hostname}/graphql"
 

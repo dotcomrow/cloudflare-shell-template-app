@@ -71,6 +71,11 @@ resource "cloudflare_worker_version" "app_production" {
       service = local.active_graphql_service_name
     },
     {
+      type    = "service"
+      name    = "SSR_FUNCTIONS"
+      service = local.active_ssr_functions_service_name
+    },
+    {
       type        = "r2_bucket"
       name        = "MEDIA"
       bucket_name = local.active_r2_media_cache_name
@@ -164,6 +169,16 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED"
       text = tostring(var.cms_template_function_local_eval_enabled)
+    },
+    {
+      type = "plain_text"
+      name = "CMS_TEMPLATE_FUNCTION_RUNTIME_TIMEOUT_MS"
+      text = tostring(var.cms_template_function_runtime_timeout_ms)
+    },
+    {
+      type = "plain_text"
+      name = "CMS_TEMPLATE_FUNCTION_RUNTIME_MAX_RESPONSE_BYTES"
+      text = tostring(var.cms_template_function_runtime_max_response_bytes)
     },
     {
       type = "plain_text"

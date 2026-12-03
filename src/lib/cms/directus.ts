@@ -106,10 +106,11 @@ import {
   renderLayoutTemplateHtml,
 } from "./directus/render";
 import {
-  createTemplateFunctionOutboundDescriptor,
-  resolveTemplateFunctionOutboundValues,
-  templateReferencesTemplateFunctionOutbound,
-} from "./template-function-outbound";
+  createTemplateFunctionRuntimeDescriptor,
+  invokeTemplateFunctionRuntime,
+  resolveTemplateFunctionRuntimeValues,
+  templateReferencesTemplateFunctionRuntime,
+} from "./template-function-runtime";
 import { readGraphQLResponseBody } from "./graphql-response";
 import {
   fetchGraphQLResponse,
@@ -1446,12 +1447,14 @@ function getRuntimeEnv():
   | {
       CACHE?: D1Database;
       GRAPHQL?: ServiceBindingFetcher;
+      SSR_FUNCTIONS?: ServiceBindingFetcher;
     }
   | undefined {
   try {
     return getCloudflareContext().env as {
       CACHE?: D1Database;
       GRAPHQL?: ServiceBindingFetcher;
+      SSR_FUNCTIONS?: ServiceBindingFetcher;
     };
   } catch {
     return undefined;
@@ -1464,6 +1467,10 @@ function getCacheDatabase(): D1Database | undefined {
 
 function getGraphQLServiceBinding(): ServiceBindingFetcher | undefined {
   return getRuntimeEnv()?.GRAPHQL;
+}
+
+function getSsrFunctionServiceBinding(): ServiceBindingFetcher | undefined {
+  return getRuntimeEnv()?.SSR_FUNCTIONS;
 }
 
 async function fetchDirectusAccessToken(): Promise<string> {
@@ -3215,36 +3222,6 @@ function assignNestedTemplateValue(
   current[segments[segments.length - 1]] = value;
 }
 
-function evaluateBuiltinTemplateFunction(
-  handlerKey: string,
-  functionConfig: Record<string, unknown>,
-  queryConfig: CmsQueryConfig,
-): unknown {
-  const normalizedHandlerKey = handlerKey.trim().toLowerCase();
-  const now = new Date();
-
-  if (normalizedHandlerKey === "current_year") {
-    return now.getFullYear();
-  }
-  if (normalizedHandlerKey === "current_iso_date") {
-    return now.toISOString().slice(0, 10);
-  }
-  if (normalizedHandlerKey === "current_iso_datetime") {
-    return now.toISOString();
-  }
-  if (normalizedHandlerKey === "site_key") {
-    return queryConfig.siteKey;
-  }
-  if (normalizedHandlerKey === "release_channel") {
-    return queryConfig.releaseChannel;
-  }
-  if (normalizedHandlerKey === "static_text") {
-    return asOptionalString(functionConfig.value) ?? "";
-  }
-
-  return undefined;
-}
-
 type JavaScriptTemplateFunctionContext = {
   tokenKey: string;
   config: Record<string, unknown>;
@@ -3577,32 +3554,40 @@ async function resolveTemplateFunctionValue(
   const parsedConfig = parseJsonIfString(record.function_config);
   const functionConfig = isRecord(parsedConfig) ? parsedConfig : {};
 
-  if (functionKind === "outbound") {
+  if (functionKind === "outbound" || functionKind === "runtime") {
     if (reviewStatus !== "approved") {
-      logDebug("template_function_outbound_not_approved", {
+      logDebug("template_function_runtime_not_approved", {
         tokenKey,
+        functionKind,
         reviewStatus,
       });
       return undefined;
     }
-    const descriptor = createTemplateFunctionOutboundDescriptor(functionConfig);
+    const descriptor = createTemplateFunctionRuntimeDescriptor({
+      tokenKey,
+      functionKind,
+      handlerKey,
+      functionConfig,
+      outputType: asOptionalString(record.output_type),
+    });
     if (!descriptor) {
-      logDebug("template_function_outbound_invalid_config", {
+      logDebug("template_function_runtime_invalid_descriptor", {
         tokenKey,
+        functionKind,
+        handlerKey,
       });
     }
     return descriptor;
   }
 
   if (functionKind === "builtin") {
-    const value = evaluateBuiltinTemplateFunction(handlerKey, functionConfig, queryConfig);
-    if (value === undefined) {
-      logDebug("template_function_unsupported_handler", {
-        tokenKey: asOptionalString(record.token_key),
-        handlerKey,
-      });
-    }
-    return value;
+    return createTemplateFunctionRuntimeDescriptor({
+      tokenKey,
+      functionKind,
+      handlerKey,
+      functionConfig,
+      outputType: asOptionalString(record.output_type),
+    });
   }
 
   if (!isJavaScriptTemplateFunctionKind(functionKind)) {
@@ -3935,16 +3920,45 @@ export async function renderRequestContextTemplates(
         return "";
       }
       const content = isRecord(payload.content) ? payload.content : {};
-      const system = await resolveTemplateFunctionOutboundValues(
+      const cmsContext = isRecord(payload.cms) ? payload.cms : {};
+      const runtimeSiteKey = asOptionalString(cmsContext.siteKey)?.trim();
+      const runtimeReleaseChannel = asOptionalString(cmsContext.releaseChannel)?.trim();
+      if (
+        !runtimeSiteKey
+        || (runtimeReleaseChannel !== "preview" && runtimeReleaseChannel !== "prod")
+      ) {
+        throw new Error("runtime_scope_unavailable");
+      }
+      const runtimeBinding = getSsrFunctionServiceBinding();
+      const system = await resolveTemplateFunctionRuntimeValues(
         isRecord(payload.system) ? payload.system : {},
-        { page, authorization, templateHtml: payload.templateHtml },
         {
-          executeGraphQL,
+          siteKey: runtimeSiteKey,
+          releaseChannel: runtimeReleaseChannel,
+          page,
+          authorization,
+          templateHtml: payload.templateHtml,
+        },
+        {
+          invoke: async (runtimePayload) => {
+            if (!runtimeBinding) {
+              throw new Error("runtime_binding_unavailable");
+            }
+            return invokeTemplateFunctionRuntime(runtimeBinding, runtimePayload, {
+              timeoutMs: asPositiveInteger(
+                process.env.CMS_TEMPLATE_FUNCTION_RUNTIME_TIMEOUT_MS,
+                7000,
+              ),
+              maxResponseBytes: asPositiveInteger(
+                process.env.CMS_TEMPLATE_FUNCTION_RUNTIME_MAX_RESPONSE_BYTES,
+                1_048_576,
+              ),
+            });
+          },
           logInfo: ({ event, ...details }) => logInfo(event, details),
           logError: ({ event, ...details }) => logError(event, new Error(details.code ?? "failed"), details),
         },
         memo,
-        "system",
       );
       return renderContentTemplateString(payload.templateHtml, {
         content,
@@ -4991,7 +5005,7 @@ async function fetchSectionsFromBlockCollections(
         || "rich-text-body-v1";
       const renderedHtml = (
         REQUEST_CONTEXT_TEMPLATE_PATTERN.test(templateHtml)
-        || templateReferencesTemplateFunctionOutbound(
+        || templateReferencesTemplateFunctionRuntime(
           templateHtml,
           contentTemplateSystemContext,
         )
@@ -5387,6 +5401,8 @@ async function fetchOriginContent(
   let sections = extractHomepageSections(record.blocks);
   let contentTemplateCssParts: string[] = [];
   const contentTemplatePageContext = await buildContentTemplatePageContext(record);
+  contentTemplatePageContext.cms.siteKey = queryConfig.siteKey;
+  contentTemplatePageContext.cms.releaseChannel = queryConfig.releaseChannel;
   let resolvedLanguageCode = queryConfig.languageCode;
   let languageFallbackUsed = false;
   const relationBlocksWereEmpty = sections.length === 0;

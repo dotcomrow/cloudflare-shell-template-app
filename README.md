@@ -186,13 +186,14 @@ uses `module_key: server-rendered-section` and supports these props:
 - Backend HTML is trusted server output. Only configure renderers that are
   authorized to supply page markup.
 
-### Request-time CMS update template function
+### Request-time CMS template functions
 
-An approved `cms_template_functions` record can populate `system.*` with CMS
-updates at page-request time. This mode does not give CMS JavaScript access to
-`fetch`. It uses a server-owned allowlist; the only currently allowed service is
-`cms_updates`, which always calls the existing `GRAPHQL` service binding and the
-fixed `gravitee_cms_content_resolver_api_list_cms_updates_updates_get` action.
+An approved `cms_template_functions` record can populate `system.*` at page-request
+time. The shell stores only a deferred, token-agnostic descriptor and invokes the
+private `SSR_FUNCTIONS` service binding while rendering the request. Handler
+implementations and their outbound allowlists live in the independently deployed
+`cloudflare-ssr-functions` repository, so adding a handler does not require a shell
+release. Directus never supplies an arbitrary URL or credential.
 
 Configure the Directus record as follows:
 
@@ -222,9 +223,9 @@ Only `service`, `authentication`, and `query` are accepted under `outbound`.
 `service` always uses the shell's client-credentials token. `user-or-service`
 uses the current SSR user bearer token when present and otherwise falls back to
 the shell client-credentials token. Token values are never stored in Directus.
-This authentication policy is shared by every allowlisted outbound template
-function, not only `cms_updates`; future services automatically use the same
-per-record setting and credential-selection path.
+This authentication policy is enforced by the shared runtime for every registered
+outbound handler. Future services use the same per-record setting and
+credential-selection contract without adding shell code.
 Only `category`, `q`, `limit`, and `offset` are accepted under `query`. The SSR
 result is capped at five items per request; configured limits from 1 through 100
 remain accepted for compatibility but values above five are reduced to five.
@@ -232,10 +233,10 @@ remain accepted for compatibility but values above five are reduced to five.
 and `q` values are omitted. Exact request-context expressions preserve repeated
 query-string values as arrays.
 
-The cached page contains only a deferred descriptor. The `GRAPHQL` request and
-request-dependent substitutions happen while serving the page. In the default
-`service` mode, `cms_updates` always uses the shell's server-to-server GraphQL
-client-credentials flow, including its token cache and retry behavior, so
+The cached page contains only a deferred descriptor. The shared runtime performs
+the `GRAPHQL` request and request-dependent substitutions while the shell serves
+the page. In the default `service` mode, `cms_updates` uses the runtime's
+server-to-server GraphQL client-credentials flow and token cache, so
 anonymous and authenticated page requests receive the same public result. The
 optional `user-or-service` mode supports user-specific results while retaining
 anonymous access through the service-credential fallback. Neither token is
@@ -279,14 +280,10 @@ code, and optional HTTP status. Rendering continues with an empty `items` array
 and zero-total pagination. The outbound request has a five-second timeout, a
 one-MiB response limit, rejects redirects, and accepts JSON responses only.
 
-Outbound calls emit sanitized server logs with the prefix `[directus-cache]` and
-events `template_function_outbound_start`, `template_function_outbound_success`,
-or `template_function_outbound_failed`. The records include the service, token
-key, authentication mode, selected credential source, duration, cache reuse,
-limit/offset, filter presence/counts, and returned item/total counts. Query
-values, bearer tokens, credentials, response bodies, and rendered HTML are not
-logged. Lower-level retry and HTTP-status events remain available when
-`DIRECTUS_DEBUG_LOGS=true`.
+The shell emits sanitized `template_function_runtime_start`,
+`template_function_runtime_success`, and `template_function_runtime_failed`
+events. The runtime emits handler-level success/failure telemetry. Query values,
+bearer tokens, credentials, response bodies, and rendered HTML are never logged.
 
 ### Anonymous public CMS functions
 

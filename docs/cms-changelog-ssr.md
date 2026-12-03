@@ -1,6 +1,6 @@
 # Changelog SSR binding
 
-The existing approved outbound template-function runtime accepts a dedicated fixed service cms_changelog. It reads the public GitHub feed, forwards no credentials, and requires no new CMS collection or public GraphQL action. The existing cms_updates action is unchanged.
+The shared `cloudflare-ssr-functions` Worker owns the `cms_changelog` handler. The shell forwards a generic function descriptor through its private `SSR_FUNCTIONS` service binding and contains no changelog-specific code. The handler reads the public GitHub feed, forwards no credentials, and requires no new CMS collection or public GraphQL action. The existing `cms_updates` action is unchanged.
 
 ## Directus template function (Preview)
 

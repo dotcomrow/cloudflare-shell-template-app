@@ -36,7 +36,9 @@
         "CMS_TEMPLATE_FUNCTION_WORKER_LOADER_BINDING": "TEMPLATE_FUNCTION_LOADER",
         "CMS_TEMPLATE_FUNCTION_WORKER_COMPATIBILITY_DATE": "2026-02-17",
         "CMS_TEMPLATE_FUNCTION_EXECUTION_TIMEOUT_MS": "1000",
-        "CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED": "false"
+        "CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED": "false",
+        "CMS_TEMPLATE_FUNCTION_RUNTIME_TIMEOUT_MS": "7000",
+        "CMS_TEMPLATE_FUNCTION_RUNTIME_MAX_RESPONSE_BYTES": "1048576"
       },
       "d1_databases": [
         {
@@ -54,6 +56,10 @@
         {
           "binding": "GRAPHQL",
           "service": "cf-suncoast-graphql-proxy-prod"
+        },
+        {
+          "binding": "SSR_FUNCTIONS",
+          "service": "suncoast-ssr-functions"
         }
       ]
     },
@@ -78,7 +84,9 @@
         "CMS_TEMPLATE_FUNCTION_WORKER_LOADER_BINDING": "TEMPLATE_FUNCTION_LOADER",
         "CMS_TEMPLATE_FUNCTION_WORKER_COMPATIBILITY_DATE": "2026-02-17",
         "CMS_TEMPLATE_FUNCTION_EXECUTION_TIMEOUT_MS": "1000",
-        "CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED": "false"
+        "CMS_TEMPLATE_FUNCTION_LOCAL_EVAL_ENABLED": "false",
+        "CMS_TEMPLATE_FUNCTION_RUNTIME_TIMEOUT_MS": "7000",
+        "CMS_TEMPLATE_FUNCTION_RUNTIME_MAX_RESPONSE_BYTES": "1048576"
       },
       "d1_databases": [
         {
@@ -96,6 +104,10 @@
         {
           "binding": "GRAPHQL",
           "service": "cf-suncoast-graphql-proxy-dev"
+        },
+        {
+          "binding": "SSR_FUNCTIONS",
+          "service": "suncoast-ssr-functions-preview"
         }
       ]
     }

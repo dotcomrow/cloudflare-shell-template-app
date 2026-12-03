@@ -261,7 +261,7 @@ variable "worker_compatibility_date" {
 variable "worker_compatibility_flags" {
   description = "Cloudflare Workers compatibility flags for app deployments."
   type        = list(string)
-  default     = ["nodejs_compat"]
+  default     = ["nodejs_compat", "fetch_redirect_error"]
   nullable    = false
 }
 

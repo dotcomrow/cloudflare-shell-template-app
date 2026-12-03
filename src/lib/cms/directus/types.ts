@@ -154,6 +154,7 @@ export type AppShellWidgetTextContent = {
 
 export type AppShellContent = {
   collection: string;
+  siteKey: string;
   slug: string;
   languageCode: string;
   resolvedLanguageCode?: string;

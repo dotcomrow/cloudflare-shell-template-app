@@ -26,6 +26,7 @@ test("the persistent shell cache preserves the configured splash SVG", async () 
   const splashUrl = "/assets/bb25f50c-a722-4cac-92b6-5123d9b024aa";
   const content: AppShellContent = {
     collection: "cms_pages",
+    siteKey: "external",
     slug: "home",
     languageCode: "en",
     releaseChannel: "prod",

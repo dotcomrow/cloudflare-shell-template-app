@@ -111,6 +111,10 @@ import {
   resolveTemplateFunctionRuntimeValues,
   templateReferencesTemplateFunctionRuntime,
 } from "./template-function-runtime";
+import {
+  attachModuleServerStateDescriptors,
+  renderRequestContextModuleState as renderRequestContextModuleStateCore,
+} from "./module-server-state";
 import { readGraphQLResponseBody } from "./graphql-response";
 import {
   fetchGraphQLResponse,
@@ -3903,6 +3907,7 @@ export async function renderRequestContextTemplates(
   html: string,
   page: Record<string, unknown>,
   authorization?: string,
+  browserSubscriptionProof?: string,
 ): Promise<string> {
   if (!html.includes("data-cms-request-template=")) {
     return html;
@@ -3937,6 +3942,7 @@ export async function renderRequestContextTemplates(
           releaseChannel: runtimeReleaseChannel,
           page,
           authorization,
+          browserSubscriptionProof,
           templateHtml: payload.templateHtml,
         },
         {
@@ -3983,6 +3989,46 @@ export async function renderRequestContextTemplates(
     cursor = matchIndex + match[0].length;
   });
   return rendered + html.slice(cursor);
+}
+
+export async function renderRequestContextModuleState(
+  html: string,
+  page: Record<string, unknown>,
+  scope: { siteKey: string; releaseChannel: "preview" | "prod" },
+  authorization?: string,
+  browserSubscriptionProof?: string,
+): Promise<string> {
+  return renderRequestContextModuleStateCore(
+    html,
+    {
+      ...scope,
+      page,
+      authorization,
+      browserSubscriptionProof,
+    },
+    {
+      invoke: async (runtimePayload) => {
+        const runtimeBinding = getSsrFunctionServiceBinding();
+        if (!runtimeBinding) throw new Error("runtime_binding_unavailable");
+        return invokeTemplateFunctionRuntime(runtimeBinding, runtimePayload, {
+          timeoutMs: asPositiveInteger(
+            process.env.CMS_TEMPLATE_FUNCTION_RUNTIME_TIMEOUT_MS,
+            7000,
+          ),
+          maxResponseBytes: asPositiveInteger(
+            process.env.CMS_TEMPLATE_FUNCTION_RUNTIME_MAX_RESPONSE_BYTES,
+            1_048_576,
+          ),
+        });
+      },
+      logInfo: ({ event, ...details }) => logInfo(event, details),
+      logError: ({ event, ...details }) => logError(
+        event,
+        new Error(details.code ?? "failed"),
+        details,
+      ),
+    },
+  );
 }
 
 export function renderCmsHandlebarsTemplate(
@@ -5077,6 +5123,10 @@ async function fetchSectionsFromBlockCollections(
             __serverRenderSource: serverRenderSources.get(sourceKey),
           }
         : moduleProps;
+      const requestAwareModuleProps = attachModuleServerStateDescriptors(
+        resolvedModuleProps,
+        contentTemplateSystemContext,
+      );
       return {
         hero: null,
         sections: [
@@ -5084,7 +5134,7 @@ async function fetchSectionsFromBlockCollections(
             ...record,
             id: asOptionalString(record.id) ?? block.item,
             module_key: moduleKey,
-            props_json: resolvedModuleProps,
+            props_json: requestAwareModuleProps,
             slot: configuredSlot,
           },
         ],
@@ -5708,6 +5758,7 @@ async function fetchOriginContent(
 
   return {
     collection: queryConfig.collection,
+    siteKey: queryConfig.siteKey,
     slug: queryConfig.slug,
     languageCode: queryConfig.languageCode,
     resolvedLanguageCode,
@@ -5784,6 +5835,7 @@ export async function fetchAppShellOriginContent(
     });
     return {
       collection: queryConfig.collection,
+      siteKey: queryConfig.siteKey,
       slug: queryConfig.slug,
       languageCode: queryConfig.languageCode,
       resolvedLanguageCode: DEFAULT_LANGUAGE_CODE,
@@ -5992,6 +6044,7 @@ function sanitizeCachedContent(
 
   return {
     collection: queryConfig.collection,
+    siteKey: queryConfig.siteKey,
     slug: queryConfig.slug,
     languageCode,
     resolvedLanguageCode,
@@ -6222,6 +6275,7 @@ function cacheMissResponse(
 ): AppShellContent {
   return {
     collection: queryConfig.collection,
+    siteKey: queryConfig.siteKey,
     slug: queryConfig.slug,
     languageCode: queryConfig.languageCode,
     resolvedLanguageCode: DEFAULT_LANGUAGE_CODE,

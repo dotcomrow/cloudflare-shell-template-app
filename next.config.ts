@@ -2,6 +2,10 @@ import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import withPWAInit from "@ducanh2912/next-pwa";
 import type { NextConfig } from "next";
 import path from "node:path";
+import {
+  isRequestContextDocument,
+  isRequestContextRscPayload,
+} from "./src/lib/pwa/page-runtime-cache-policy";
 
 initOpenNextCloudflareForDev();
 
@@ -44,6 +48,21 @@ export default withPWAInit({
     skipWaiting: false,
     clientsClaim: true,
     runtimeCaching: [
+      {
+        // CMS pages can contain authentication or browser-enrollment state in
+        // their first server render. Never reuse a document captured for a
+        // different request context.
+        urlPattern: isRequestContextDocument,
+        handler: "NetworkOnly",
+        method: "GET",
+      },
+      {
+        // Next router payloads carry the same request-specific server state as
+        // full documents and must follow the same network-only policy.
+        urlPattern: isRequestContextRscPayload,
+        handler: "NetworkOnly",
+        method: "GET",
+      },
       {
         urlPattern: ({ sameOrigin, url: { pathname } }) =>
           !sameOrigin &&

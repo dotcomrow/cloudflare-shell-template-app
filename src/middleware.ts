@@ -12,7 +12,10 @@ import {
   DEFAULT_RELEASE_CHANNEL,
 } from "./lib/cms/directus/constants";
 import type { D1Database } from "./lib/cms/directus/types";
-import { requestHasPrivatePageState } from "./lib/cms/page-cache-privacy";
+import {
+  cachedPageRequiresRequestTimeRendering,
+  requestHasPrivatePageState,
+} from "./lib/cms/page-cache-privacy";
 
 const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const DEFAULT_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -296,6 +299,12 @@ function buildCdnCacheControl(maxAgeSeconds: number, staleWhileRevalidateSeconds
 }
 
 function resolveCachedPageCacheHeaders(payload: Record<string, unknown>): PageCacheHeaders | undefined {
+  if (cachedPageRequiresRequestTimeRendering(payload)) {
+    return {
+      browserCacheControl: NO_STORE_CACHE_CONTROL,
+      cdnCacheControl: NO_STORE_CACHE_CONTROL,
+    };
+  }
   if (normalizeBoolean(payload.forceLoginForPageAccess)) {
     return undefined;
   }

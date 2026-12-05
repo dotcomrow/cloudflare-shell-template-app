@@ -364,10 +364,11 @@ headers, credentials, or arbitrary GraphQL document.
 
 ## Shell Release Metadata
 
-Every production and preview workflow build creates `public/release-metadata.json`
-before compiling the shell. The record contains the build version, commit,
-timestamp, environment, compare link, aggregate summary, and one categorized
-summary for every commit since the preceding release in the same channel.
+Every production and preview platform deployment creates
+`public/release-metadata.json` before compiling the shell. This public record is
+limited to the application, build version, timestamp, environment, aggregate
+summary, and categorized user-facing changes. Repository commits, authors,
+comparison links, and change statistics remain in the private release record.
 The first release in a channel establishes the baseline without attempting to
 retroactively summarize the repository's earlier history; subsequent releases
 include every commit after that baseline without truncating the range.
@@ -378,12 +379,13 @@ deterministic summaries derived from the commit subjects. This fallback keeps a
 release build independent of Copilot availability and records the result as
 `summarySource: commit` instead of `summarySource: ai`.
 
-Successful shell builds publish a GitHub release tagged
-`shell-build-<version>`, attach the exact metadata record, and use its generated
-Markdown as the release notes. Production and preview releases maintain separate
-comparison baselines. The normal deployment version format is
-`prod-YYYY.MM.DD.<run>.<attempt>` or
-`preview-YYYY.MM.DD.<run>.<attempt>`.
+After Terraform applies a shell build, the platform deployment executor
+dispatches only `publish-shell-release.yml` for that exact application, commit,
+build timestamp, and deployment channel. The workflow verifies that the commit
+belongs to `prod`, publishes or updates the private GitHub release tagged
+`shell-build-<version>`, attaches the complete private metadata record, and uses
+its generated Markdown as the release notes. Production and preview releases
+maintain separate comparison baselines.
 
 The shell serves the latest record at `/release-metadata.json` with `no-store`.
 It is deliberately excluded from service-worker precaching so a waiting worker
@@ -394,9 +396,11 @@ through the Worker first so middleware can enforce the `no-store` response.
 
 GitHub Copilot CLI access must be enabled for Actions in the organization or
 repository policy. The workflow's token supplies the required Copilot request
-permission. A published GitHub release proves the shell build and metadata were
-created; Terraform Cloud apply and runtime verification remain separate rollout
-evidence.
+permission. The executor's dedicated GitHub App needs repository Contents read
+and Actions write access; it does not need Contents write or Workflows write.
+The legacy Terraform deployment workflows remain manually disabled. A published
+GitHub release proves the shell build and metadata were created; Terraform Cloud
+apply and runtime verification remain separate rollout evidence.
 
 ## Browser Push Notifications
 

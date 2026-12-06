@@ -53,13 +53,16 @@ resource "cloudflare_worker_version" "app_production" {
 
   assets = {
     directory = local.worker_assets_dir
-    binding   = "ASSETS"
     config = {
       run_worker_first = ["/release-metadata.json"]
     }
   }
 
   bindings = [
+    {
+      type = "assets"
+      name = "ASSETS"
+    },
     {
       type = "d1"
       name = "CACHE"

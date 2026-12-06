@@ -60,11 +60,11 @@ jobs:
             [[ "${BUILD_VERSION}" == preview-* ]]
           fi
 
-      - name: Check out the deployed shell commit
+      - name: Check out shell release history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          ref: ${{ inputs.build_commit }}
+          ref: prod
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -72,23 +72,26 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
-      - name: Verify commit belongs to prod
+      - name: Resolve and verify deployed commit
         env:
           BUILD_COMMIT: ${{ inputs.build_commit }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin prod
-          git merge-base --is-ancestor "${BUILD_COMMIT}" origin/prod
+          resolved_build_commit="$(git rev-parse "${BUILD_COMMIT}^{commit}")"
+          git merge-base --is-ancestor "${resolved_build_commit}" origin/prod
+          git checkout --detach "${resolved_build_commit}"
+          echo "RESOLVED_BUILD_COMMIT=${resolved_build_commit}" >> "${GITHUB_ENV}"
 
       - name: Prepare release history
         env:
-          APP_BUILD_COMMIT: ${{ inputs.build_commit }}
           APP_BUILD_TIMESTAMP: ${{ inputs.build_timestamp }}
           APP_BUILD_VERSION: ${{ inputs.build_version }}
           APP_KEY: ${{ inputs.app_key }}
           RELEASE_ENVIRONMENT: ${{ inputs.deployment_environment }}
         run: |
           set -euo pipefail
+          export APP_BUILD_COMMIT="${RESOLVED_BUILD_COMMIT}"
           node scripts/generate-release-metadata.mjs context \
             --output /tmp/shell-release-context.json \
             --prompt-output /tmp/shell-release-prompt.txt
@@ -120,7 +123,6 @@ jobs:
 
       - name: Create or update the private release
         env:
-          BUILD_COMMIT: ${{ inputs.build_commit }}
           BUILD_VERSION: ${{ inputs.build_version }}
           DEPLOYMENT_ENVIRONMENT: ${{ inputs.deployment_environment }}
           GH_TOKEN: ${{ github.token }}
@@ -128,7 +130,7 @@ jobs:
           set -euo pipefail
           tag="shell-build-${BUILD_VERSION}"
           release_args=(
-            --target "${BUILD_COMMIT}"
+            --target "${RESOLVED_BUILD_COMMIT}"
             --title "Shell ${BUILD_VERSION}"
             --notes-file /tmp/shell-release-notes.md
           )

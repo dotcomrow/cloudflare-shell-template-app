@@ -152,6 +152,11 @@ def has_loader_binding(version):
     return any(binding.get("name") == LOADER_BINDING and binding.get("type") == "worker_loader" for binding in bindings)
 
 
+def has_assets_binding(version):
+    bindings = ((version.get("resources") or {}).get("bindings")) or []
+    return any(binding.get("name") == "ASSETS" and binding.get("type") == "assets" for binding in bindings)
+
+
 def inherit_bindings(version):
     resources = version.get("resources") or {}
     bindings = resources.get("bindings") or []
@@ -282,6 +287,12 @@ def deploy_version(version_id):
 def main():
     base_version = get_version(BASE_VERSION_ID)
     deployed_ids = deployed_version_ids()
+
+    if not has_assets_binding(base_version):
+        raise SystemExit(
+            f"Worker version {BASE_VERSION_ID} is missing the required ASSETS binding; "
+            "refusing to create a derived Worker Loader version without static asset access."
+        )
 
     if deployed_ids:
         current_version = get_version(deployed_ids[0])

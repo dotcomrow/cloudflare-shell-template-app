@@ -169,6 +169,7 @@ function buildContext() {
   const commits = range.commits.map(readCommit);
   return {
     schemaVersion: 1,
+    appKey: process.env.APP_KEY?.trim() || undefined,
     version,
     commit,
     builtAt,
@@ -273,6 +274,7 @@ function metadataFromContext(context, ai) {
   });
   return {
     schemaVersion: 1,
+    appKey: context.appKey,
     version: context.version,
     commit: context.commit,
     builtAt: context.builtAt,
@@ -287,6 +289,21 @@ function metadataFromContext(context, ai) {
   };
 }
 
+function publicMetadataFromMetadata(metadata) {
+  return {
+    schemaVersion: metadata.schemaVersion,
+    version: metadata.version,
+    builtAt: metadata.builtAt,
+    environment: metadata.environment,
+    appKey: metadata.appKey,
+    summary: metadata.summary,
+    commits: metadata.commits.map((commit) => ({
+      summary: commit.summary,
+      category: commit.category,
+    })),
+  };
+}
+
 function markdownForMetadata(metadata) {
   const lines = [
     `# Shell ${metadata.version}`,
@@ -294,6 +311,7 @@ function markdownForMetadata(metadata) {
     metadata.summary,
     "",
     `- Environment: ${metadata.environment}`,
+    ...(metadata.appKey ? [`- Application: ${metadata.appKey}`] : []),
     `- Commit: \`${metadata.commit.slice(0, 12)}\``,
     `- Built: ${metadata.builtAt}`,
     `- Summary source: ${metadata.summarySource}`,
@@ -323,12 +341,16 @@ function runContextPhase() {
 function runBuildPhase() {
   const contextPath = required(argument("context"), "--context");
   const metadataOutput = required(argument("metadata-output"), "--metadata-output");
+  const publicMetadataOutput = argument("public-metadata-output");
   const notesOutput = required(argument("notes-output"), "--notes-output");
   const aiOutput = argument("ai-output");
   const context = parseJsonFile(contextPath);
   const ai = readAiSummary(aiOutput, context);
   const metadata = metadataFromContext(context, ai);
   writeText(metadataOutput, `${JSON.stringify(metadata, null, 2)}\n`);
+  if (publicMetadataOutput) {
+    writeText(publicMetadataOutput, `${JSON.stringify(publicMetadataFromMetadata(metadata), null, 2)}\n`);
+  }
   writeText(notesOutput, markdownForMetadata(metadata));
   console.log(`[release-metadata] Wrote ${metadataOutput} with ${metadata.summarySource} summaries.`);
 }

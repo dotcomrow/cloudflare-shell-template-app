@@ -12,6 +12,7 @@ function fixture() {
   const contextPath = join(directory, "context.json");
   const notesPath = join(directory, "notes.md");
   const metadataPath = join(directory, "release-metadata.json");
+  const publicMetadataPath = join(directory, "public-release-metadata.json");
   const aiPath = join(directory, "ai.txt");
   const context = {
     schemaVersion: 1,
@@ -19,6 +20,7 @@ function fixture() {
     commit: "abcdef1234567890",
     builtAt: "2026-11-07T20:00:00Z",
     environment: "production",
+    appKey: "www",
     commits: [{
       sha: "abcdef1234567890",
       shortSha: "abcdef123456",
@@ -33,7 +35,7 @@ function fixture() {
     }],
   };
   writeFileSync(contextPath, JSON.stringify(context), "utf8");
-  return { aiPath, contextPath, metadataPath, notesPath };
+  return { aiPath, contextPath, metadataPath, notesPath, publicMetadataPath };
 }
 
 function build(paths) {
@@ -46,6 +48,8 @@ function build(paths) {
     paths.aiPath,
     "--metadata-output",
     paths.metadataPath,
+    "--public-metadata-output",
+    paths.publicMetadataPath,
     "--notes-output",
     paths.notesPath,
   ]);
@@ -87,6 +91,32 @@ test("falls back safely when AI output is missing or incomplete", () => {
   assert.equal(metadata.summarySource, "commit");
   assert.equal(metadata.summary, "Keep the update version visible");
   assert.equal(metadata.commits[0].summary, "Keep the update version visible");
+});
+
+test("writes a public-safe record without private repository history", () => {
+  const paths = fixture();
+  writeFileSync(paths.aiPath, "", "utf8");
+  const metadata = build(paths);
+  const publicMetadata = JSON.parse(readFileSync(paths.publicMetadataPath, "utf8"));
+  assert.equal(metadata.appKey, "www");
+  assert.equal(publicMetadata.appKey, "www");
+  assert.equal(publicMetadata.version, metadata.version);
+  assert.deepEqual(publicMetadata.commits, [{
+    summary: "Keep the update version visible",
+    category: "fix",
+  }]);
+  assert.equal("commit" in publicMetadata, false);
+  assert.equal("baseRef" in publicMetadata, false);
+  assert.equal("compareUrl" in publicMetadata, false);
+  assert.equal("summarySource" in publicMetadata, false);
+  assert.equal("releaseNotesUrl" in publicMetadata, false);
+  assert.equal("sha" in publicMetadata.commits[0], false);
+  assert.equal("shortSha" in publicMetadata.commits[0], false);
+  assert.equal("author" in publicMetadata.commits[0], false);
+  assert.equal("authoredAt" in publicMetadata.commits[0], false);
+  assert.equal("filesChanged" in publicMetadata.commits[0], false);
+  assert.equal("additions" in publicMetadata.commits[0], false);
+  assert.equal("deletions" in publicMetadata.commits[0], false);
 });
 
 test("keeps production and preview baselines separate and ignores contract tags", () => {

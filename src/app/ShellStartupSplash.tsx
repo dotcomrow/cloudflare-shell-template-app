@@ -1,10 +1,14 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import {
+  SHELL_ACCESS_STATE_ATTRIBUTE,
+  SHELL_MODULES_STATE_ATTRIBUTE,
+  startupSurfaceReady,
+} from "./startupReadiness";
 
 const MINIMUM_VISIBLE_MS = 350;
-const MAXIMUM_VISIBLE_MS = 5_000;
-const EXIT_TRANSITION_MS = 260;
+const EXIT_TRANSITION_MS = 420;
 
 type ShellStartupSplashProps = {
   backgroundColor?: string;
@@ -27,7 +31,6 @@ export default function ShellStartupSplash({
       return undefined;
     }
 
-    let pageReady = document.readyState === "complete";
     let imageSettled = image.complete;
     let minimumElapsed = false;
     let dismissed = false;
@@ -49,27 +52,34 @@ export default function ShellStartupSplash({
         return;
       }
       dismissed = true;
+      document.documentElement.classList.add("shell-startup-revealing");
       overlay.setAttribute("data-active", "false");
       overlay.setAttribute("aria-hidden", "true");
       exitTimer = setTimeout(() => {
         document.documentElement.classList.remove("shell-startup-loading");
+        document.documentElement.classList.remove("shell-startup-revealing");
       }, EXIT_TRANSITION_MS);
     };
 
     function maybeDismiss() {
-      if (pageReady && imageSettled && minimumElapsed) {
+      const root = document.documentElement;
+      if (startupSurfaceReady({
+        accessState: root.getAttribute(SHELL_ACCESS_STATE_ATTRIBUTE),
+        imageSettled,
+        minimumElapsed,
+        modulesState: root.getAttribute(SHELL_MODULES_STATE_ATTRIBUTE),
+      })) {
         dismiss();
       }
     }
 
-    const handlePageReady = () => {
-      pageReady = true;
-      maybeDismiss();
-    };
-
     image.addEventListener("load", markImageSettled);
     image.addEventListener("error", markImageSettled);
-    window.addEventListener("load", handlePageReady, { once: true });
+    const readinessObserver = new MutationObserver(maybeDismiss);
+    readinessObserver.observe(document.documentElement, {
+      attributeFilter: [SHELL_ACCESS_STATE_ATTRIBUTE, SHELL_MODULES_STATE_ATTRIBUTE],
+      attributes: true,
+    });
 
     if (image.complete) {
       markImageSettled();
@@ -79,18 +89,17 @@ export default function ShellStartupSplash({
       minimumElapsed = true;
       maybeDismiss();
     }, MINIMUM_VISIBLE_MS);
-    const maximumTimer = setTimeout(dismiss, MAXIMUM_VISIBLE_MS);
 
     return () => {
       image.removeEventListener("load", markImageSettled);
       image.removeEventListener("error", markImageSettled);
-      window.removeEventListener("load", handlePageReady);
+      readinessObserver.disconnect();
       clearTimeout(minimumTimer);
-      clearTimeout(maximumTimer);
       if (exitTimer) {
         clearTimeout(exitTimer);
       }
       document.documentElement.classList.remove("shell-startup-loading");
+      document.documentElement.classList.remove("shell-startup-revealing");
     };
   }, []);
 

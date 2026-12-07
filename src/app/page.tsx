@@ -2286,7 +2286,9 @@ export default async function HomePage(props: PageProps) {
           uiText={shellWidgetText}
         />
       )}
-      <CmsModuleHydrator />
+      <CmsModuleHydrator
+        waitForAccess={forceLoginForPageAccess}
+      />
       <ShellToastHost />
       <ShellUpdateToast currentVersion={shellBuildInfo.version} />
       {gaMeasurementId ? (

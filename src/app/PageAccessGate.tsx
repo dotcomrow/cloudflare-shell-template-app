@@ -16,6 +16,7 @@ import {
   summarizeAuthStateForLog,
   summarizeUrlForLog,
 } from "@lib/cms/logging";
+import { setShellAccessState } from "./startupReadiness";
 
 type GatePhase = "allowed" | "checking" | "redirecting" | "denied" | "error";
 const DEFAULT_GATEWAY_START_PATH = "/start";
@@ -325,6 +326,14 @@ export default function PageAccessGate({
     return () => {
       document.documentElement.classList.remove(pendingClass);
     };
+  }, [forceLoginForPageAccess, phase]);
+
+  useEffect(() => {
+    if (!forceLoginForPageAccess || phase === "allowed") {
+      setShellAccessState("ready");
+      return;
+    }
+    setShellAccessState(phase === "denied" || phase === "error" ? "blocked" : "pending");
   }, [forceLoginForPageAccess, phase]);
 
   useEffect(() => {

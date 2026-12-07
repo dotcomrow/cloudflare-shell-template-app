@@ -40,7 +40,7 @@ html.shell-startup-loading body {
   visibility: hidden;
   pointer-events: none;
   touch-action: none;
-  transition: opacity 240ms ease, visibility 0s linear 240ms;
+  transition: opacity 420ms ease, visibility 0s linear 420ms;
 }
 
 .shell-startup-splash[data-active="true"] {
@@ -48,7 +48,16 @@ html.shell-startup-loading body {
   visibility: visible;
   pointer-events: all;
   transition: opacity 120ms ease;
-  animation: shell-startup-failsafe 1ms linear 6s forwards;
+}
+
+html.shell-startup-loading:not(.shell-startup-revealing) #cms-root,
+html.shell-startup-loading:not(.shell-startup-revealing) .shell-widget-dock__frame {
+  opacity: 0;
+}
+
+html.shell-startup-revealing #cms-root,
+html.shell-startup-revealing .shell-widget-dock__frame {
+  animation: shell-startup-content-reveal 420ms ease both;
 }
 
 .shell-startup-splash__image {
@@ -96,12 +105,9 @@ html.shell-startup-loading body {
   }
 }
 
-@keyframes shell-startup-failsafe {
-  to {
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-  }
+@keyframes shell-startup-content-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .shell-navigation-overlay {

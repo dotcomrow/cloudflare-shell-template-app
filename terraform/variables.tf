@@ -310,6 +310,13 @@ variable "cms_template_function_local_eval_enabled" {
   nullable    = false
 }
 
+variable "worker_production_hostname" {
+  description = "Optional explicit production custom domain hostname. Defaults to <project_name>.<domain>."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "worker_preview_hostname" {
   description = "Optional explicit preview custom domain hostname. Defaults to <project_name>-preview.<domain>."
   type        = string
@@ -332,7 +339,7 @@ variable "manage_worker_routes" {
 }
 
 variable "worker_production_route_pattern" {
-  description = "Optional explicit production route pattern. Defaults to <project_name>.<domain>/*."
+  description = "Optional explicit production route pattern. Defaults to <worker_production_hostname>/* (or <project_name>.<domain>/* when hostname is empty)."
   type        = string
   default     = ""
   nullable    = false

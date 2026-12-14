@@ -1,5 +1,5 @@
 locals {
-  app_hostname = "${var.project_name}.${var.domain}"
+  app_hostname = trimspace(var.worker_production_hostname) != "" ? trimspace(var.worker_production_hostname) : "${var.project_name}.${var.domain}"
 
   worker_service_name_production = trimspace(var.worker_service_name_production) != "" ? trimspace(var.worker_service_name_production) : var.project_name
   worker_service_name_preview    = trimspace(var.worker_service_name_preview) != "" ? trimspace(var.worker_service_name_preview) : "${var.project_name}-preview"
@@ -17,8 +17,8 @@ locals {
   default_app_auth_app_slug_preview    = "${local.project_name_slug}-preview"
   app_auth_app_slug_production_effective = trimspace(var.app_auth_app_slug_production) != "" ? trimspace(var.app_auth_app_slug_production) : local.default_app_auth_app_slug_production
   app_auth_app_slug_preview_effective    = trimspace(var.app_auth_app_slug_preview) != "" ? trimspace(var.app_auth_app_slug_preview) : local.default_app_auth_app_slug_preview
-  default_app_auth_base_url_production   = "https://${var.project_name}.${var.domain}"
-  default_app_auth_base_url_preview      = "https://${var.project_name}-preview.${var.domain}"
+  default_app_auth_base_url_production   = "https://${local.app_hostname}"
+  default_app_auth_base_url_preview      = "https://${local.preview_hostname}"
   app_auth_base_url_production_effective = trimspace(var.app_auth_base_url_production) != "" ? trimspace(var.app_auth_base_url_production) : local.default_app_auth_base_url_production
   app_auth_base_url_preview_effective    = trimspace(var.app_auth_base_url_preview) != "" ? trimspace(var.app_auth_base_url_preview) : local.default_app_auth_base_url_preview
   default_app_auth_gateway_url           = local.keycloak_realm_normalized == "internal" ? "https://login-internal.suncoast.systems" : "https://login.suncoast.systems"
@@ -40,6 +40,7 @@ locals {
   active_runtime_environment  = local.is_preview_deployment ? "dev" : "prod"
   active_content_release_channel = local.is_preview_deployment ? "preview" : "prod"
   active_auth_gateway_app_slug = local.is_preview_deployment ? local.app_auth_app_slug_preview_effective : local.app_auth_app_slug_production_effective
+  active_auth_gateway_base_url = local.is_preview_deployment ? local.app_auth_base_url_preview_effective : local.app_auth_base_url_production_effective
   active_graphql_service_name = local.is_preview_deployment ? var.graphql_service_name_preview : var.graphql_service_name_production
   active_ssr_functions_service_name = local.is_preview_deployment ? var.ssr_functions_service_name_preview : var.ssr_functions_service_name_production
   default_graphql_ws_hostname = "${replace(local.active_graphql_service_name, "/-(prod|dev)$/", ".$1")}.${var.domain}"

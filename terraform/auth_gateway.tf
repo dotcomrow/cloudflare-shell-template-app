@@ -3,14 +3,19 @@ resource "terraform_data" "auth_gateway_app_registrations" {
 
   triggers_replace = [
     local.app_auth_gateway_admin_url_effective,
-    local.app_auth_app_slug_production_effective,
-    local.app_auth_app_slug_preview_effective,
-    local.app_auth_base_url_production_effective,
-    local.app_auth_base_url_preview_effective,
+    local.active_auth_gateway_app_slug,
+    local.active_auth_gateway_base_url,
     var.project_name,
+    local.deployment_environment,
   ]
 
-  depends_on = [cloudflare_workers_deployment.app_production]
+  depends_on = [
+    cloudflare_workers_deployment.app_production,
+    cloudflare_workers_custom_domain.app_production,
+    cloudflare_workers_custom_domain.app_preview,
+    cloudflare_workers_route.app_production,
+    cloudflare_workers_route.app_preview,
+  ]
 
   lifecycle {
     precondition {
@@ -37,23 +42,16 @@ token = os.environ.get("APP_AUTH_GATEWAY_ADMIN_TOKEN", "").strip()
 project_name = os.environ.get("PROJECT_NAME", "").strip()
 timeout_seconds = int(os.environ.get("APP_AUTH_GATEWAY_TIMEOUT_SECONDS", "30").strip())
 
-slug_prod = os.environ.get("APP_AUTH_APP_SLUG_PRODUCTION", "").strip()
-slug_preview = os.environ.get("APP_AUTH_APP_SLUG_PREVIEW", "").strip()
-base_url_prod = os.environ.get("APP_AUTH_BASE_URL_PRODUCTION", "").strip()
-base_url_preview = os.environ.get("APP_AUTH_BASE_URL_PREVIEW", "").strip()
+slug = os.environ.get("APP_AUTH_APP_SLUG", "").strip()
+app_base_url = os.environ.get("APP_AUTH_BASE_URL", "").strip()
+deployment_environment = os.environ["DEPLOYMENT_ENVIRONMENT"]
 
 if not base_url:
     raise SystemExit("APP_AUTH_GATEWAY_ADMIN_URL is required.")
 if not token:
     raise SystemExit("APP_AUTH_GATEWAY_ADMIN_TOKEN is required for authenticated auth-gateway /v1/apps writes.")
-if not slug_prod:
-    raise SystemExit("APP_AUTH_APP_SLUG_PRODUCTION is required.")
-if not slug_preview:
-    raise SystemExit("APP_AUTH_APP_SLUG_PREVIEW is required.")
-if not base_url_prod:
-    raise SystemExit("APP_AUTH_BASE_URL_PRODUCTION is required.")
-if not base_url_preview:
-    raise SystemExit("APP_AUTH_BASE_URL_PREVIEW is required.")
+if not slug or not app_base_url:
+    raise SystemExit("APP_AUTH_APP_SLUG and APP_AUTH_BASE_URL are required.")
 
 if not project_name:
     project_name = "App"
@@ -64,18 +62,6 @@ headers = {
     "Authorization": f"Bearer {token}",
 }
 
-apps = [
-    {
-        "slug": slug_prod,
-        "display_name": f"{project_name} Production",
-        "base_url": base_url_prod,
-    },
-    {
-        "slug": slug_preview,
-        "display_name": f"{project_name} Preview",
-        "base_url": base_url_preview,
-    },
-]
 
 def request(method: str, url: str, payload=None):
     body = None
@@ -109,31 +95,27 @@ def fail(prefix: str, status: int, response_headers: dict, response_body: str):
         trimmed = trimmed[:2000] + "...<truncated>"
     raise SystemExit(f"{prefix} (HTTP {status}){suffix}. Response body: {trimmed}")
 
-for app in apps:
-    slug = app["slug"]
-    escaped_slug = urllib.parse.quote(slug, safe="")
-    app_url = f"{base_url}/v1/apps/{escaped_slug}"
-    payload = {
-        "slug": slug,
-        "display_name": app["display_name"],
-        "base_url": app["base_url"],
-        "base_urls": [app["base_url"]],
-        "enabled": True,
-    }
+escaped_slug = urllib.parse.quote(slug, safe="")
+app_url = f"{base_url}/v1/apps/{escaped_slug}"
+payload = {
+    "slug": slug,
+    "display_name": f"{project_name} {deployment_environment.capitalize()}",
+    "base_url": app_base_url,
+    "base_urls": [app_base_url],
+    "enabled": True,
+}
 
-    get_status, get_headers, get_body = request("GET", app_url)
-    if get_status == 200:
-        put_status, put_headers, put_body = request("PUT", app_url, payload)
-        if put_status not in (200, 204):
-            fail(f"Failed to update auth-gateway app '{slug}'", put_status, put_headers, put_body)
-        continue
-
-    if get_status != 404:
-        fail(f"Failed to lookup auth-gateway app '{slug}'", get_status, get_headers, get_body)
-
+get_status, get_headers, get_body = request("GET", app_url)
+if get_status == 200:
+    put_status, put_headers, put_body = request("PUT", app_url, payload)
+    if put_status not in (200, 204):
+        fail(f"Failed to update auth-gateway app '{slug}'", put_status, put_headers, put_body)
+elif get_status == 404:
     create_status, create_headers, create_body = request("POST", f"{base_url}/v1/apps", payload)
     if create_status not in (200, 201):
         fail(f"Failed to create auth-gateway app '{slug}'", create_status, create_headers, create_body)
+else:
+    fail(f"Failed to lookup auth-gateway app '{slug}'", get_status, get_headers, get_body)
 PY
     EOT
 
@@ -141,10 +123,9 @@ PY
       APP_AUTH_GATEWAY_ADMIN_URL      = local.app_auth_gateway_admin_url_effective
       APP_AUTH_GATEWAY_ADMIN_TOKEN    = var.app_auth_gateway_admin_token
       APP_AUTH_GATEWAY_TIMEOUT_SECONDS = tostring(var.app_auth_gateway_request_timeout_seconds)
-      APP_AUTH_APP_SLUG_PRODUCTION    = local.app_auth_app_slug_production_effective
-      APP_AUTH_APP_SLUG_PREVIEW       = local.app_auth_app_slug_preview_effective
-      APP_AUTH_BASE_URL_PRODUCTION    = local.app_auth_base_url_production_effective
-      APP_AUTH_BASE_URL_PREVIEW       = local.app_auth_base_url_preview_effective
+      APP_AUTH_APP_SLUG               = local.active_auth_gateway_app_slug
+      APP_AUTH_BASE_URL               = local.active_auth_gateway_base_url
+      DEPLOYMENT_ENVIRONMENT          = local.deployment_environment
       PROJECT_NAME                    = var.project_name
     }
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deliverNotificationToVisibleClient } from "./notification-delivery.js";
+import { deliverNotificationToVisibleClient, resolveNotificationNavigation } from "./notification-delivery.js";
 
 const message = {
   type: "suncoast-shell:notification-received",
@@ -65,4 +65,26 @@ test("ignores hidden and unfocused clients and limits foreground delivery attemp
   assert.equal(hidden.received.length, 0);
   assert.equal(unfocused.received.length, 0);
   assert.deepEqual(visible.map((candidate) => candidate.received.length), [1, 1, 0]);
+});
+
+
+test("Community notification navigation only accepts the published discussion destinations", () => {
+  const origin = "https://internal.suncoast.systems";
+  const preview = "https://www-preview.suncoast.systems/community?topic=8&post=15";
+  const production = "https://www.suncoast.systems/community?topic=9&post=16";
+  const staff = "https://discourse.teleport.app.suncoast.systems/t/discussion/8/2";
+  for (const target of [preview, production, staff]) {
+    assert.equal(resolveNotificationNavigation(target, origin, "community.activity"), target);
+    assert.equal(resolveNotificationNavigation(target, origin, undefined), null);
+  }
+  for (const target of [
+    "https://outside.example/community?topic=8&post=15",
+    "https://www.suncoast.systems/api/redirect?topic=8&post=15",
+    "https://www.suncoast.systems/community?topic=8&post=15&return=https://outside.example",
+    "https://www.suncoast.systems/community?topic=8&topic=9",
+    "https://user@www.suncoast.systems/community?topic=8&post=15",
+  ]) {
+    assert.equal(resolveNotificationNavigation(target, origin, "community.activity"), null);
+  }
+  assert.equal(resolveNotificationNavigation("/profile", origin, undefined), origin + "/profile");
 });

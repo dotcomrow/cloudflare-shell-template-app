@@ -1,4 +1,4 @@
-import { deliverNotificationToVisibleClient } from "./notification-delivery.js";
+import { deliverNotificationToVisibleClient, resolveNotificationNavigation } from "./notification-delivery.js";
 import { cachedNotificationAssetDataUrl } from "./notification-assets.js";
 
 const SUNCOAST_SYNC_DATABASE = "suncoast-shell-sync-v1";
@@ -52,8 +52,8 @@ self.addEventListener("push", (event) => {
   data.source = textValue(payload.type) || "platform_notification";
   const title = textValue(payload.title) || textValue(payload.subject) || "Platform update";
   const body = textValue(payload.body) || textValue(payload.text) || "A platform operation has an update.";
-  const url = sameOriginUrl(textValue(payload.url) || textValue(options.url) || textValue(data.url) || "/");
-  const actions = notificationActions(payload.actions || options.actions || data.actions);
+  const url = notificationNavigation(textValue(payload.url) || textValue(options.url) || textValue(data.url) || "/", data.navigation_kind);
+  const actions = notificationActions(payload.actions || options.actions || data.actions, data.navigation_kind);
   const imageUrl = textValue(options.image) || textValue(payload.image) || textValue(data.image_url);
   const configuredIconUrl = textValue(options.icon) || textValue(payload.icon);
   const configuredBadgeUrl = textValue(options.badge) || textValue(payload.badge);
@@ -116,9 +116,9 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = objectValue(event.notification.data);
   const notification = objectValue(data.notification);
-  const actions = notificationActions(data.actions || notification.actions);
+  const actions = notificationActions(data.actions || notification.actions, data.navigation_kind);
   const selectedAction = actions.find((candidate) => candidate.id === event.action);
-  const targetUrl = sameOriginUrl(selectedAction?.url || textValue(data.url) || textValue(notification.url) || "/");
+  const targetUrl = notificationNavigation(selectedAction?.url || textValue(data.url) || textValue(notification.url) || "/", data.navigation_kind);
   const interaction = {
     notification: Object.keys(notification).length > 0 ? notification : mergeObjects(data, { url: targetUrl }),
     kind: event.action ? "action" : "body",
@@ -129,6 +129,7 @@ self.addEventListener("notificationclick", (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      if (new URL(targetUrl).origin !== self.location.origin) return self.clients.openWindow(targetUrl);
       const sameOriginClient = clients.find((client) => {
         try {
           return new URL(client.url).origin === self.location.origin;
@@ -533,13 +534,8 @@ function booleanValue(value, fallback = false) {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function sameOriginUrl(value) {
-  try {
-    const parsed = new URL(textValue(value) || "/", self.location.origin);
-    return parsed.origin === self.location.origin ? parsed.href : `${self.location.origin}/`;
-  } catch {
-    return `${self.location.origin}/`;
-  }
+function notificationNavigation(value, navigationKind) {
+  return resolveNotificationNavigation(value, self.location.origin, navigationKind) ?? `${self.location.origin}/`;
 }
 
 function notificationTone(value) {
@@ -549,7 +545,7 @@ function notificationTone(value) {
     : "info";
 }
 
-function notificationActions(value) {
+function notificationActions(value, navigationKind) {
   if (!Array.isArray(value)) return [];
   const seen = new Set();
   const actions = [];
@@ -563,7 +559,7 @@ function notificationActions(value) {
     actions.push({
       id,
       label: label.slice(0, 80),
-      ...(textValue(action.url) || textValue(action.navigate) ? { url: sameOriginUrl(textValue(action.url) || textValue(action.navigate)) } : {}),
+      ...(textValue(action.url) || textValue(action.navigate) ? { url: notificationNavigation(textValue(action.url) || textValue(action.navigate), navigationKind) } : {}),
       ...(textValue(action.iconUrl) || textValue(action.icon) ? { iconUrl: textValue(action.iconUrl) || textValue(action.icon) } : {}),
     });
   }

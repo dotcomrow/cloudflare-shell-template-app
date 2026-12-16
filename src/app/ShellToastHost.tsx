@@ -11,6 +11,7 @@ import type {
   ToastSnapshot,
   ToastTone,
 } from "@dotcomrow/shell-contract";
+import { resolveNotificationNavigation } from "../../worker/notification-delivery.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createShellToastService,
@@ -284,6 +285,8 @@ export default function ShellToastHost() {
         acknowledge(false);
         return;
       }
+      const notificationData = notification.data as Record<string, unknown> | undefined;
+      const navigationKind = notificationData?.navigation_kind;
       const actions: ToastAction[] = Array.isArray(notification.actions)
         ? notification.actions.flatMap((candidate) => {
           if (!candidate || typeof candidate !== "object") return [];
@@ -293,14 +296,9 @@ export default function ShellToastHost() {
             || typeof action.label !== "string"
             || typeof action.url !== "string"
           ) return [];
-          try {
-            const target = new URL(action.url, window.location.origin);
-            return target.origin === window.location.origin
-              ? [{ id: action.id, label: action.label, appearance: "default" as const }]
-              : [];
-          } catch {
-            return [];
-          }
+          return resolveNotificationNavigation(action.url, window.location.origin, navigationKind)
+            ? [{ id: action.id, label: action.label, appearance: "default" as const }]
+            : [];
         }).slice(0, 3)
         : [];
       const result = await foregroundToasts.show({
@@ -324,8 +322,8 @@ export default function ShellToastHost() {
             : undefined;
           const target = selected && typeof selected.url === "string" ? selected.url : undefined;
           if (!target) return;
-          const parsed = new URL(target, window.location.origin);
-          if (parsed.origin === window.location.origin) window.location.assign(parsed.href);
+          const navigation = resolveNotificationNavigation(target, window.location.origin, navigationKind);
+          if (navigation) window.location.assign(navigation);
         },
       });
       if (!result.ok) {

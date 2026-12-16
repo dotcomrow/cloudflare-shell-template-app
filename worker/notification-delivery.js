@@ -41,3 +41,22 @@ export async function deliverNotificationToVisibleClient(clients, message, optio
   }
   return false;
 }
+
+
+/** @param {unknown} value @param {string} origin @param {unknown} navigationKind */
+export function resolveNotificationNavigation(value, origin, navigationKind) {
+  try {
+    const url = new URL(typeof value === "string" ? value : "/", origin);
+    if (url.origin === origin) return url.href;
+    if (navigationKind !== "community.activity" || url.protocol !== "https:" || url.username || url.password || url.hash) return null;
+    if (url.origin === "https://discourse.teleport.app.suncoast.systems") {
+      return /^\/t\/discussion\/[1-9][0-9]{0,11}\/[1-9][0-9]{0,11}$/.test(url.pathname) && !url.search ? url.href : null;
+    }
+    if (!["https://www.suncoast.systems", "https://www-preview.suncoast.systems"].includes(url.origin) || url.pathname !== "/community") return null;
+    const params = [...url.searchParams];
+    if (params.length !== 2 || !params.every(([key, id]) => (key === "topic" || key === "post") && /^[1-9][0-9]{0,11}$/.test(id))) return null;
+    return url.searchParams.has("topic") && url.searchParams.has("post") ? url.href : null;
+  } catch {
+    return null;
+  }
+}

@@ -2139,6 +2139,8 @@ export default function ShellBrowserNotifications({
     state.status !== "unsupported";
   const busy = actionBusy !== null;
   const emailValidationPending = state.browser_push.email_validation_status === "pending";
+  const emailValidationFailed = state.browser_push.email_validation_status === "failed"
+    || state.browser_push.email_validation_status === "expired";
   const subscribeEnabled = shouldEnableBrowserNotificationSubscribe({
     serviceWorkerReady: state.browser_push.service_worker_ready,
     canRequestPermission,
@@ -2206,7 +2208,9 @@ export default function ShellBrowserNotifications({
             <p className="shell-browser-notifications__meta">{uiText.notificationsPrivacyText}</p>
           ) : null}
           <div className="shell-browser-notifications__section">
-            <p className="shell-browser-notifications__text">{subscriptionGuidance}</p>
+            {!canDisableNotifications ? (
+              <p className="shell-browser-notifications__text">{subscriptionGuidance}</p>
+            ) : null}
             {notificationLinkSettings.persistent && isAuthenticatedLink ? (
               <p className="shell-browser-notifications__meta">
                 {formatShellUiText(uiText.notificationsPersistentAccountText, { user: notificationLinkDisplayName })}
@@ -2265,10 +2269,25 @@ export default function ShellBrowserNotifications({
                 : `Confirmation sent to ${notificationLinkDisplayName}. Browser notifications are active; email begins after confirmation.`}
             </p>
           ) : null}
-          {state.browser_push.email_validation_status === "failed" || state.browser_push.email_validation_status === "expired" ? (
-            <p className="shell-browser-notifications__error" role="status">
-              Email confirmation {state.browser_push.email_validation_status}. Browser notifications remain active; update the email address and press Subscribe to try again.
-            </p>
+          {emailValidationFailed ? (
+            <>
+              <p className="shell-browser-notifications__error" role="status">
+                Email confirmation {state.browser_push.email_validation_status}. Browser notifications remain active.{" "}
+                {canDisableNotifications
+                  ? "Update the email address and retry confirmation."
+                  : "Update the email address and press Subscribe to try again."}
+              </p>
+              {canDisableNotifications ? (
+                <button
+                  type="button"
+                  className="shell-browser-notifications__button"
+                  disabled={!subscribeEnabled}
+                  onClick={onSaveNotificationLink}
+                >
+                  {actionBusy === "save" ? "Retrying confirmation..." : "Retry email confirmation"}
+                </button>
+              ) : null}
+            </>
           ) : null}
           <div className="shell-browser-notifications__actions">
             <button
@@ -2288,21 +2307,22 @@ export default function ShellBrowserNotifications({
                 disabled={busy}
                 onClick={onDisableNotifications}
               >
-                  {actionBusy === "disable" ? "Updating..." : "Unsubscribe from routine"}
+                {actionBusy === "disable" ? "Updating..." : "Unsubscribe from routine"}
               </button>
-            ) : null}
-            <button
-              type="button"
-              className="shell-browser-notifications__button shell-browser-notifications__button--primary"
-              disabled={!subscribeEnabled}
-              onClick={onSaveNotificationLink}
-            >
-              {actionBusy === "save"
-                ? "Subscribing..."
-                : state.browser_push.service_worker_ready
-                  ? "Subscribe"
-                  : "Preparing..."}
-            </button>
+            ) : (
+              <button
+                type="button"
+                className="shell-browser-notifications__button shell-browser-notifications__button--primary"
+                disabled={!subscribeEnabled}
+                onClick={onSaveNotificationLink}
+              >
+                {actionBusy === "save"
+                  ? "Subscribing..."
+                  : state.browser_push.service_worker_ready
+                    ? "Subscribe"
+                    : "Preparing..."}
+              </button>
+            )}
           </div>
         </div>
       ) : null}

@@ -138,9 +138,14 @@ export async function requestPublicCmsUpdates(
   graphql: PublicCmsGraphQLExecutor = (operation, variables, options) =>
     executeGraphQL<Record<string, unknown>>(operation, variables, options),
 ): Promise<Record<string, unknown>> {
+  const usePreviewCache = process.env.DIRECTUS_CONTENT_SITE_KEY?.trim() === "external"
+    && process.env.DIRECTUS_CONTENT_RELEASE_CHANNEL?.trim().toLowerCase() === "preview";
+  const sourceQuery = usePreviewCache
+    ? { ...query, site_key: "external", release_channel: "preview" }
+    : query;
   const data = await graphql(
     CMS_UPDATES_MUTATION,
-    { input: { query } },
+    { input: { query: sourceQuery } },
     {
       timeoutMs: 5_000,
       maxResponseBytes: 1_048_576,

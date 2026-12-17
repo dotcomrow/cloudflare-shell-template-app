@@ -159,3 +159,42 @@ test("exposes only explicitly registered public functions", async () => {
   assert.equal(response.status, 404);
   assert.deepEqual(await response.json(), { ok: false, error: "function_not_found" });
 });
+
+test("only the configured external preview can opt public Updates into the shared snapshot", async (t) => {
+  const previousSite = process.env.DIRECTUS_CONTENT_SITE_KEY;
+  const previousChannel = process.env.DIRECTUS_CONTENT_RELEASE_CHANNEL;
+  t.after(() => {
+    if (previousSite === undefined) delete process.env.DIRECTUS_CONTENT_SITE_KEY;
+    else process.env.DIRECTUS_CONTENT_SITE_KEY = previousSite;
+    if (previousChannel === undefined) delete process.env.DIRECTUS_CONTENT_RELEASE_CHANNEL;
+    else process.env.DIRECTUS_CONTENT_RELEASE_CHANNEL = previousChannel;
+  });
+  process.env.DIRECTUS_CONTENT_SITE_KEY = "external";
+  process.env.DIRECTUS_CONTENT_RELEASE_CHANNEL = "preview";
+  const endpoint = "https://www-preview.suncoast.systems/api/cms/functions/cms_updates?limit=5";
+  const calls: unknown[] = [];
+  const graphql = async (_: string, variables: Record<string, unknown>) => {
+    calls.push(variables);
+    return { [publicCmsUpdatesTestConstants.action]: {
+      ok: true, items: [], pagination: { count: 0, total: 0, limit: 5, offset: 0 },
+    } };
+  };
+
+  const response = await handlePublicCmsFunctionRequest(new Request(endpoint), "cms_updates", graphql);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+  assert.deepEqual(calls[0], { input: { query: {
+    limit: 5, offset: 0, site_key: "external", release_channel: "preview",
+  } } });
+
+  process.env.DIRECTUS_CONTENT_RELEASE_CHANNEL = "prod";
+  const prod = await handlePublicCmsFunctionRequest(new Request(endpoint), "cms_updates", graphql);
+  assert.equal(prod.status, 200);
+  assert.deepEqual(calls[1], { input: { query: { limit: 5, offset: 0 } } });
+
+  const injected = await handlePublicCmsFunctionRequest(
+    new Request(endpoint + "&site_key=external&release_channel=preview"), "cms_updates", graphql,
+  );
+  assert.equal(injected.status, 400);
+  assert.equal(calls.length, 2);
+});

@@ -2210,7 +2210,7 @@ async function fetchCollectionRecordsPaged(
   return records;
 }
 
-export async function fetchAppShellArdConfiguration(): Promise<unknown> {
+export async function fetchAppShellArdConfiguration() {
   const { siteKey, releaseChannel } = readQueryConfig();
   const record = await fetchSingleCollectionRecord(CONTENT_ITEMS_COLLECTION, ["content_json"], {
     _and: [
@@ -2220,7 +2220,7 @@ export async function fetchAppShellArdConfiguration(): Promise<unknown> {
       { release_channel: { _eq: releaseChannel } },
     ],
   });
-  return parseJsonIfString(record?.content_json);
+  return { siteKey, configuration: parseJsonIfString(record?.content_json) };
 }
 
 export async function fetchAppShellSitemapEntries(

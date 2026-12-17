@@ -1,4 +1,5 @@
 import type { AppShellSitemapEntry } from "./directus/types";
+import type { PublicCmsDiscoveryEntry } from "./public-cms-functions";
 
 export const ARD_CONTENT_KEY = "public-ard-catalog";
 const CATALOG_MEDIA_TYPE = "application/ai-catalog+json";
@@ -93,22 +94,53 @@ function buildPublicPageEntries(pages: readonly AppShellSitemapEntry[], origin: 
 
 export async function servePublicArdCatalog(
   request: Request,
-  readConfiguration: () => Promise<unknown>,
-  publicFunctions: readonly string[],
-  readPublicPages: () => Promise<readonly AppShellSitemapEntry[]> = async () => [],
+  readSource: () => Promise<{ siteKey: string; configuration?: unknown }>,
+  publicFunctions: readonly PublicCmsDiscoveryEntry[],
+  readPublicPages: () => Promise<readonly AppShellSitemapEntry[]>,
 ): Promise<Response> {
   const headers = {
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
   };
   try {
-    const configuration = await readConfiguration();
     const requestUrl = new URL(request.url);
-    const catalog = buildPublicArdCatalog(configuration, requestUrl, publicFunctions);
-    if (!catalog) return Response.json({ error: "catalog_not_found" }, { status: 404, headers });
-    if (isRecord(configuration) && configuration.includePublicPages === true) {
-      catalog.entries.push(...buildPublicPageEntries(await readPublicPages(), requestUrl));
+    if (requestUrl.protocol !== "https:") {
+      return Response.json({ error: "catalog_not_found" }, { status: 404, headers });
     }
+
+    const { siteKey, configuration } = await readSource();
+    const config = isRecord(configuration) && configuration.origin === requestUrl.origin
+      ? configuration : undefined;
+    if (config?.enabled === false) {
+      return Response.json({ error: "catalog_not_found" }, { status: 404, headers });
+    }
+
+    const publicPages = siteKey === "internal" ? [] : buildPublicPageEntries(await readPublicPages(), requestUrl);
+    // A public homepage is required before advertising an app's resources.
+    const homepage = publicPages.find((page) => page.url === `${requestUrl.origin}/`);
+    const eligibleFunctions = homepage && config?.includePublicFunctions !== false
+      ? publicFunctions.filter((entry) => publicPages.some(
+          (page) => page.url === new URL(entry.pagePath, requestUrl.origin).href,
+        ))
+      : [];
+    const entries = new Map(eligibleFunctions.map((entry) => [entry.function, entry]));
+    const overrides = config?.entries;
+    if (overrides !== undefined && (!Array.isArray(overrides) || overrides.length > 50)) {
+      throw new Error("invalid_catalog_entries");
+    }
+    for (const override of overrides ?? []) {
+      if (!isRecord(override) || typeof override.function !== "string") continue;
+      const published = entries.get(override.function);
+      if (published) entries.set(override.function, { ...published, ...override });
+    }
+
+    const catalog = buildPublicArdCatalog({
+      origin: requestUrl.origin,
+      displayName: config?.displayName ?? homepage?.displayName ?? requestUrl.hostname,
+      entries: Array.from(entries.values()),
+    }, requestUrl, eligibleFunctions.map((entry) => entry.function));
+    if (!catalog) throw new Error("invalid_catalog_origin");
+    if (homepage && config?.includePublicPages !== false) catalog.entries.push(...publicPages);
     return Response.json(catalog, {
       headers: { ...headers, "content-type": CATALOG_MEDIA_TYPE },
     });

@@ -230,6 +230,8 @@ export type AppShellSitemapEntry = {
   path: string;
   canonicalUrl?: string;
   lastModified?: string;
+  title?: string;
+  description?: string;
 };
 
 export type AppShellCacheRefreshResult = {

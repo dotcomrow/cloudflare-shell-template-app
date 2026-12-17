@@ -38,19 +38,57 @@ test("builds the draft-standard catalog from public Directus fields only", async
   });
 });
 
-test("keeps a preview catalog on its configured origin and treats absent entries as opt-out", async () => {
+test("keeps a preview catalog on its configured origin and treats an absent record as opt-out", async () => {
   const otherSite = new Request("https://production.example.test/.well-known/ard.json", {
     headers: { "x-forwarded-host": "preview.example.test" },
   });
   for (const [req, config] of [
     [otherSite, catalogConfig],
     [request, null],
-    [request, { ...catalogConfig, entries: [] }],
   ] as const) {
     const response = await servePublicArdCatalog(req, async () => config, publicFunctions);
     assert.equal(response.status, 404);
     assert.equal(response.headers.get("cache-control"), "no-store");
   }
+});
+
+test("serves an explicitly empty catalog without looking up any pages", async () => {
+  const response = await servePublicArdCatalog(
+    request,
+    async () => ({ ...catalogConfig, entries: [] }),
+    publicFunctions,
+    async () => assert.fail("The app did not opt into listing pages"),
+  );
+  assert.equal(response.status, 200);
+  const catalog = await response.json() as { entries: unknown[] };
+  assert.deepEqual(catalog.entries, []);
+});
+
+test("adds current public pages only for an opted-in origin and keeps API entries", async () => {
+  const response = await servePublicArdCatalog(
+    request,
+    async () => ({ ...catalogConfig, includePublicPages: true }),
+    publicFunctions,
+    async () => [
+      { slug: "home", path: "/", title: "Welcome" },
+      { slug: "about", path: "/about", title: "About", description: "Meet the studio." },
+      { slug: "no-longer-canonical", path: "/old", canonicalUrl: "https://other.example.test/new" },
+      { slug: "unsafe", path: "//other.example.test/private" },
+      { slug: "public-page", path: "/public-page", canonicalUrl: "/private" },
+      { slug: "invalid-canonical", path: "/invalid", canonicalUrl: "https://[invalid" },
+    ],
+  );
+  assert.equal(response.status, 200);
+  const { entries } = await response.json() as { entries: Array<Record<string, string>> };
+  assert.deepEqual(entries.map((entry) => entry.url), [
+    `${origin}/api/cms/functions/cms_updates`,
+    `${origin}/`,
+    `${origin}/about`,
+    `${origin}/public-page`,
+  ]);
+  assert.equal(entries[2].type, "text/html");
+  assert.equal(entries[2].displayName, "About");
+  assert.equal(entries[2].description, "Meet the studio.");
 });
 
 test("rejects duplicates and functions outside the code-reviewed public registry", () => {

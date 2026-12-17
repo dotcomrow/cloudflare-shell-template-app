@@ -2223,7 +2223,9 @@ export async function fetchAppShellArdConfiguration(): Promise<unknown> {
   return parseJsonIfString(record?.content_json);
 }
 
-export async function fetchAppShellSitemapEntries(): Promise<AppShellSitemapEntry[]> {
+export async function fetchAppShellSitemapEntries(
+  { includePageMetadata = false }: { includePageMetadata?: boolean } = {},
+): Promise<AppShellSitemapEntry[]> {
   const queryConfig = readQueryConfig();
   const records = await fetchCollectionRecordsPaged(
     queryConfig.collection,
@@ -2235,6 +2237,7 @@ export async function fetchAppShellSitemapEntries(): Promise<AppShellSitemapEntr
       "head_canonical_url",
       "head_robots",
       "force_login_for_page_access",
+      ...(includePageMetadata ? ["title", "head_title", "head_description"] : []),
     ],
     buildSitemapFilter(queryConfig),
     {
@@ -2257,6 +2260,10 @@ export async function fetchAppShellSitemapEntries(): Promise<AppShellSitemapEntr
         canonicalUrl: normalizeHeadUrl(record.head_canonical_url),
         lastModified:
           normalizeIsoDate(record.date_updated) ?? normalizeIsoDate(record.date_created),
+        ...(includePageMetadata && {
+          title: normalizeTrimmedString(record.head_title) ?? normalizeTrimmedString(record.title),
+          description: normalizeTrimmedString(record.head_description),
+        }),
       };
     })
     .filter((entry): entry is AppShellSitemapEntry => entry !== null);

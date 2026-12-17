@@ -498,7 +498,7 @@ function buildGoogleAnalyticsBootstrapScript(measurementId: string): string {
   return `window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
-gtag('config', ${measurementIdJson});`;
+gtag('config', ${measurementIdJson}, { cookie_flags: 'SameSite=Lax;Secure' });`;
 }
 
 function sanitizeRumConfigForBrowser(value: Record<string, unknown>): Record<string, unknown> {

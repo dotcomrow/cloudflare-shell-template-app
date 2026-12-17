@@ -5,7 +5,16 @@ import {
 } from "./public-cms-updates";
 import type { PublicCmsGraphQLExecutor } from "./public-cms-updates";
 
+export type PublicCmsDiscoveryEntry = {
+  function: string;
+  pagePath: string;
+  displayName: string;
+  description: string;
+  representativeQueries: readonly string[];
+};
+
 type PublicCmsFunctionDefinition = {
+  discovery: Omit<PublicCmsDiscoveryEntry, "function">;
   parse: (searchParams: URLSearchParams) => Record<string, unknown>;
   execute: (
     input: Record<string, unknown>,
@@ -19,6 +28,15 @@ type PublicCmsFunctionDefinition = {
 // The request never supplies an action name, URL, headers, or credentials.
 const PUBLIC_CMS_FUNCTIONS: Readonly<Record<string, PublicCmsFunctionDefinition>> = {
   cms_updates: {
+    discovery: {
+      pagePath: "/updates",
+      displayName: "Website updates",
+      description: "Read published product and company updates. Search by keyword or filter by category and tag.",
+      representativeQueries: [
+        "What has this site published recently?",
+        "What are the latest product announcements?",
+      ],
+    },
     parse: parsePublicCmsUpdatesQuery,
     execute: requestPublicCmsUpdates,
     isClientError: (error): error is PublicCmsUpdatesRequestError =>
@@ -68,4 +86,11 @@ export async function handlePublicCmsFunctionRequest(
 
 export function listPublicCmsFunctions(): string[] {
   return Object.keys(PUBLIC_CMS_FUNCTIONS);
+}
+
+export function listPublicCmsDiscoveryEntries(): PublicCmsDiscoveryEntry[] {
+  return Object.entries(PUBLIC_CMS_FUNCTIONS).map(([name, definition]) => ({
+    ...definition.discovery,
+    function: name,
+  }));
 }

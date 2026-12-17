@@ -1,3 +1,4 @@
+import { ARD_CONTENT_KEY } from "./public-ard-catalog";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { keycloakTokenUrlForRealm, resolveKeycloakRealmFromEnv } from "@lib/auth/keycloakRealm";
 import {
@@ -2207,6 +2208,19 @@ async function fetchCollectionRecordsPaged(
   }
 
   return records;
+}
+
+export async function fetchAppShellArdConfiguration(): Promise<unknown> {
+  const { siteKey, releaseChannel } = readQueryConfig();
+  const record = await fetchSingleCollectionRecord(CONTENT_ITEMS_COLLECTION, ["content_json"], {
+    _and: [
+      { status: { _eq: "published" } },
+      { content_key: { _eq: ARD_CONTENT_KEY } },
+      { site_key: { _eq: siteKey } },
+      { release_channel: { _eq: releaseChannel } },
+    ],
+  });
+  return parseJsonIfString(record?.content_json);
 }
 
 export async function fetchAppShellSitemapEntries(): Promise<AppShellSitemapEntry[]> {

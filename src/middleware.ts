@@ -415,7 +415,7 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  if (pathname === "/release-metadata.json") {
+  if (pathname === "/release-metadata.json" || pathname === "/.well-known/ard.json") {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
     return response;
   }

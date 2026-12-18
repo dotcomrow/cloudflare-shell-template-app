@@ -2223,6 +2223,20 @@ export async function fetchAppShellArdConfiguration() {
   return { siteKey, configuration: parseJsonIfString(record?.content_json) };
 }
 
+export async function fetchAppShellAndroidAssetLinks(hostname: string): Promise<{ contentJson: unknown } | null> {
+  const siteKey = requireNonEmptyEnv("DIRECTUS_CONTENT_SITE_KEY");
+  const releaseChannel = requireReleaseChannelEnv("DIRECTUS_CONTENT_RELEASE_CHANNEL");
+  const record = await fetchSingleCollectionRecord(CONTENT_ITEMS_COLLECTION, ["content_json"], {
+    _and: [
+      { status: { _eq: "published" } },
+      { content_key: { _eq: `android-assetlinks:${hostname}` } },
+      { site_key: { _eq: siteKey } },
+      { release_channel: { _eq: releaseChannel } },
+    ],
+  });
+  return record ? { contentJson: parseJsonIfString(record.content_json) } : null;
+}
+
 export async function fetchAppShellPublicPage(slug: string): Promise<AppShellSitemapEntry | null> {
   const config = readQueryConfig({ slug });
   if (config.siteKey === "internal") return null;

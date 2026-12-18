@@ -52,3 +52,11 @@ Protected pages, signed-in browser state, and unpublished content must stay
 outside public discovery and the browser's read-only agent tool. Register a
 new service capability only when the corresponding service is implemented
 and its access model has been verified.
+
+## Mobile builds for managed apps
+
+Keep Android and iOS GitHub Actions in this shared shell template. Both
+workflows must be available to every app provisioned from the template. Reuse
+the platform build steps and take the target app, hostname, identifier, and
+release environment from app-specific configuration. Fetch shipping credentials
+and signing material through the approved secret provider for the target app.

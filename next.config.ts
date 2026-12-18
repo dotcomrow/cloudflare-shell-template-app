@@ -12,7 +12,8 @@ initOpenNextCloudflareForDev();
 const nextConfig: NextConfig = {
   productionBrowserSourceMaps: process.env.OPENOBSERVE_SOURCEMAPS_ENABLED === "true",
   reactStrictMode: true,
-  webpack(config) {
+  webpack(config, { isServer }) {
+    if (!isServer) config.output.trustedTypes = { policyName: "suncoast-webpack" };
     config.resolve.alias = {
       ...config.resolve.alias,
       "@dotcomrow/shell-contract": path.resolve(

@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { shouldEnforceShellTrustedTypes } from "./lib/csp/nonce";
 import {
   buildCmsContentRouteCandidates,
   normalizeCmsContentSlug,
@@ -205,6 +206,13 @@ function buildCspHeaderValue(nonce: string, isDev: boolean): string {
     "frame-ancestors 'self'",
     "upgrade-insecure-requests",
   ];
+
+  if (shouldEnforceShellTrustedTypes()) {
+    csp.push(
+      "require-trusted-types-for 'script'",
+      "trusted-types default suncoast-webpack suncoast-module",
+    );
+  }
 
   return csp.join("; ");
 }

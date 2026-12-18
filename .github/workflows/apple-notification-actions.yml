@@ -1,0 +1,28 @@
+name: Apple notification actions
+
+on:
+  pull_request:
+    paths:
+      - "native/apple/**"
+      - ".github/workflows/apple-notification-actions.yml"
+  push:
+    branches: [prod]
+    paths:
+      - "native/apple/**"
+      - ".github/workflows/apple-notification-actions.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: native/apple
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Test native notification actions on macOS
+        run: swift test
+      - name: Compile the iPhone notification action
+        run: xcodebuild -scheme SuncoastAppleNotifications -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

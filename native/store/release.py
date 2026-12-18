@@ -1,0 +1,209 @@
+"""Build the configured native project and optionally submit it to its store."""
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile
+
+from google_play import publish_bundle, service_account_token
+
+ROOT = Path(__file__).resolve().parents[2]
+SLUG = re.compile(r"[a-z][a-z0-9-]{0,49}")
+PRODUCT_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+")
+GRADLE_MODULE = re.compile(r"(?::[A-Za-z][A-Za-z0-9_-]*)+")
+APPLE_KEY_ID = re.compile(r"[A-Z0-9]{10}")
+UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+PLAY_TRACKS = ("internal", "alpha", "beta", "production")
+
+
+def configured(value, pattern, name):
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValueError(f"Invalid {name} in store profile")
+    return value
+
+
+def root_path(base, value):
+    if not isinstance(value, str) or not value or Path(value).is_absolute():
+        raise ValueError("Project paths must be relative to the checkout")
+    resolved = (base / value).resolve()
+    if not resolved.is_relative_to(base):
+        raise ValueError("Project path escapes its configured root")
+    return resolved
+
+
+def load_profile(app, release_channel, platform):
+    configured(app, SLUG, "app")
+    profile = ROOT / "native/store/profiles" / app / f"{release_channel}.json"
+    data = json.loads(profile.read_text())
+    if data.get("app") != app or data.get("release_channel") != release_channel:
+        raise ValueError("The store profile must match the requested app and release channel")
+    target = data.get(platform)
+    if not isinstance(target, dict):
+        raise ValueError(f"No {platform} target is configured for {app} {release_channel}")
+    return target
+
+
+def run(args, **options):
+    return subprocess.run(args, check=True, **options)
+
+
+def require_reviewed_revision():
+    # Recheck immediately before store submission in case prod advanced while building.
+    current = run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    remote = run(["git", "ls-remote", "--exit-code", "origin", "refs/heads/prod"],
+                 cwd=ROOT, capture_output=True, text=True).stdout.split()
+    if not remote or current != remote[0] or current != os.environ.get("GITHUB_SHA"):
+        raise ValueError("The checked out revision must be the current prod head")
+
+
+def vault_value(prefix, suffix):
+    result = run(["vault", "kv", "get", "-mount=secret", "-field=value", f"{prefix}-{suffix}"],
+                 capture_output=True)
+    if not result.stdout:
+        raise ValueError(f"Vault returned an empty {suffix}")
+    return result.stdout
+
+
+def android(target, release_channel, prefix, upload, output, scratch):
+    project = root_path(ROOT, target["project"])
+    module = configured(target["module"], GRADLE_MODULE, "Gradle module")
+    package = configured(target["package_id"], PRODUCT_ID, "Android package ID")
+    track = target["track"]
+    if track not in PLAY_TRACKS or (release_channel == "preview" and track == "production"):
+        raise ValueError("Choose a valid Play track for the requested release channel")
+    bundle = root_path(project, target["bundle"])
+    if bundle.suffix != ".aab":
+        raise ValueError("The configured Gradle output must be an AAB")
+
+    run([str(project / "gradlew"), "--no-daemon", f"{module}:check", f"{module}:bundleRelease"], cwd=project)
+    artifact = output / f"{package}.aab"
+    shutil.copyfile(bundle, artifact)
+    if not upload:
+        return
+
+    from base64 import b64decode
+
+    with ZipFile(artifact) as package_file:
+        if any(re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", name, re.IGNORECASE)
+               for name in package_file.namelist()):
+            raise ValueError("Use an unsigned Gradle release bundle for workflow signing")
+
+    key_store = scratch / "upload-keystore"
+    key_store.write_bytes(b64decode(vault_value(prefix, "play-upload-keystore").strip(), validate=True))
+    signing_environment = os.environ | {
+        "SUNCOAST_ANDROID_STORE_PASSWORD": vault_value(prefix, "play-upload-store-password").decode().rstrip("\n"),
+        "SUNCOAST_ANDROID_KEY_PASSWORD": vault_value(prefix, "play-upload-key-password").decode().rstrip("\n"),
+    }
+    key_alias = configured(target["key_alias"], re.compile(r"[A-Za-z0-9._-]{1,80}"), "upload key alias")
+    run(["jarsigner", "-keystore", str(key_store), "-storepass:env", "SUNCOAST_ANDROID_STORE_PASSWORD",
+         "-keypass:env", "SUNCOAST_ANDROID_KEY_PASSWORD", str(artifact), key_alias], env=signing_environment)
+    require_reviewed_revision()
+    oauth = service_account_token(vault_value(prefix, "play-publisher-service-account"), scratch)
+    version = publish_bundle(package, track, artifact, oauth)
+    print(f"Submitted Android version code {version} to Google Play track {track}.")
+
+
+def apple(platform, target, prefix, upload, output, scratch):
+    project = root_path(ROOT, target["project"])
+    switch = {".xcodeproj": "-project", ".xcworkspace": "-workspace"}.get(project.suffix)
+    if switch is None:
+        raise ValueError("Apple targets require an Xcode project or workspace")
+    bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
+    scheme = configured(target["scheme"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}"), "Xcode scheme")
+    archive = scratch / "store.xcarchive"
+    destination = {"ios": "generic/platform=iOS", "macos": "generic/platform=macOS"}[platform]
+    authentication = []
+    archive_signing = ["CODE_SIGNING_ALLOWED=NO"]
+    if upload:
+        team_id = configured(target["team_id"], APPLE_KEY_ID, "Apple Team ID")
+        key_id = configured(target["connect_key_id"], APPLE_KEY_ID, "App Store Connect Key ID")
+        issuer_id = configured(target["connect_issuer_id"], UUID, "App Store Connect issuer ID")
+        key = scratch / f"AuthKey_{key_id}.p8"
+        key.write_bytes(vault_value(prefix, "apple-connect-private-key"))
+        authentication = ["-allowProvisioningUpdates", "-authenticationKeyPath", str(key),
+                          "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer_id]
+        archive_signing = [f"DEVELOPMENT_TEAM={team_id}"]
+
+    run(["xcodebuild", switch, str(project), "-scheme", scheme, "-configuration", "Release",
+         "-destination", destination, "-archivePath", str(archive), *authentication, *archive_signing, "archive"],
+        cwd=ROOT)
+    properties = plistlib.loads((archive / "Info.plist").read_bytes()).get("ApplicationProperties", {})
+    if properties.get("CFBundleIdentifier") != bundle_id:
+        raise ValueError("The archived bundle ID differs from the selected store profile")
+
+    if upload:
+        require_reviewed_revision()
+        options = plistlib.loads(root_path(ROOT, target["export_options"]).read_bytes())
+        options.update({"method": "app-store-connect", "destination": "upload", "teamID": team_id})
+        export_options = scratch / "ExportOptions.plist"
+        export_options.write_bytes(plistlib.dumps(options))
+        run(["xcodebuild", "-exportArchive", "-archivePath", str(archive), "-exportOptionsPlist",
+             str(export_options), "-exportPath", str(scratch / "export"), *authentication], cwd=ROOT)
+        print(f"Uploaded {bundle_id} for {platform} to App Store Connect.")
+
+    run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
+
+
+def windows(target, output):
+    project = root_path(ROOT, target["project"])
+    if project.suffix.lower() not in (".sln", ".csproj", ".wapproj"):
+        raise ValueError("Windows targets require a Visual Studio solution or packaging project")
+    architecture = target["architecture"]
+    if architecture not in ("x86", "x64", "ARM64"):
+        raise ValueError("Unknown Windows package architecture")
+    run(["msbuild", str(project), "/restore", "/p:Configuration=Release", f"/p:Platform={architecture}",
+         "/p:AppxBundle=Never", "/p:AppxPackageSigningEnabled=false",
+         "/p:GenerateAppxPackageOnBuild=true", "/p:UapAppxPackageBuildMode=StoreUpload",
+         f"/p:AppxPackageDir={output.as_posix()}/"], cwd=ROOT)
+    if not list(output.rglob("*.msixupload")) and not list(output.rglob("*.msix")):
+        raise ValueError("MSBuild did not produce a Microsoft Store package")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=("android", "ios", "macos", "windows"))
+    parser.add_argument("app")
+    parser.add_argument("release_channel", choices=("preview", "production"))
+    parser.add_argument("mode", choices=("build", "upload"))
+    args = parser.parse_args()
+    if args.mode == "upload" and args.platform == "windows":
+        raise ValueError("Upload the packaged Windows app in Partner Center")
+    if args.mode == "upload":
+        require_reviewed_revision()
+
+    target = load_profile(args.app, args.release_channel, args.platform)
+    upload = args.mode == "upload"
+    prefix = f"{args.app}-{args.release_channel}"
+    temporary_root = Path(os.environ["RUNNER_TEMP"])
+    run_id = configured(os.environ["GITHUB_RUN_ID"], re.compile(r"[0-9]+"), "workflow run ID")
+    attempt = configured(os.environ["GITHUB_RUN_ATTEMPT"], re.compile(r"[0-9]+"), "workflow run attempt")
+    artifacts = temporary_root / f"suncoast-artifacts-{args.platform}-{run_id}-{attempt}"
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="suncoast-store-", dir=temporary_root) as folder:
+        scratch = Path(folder)
+        output = scratch / "artifacts"
+        output.mkdir()
+        if args.platform == "android":
+            android(target, args.release_channel, prefix, upload, output, scratch)
+        elif args.platform in ("ios", "macos"):
+            apple(args.platform, target, prefix, upload, output, scratch)
+        else:
+            windows(target, output)
+
+        # Copy only successful build outputs. Keys and auth files stay in the scratch directory.
+        shutil.copytree(output, artifacts)
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
+            output_file.write(f"artifacts={artifacts}\n")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"Store build failed: {type(error).__name__}" if isinstance(error, subprocess.CalledProcessError) else str(error))

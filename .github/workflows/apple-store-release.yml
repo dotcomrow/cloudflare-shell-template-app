@@ -1,0 +1,53 @@
+name: Apple App Store build and upload
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Managed app profile name
+        required: true
+        type: string
+      release_channel:
+        description: App release channel
+        type: choice
+        options: [preview, production]
+        default: preview
+      platform:
+        description: Xcode app target
+        type: choice
+        options: [ios, macos]
+        default: ios
+      mode:
+        description: Build an archive or sign and upload it to App Store Connect
+        type: choice
+        options: [build, upload]
+        default: build
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-store-${{ inputs.app }}-${{ inputs.release_channel }}-${{ inputs.platform }}
+  cancel-in-progress: false
+
+jobs:
+  apple:
+    if: github.ref == 'refs/heads/prod'
+    runs-on: ${{ inputs.mode == 'upload' && fromJSON(format('["self-hosted","macOS","{0}"]', vars.SUNCOAST_APPLE_RUNNER_LABEL || 'vault')) || 'macos-26' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Build or upload the Apple archive
+        id: release
+        env:
+          APP: ${{ inputs.app }}
+          CHANNEL: ${{ inputs.release_channel }}
+          PLATFORM: ${{ inputs.platform }}
+          MODE: ${{ inputs.mode }}
+        run: python3 native/store/release.py "$PLATFORM" "$APP" "$CHANNEL" "$MODE"
+      - name: Retain the Xcode archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-${{ inputs.platform }}-${{ inputs.app }}-${{ inputs.release_channel }}
+          path: ${{ steps.release.outputs.artifacts }}
+          if-no-files-found: error

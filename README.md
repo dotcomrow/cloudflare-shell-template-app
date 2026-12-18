@@ -813,6 +813,8 @@ In GitHub Actions (`.github/workflows/terraform-deploy.yml`):
 - pushes to `prod` deploy the production Worker via Terraform workspace `<repo-name>`
 - manual dispatch from `prod` can target the preview Worker via Terraform workspace `<repo-name>-preview`
 
+Native packaging and store releases use the [shared store workflows](native/store/README.md).
+
 ## Cache Refresh Endpoint
 
 ```bash

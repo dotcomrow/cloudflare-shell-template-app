@@ -1,0 +1,39 @@
+name: Microsoft Store package
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Managed app profile name with a Windows target
+        required: true
+        type: string
+      release_channel:
+        description: App release channel
+        type: choice
+        options: [preview, production]
+        default: preview
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/prod'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce
+      - name: Build the Microsoft Store package
+        id: release
+        env:
+          APP: ${{ inputs.app }}
+          CHANNEL: ${{ inputs.release_channel }}
+        shell: pwsh
+        run: python native/store/release.py windows $env:APP $env:CHANNEL build
+      - name: Retain the Microsoft Store package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-${{ inputs.app }}-${{ inputs.release_channel }}
+          path: ${{ steps.release.outputs.artifacts }}
+          if-no-files-found: error

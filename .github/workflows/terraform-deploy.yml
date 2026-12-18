@@ -433,6 +433,12 @@ jobs:
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         run: npm ci
 
+      - name: Check Trusted Types compatibility
+        if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
+        uses: dotcomrow/.github/.github/actions/trusted-types@2b68b36cba7e250163321f76f4bc6f1e9c53b11c
+        with:
+          browser-only: "false"
+
       - name: Prepare shell release changelog
         if: ${{ steps.check_state.outputs.initial_deploy_state == 'disabled_manually' }}
         env:

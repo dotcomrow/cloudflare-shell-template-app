@@ -17,10 +17,9 @@ export function normalizeCspNonce(value: unknown): string | undefined {
 }
 
 export function shouldEnforceShellTrustedTypes(): boolean {
-  return process.env.NODE_ENV !== "development"
-    && process.env.DIRECTUS_CONTENT_SITE_KEY === "external"
-    && process.env.DIRECTUS_CONTENT_RELEASE_CHANNEL === "preview"
-    && process.env.APP_AUTH_APP_SLUG === "www-preview";
+  // The deployed shell applies the policy regardless of app or release channel.
+  // Next's development runtime still uses eval-based tooling.
+  return process.env.NODE_ENV === "production";
 }
 
 export function buildCspNonceBootstrapScript(

@@ -7,7 +7,7 @@ type PolicyRules = {
   createScriptURL(value: string, type: string, sink: string): string | null;
 };
 
-test("the preview compatibility policy accepts only specific infrastructure URLs", () => {
+test("the shell compatibility policy accepts only specific infrastructure URLs", () => {
   const origin = "https://www-preview.example.test";
   let rules: PolicyRules | undefined;
   const context = {

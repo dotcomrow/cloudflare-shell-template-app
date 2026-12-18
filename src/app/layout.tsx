@@ -1,6 +1,5 @@
-import Script from "next/script";
 import { headers } from "next/headers";
-import { buildCspNonceBootstrapScript } from "@lib/csp/nonce";
+import { buildCspNonceBootstrapScript, shouldEnforceShellTrustedTypes } from "@lib/csp/nonce";
 import { resolveCmsLanguageFromAcceptLanguage } from "@lib/cms/directus";
 import ScrollPositionGuard from "./ScrollPositionGuard";
 import NavigationLoadingOverlay from "./NavigationLoadingOverlay";
@@ -128,51 +127,35 @@ export default async function RootLayout({
     contentVersionCheckEnabled && contentVersionEndpoint.length > 0
       ? buildCacheVersionCheckScript(contentVersionEndpoint, contentVersionQueryParam)
       : "";
-  const cspNonceBootstrapScript = nonce ? buildCspNonceBootstrapScript(nonce) : "";
+  const cspNonceBootstrapScript = nonce ? buildCspNonceBootstrapScript(nonce, shouldEnforceShellTrustedTypes()) : "";
 
   return (
     <html lang={languageCode}>
       <body>
         {cspNonceBootstrapScript ? (
-          <Script
-            id="app-csp-nonce-bootstrap"
-            strategy="beforeInteractive"
-            nonce={nonce}
-            dangerouslySetInnerHTML={{ __html: cspNonceBootstrapScript }}
-          />
+          <script id="app-csp-nonce-bootstrap" nonce={nonce}>{cspNonceBootstrapScript}</script>
         ) : null}
         <ScrollPositionGuard />
         <NavigationLoadingOverlay />
         {children}
         {contentVersionCheckScript ? (
-          <Script
-            id="app-content-version-check"
-            strategy="afterInteractive"
-            nonce={nonce}
-            dangerouslySetInnerHTML={{ __html: contentVersionCheckScript }}
-          />
+          <script id="app-content-version-check" nonce={nonce}>{contentVersionCheckScript}</script>
         ) : null}
         {monitoringScriptSrc ? (
-          <Script
+          <script
             id="app-monitoring-src"
+            async
             src={monitoringScriptSrc}
-            strategy="afterInteractive"
             nonce={nonce}
           />
         ) : null}
         {monitoringScriptInline ? (
-          <Script
-            id="app-monitoring-inline"
-            strategy="afterInteractive"
-            nonce={nonce}
-            dangerouslySetInnerHTML={{ __html: monitoringScriptInline }}
-          />
+          <script id="app-monitoring-inline" nonce={nonce}>{monitoringScriptInline}</script>
         ) : null}
         {googleAdsClientId ? (
-          <Script
+          <script
             id="app-google-ads"
             async
-            strategy="afterInteractive"
             src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${googleAdsClientId}`}
             crossOrigin="anonymous"
             nonce={nonce}

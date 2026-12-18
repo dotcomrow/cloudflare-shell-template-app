@@ -16,7 +16,16 @@ export function normalizeCspNonce(value: unknown): string | undefined {
   return normalized;
 }
 
-export function buildCspNonceBootstrapScript(nonce: string | undefined): string {
+export function shouldEnforceShellTrustedTypes(): boolean {
+  // The deployed shell applies the policy regardless of app or release channel.
+  // Next's development runtime still uses eval-based tooling.
+  return process.env.NODE_ENV === "production";
+}
+
+export function buildCspNonceBootstrapScript(
+  nonce: string | undefined,
+  trustedTypesEnabled = false,
+): string {
   const nonceJson = JSON.stringify(normalizeCspNonce(nonce) ?? "");
 
   return `(function () {
@@ -24,6 +33,30 @@ export function buildCspNonceBootstrapScript(nonce: string | undefined): string 
   if (!nonce || typeof globalThis === "undefined") return;
   globalThis.__SUNCOAST_CSP_NONCE__ = nonce;
   globalThis.__webpack_nonce__ = nonce;
+
+  // These callers are owned by Workbox, OpenObserve, and Cloudflare. Keep the
+  // compatibility policy limited to their exact URLs and never convert HTML or code.
+  globalThis.__SUNCOAST_TRUSTED_TYPES_ENABLED__ = ${trustedTypesEnabled};
+  if (globalThis.__SUNCOAST_TRUSTED_TYPES_ENABLED__ && globalThis.trustedTypes && !globalThis.trustedTypes.defaultPolicy) {
+    globalThis.trustedTypes.createPolicy("default", {
+      createScriptURL: function (value, _type, sink) {
+        var url = new URL(value, location.href);
+        if (url.origin !== location.origin || url.username || url.password || url.hash) return null;
+        if (sink === "ServiceWorkerContainer register" && url.pathname === "/sw.js" && !url.search) {
+          return url.href;
+        }
+        if (sink === "Worker constructor" && url.pathname === "/openobserve/openobserve-rum-worker.js" && !url.search) {
+          return url.href;
+        }
+        if (sink === "HTMLScriptElement src"
+            && url.pathname === "/cdn-cgi/challenge-platform/scripts/precursor/main.js"
+            && (!url.search || /^\\?ray=[a-f0-9]+$/i.test(url.search))) {
+          return url.href;
+        }
+        return null;
+      }
+    });
+  }
   try {
     __webpack_nonce__ = nonce;
   } catch (error) {

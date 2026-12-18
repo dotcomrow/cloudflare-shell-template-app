@@ -213,6 +213,14 @@ async function vendorPackage(packageSpec, version, sourcePreference) {
   if (packageSpec.copy === "bundle") {
     await copyDirectoryContents(bundleDir, DEST_DIR);
     await patchRumBundleChunkPublicPath(path.join(DEST_DIR, packageSpec.bundleFile));
+    // Publish the SDK's own worker as an asset so its runtime need not create a blob script URL.
+    const deflateModule = await readFile(
+      path.join(bundleDir, "../esm/domain/deflate/deflateWorker.mjs"),
+      "utf8",
+    );
+    const encodedWorker = deflateModule.match(/new Blob\(\[("(?:[^"\\]|\\.)*")\]\)/)?.[1];
+    if (!encodedWorker) throw new Error("The OpenObserve SDK did not expose its embedded deflate worker.");
+    await writeFile(path.join(DEST_DIR, "openobserve-rum-worker.js"), JSON.parse(encodedWorker));
     return;
   }
 

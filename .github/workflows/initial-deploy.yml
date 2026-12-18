@@ -161,6 +161,12 @@ jobs:
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         run: npm ci
 
+      - name: Check Trusted Types compatibility
+        if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
+        uses: dotcomrow/.github/.github/actions/trusted-types@2b68b36cba7e250163321f76f4bc6f1e9c53b11c
+        with:
+          browser-only: "false"
+
       - name: Get next version
         if: ${{ steps.workflow_vars.outputs.required_present == 'true' }}
         uses: reecetech/version-increment@a29aa752dc3b8118a2dc2ed93faf0e95a73a9c7e

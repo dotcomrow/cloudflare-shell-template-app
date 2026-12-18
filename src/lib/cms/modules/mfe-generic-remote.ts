@@ -687,12 +687,39 @@ async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
   return (await response.json()) as T;
 }
 
-function ensureRemoteScriptLoaded(bundleUrl: string): Promise<void> {
+type ModuleScriptPolicy = { createScriptURL(value: string, origins: readonly string[]): unknown };
+let moduleScriptPolicy: ModuleScriptPolicy | undefined;
+
+function trustRemoteBundleUrl(value: string, origins: readonly string[]): string {
+  const validate = (candidate: string, allowedOrigins: readonly string[]) => {
+    const url = new URL(candidate, location.origin);
+    const sameOrigin = url.origin === location.origin;
+    const validProtocol = url.protocol === "https:" || (sameOrigin && url.protocol === "http:");
+    const validOrigin = sameOrigin ? url.pathname.startsWith("/assets/modules/") : allowedOrigins.includes(url.origin);
+    if (!validProtocol || !validOrigin || url.username || url.password || url.hash) {
+      throw new TypeError("Remote bundle URL is outside its configured module registry.");
+    }
+    return url.href;
+  };
+  const shellWindow = window as Window & {
+    __SUNCOAST_TRUSTED_TYPES_ENABLED__?: boolean;
+    trustedTypes?: { createPolicy(name: string, rules: { createScriptURL: typeof validate }): ModuleScriptPolicy };
+  };
+  if (!shellWindow.__SUNCOAST_TRUSTED_TYPES_ENABLED__) return value;
+  const factory = shellWindow.trustedTypes;
+  if (!factory) return validate(value, origins);
+  moduleScriptPolicy ??= factory.createPolicy("suncoast-module", { createScriptURL: validate });
+  // The browser accepts TrustedScriptURL here. The DOM declaration still expects a string.
+  return moduleScriptPolicy.createScriptURL(value, origins) as string;
+}
+
+function ensureRemoteScriptLoaded(bundleUrl: string, origins: readonly string[]): Promise<void> {
   const normalizedUrl = bundleUrl.trim();
   if (!normalizedUrl) {
     return Promise.reject(new Error("Remote bundle URL is missing."));
   }
 
+  const scriptUrl = trustRemoteBundleUrl(normalizedUrl, origins);
   const existing = loadedBundleScripts.get(normalizedUrl);
   if (existing) {
     return existing;
@@ -717,7 +744,7 @@ function ensureRemoteScriptLoaded(bundleUrl: string): Promise<void> {
     }
 
     const script = document.createElement("script");
-    script.src = normalizedUrl;
+    script.src = scriptUrl;
     script.async = true;
     script.crossOrigin = "anonymous";
     script.dataset.cmsRemoteBundle = normalizedUrl;
@@ -936,15 +963,6 @@ async function resolveRemoteAssets(
   return { bundleUrl, manifestUrl, contractManifest };
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll("\"", "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
 function normalizeRequiredRole(value: string): string {
   return normalizeRequiredRoleCandidate(value);
 }
@@ -1057,19 +1075,26 @@ function renderUnauthorizedModuleState(
   context.element.dataset.cmsModuleAccess = "denied";
   if (hide) {
     context.element.hidden = true;
-    context.element.innerHTML = "";
+    context.element.replaceChildren();
     log.info("module_access_denied_hidden", {
       moduleKey: context.moduleKey,
     });
     return;
   }
   context.element.hidden = false;
-  context.element.innerHTML = `
-    <section class="cms-module-access-denied" role="status" aria-live="polite">
-      <h3 class="cms-module-access-denied__title">Access Restricted</h3>
-      <p class="cms-module-access-denied__message">${escapeHtml(message)}</p>
-    </section>
-  `;
+  const section = document.createElement("section");
+  section.className = "cms-module-access-denied";
+  section.setAttribute("role", "status");
+  section.setAttribute("aria-live", "polite");
+  const title = document.createElement("h3");
+  title.className = "cms-module-access-denied__title";
+  title.textContent = "Access Restricted";
+  const description = document.createElement("p");
+  description.className = "cms-module-access-denied__message";
+  description.textContent = message;
+  section.appendChild(title);
+  section.appendChild(description);
+  context.element.replaceChildren(section);
   log.info("module_access_denied_rendered_message", {
     moduleKey: context.moduleKey,
   });
@@ -1337,11 +1362,10 @@ async function mountGenericRemoteModule(
     hasContractManifest: true,
     contractNativeEligible: true,
   });
-  if (moduleProps.preload) {
-    void ensureRemoteScriptLoaded(bundleUrl);
-    log.debug("module_bundle_preload_started", { registryKey });
-  }
-  await ensureRemoteScriptLoaded(bundleUrl);
+  const registryUrl = resolveRegistryBaseUrl(moduleProps);
+  const origins = registryUrl ? [new URL(registryUrl, location.origin).origin] : [];
+  if (moduleProps.preload) log.debug("module_bundle_preload_started", { registryKey });
+  await ensureRemoteScriptLoaded(bundleUrl, origins);
   log.info("module_bundle_loaded", { registryKey });
 
   if (context.signal.aborted) {

@@ -14,6 +14,38 @@ Mobile-first Next.js app shell deployed to Cloudflare Workers using OpenNext.
 8. Browser clients call `GET /api/cache/version` and reload only when `contentHash` changes.
 9. Directus media is served from `/assets/<file-id>` by the shell Worker, backed by R2 (`MEDIA`) and fetched through a Hasura GraphQL action over the GraphQL proxy service binding.
 
+### Android Digital Asset Links
+
+Configure `/.well-known/assetlinks.json` in Directus under Content Items
+(`cms_content_items`). Create one item per hostname, set its content key to
+`android-assetlinks:<hostname>`, and select the shell's site key and release
+channel. Set the status to Published and turn off translation for the item.
+For example, the preview website uses `android-assetlinks:www-preview.suncoast.systems`,
+site key `external`, and release channel `preview`.
+
+Set Content JSON to this shape and replace the sample package and fingerprint
+with the values for that Android build.
+
+```json
+{
+  "apps": [
+    {
+      "package_name": "test.studio.android",
+      "sha256_cert_fingerprints": [
+        "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB"
+      ]
+    }
+  ]
+}
+```
+
+For Play-distributed builds, copy the public SHA-256 fingerprint from the
+**App signing key certificate** in Play Console. Include additional public
+signing certificates if the hostname should trust builds signed by those
+certificates. The response is generated from the published item for the exact
+hostname, site, and channel. An unconfigured hostname returns `[]`. An invalid
+item or an upstream failure returns HTTP 503 with no associations.
+
 ### ShellRuntimeV1 compatibility facade
 
 Every browser-mounted CMS module receives a `contractRuntime` field implementing `ShellRuntimeV1` from `@dotcomrow/shell-contract`. Privileged capabilities and authentication are available only through this facade; raw credentials are not exposed through DOM attributes, browser globals, events, or the legacy mount environment.

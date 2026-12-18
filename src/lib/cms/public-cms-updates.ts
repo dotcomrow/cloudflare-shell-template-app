@@ -6,6 +6,48 @@ const MAX_LIMIT = 100;
 const MAX_OFFSET = 100_000;
 const MAX_REPEATED_FILTERS = 20;
 
+export const publicCmsUpdatesOpenApi = {
+  operationId: "listPublishedUpdates",
+  parameters: [
+    ...([["category", 100], ["tag", 100], ["q", 200]] as const).map(([name, maxLength]) => ({
+      name, in: "query", style: "form", explode: true,
+      schema: { type: "array", maxItems: MAX_REPEATED_FILTERS, items: { type: "string", maxLength } },
+    })),
+    {
+      name: "limit", in: "query",
+      schema: { type: "integer", default: DEFAULT_LIMIT, minimum: 1, maximum: MAX_LIMIT },
+    },
+    {
+      name: "offset", in: "query",
+      schema: { type: "integer", default: 0, minimum: 0, maximum: MAX_OFFSET },
+    },
+  ],
+  responses: {
+    200: {
+      description: "Published updates and pagination.",
+      content: {
+        "application/json": {
+          schema: {
+            type: "object", required: ["ok", "items", "pagination"],
+            properties: {
+              ok: { type: "boolean" },
+              items: { type: "array", items: { type: "object" } },
+              pagination: {
+                type: "object", required: ["count", "total", "limit", "offset"],
+                properties: Object.fromEntries(
+                  ["count", "total", "limit", "offset"].map(name => [name, { type: "integer", minimum: 0 }]),
+                ),
+              },
+            },
+          },
+        },
+      },
+    },
+    400: { description: "Invalid query parameters." },
+    502: { description: "The source service could not answer." },
+  },
+};
+
 const CMS_UPDATES_MUTATION = `
   mutation PublicCmsUpdates($input: json) {
     ${CMS_UPDATES_ACTION}(input: $input)

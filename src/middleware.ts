@@ -17,6 +17,7 @@ import {
   cachedPageRequiresRequestTimeRendering,
   requestHasPrivatePageState,
 } from "./lib/cms/page-cache-privacy";
+import { AGENT_MARKDOWN_ROUTE, wantsAgentMarkdown } from "./lib/cms/agent-markdown-negotiation";
 
 const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const DEFAULT_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -372,6 +373,22 @@ export async function middleware(request: NextRequest) {
   const shouldApplyPageCsp = shouldApplyCsp(pathname);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set(ORIGINAL_REQUEST_URL_HEADER, request.nextUrl.toString());
+  const canNegotiateMarkdown = process.env.DIRECTUS_CONTENT_SITE_KEY !== "internal"
+    && shouldApplyPageCsp && !pathname.startsWith("/.well-known/") && !pathname.startsWith("/auth/")
+    && !request.headers.has("RSC");
+  const privatePageState = requestHasPrivatePageState(request.headers, request.cookies);
+  if (canNegotiateMarkdown && !privatePageState && wantsAgentMarkdown(request.headers.get("accept"))) {
+    const target = request.nextUrl.clone();
+    target.pathname = AGENT_MARKDOWN_ROUTE;
+    target.search = "";
+    const markdown = NextResponse.rewrite(target, { request: { headers: requestHeaders } });
+    applySecurityHeaders(markdown, request);
+    applyCacheHeaders(markdown, NO_STORE_CACHE_CONTROL);
+    appendVaryHeader(markdown, "Accept");
+    appendVaryHeader(markdown, "Accept-Language");
+    return markdown;
+  }
+
   const nonce = shouldApplyPageCsp ? crypto.randomUUID().replaceAll("-", "") : "";
   const cspHeader = shouldApplyPageCsp ? buildCspHeaderValue(nonce, isDev) : "";
 
@@ -393,7 +410,9 @@ export async function middleware(request: NextRequest) {
   });
   applySecurityHeaders(response, request, { csp: cspHeader });
 
-  if (requestHasPrivatePageState(request.headers, request.cookies)) {
+  if (canNegotiateMarkdown) appendVaryHeader(response, "Accept");
+
+  if (privatePageState) {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
     appendVaryHeader(response, "Authorization");
     return response;
@@ -423,8 +442,7 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  if (pathname === "/release-metadata.json" || pathname === "/.well-known/ard.json"
-    || pathname === "/.well-known/ai-catalog.json") {
+  if (pathname === "/release-metadata.json" || pathname.startsWith("/.well-known/")) {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
     return response;
   }
@@ -435,6 +453,11 @@ export async function middleware(request: NextRequest) {
       readHeaderValue("APP_STATIC_CACHE_CONTROL", DEFAULT_STATIC_CACHE_CONTROL),
     );
     return response;
+  }
+
+  if (canNegotiateMarkdown && pathname === "/") {
+    response.headers.append("Link", '</.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/ai-catalog+json"');
+    response.headers.append("Link", '</sitemap.xml>; rel="sitemap"; type="application/xml"');
   }
 
   const pageCacheHeaders = await resolvePageCacheHeaders(request);

@@ -97,6 +97,49 @@ function buildPublicPageEntries(pages: readonly AppShellSitemapEntry[], origin: 
   return Array.from(entries.values());
 }
 
+export async function resolvePublicCmsDiscovery(
+  requestUrl: URL,
+  readSource: () => Promise<{ siteKey: string; configuration?: unknown }>,
+  publicFunctions: readonly PublicCmsDiscoveryEntry[],
+  readPublicPages: () => Promise<readonly AppShellSitemapEntry[]>,
+) {
+  if (requestUrl.protocol !== "https:") return null;
+  const { siteKey, configuration } = await readSource();
+  const config = isRecord(configuration) && configuration.origin === requestUrl.origin
+    ? configuration : undefined;
+  if (config?.enabled === false) {
+    return null;
+  }
+
+  const publicPages = siteKey === "internal" ? [] : buildPublicPageEntries(await readPublicPages(), requestUrl);
+  // A public homepage is required before advertising an app's resources.
+  const homepage = publicPages.find((page) => page.url === `${requestUrl.origin}/`);
+  const eligibleFunctions = homepage && config?.includePublicFunctions !== false
+    ? publicFunctions.filter((entry) => publicPages.some(
+        (page) => page.url === new URL(entry.pagePath, requestUrl.origin).href,
+      ))
+    : [];
+  const entries = new Map(eligibleFunctions.map((entry) => [entry.function, entry]));
+  const overrides = config?.entries;
+  if (overrides !== undefined && (!Array.isArray(overrides) || overrides.length > 50)) {
+    throw new Error("invalid_catalog_entries");
+  }
+  for (const override of overrides ?? []) {
+    if (!isRecord(override) || typeof override.function !== "string") continue;
+    const published = entries.get(override.function);
+    if (published) entries.set(override.function, { ...published, ...override });
+  }
+
+  const catalog = buildPublicArdCatalog({
+    origin: requestUrl.origin,
+    displayName: config?.displayName ?? homepage?.displayName ?? requestUrl.hostname,
+    entries: Array.from(entries.values()),
+  }, requestUrl, eligibleFunctions.map((entry) => entry.function));
+  if (!catalog) throw new Error("invalid_catalog_origin");
+  if (homepage && config?.includePublicPages !== false) catalog.entries.push(...publicPages);
+  return { catalog, functions: Array.from(entries.values()) };
+}
+
 export async function servePublicArdCatalog(
   request: Request,
   readSource: () => Promise<{ siteKey: string; configuration?: unknown }>,
@@ -108,46 +151,19 @@ export async function servePublicArdCatalog(
     "x-content-type-options": "nosniff",
   };
   try {
-    const requestUrl = new URL(request.url);
-    if (requestUrl.protocol !== "https:") {
+    const discovery = await resolvePublicCmsDiscovery(
+      new URL(request.url), readSource, publicFunctions, readPublicPages,
+    );
+    if (!discovery) {
       return Response.json({ error: "catalog_not_found" }, { status: 404, headers });
     }
-
-    const { siteKey, configuration } = await readSource();
-    const config = isRecord(configuration) && configuration.origin === requestUrl.origin
-      ? configuration : undefined;
-    if (config?.enabled === false) {
-      return Response.json({ error: "catalog_not_found" }, { status: 404, headers });
-    }
-
-    const publicPages = siteKey === "internal" ? [] : buildPublicPageEntries(await readPublicPages(), requestUrl);
-    // A public homepage is required before advertising an app's resources.
-    const homepage = publicPages.find((page) => page.url === `${requestUrl.origin}/`);
-    const eligibleFunctions = homepage && config?.includePublicFunctions !== false
-      ? publicFunctions.filter((entry) => publicPages.some(
-          (page) => page.url === new URL(entry.pagePath, requestUrl.origin).href,
-        ))
-      : [];
-    const entries = new Map(eligibleFunctions.map((entry) => [entry.function, entry]));
-    const overrides = config?.entries;
-    if (overrides !== undefined && (!Array.isArray(overrides) || overrides.length > 50)) {
-      throw new Error("invalid_catalog_entries");
-    }
-    for (const override of overrides ?? []) {
-      if (!isRecord(override) || typeof override.function !== "string") continue;
-      const published = entries.get(override.function);
-      if (published) entries.set(override.function, { ...published, ...override });
-    }
-
-    const catalog = buildPublicArdCatalog({
-      origin: requestUrl.origin,
-      displayName: config?.displayName ?? homepage?.displayName ?? requestUrl.hostname,
-      entries: Array.from(entries.values()),
-    }, requestUrl, eligibleFunctions.map((entry) => entry.function));
-    if (!catalog) throw new Error("invalid_catalog_origin");
-    if (homepage && config?.includePublicPages !== false) catalog.entries.push(...publicPages);
+    const { catalog, functions } = discovery;
     return Response.json(catalog, {
-      headers: { ...headers, "content-type": CATALOG_MEDIA_TYPE },
+      headers: {
+        ...headers,
+        "content-type": CATALOG_MEDIA_TYPE,
+        ...(functions.length ? { Link: '</.well-known/api-catalog>; rel="api-catalog"' } : {}),
+      },
     });
   } catch {
     console.error("[public-ard-catalog] catalog_unavailable");

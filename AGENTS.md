@@ -53,10 +53,25 @@ outside public discovery and the browser's read-only agent tool. Register a
 new service capability only when the corresponding service is implemented
 and its access model has been verified.
 
-## Mobile builds for managed apps
+## Store and browser releases for managed apps
 
-Keep Android and iOS GitHub Actions in this shared shell template. Both
-workflows must be available to every app provisioned from the template. Reuse
-the platform build steps and take the target app, hostname, identifier, and
-release environment from app-specific configuration. Fetch shipping credentials
-and signing material through the approved secret provider for the target app.
+Design the shared interface mobile first. Verify core workflows at phone widths
+and keep them usable with desktop window resizing, keyboard navigation, and
+pointer input. Continue to publish the browser app alongside the store builds.
+
+Keep the Google Play, iOS App Store, and Mac App Store build and publish
+workflows in this shared template, available to every managed app. Treat the
+Microsoft Store build as an optional target configured per app. Use app-specific
+configuration for the hostname, package or bundle identifier, store target, and
+release environment. Fetch publishing credentials and signing material through
+the approved secret provider for each target.
+
+Use one account identity, shared GraphQL operations, and Kafka for service
+messaging across the clients. Keep preview and production routing separate.
+Register each eligible browser or native app installation through the shared
+notification service and respect the user's saved device preference.
+
+For actionable notifications, use the platform's native reply control where
+supported. Send replies through the shared authenticated operation and check
+the account's permissions on the server. Provide the same signed-in composer
+in the app and browser for devices that open the notification instead.

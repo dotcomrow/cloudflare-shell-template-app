@@ -89,5 +89,6 @@ def publish_bundle(package, track, bundle, token):
         try:
             request(host, "DELETE", edit_path, headers)
         except (OSError, ValueError, http.client.HTTPException):
+            # Best-effort cleanup: ignore delete failures and re-raise the original publish error.
             pass
         raise

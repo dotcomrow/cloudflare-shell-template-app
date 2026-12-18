@@ -3,6 +3,7 @@ import type { PublicCmsDiscoveryEntry } from "./public-cms-functions";
 
 export const ARD_CONTENT_KEY = "public-ard-catalog";
 const CATALOG_MEDIA_TYPE = "application/ai-catalog+json";
+const CATALOG_SPEC_VERSION = "1.0";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -54,7 +55,7 @@ export function buildPublicArdCatalog(
   });
 
   return {
-    specVersion: "0.9",
+    specVersion: CATALOG_SPEC_VERSION,
     host: { displayName: readText(configuration.displayName, 120) },
     entries,
   };
@@ -77,8 +78,12 @@ function buildPublicPageEntries(pages: readonly AppShellSitemapEntry[], origin: 
 
     const displayName = (page.title?.trim() || (url.pathname === "/" ? "Home" : page.slug.replaceAll("-", " ")))
       .slice(0, 120);
+    // Escape separators (and the escape marker) for consumers that require a restricted URN name.
+    const pathName = url.pathname.replace(/[^a-zA-Z0-9.-]/g, (char) =>
+      `_${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
+    );
     entries.set(url.href, {
-      identifier: `urn:air:${origin.hostname}:pages${url.pathname}:page`,
+      identifier: `urn:air:${origin.hostname}:pages${pathName}:page`,
       displayName,
       description: page.description?.trim().slice(0, 600) || `Read the public ${displayName} page.`,
       type: "text/html",

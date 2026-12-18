@@ -29,6 +29,7 @@ import AuthSessionExpiryPopup from "./AuthSessionExpiryPopup";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
 import OpenObserveTelemetry from "./OpenObserveTelemetry";
+import PublicPageAgentTool from "./PublicPageAgentTool";
 import PageAccessGate from "./PageAccessGate";
 import ShellBrowserNotifications from "./ShellBrowserNotifications";
 import ShellGraphqlTransportHost from "./ShellGraphqlTransportHost";
@@ -2286,6 +2287,8 @@ export default async function HomePage(props: PageProps) {
           uiText={shellWidgetText}
         />
       )}
+      {contentSiteKey !== "internal" && !forceLoginForPageAccess
+        && !/(^|[,\s])noindex([,\s]|$)/i.test(content.headRobots ?? "") ? <PublicPageAgentTool /> : null}
       <CmsModuleHydrator
         waitForAccess={forceLoginForPageAccess}
       />

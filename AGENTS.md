@@ -43,3 +43,12 @@ DevTools may retain closed historical entries; count active connections.
 See [the realtime contract](packages/shell-contract/docs/REALTIME.md) and the
 [browser push architecture](README.md#browser-push-notifications) for the
 authoritative integration details.
+
+## Public agent discovery
+
+Keep agent discovery and Markdown negotiation in the shared shell. Use published
+Directus content and the reviewed public function registry as the sources.
+Protected pages, signed-in browser state, and unpublished content must stay
+outside public discovery and the browser's read-only agent tool. Register a
+new service capability only when the corresponding service is implemented
+and its access model has been verified.

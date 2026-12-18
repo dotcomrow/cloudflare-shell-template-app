@@ -1,6 +1,7 @@
 import {
   parsePublicCmsUpdatesQuery,
   PublicCmsUpdatesRequestError,
+  publicCmsUpdatesOpenApi,
   requestPublicCmsUpdates,
 } from "./public-cms-updates";
 import type { PublicCmsGraphQLExecutor } from "./public-cms-updates";
@@ -15,6 +16,7 @@ export type PublicCmsDiscoveryEntry = {
 
 type PublicCmsFunctionDefinition = {
   discovery: Omit<PublicCmsDiscoveryEntry, "function">;
+  openApi: { operationId: string; responses: Record<string, unknown> };
   parse: (searchParams: URLSearchParams) => Record<string, unknown>;
   execute: (
     input: Record<string, unknown>,
@@ -37,6 +39,7 @@ const PUBLIC_CMS_FUNCTIONS: Readonly<Record<string, PublicCmsFunctionDefinition>
         "What are the latest product announcements?",
       ],
     },
+    openApi: publicCmsUpdatesOpenApi,
     parse: parsePublicCmsUpdatesQuery,
     execute: requestPublicCmsUpdates,
     isClientError: (error): error is PublicCmsUpdatesRequestError =>
@@ -93,4 +96,8 @@ export function listPublicCmsDiscoveryEntries(): PublicCmsDiscoveryEntry[] {
     ...definition.discovery,
     function: name,
   }));
+}
+
+export function getPublicCmsOpenApiOperation(functionName: string) {
+  return Object.hasOwn(PUBLIC_CMS_FUNCTIONS, functionName) ? PUBLIC_CMS_FUNCTIONS[functionName].openApi : undefined;
 }

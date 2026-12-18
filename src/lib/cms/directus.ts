@@ -1774,7 +1774,7 @@ function buildHomepageFilter(config: CmsQueryConfig): Record<string, unknown> {
   return { _and: filterClauses };
 }
 
-function buildSitemapFilter(config: CmsQueryConfig): Record<string, unknown> {
+function buildSitemapFilter(config: CmsQueryConfig): { _and: Record<string, unknown>[] } {
   const filterClauses: Record<string, unknown>[] = [
     { status: { _eq: "published" } },
     { app_id: { _eq: config.appId } },
@@ -2221,6 +2221,23 @@ export async function fetchAppShellArdConfiguration() {
     ],
   });
   return { siteKey, configuration: parseJsonIfString(record?.content_json) };
+}
+
+export async function fetchAppShellPublicPage(slug: string): Promise<AppShellSitemapEntry | null> {
+  const config = readQueryConfig({ slug });
+  if (config.siteKey === "internal") return null;
+  const record = await fetchSingleCollectionRecord(
+    config.collection,
+    [config.slugField, "head_canonical_url", "head_robots", "force_login_for_page_access", "title", "head_title"],
+    { _and: [...buildSitemapFilter(config)._and, { [config.slugField]: { _eq: slug } }] },
+  );
+  if (!record || !shouldIncludeSitemapRecord(record)) return null;
+  return {
+    slug,
+    path: normalizeSitemapPath(slug),
+    canonicalUrl: normalizeHeadUrl(record.head_canonical_url),
+    title: normalizeTrimmedString(record.head_title) ?? normalizeTrimmedString(record.title),
+  };
 }
 
 export async function fetchAppShellSitemapEntries(

@@ -32,7 +32,7 @@ const pages = [
 ];
 const request = new Request(`${origin}/.well-known/ard.json`);
 
-type Catalog = { host: { displayName: string }; entries: Array<Record<string, unknown>> };
+type Catalog = { specVersion: string; host: { displayName: string }; entries: Array<Record<string, unknown>> };
 async function render(configuration?: unknown, sourcePages = pages): Promise<Catalog> {
   const response = await servePublicArdCatalog(
     request, async () => ({ siteKey: "external", configuration }), publicFunctions, async () => sourcePages,
@@ -46,6 +46,7 @@ async function render(configuration?: unknown, sourcePages = pages): Promise<Cat
 test("generates HTML and public API entries without a catalog record", async () => {
   const catalog = await render();
   assert.equal(catalog.host.displayName, "Welcome");
+  assert.equal(catalog.specVersion, "1.0");
   assert.deepEqual(catalog.entries.map((entry) => entry.url), [
     `${origin}/api/cms/functions/cms_updates`,
     `${origin}/`,
@@ -57,6 +58,32 @@ test("generates HTML and public API entries without a catalog record", async () 
   assert.equal(about?.type, "text/html");
   assert.equal(about?.displayName, "About");
   assert.equal(about?.description, "Meet the studio.");
+});
+
+test("publishes identical catalogs at both discovery paths with distinct compatible URNs", async () => {
+  const nestedPages = [
+    ...pages,
+    { slug: "nested", path: "/products/signal" },
+    { slug: "escaped", path: "/products_2fsignal" },
+    { slug: "encoded", path: "/fr/caf%C3%A9" },
+  ];
+  const responses = await Promise.all(["ard.json", "ai-catalog.json"].map((name) => servePublicArdCatalog(
+    new Request(`${origin}/.well-known/${name}`),
+    async () => ({ siteKey: "external" }),
+    publicFunctions,
+    async () => nestedPages,
+  )));
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/ai-catalog+json");
+  }
+  const [first, second] = await Promise.all(responses.map(response => response.json() as Promise<Catalog>));
+  assert.deepEqual(first, second);
+  const identifiers = first.entries.map(entry => String(entry.identifier));
+  assert.equal(new Set(identifiers).size, identifiers.length);
+  for (const identifier of identifiers) {
+    assert.match(identifier, /^urn:air:[a-zA-Z0-9.-]+(:[a-zA-Z0-9._-]+){1,2}$/);
+  }
 });
 
 test("uses scoped editorial overrides and configurable inclusion without forwarding private fields", async () => {

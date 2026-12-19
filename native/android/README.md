@@ -1,5 +1,23 @@
 # Android notification replies
 
+## Internal Preview app
+
+The `:app` target packages the startup assets and a checksum-pinned Internal
+Operations UI bundle. The WebView uses the Internal Preview origin for live
+app pages, authentication state, and the shell-owned GraphQL/WebSocket
+transport. When the shell requests the pinned bundle, the app supplies its
+packaged copy. Other module versions follow the shell's normal loader.
+
+Google login opens in the system browser. The callback requires a verified
+Android App Link for `/auth/callback` with the Google Play app-signing SHA-256
+certificate registered for Internal Preview in Directus. The app checks a
+one-time state value before returning the callback to the shell.
+
+Build with `./gradlew :app:check :app:bundleRelease` from `native/android`.
+The shared Google Play workflow uses app `internal` and channel `preview`.
+The current target packages the shared reply library. Native push registration
+and an authenticated delivery worker are separate integration work.
+
 Add the `reply` module to the Android app project and include it as a Gradle
 dependency. Use API 36 for Play builds. The shared notification action supports
 Android 7.0 and later.

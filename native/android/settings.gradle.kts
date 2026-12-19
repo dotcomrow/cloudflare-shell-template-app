@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "suncoast-android"
 include(":reply")
+
+include(":app")

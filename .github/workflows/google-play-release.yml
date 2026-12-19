@@ -1,4 +1,5 @@
 name: Google Play build and upload
+run-name: Play ${{ inputs.app }}/${{ inputs.release_channel }} ${{ inputs.mode }} ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
@@ -17,6 +18,10 @@ on:
         type: choice
         options: [build, sign, upload]
         default: build
+      request_id:
+        description: Internal operation ID for linking an Apps release to its run
+        required: false
+        type: string
 
 permissions:
   contents: read

@@ -29,8 +29,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Build the Android inline reply library and run its tests
-        run: ./gradlew --no-daemon :reply:check :reply:assembleRelease
+      - name: Build and test the Internal Preview Android app
+        run: ./gradlew --no-daemon :reply:check :app:check :app:bundleRelease
 
   release-tools:
     runs-on: ubuntu-latest

@@ -31,6 +31,13 @@ jobs:
           java-version: "17"
       - name: Build and test the Internal Preview Android app
         run: ./gradlew --no-daemon :reply:check :app:check :app:bundleRelease
+      - name: Retain the unsigned Android bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: internal-preview-unsigned-aab
+          path: native/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
 
   release-tools:
     runs-on: ubuntu-latest

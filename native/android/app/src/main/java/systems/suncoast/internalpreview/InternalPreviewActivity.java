@@ -1,6 +1,5 @@
 package systems.suncoast.internalpreview;
 
-import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
@@ -15,13 +14,16 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
+
 import java.io.IOException;
 import java.net.URI;
 import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
 
-public final class InternalPreviewActivity extends Activity {
+public final class InternalPreviewActivity extends ComponentActivity {
     private static final String START = PreviewNavigation.ORIGIN + "/_native/start.html";
     private static final long LOGIN_WINDOW_MS = 10 * 60 * 1000;
     private WebView web;
@@ -49,11 +51,13 @@ public final class InternalPreviewActivity extends Activity {
         });
         web.setWebViewClient(new PreviewClient());
         setContentView(web);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back
-            );
-        }
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (web.canGoBack()) web.goBack();
+                else finish();
+            }
+        });
         if (savedState == null || web.restoreState(savedState) == null) {
             web.loadUrl(START);
         }
@@ -83,16 +87,6 @@ public final class InternalPreviewActivity extends Activity {
     protected void onSaveInstanceState(Bundle state) {
         web.saveState(state);
         super.onSaveInstanceState(state);
-    }
-
-    @Override
-    public void onBackPressed() {
-        back();
-    }
-
-    private void back() {
-        if (web.canGoBack()) web.goBack();
-        else finish();
     }
 
     @Override

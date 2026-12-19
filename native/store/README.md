@@ -63,19 +63,25 @@ managed app's actual project settings.
 ## Build and upload
 
 Dispatch from the shared template's `prod` branch. Choose `build` to
-produce a downloadable artifact or `upload` to submit to the configured
-store. Upload mode checks that the reviewed commit is still the head of
-`prod` immediately before contacting the store. Preview Play uploads use a
-test track. Apple preview releases should use the preview App Store Connect
-record and TestFlight.
+produce a downloadable artifact, `sign` to prepare an Android bundle for
+manual upload, or `upload` to submit to the configured store. Signing and
+upload check that the reviewed commit is still the head of `prod`. Preview
+Play uploads use a test track. Apple preview releases should use the preview
+App Store Connect record and TestFlight.
 
 - **Google Play** uses the Vault-capable PVE runner. Set
   `SUNCOAST_PLAY_RUNNER_LABEL` to its existing label if it differs from
   `pve`. Install Java 17, Android SDK 36, Python 3.10 or later, OpenSSL,
   and the Vault CLI on that runner. The app's Gradle wrapper builds an
   unsigned release bundle. The workflow signs it with the upload key and
-  submits an edit to the configured track. Set up the app and its publishing
-  service account in Play Console before the first automated upload.
+  submits an edit to the configured track. For a new Play Console app,
+  choose Android's `sign` mode to download the signed AAB for the first
+  release in Play Console. This mode reads the upload keystore and passwords
+  from Vault. It makes no Play Developer API calls and does not need the
+  publishing service account. Enroll in Play App Signing and upload the
+  signed AAB to Internal testing in Play Console. After that initial release,
+  configure the publishing service account and use `upload` for the next
+  version. [Google Play's Edits API prerequisites](https://developers.google.com/android-publisher/edits/).
 - **iOS and macOS** build archives on a GitHub-hosted Mac with Xcode 26.
   For uploads, assign the label in `SUNCOAST_APPLE_RUNNER_LABEL` to a Mac
   runner with Xcode 26, Python 3.10 or later, the Vault CLI, and Vault access.

@@ -69,7 +69,8 @@ upload check that the reviewed commit is still the head of `prod`. Preview
 Play uploads use a test track. Apple preview releases should use the preview
 App Store Connect record and TestFlight.
 
-- **Google Play** uses the Vault-capable PVE runner. Set
+- **Google Play** builds unsigned bundles on a GitHub-hosted Linux runner.
+  Signing and upload use the Vault-capable PVE runner. Set
   `SUNCOAST_PLAY_RUNNER_LABEL` to its existing label if it differs from
   `pve`. Install Java 17, Android SDK 36, Python 3.10 or later, OpenSSL,
   and the Vault CLI on that runner. The app's Gradle wrapper builds an

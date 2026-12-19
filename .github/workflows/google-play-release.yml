@@ -33,10 +33,16 @@ concurrency:
 jobs:
   play:
     if: github.ref == 'refs/heads/prod'
-    runs-on: [self-hosted, Linux, "${{ vars.SUNCOAST_PLAY_RUNNER_LABEL || 'pve' }}"]
+    runs-on: ${{ inputs.mode == 'build' && 'ubuntu-latest' || fromJSON(format('["self-hosted","Linux","{0}"]', vars.SUNCOAST_PLAY_RUNNER_LABEL || 'pve')) }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Set up Java for the unsigned bundle
+        if: inputs.mode == 'build'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: Build, sign, or upload the Google Play bundle
         id: release
         env:

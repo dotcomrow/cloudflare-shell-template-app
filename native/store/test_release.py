@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import google_play
 import release
@@ -38,8 +39,43 @@ class ReleaseTests(unittest.TestCase):
                   "track": "production", "bundle": "app/build/outputs/bundle/release/app-release.aab"}
         with patch.object(release, "run") as run:
             with self.assertRaisesRegex(ValueError, "valid Play track"):
-                release.android(target, "preview", "internal-preview", True, None, None)
+                release.android(target, "preview", "internal-preview", "upload", None, None)
             run.assert_not_called()
+
+    def test_android_sign_can_prepare_the_first_bundle_without_a_publisher(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "android").mkdir()
+            output = root / "artifacts"
+            output.mkdir()
+            target = {
+                "project": "android", "bundle": "app-release.aab", "module": ":app",
+                "package_id": "systems.suncoast.internal.preview", "track": "internal",
+                "key_alias": "upload",
+            }
+            bundle = root / "android/app-release.aab"
+            with ZipFile(bundle, "w") as fixture:
+                fixture.writestr("base/manifest/AndroidManifest.xml", "fixture")
+            values = {
+                "play-upload-keystore": b"a2V5c3RvcmU=",
+                "play-upload-store-password": b"store-password",
+                "play-upload-key-password": b"key-password",
+            }
+            with (
+                patch.object(release, "ROOT", root),
+                patch.object(release, "run") as run,
+                patch.object(release, "require_reviewed_revision") as require_reviewed,
+                patch.object(release, "vault_value", side_effect=lambda _, suffix: values[suffix]) as vault,
+                patch.object(release, "service_account_token") as token,
+                patch.object(release, "publish_bundle") as publish,
+            ):
+                release.android(target, "preview", "internal-preview", "sign", output, root)
+            require_reviewed.assert_called_once_with()
+            self.assertEqual(run.call_args_list[-1].args[0][0], "jarsigner")
+            self.assertEqual([call.args[1] for call in vault.call_args_list], list(values))
+            self.assertEqual(list(output.iterdir()), [output / "systems.suncoast.internal.preview.aab"])
+            token.assert_not_called()
+            publish.assert_not_called()
 
     def test_apple_upload_checks_archive_identity(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(release, "ROOT", Path(folder).resolve()):

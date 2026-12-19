@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from base64 import b64decode
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -54,7 +55,7 @@ def run(args, **options):
 
 
 def require_reviewed_revision():
-    # Recheck immediately before store submission in case prod advanced while building.
+    # Recheck before signing or submitting in case prod advanced while building.
     current = run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     remote = run(["git", "ls-remote", "--exit-code", "origin", "refs/heads/prod"],
                  cwd=ROOT, capture_output=True, text=True).stdout.split()
@@ -70,7 +71,7 @@ def vault_value(prefix, suffix):
     return result.stdout
 
 
-def android(target, release_channel, prefix, upload, output, scratch):
+def android(target, release_channel, prefix, mode, output, scratch):
     project = root_path(ROOT, target["project"])
     module = configured(target["module"], GRADLE_MODULE, "Gradle module")
     package = configured(target["package_id"], PRODUCT_ID, "Android package ID")
@@ -84,16 +85,15 @@ def android(target, release_channel, prefix, upload, output, scratch):
     run([str(project / "gradlew"), "--no-daemon", f"{module}:check", f"{module}:bundleRelease"], cwd=project)
     artifact = output / f"{package}.aab"
     shutil.copyfile(bundle, artifact)
-    if not upload:
+    if mode == "build":
         return
-
-    from base64 import b64decode
 
     with ZipFile(artifact) as package_file:
         if any(re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", name, re.IGNORECASE)
                for name in package_file.namelist()):
             raise ValueError("Use an unsigned Gradle release bundle for workflow signing")
 
+    require_reviewed_revision()
     key_store = scratch / "upload-keystore"
     key_store.write_bytes(b64decode(vault_value(prefix, "play-upload-keystore").strip(), validate=True))
     signing_environment = os.environ | {
@@ -103,6 +103,10 @@ def android(target, release_channel, prefix, upload, output, scratch):
     key_alias = configured(target["key_alias"], re.compile(r"[A-Za-z0-9._-]{1,80}"), "upload key alias")
     run(["jarsigner", "-keystore", str(key_store), "-storepass:env", "SUNCOAST_ANDROID_STORE_PASSWORD",
          "-keypass:env", "SUNCOAST_ANDROID_KEY_PASSWORD", str(artifact), key_alias], env=signing_environment)
+    if mode == "sign":
+        print(f"Signed the Android app bundle for {package}.")
+        return
+
     require_reviewed_revision()
     oauth = service_account_token(vault_value(prefix, "play-publisher-service-account"), scratch)
     version = publish_bundle(package, track, artifact, oauth)
@@ -170,11 +174,13 @@ def main():
     parser.add_argument("platform", choices=("android", "ios", "macos", "windows"))
     parser.add_argument("app")
     parser.add_argument("release_channel", choices=("preview", "production"))
-    parser.add_argument("mode", choices=("build", "upload"))
+    parser.add_argument("mode", choices=("build", "sign", "upload"))
     args = parser.parse_args()
+    if args.mode == "sign" and args.platform != "android":
+        parser.error("The sign mode is available for Android bundles")
     if args.mode == "upload" and args.platform == "windows":
         raise ValueError("Upload the packaged Windows app in Partner Center")
-    if args.mode == "upload":
+    if args.mode != "build":
         require_reviewed_revision()
 
     target = load_profile(args.app, args.release_channel, args.platform)
@@ -190,7 +196,7 @@ def main():
         output = scratch / "artifacts"
         output.mkdir()
         if args.platform == "android":
-            android(target, args.release_channel, prefix, upload, output, scratch)
+            android(target, args.release_channel, prefix, args.mode, output, scratch)
         elif args.platform in ("ios", "macos"):
             apple(args.platform, target, prefix, upload, output, scratch)
         else:

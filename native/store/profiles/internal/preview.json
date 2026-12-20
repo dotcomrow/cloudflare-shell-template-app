@@ -8,5 +8,15 @@
     "bundle": "app/build/outputs/bundle/release/app-release.aab",
     "track": "internal",
     "key_alias": "upload"
+  },
+  "ios": {
+    "project": "native/apple/ios/App.xcodeproj",
+    "scheme": "Suncoast",
+    "bundle_id": "systems.suncoast.internal.preview",
+    "display_name": "Suncoast Internal Preview",
+    "app_host": "internal-preview.suncoast.systems",
+    "gateway_host": "login-internal.suncoast.systems",
+    "gateway_app_slug": "internal-preview",
+    "version": "1.0.0"
   }
 }

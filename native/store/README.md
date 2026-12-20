@@ -12,13 +12,12 @@ managed app and release channel. Each profile selects the native projects and
 store identities for that app. Use separate store identities for preview and
 production whenever testers connect to a different app origin.
 
-The checked-in template supplies the notification reply libraries and release
-tooling. The profile points to your Gradle application, Xcode app target, or
-Windows packaging project. Those projects contain the app name, version,
+The checked-in template supplies the shared iOS app, notification reply libraries,
+and release tooling. The profile points to a Gradle application, Xcode target,
+or Windows packaging project. Those projects contain the app name, version,
 origin, icons, platform entitlements, and association settings. The app's
 Android project can include the shared [Android reply module](../android/README.md).
-The shared Apple reply package is under `native/apple` once the Apple action
-change is merged.
+The shared Apple reply package is under `native/apple`.
 
 Example of the profile shape. Replace these paths and identifiers with the
 managed app's actual project settings.
@@ -36,13 +35,14 @@ managed app's actual project settings.
     "key_alias": "upload"
   },
   "ios": {
-    "project": "apps/internal/apple/Internal.xcodeproj",
-    "scheme": "Internal-iOS",
+    "project": "native/apple/ios/App.xcodeproj",
+    "scheme": "Suncoast",
     "bundle_id": "systems.suncoast.internal.preview",
-    "team_id": "ABCDE12345",
-    "connect_key_id": "FGHIJ67890",
-    "connect_issuer_id": "f77cdbd8-851f-45de-9297-f6eb6083ae40",
-    "export_options": "apps/internal/apple/iOS-ExportOptions.plist"
+    "display_name": "Suncoast Internal Preview",
+    "app_host": "internal-preview.suncoast.systems",
+    "gateway_host": "login-internal.suncoast.systems",
+    "gateway_app_slug": "internal-preview",
+    "version": "1.0.0"
   },
   "macos": {
     "project": "apps/internal/apple/Internal.xcodeproj",
@@ -83,17 +83,71 @@ App Store Connect record and TestFlight.
   signed AAB to Internal testing in Play Console. After that initial release,
   configure the publishing service account and use `upload` for the next
   version. [Google Play's Edits API prerequisites](https://developers.google.com/android-publisher/edits/).
-- **iOS and macOS** build archives on a GitHub-hosted Mac with Xcode 26.
-  For uploads, assign the label in `SUNCOAST_APPLE_RUNNER_LABEL` to a Mac
-  runner with Xcode 26, Python 3.10 or later, the Vault CLI, and Vault access.
-  The default label is `vault`. Supply a shared Xcode scheme, an existing
-  App Store Connect app record, and that target's App Store export options.
-  The upload uses Xcode-managed or preinstalled distribution signing.
-  App Store Connect handles TestFlight distribution, review, and release.
+- **iOS** archives on a GitHub-hosted Mac with Xcode 26. The upload runner
+  signs and exports using the app profile and Vault-backed Apple Distribution
+  certificate and provisioning profile. See the [iOS setup](#ios-setup).
+- **macOS** builds on a GitHub-hosted Mac from the configured shared Xcode
+  scheme. A macOS upload needs a configured app record, signing setup,
+  and export options. The same Mac upload runner is used for both platforms.
 - **Windows** packages an opted-in Visual Studio project on a Windows
   runner. Download the Store package and use the matching Partner Center
   record for submission. Microsoft signs the package during Store
   submission.
+
+## iOS setup
+
+The checked-in profiles build iPhone and iPad apps with a minimum of iOS 17.4.
+They package the native app, launch screen, icon, navigation controls, and
+connection recovery. The shell serves the live UI and data from the selected
+hostname. Sign-in uses Apple's system browser session and the existing Suncoast
+gateway, then resumes in the app using the existing shell callback.
+
+| Workflow app | Preview bundle ID | Production bundle ID |
+| --- | --- | --- |
+| `internal` | `systems.suncoast.internal.preview` | `systems.suncoast.internal` |
+| `www` | `systems.suncoast.www.preview` | `systems.suncoast.www` |
+| `research` (Signal) | `systems.suncoast.signal.preview` | `systems.suncoast.signal` |
+
+Repeat these steps for each app and channel that will ship. Start with
+Internal Preview and use internal TestFlight testing for the first build.
+
+1. Sign in to [Apple Developer](https://developer.apple.com/account/) and
+   [App Store Connect](https://appstoreconnect.apple.com/). Confirm the
+   membership is active and accept any agreement Apple presents.
+2. Register an explicit App ID with the profile's bundle ID and enable
+   **Associated Domains**. [Register an App ID](https://developer.apple.com/help/account/identifiers/register-an-app-id/).
+3. Create the iOS app record in App Store Connect with that App ID. Use a
+   unique SKU such as the bundle ID. [Add a new app](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/).
+4. Create or reuse an Apple Distribution certificate, export its certificate
+   and private key as a password-protected PKCS#12 file, and create an
+   **App Store Connect** provisioning profile for that certificate and
+   App ID. [Create the provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/).
+5. Create a team App Store Connect API key with the Developer role for
+   binary uploads. Record its Key ID and Issuer ID and save the `.p8` file.
+   Team keys apply across apps in the team. [App Store Connect API setup](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/).
+6. Store the values in Vault using the names below. Register a Mac runner
+   with the repository and give it the `vault` label or set the repository
+   variable `SUNCOAST_APPLE_RUNNER_LABEL` to its dedicated label. It needs
+   Xcode 26 selected, Python 3.10 or later, the Vault CLI, access to Apple and
+   GitHub, and approved Vault authentication scoped to the signing and
+   upload entries it needs.
+7. After deploying the shared shell, publish the Apple association in
+   Directus and verify it on the profile's app hostname. The exact record
+   format is in the [shell README](../../README.md#apple-associated-domains).
+8. Run **Apple App Store build and upload** from `prod` with platform
+   `ios`, the intended app and channel, and `mode=build`. Inspect the
+   unsigned archive. Then choose `mode=upload` to sign a new archive and
+   upload it to the matching App Store Connect record. The workflow uses
+   the configured version and a build number derived from the workflow run
+   and attempt.
+9. Check that Apple processes the build, enable it for internal testers
+   in TestFlight, and verify sign-in, navigation, and the app's mobile
+   workflow on an actual device. Complete the required app metadata,
+   privacy details, screenshots, export-compliance answers, reviewer access,
+   and relevant login and billing policy review before submitting a production
+   build for App Review. The workflow uploads the binary. App Review and
+   customer release are explicit steps in App Store Connect.
+   [App Store Connect workflow](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-workflow/).
 
 ## Vault values
 
@@ -107,11 +161,18 @@ under `secret/data/` and has a single `value` field. Replace
 | `-play-upload-store-password` | Keystore password |
 | `-play-upload-key-password` | Upload key password |
 | `-play-publisher-service-account` | Google Play publishing service-account JSON |
-| `-apple-connect-private-key` | App Store Connect API key PEM |
+| `-apple-team-id` | Apple Developer Team ID |
+| `-apple-connect-key-id` | App Store Connect API Key ID |
+| `-apple-connect-issuer-id` | App Store Connect API Issuer ID |
+| `-apple-connect-private-key` | Contents of the App Store Connect `.p8` API key |
+| `-apple-distribution-p12` | Base64 PKCS#12 distribution certificate and private key |
+| `-apple-distribution-password` | Distribution PKCS#12 export password |
+| `-apple-provisioning-profile` | Base64 App Store Connect `.mobileprovision` file |
 
 Keep the upload key and store credentials in the approved persistent secret
 backing store. Allow the upload runner to read only the entries for its
 assigned app and channel. The Apple upload key is separate from the APNs key
-that sends notifications. The Apple key needs permission to upload the build
-and use the signing setup for that app. Pull request checks exercise the release tooling with fixtures and use no
-store credentials.
+that sends notifications. For Internal Preview, the first Apple path is
+`secret/data/internal-preview-apple-team-id`. Use the same prefix for
+the remaining Apple values. Pull request checks build unsigned archives
+and use no store credentials.

@@ -46,6 +46,28 @@ certificates. The response is generated from the published item for the exact
 hostname, site, and channel. An unconfigured hostname returns `[]`. An invalid
 item or an upstream failure returns HTTP 503 with no associations.
 
+### Apple Associated Domains
+
+The iOS app uses an HTTPS callback for the system sign-in session. In Directus
+Content Items (`cms_content_items`), create a published item with content key
+`apple-app-site-association:<hostname>`, the app shell's site key and release
+channel, and translation turned off. Set Content JSON to the Apple Team ID and
+bundle ID for the exact app and channel. For Internal Preview the key is
+`apple-app-site-association:internal-preview.suncoast.systems`, site key
+`internal`, channel `preview`.
+
+```json
+{
+  "apps": ["ABCDE12345.systems.suncoast.internal.preview"]
+}
+```
+
+The shell serves the validated identifiers as `webcredentials.apps` at
+`/.well-known/apple-app-site-association`. A host without a published record
+returns HTTP 404. Verify the exact hostname gives HTTP 200 with JSON and no
+redirect before testing a signed app. Apple can take time to fetch changes
+through its associated domains CDN. See the [iOS release guide](native/store/README.md#ios-setup).
+
 ### ShellRuntimeV1 compatibility facade
 
 Every browser-mounted CMS module receives a `contractRuntime` field implementing `ShellRuntimeV1` from `@dotcomrow/shell-contract`. Privileged capabilities and authentication are available only through this facade; raw credentials are not exposed through DOM attributes, browser globals, events, or the legacy mount environment.

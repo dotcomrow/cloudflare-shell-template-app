@@ -3,6 +3,7 @@ name: Store template checks
 on:
   pull_request:
     paths:
+      - "native/apple/ios/**"
       - "native/android/**"
       - "native/store/**"
       - ".github/workflows/*store*.yml"
@@ -10,6 +11,7 @@ on:
   push:
     branches: [prod]
     paths:
+      - "native/apple/ios/**"
       - "native/android/**"
       - "native/store/**"
 
@@ -46,3 +48,34 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
       - name: Run store tooling tests
         run: python3 -m unittest discover -s native/store -p 'test_*.py'
+
+  ios:
+    name: iOS archive (${{ matrix.app }}/${{ matrix.channel }})
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [internal, www, research]
+        channel: [preview, production]
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Test native sign-in URL validation
+        if: matrix.app == 'internal' && matrix.channel == 'preview'
+        run: |
+          swiftc native/apple/ios/Sources/NativeNavigation.swift native/apple/ios/Tests/main.swift -o "$RUNNER_TEMP/ios-navigation-tests"
+          "$RUNNER_TEMP/ios-navigation-tests"
+      - name: Build and verify the unsigned iOS archive
+        env:
+          APP: ${{ matrix.app }}
+          CHANNEL: ${{ matrix.channel }}
+        run: python3 native/store/release.py ios "$APP" "$CHANNEL" build
+        id: archive
+      - name: Retain the Internal Preview archive
+        if: matrix.app == 'internal' && matrix.channel == 'preview'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: internal-preview-unsigned-ios
+          path: ${{ steps.archive.outputs.artifacts }}
+          if-no-files-found: error
+          retention-days: 7

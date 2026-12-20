@@ -97,6 +97,74 @@ class ReleaseTests(unittest.TestCase):
                     release.apple("ios", target, "internal-preview", True, scratch, scratch)
                 self.assertEqual(run.call_count, 1)
 
+    def test_ios_profiles_use_separate_app_identities(self):
+        ids = set()
+        for app in ("internal", "www", "research"):
+            preview = release.load_profile(app, "preview", "ios")
+            production = release.load_profile(app, "production", "ios")
+            for key in ("bundle_id", "app_host", "gateway_app_slug"):
+                self.assertNotEqual(preview[key], production[key])
+            for profile in (preview, production):
+                self.assertNotIn(profile["bundle_id"], ids)
+                ids.add(profile["bundle_id"])
+                self.assertTrue((release.ROOT / profile["project"]).is_dir())
+
+    def test_ios_archive_validates_the_host_and_does_not_read_vault_for_unsigned_builds(self):
+        target = release.load_profile("internal", "preview", "ios")
+        with tempfile.TemporaryDirectory() as folder:
+            scratch = Path(folder)
+
+            def fake_run(args, **_kwargs):
+                if args == ["xcodebuild", "-version"]:
+                    return SimpleNamespace(stdout="Xcode 26.3\nBuild version 17C42\n")
+                if "archive" in args:
+                    self.assertIn("CODE_SIGNING_ALLOWED=NO", args)
+                    self.assertIn("CURRENT_PROJECT_VERSION=1.42.1", args)
+                    archive = scratch / "store.xcarchive"
+                    app = archive / "Products/Applications/Suncoast.app"
+                    app.mkdir(parents=True, exist_ok=True)
+                    (archive / "Info.plist").write_bytes(plistlib.dumps({
+                        "ApplicationProperties": {
+                            "CFBundleIdentifier": target["bundle_id"],
+                            "ApplicationPath": "Applications/Suncoast.app",
+                        }
+                    }))
+                    (app / "Info.plist").write_bytes(plistlib.dumps({"SuncoastAppHost": archived_host}))
+
+            with (
+                patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ATTEMPT": "1"}),
+                patch.object(release, "run", side_effect=fake_run) as run,
+                patch.object(release, "vault_value") as vault,
+            ):
+                archived_host = "internal.suncoast.systems"
+                with self.assertRaisesRegex(ValueError, "archived app hostname differs"):
+                    release.ios(target, "internal-preview", False, scratch, scratch)
+                self.assertEqual(run.call_count, 2)
+                archived_host = target["app_host"]
+                release.ios(target, "internal-preview", False, scratch, scratch)
+                self.assertEqual(run.call_args.args[0][0], "ditto")
+                vault.assert_not_called()
+
+    def test_ios_signing_requires_the_exact_associated_distribution_app(self):
+        profile_id = "2dde079a-49ba-4d55-9477-0f413096adb7"
+        team = "ABCDE12345"
+        bundle = "systems.suncoast.internal.preview"
+        host = "internal-preview.suncoast.systems"
+        valid = {
+            "UUID": profile_id,
+            "TeamIdentifier": [team],
+            "Entitlements": {
+                "application-identifier": f"{team}.{bundle}",
+                "get-task-allow": False,
+                "com.apple.developer.associated-domains": [f"webcredentials:{host}"],
+            },
+        }
+        self.assertEqual(release.validate_ios_profile(valid, team, bundle, host), profile_id)
+        with self.assertRaisesRegex(ValueError, "App Store provisioning profile"):
+            release.validate_ios_profile(valid | {"ProvisionedDevices": ["fixture"]}, team, bundle, host)
+        with self.assertRaisesRegex(ValueError, "App Store provisioning profile"):
+            release.validate_ios_profile(valid, team, "systems.suncoast.internal", host)
+
     def test_play_commits_its_new_edit_to_the_selected_track(self):
         with tempfile.TemporaryDirectory() as folder:
             bundle = Path(folder) / "test.aab"

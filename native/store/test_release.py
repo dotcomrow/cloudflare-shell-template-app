@@ -130,6 +130,8 @@ class ReleaseTests(unittest.TestCase):
                         }
                     }))
                     (app / "Info.plist").write_bytes(plistlib.dumps({"SuncoastAppHost": archived_host}))
+                    return SimpleNamespace(stdout="")
+                return SimpleNamespace(stdout="")
 
             with (
                 patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ATTEMPT": "1"}),

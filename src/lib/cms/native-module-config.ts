@@ -33,7 +33,20 @@ export async function nativeModuleResponse(
         ...(module.enabled === false ? { enabled: false } : {}),
       }];
     });
-    return Response.json({ version: 1, modules }, { headers });
+    const imageEntries = Object.entries(object(config.images) ?? {});
+    const images = Object.fromEntries(imageEntries.slice(0, 50).flatMap(([slot, value]) => {
+      const image = object(value);
+      if (!image || !/^[a-z][a-z0-9-]{0,47}$/.test(slot) ||
+          typeof image.file_id !== "string" ||
+          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(image.file_id) ||
+          typeof image.alt !== "string" || image.alt.length > 160) return [];
+      return [[slot, { file_id: image.file_id.toLowerCase(), alt: image.alt.trim() }]];
+    }));
+    return Response.json({
+      version: 1,
+      modules,
+      ...(Object.keys(images).length ? { images } : {}),
+    }, { headers });
   } catch {
     return Response.json({}, { status: 503, headers });
   }

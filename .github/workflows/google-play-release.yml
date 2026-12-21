@@ -70,6 +70,12 @@ jobs:
     if: github.ref == 'refs/heads/prod' && inputs.mode != 'build'
     runs-on: ${{ fromJSON(format('["self-hosted","Linux","{0}"]', vars.SUNCOAST_PLAY_RUNNER_LABEL || 'pve')) }}
     timeout-minutes: 15
+    environment: ${{ format('google-play-{0}-{1}', inputs.release_channel, inputs.mode) }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PLAY_VAULT_ROLE: ${{ format('google-play-{0}-{1}', inputs.release_channel, inputs.mode) }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
       - name: Download this run's unsigned bundle
@@ -121,14 +127,34 @@ jobs:
           printf 'Vault responded through the existing runner endpoint.\n'
           printf '%s\n' "$vault_dir" >> "$GITHUB_PATH"
           printf 'VAULT_ADDR=%s\n' "$VAULT_ADDR" >> "$GITHUB_ENV"
+      - name: Authenticate to Vault for this release
+        id: vault
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc
+        with:
+          url: ${{ env.VAULT_ADDR }}
+          path: jwt-github-google-play
+          method: jwt
+          role: ${{ env.PLAY_VAULT_ROLE }}
+          jwtGithubAudience: vault-${{ env.PLAY_VAULT_ROLE }}
+          outputToken: true
+          exportEnv: false
       - name: Sign or upload the Google Play bundle
         id: release
         env:
           APP: ${{ inputs.app }}
           CHANNEL: ${{ inputs.release_channel }}
           MODE: ${{ inputs.mode }}
+          VAULT_TOKEN: ${{ steps.vault.outputs.vault_token }}
           UNSIGNED_DIR: ${{ runner.temp }}/android-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
         run: python3 native/store/release.py android "$APP" "$CHANNEL" "$MODE" --unsigned-bundle-dir "$UNSIGNED_DIR"
+      - name: Revoke the release Vault token
+        if: ${{ always() && steps.vault.outcome == 'success' }}
+        env:
+          VAULT_TOKEN: ${{ steps.vault.outputs.vault_token }}
+        run: |
+          if ! vault token revoke -self >/dev/null 2>&1; then
+            echo 'The short-lived Vault token could not be revoked and will expire automatically.'
+          fi
       - name: Retain the signed app bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -81,12 +81,18 @@ a web build, unsigned Android bundle, iOS simulator build, macOS debug app,
 and a Windows release executable with its dependencies. Use the appropriate
 store workflow for signing and publication.
 
-The managed Internal Preview deployment runs `npm run cf:stage-flutter-web`
-after the regular shell build. This builds the same Flutter source used by the
-installed clients and stages it at `/flutter/` on Internal Preview. The route
-also receives the Google callback and validates the state saved in the current
-browser tab. It uses the existing same-origin GraphQL WebSocket proxy. The
-regular Internal browser app continues to serve the root route.
+For a managed browser deployment, add `"web": {"client": "flutter"}` to the
+app's `native/store/profiles/<app>/<channel>.json` profile. The existing
+`flutter` section supplies the compiled module family and display name. The
+deploy executor supplies the app origin, gateway origin, and gateway app slug
+from the app's deployment configuration. Preview and production profiles
+opt in independently. Internal Preview is the first enabled profile.
+
+The shared deployment builds Flutter after OpenNext and serves it at
+`/flutter/` on the configured app origin using the existing same-origin
+GraphQL WebSocket proxy. That path receives the Google callback and validates
+the state saved in the current browser tab. The original browser app keeps
+its root route during migration.
 
 The Google Play workflow's `managed` client reads the reviewed
 `native/store/profiles/<app>/<channel>.json` profile. To opt in a migrated

@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+dart_defines=$(node scripts/flutter-web-profile.mjs)
+if [[ -z "$dart_defines" ]]; then
+  exit 0
+fi
+defines=()
+while IFS= read -r definition; do
+  defines+=("--dart-define=$definition")
+done <<< "$dart_defines"
+
 revision=493b58a7f990b9f69491a0116208c713946ece77
 tag=refs/tags/3.50.3
 scratch=$(mktemp -d)
@@ -30,7 +39,8 @@ fi
 (
   cd native/flutter
   "$flutter_bin" pub get --enforce-lockfile
-  "$flutter_bin" build web --no-pub --no-web-resources-cdn --base-href /flutter/ --output "$scratch/web"
+  "$flutter_bin" build web --no-pub --no-web-resources-cdn --base-href /flutter/ \
+    --output "$scratch/web" "${defines[@]}"
 )
 
 test -s "$scratch/web/index.html"

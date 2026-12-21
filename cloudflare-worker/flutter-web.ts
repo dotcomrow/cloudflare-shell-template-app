@@ -1,29 +1,40 @@
-const PREVIEW_HOST = "internal-preview.suncoast.systems";
 const FLUTTER_PATH = "/flutter/";
 
-const flutterCsp = [
-  "default-src 'none'",
-  "base-uri 'self'",
-  "script-src 'self' 'wasm-unsafe-eval'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' https://fonts.gstatic.com",
-  "connect-src 'self' https://login-internal.suncoast.systems wss://internal-preview.suncoast.systems https://fonts.gstatic.com",
-  "worker-src 'self' blob:",
-  "manifest-src 'self'",
-  "frame-ancestors 'none'",
-  "form-action 'none'",
-  "require-trusted-types-for 'script'",
-  "trusted-types flutter-js",
-].join("; ");
+function flutterCsp(app: URL, gateway: URL): string {
+  return [
+    "default-src 'none'",
+    "base-uri 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' https://fonts.gstatic.com",
+    `connect-src 'self' ${gateway.origin} wss://${app.host} https://fonts.gstatic.com`,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types flutter-js",
+  ].join("; ");
+}
 
 export async function serveFlutterWeb(
   request: Request,
   assets: { fetch(request: Request): Promise<Response> },
+  appOrigin: string | undefined,
+  gatewayOrigin: string | undefined,
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  if (url.hostname !== PREVIEW_HOST || (url.pathname !== "/flutter" && !url.pathname.startsWith(FLUTTER_PATH))) {
+  if (!appOrigin || (url.pathname !== "/flutter" && !url.pathname.startsWith(FLUTTER_PATH))) {
     return null;
+  }
+  const app = URL.parse(appOrigin);
+  const gateway = gatewayOrigin ? URL.parse(gatewayOrigin) : null;
+  if (app?.protocol !== "https:" || gateway?.protocol !== "https:") {
+    return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+  if (url.origin !== app.origin) {
+    return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -47,7 +58,7 @@ export async function serveFlutterWeb(
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Robots-Tag", "noindex");
   if (headers.get("content-type")?.includes("text/html") || url.pathname === FLUTTER_PATH) {
-    headers.set("Content-Security-Policy", flutterCsp);
+    headers.set("Content-Security-Policy", flutterCsp(app, gateway));
     headers.set("Cache-Control", "no-store");
   } else {
     headers.set("Cache-Control", "no-cache");

@@ -20,6 +20,9 @@
     "gateway_app_slug": "internal-preview",
     "version": "1.0.0"
   },
+  "web": {
+    "client": "flutter"
+  },
   "flutter": {
     "module_family": "internal",
     "display_name": "Suncoast Internal Preview",

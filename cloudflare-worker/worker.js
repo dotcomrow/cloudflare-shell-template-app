@@ -12,7 +12,7 @@ const shellWorker = {
   ...openNextWorker,
 
   async fetch(request, env, ctx) {
-    const flutterResponse = await serveFlutterWeb(request, env.ASSETS);
+    const flutterResponse = await serveFlutterWeb(request, env.ASSETS, env.FLUTTER_WEB_ORIGIN, env.APP_AUTH_GATEWAY_URL);
     if (flutterResponse) return flutterResponse;
 
     const websocketResponse = await proxyGraphqlWebSocketUpgrade(request, env);

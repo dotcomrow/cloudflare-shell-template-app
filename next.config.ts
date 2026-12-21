@@ -51,8 +51,8 @@ export default withPWAInit({
     runtimeCaching: [
       {
         // Flutter browser assets use stable names and must stay in sync on rollout.
-        urlPattern: ({ sameOrigin, url: { hostname, pathname } }) =>
-          sameOrigin && hostname === "internal-preview.suncoast.systems" &&
+        urlPattern: ({ sameOrigin, url: { pathname } }) =>
+          sameOrigin &&
           (pathname === "/flutter" || pathname.startsWith("/flutter/")),
         handler: "NetworkOnly",
         method: "GET",

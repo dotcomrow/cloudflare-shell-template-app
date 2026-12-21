@@ -1,21 +1,19 @@
-FROM eclipse-temurin:17-jdk-jammy@sha256:163b4478e9f04b27dfa6e0c598fe27727b7bf79b75acd2638cff9d264c258735
+FROM scratch AS android-tools
+ADD --checksum=sha256:4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583 \
+    https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip /android-tools.zip
+
+FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131cd06565857761a6485c59066c4
 
 ENV ANDROID_HOME=/opt/android-sdk
 ENV PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${PATH}"
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl unzip \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN set -eu; \
-    curl --fail --silent --show-error --location --retry 3 \
-      https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
-      -o /tmp/android-tools.zip; \
-    echo '4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  /tmp/android-tools.zip' | sha256sum -c -; \
-    mkdir -p "${ANDROID_HOME}/cmdline-tools"; \
-    unzip -q /tmp/android-tools.zip -d /tmp/android-tools; \
+RUN --mount=type=bind,from=android-tools,source=/android-tools.zip,target=/tmp/android-tools.zip \
+    set -eu; \
+    mkdir -p /tmp/android-tools "${ANDROID_HOME}/cmdline-tools"; \
+    (cd /tmp/android-tools && jar --extract --file /tmp/android-tools.zip); \
     mv /tmp/android-tools/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest"; \
-    rm -rf /tmp/android-tools /tmp/android-tools.zip; \
+    chmod +x "${ANDROID_HOME}"/cmdline-tools/latest/bin/*; \
+    rm -rf /tmp/android-tools; \
     yes | sdkmanager --licenses >/dev/null; \
     sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0'
 

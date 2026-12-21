@@ -1,0 +1,31 @@
+name: preview
+description: Suncoast shared native shell pilot for Internal Preview.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_web_auth_2: 6.1.0
+  material_ui: ^1.1.0
+
+# The native client uses the OS authentication surface exclusively.
+dependency_overrides:
+  flutter_web_auth_2_desktop_webview:
+    git:
+      url: https://github.com/ThexXTURBOXx/flutter_web_auth_2
+      ref: 803e2a5fd6e9cea3f8e73f8b85be7d96dbded588
+      path: flutter_web_auth_2_desktop_webview_stub
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - config/internal-preview.json

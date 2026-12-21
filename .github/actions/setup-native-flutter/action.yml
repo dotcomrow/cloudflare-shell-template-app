@@ -1,0 +1,31 @@
+name: Set up the native Flutter SDK
+description: Install the reviewed Flutter SDK revision on a build runner
+runs:
+  using: composite
+  steps:
+    - name: Install Flutter 3.50.3
+      shell: python
+      run: |
+        import os
+        import subprocess
+        from pathlib import Path
+
+        version = "3.50.3"
+        tag = f"refs/tags/{version}"
+        revision = "493b58a7f990b9f69491a0116208c713946ece77"
+        sdk = Path(os.environ["RUNNER_TEMP"]) / "suncoast-flutter-sdk"
+        sdk.mkdir()
+        subprocess.run(["git", "init", "--quiet", sdk], check=True)
+        subprocess.run(
+            ["git", "-C", sdk, "fetch", "--depth=1",
+             "https://github.com/flutter/flutter.git", f"{tag}:{tag}"],
+            check=True,
+        )
+        actual = subprocess.check_output(
+            ["git", "-C", sdk, "rev-parse", f"{tag}^{{commit}}"], text=True
+        ).strip()
+        if actual != revision:
+            raise SystemExit(f"Unexpected Flutter revision: {actual}")
+        subprocess.run(["git", "-C", sdk, "checkout", "--detach", revision], check=True)
+        with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as output:
+            output.write(str(sdk / "bin") + "\n")

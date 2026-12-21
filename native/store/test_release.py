@@ -1,6 +1,7 @@
 import json
 import os
 import plistlib
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,15 +46,12 @@ class ReleaseTests(unittest.TestCase):
     def test_android_sign_can_prepare_the_first_bundle_without_a_publisher(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
-            (root / "android").mkdir()
+            unsigned = root / "unsigned"
+            unsigned.mkdir()
             output = root / "artifacts"
             output.mkdir()
-            target = {
-                "project": "android", "bundle": "app-release.aab", "module": ":app",
-                "package_id": "systems.suncoast.internal.preview", "track": "internal",
-                "key_alias": "upload",
-            }
-            bundle = root / "android/app-release.aab"
+            target = {"package_id": "systems.suncoast.internal.preview", "track": "internal", "key_alias": "upload"}
+            bundle = unsigned / "systems.suncoast.internal.preview.aab"
             with ZipFile(bundle, "w") as fixture:
                 fixture.writestr("base/manifest/AndroidManifest.xml", "fixture")
             values = {
@@ -61,35 +59,39 @@ class ReleaseTests(unittest.TestCase):
                 "play-upload-store-password": b"store-password",
                 "play-upload-key-password": b"key-password",
             }
-            image = "sha256:" + "a" * 64
-
-            def docker_command(args, **_kwargs):
-                if args[:2] == ["docker", "build"]:
-                    Path(args[args.index("--iidfile") + 1]).write_text(image + "\n")
-
             with (
-                patch.object(release, "ROOT", root),
-                patch.object(release, "run", side_effect=docker_command) as run,
+                patch.object(release, "run") as run,
                 patch.object(release, "require_reviewed_revision") as require_reviewed,
                 patch.object(release, "vault_value", side_effect=lambda _, suffix: values[suffix]) as vault,
                 patch.object(release, "service_account_token") as token,
                 patch.object(release, "publish_bundle") as publish,
+                patch.dict(os.environ, {"VAULT_TOKEN": "fixture"}),
             ):
-                release.android(target, "preview", "internal-preview", "sign", output, root)
+                release.android(target, "preview", "native-store-preview", "sign", output, root,
+                                unsigned_bundle_dir=unsigned)
             require_reviewed.assert_called_once_with()
-            _, build, sign = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(build[:2], ["docker", "run"])
-            self.assertEqual(build[-5:], [image, "./gradlew", "--no-daemon", ":app:check", ":app:bundleRelease"])
-            self.assertNotIn("signing", " ".join(build))
-            self.assertIn("--network", sign)
-            self.assertEqual(sign[sign.index("--network") + 1], "none")
-            self.assertEqual(sign[sign.index(image) + 1], "jarsigner")
-            self.assertNotIn("store-password", sign)
-            self.assertEqual((root / "android-signing/keystore").read_bytes(), b"keystore")
+            self.assertEqual(run.call_args.args[0][0], "jarsigner")
+            self.assertNotIn("VAULT_TOKEN", run.call_args.kwargs["env"])
             self.assertEqual([call.args[1] for call in vault.call_args_list], list(values))
             self.assertEqual(list(output.iterdir()), [output / "systems.suncoast.internal.preview.aab"])
+            self.assertEqual((root / "android-signing/keystore").read_bytes(), b"keystore")
             token.assert_not_called()
             publish.assert_not_called()
+
+    def test_missing_android_input_stops_before_reading_vault(self):
+        target = {"package_id": "systems.suncoast.internal.preview", "track": "internal"}
+        with tempfile.TemporaryDirectory() as folder, patch.object(release, "vault_value") as vault:
+            with self.assertRaisesRegex(ValueError, "Provide the unsigned bundle directory"):
+                release.android(target, "preview", "native-store-preview", "sign", Path(folder), Path(folder))
+            vault.assert_not_called()
+
+    def test_vault_read_error_reports_status_without_logging_the_response(self):
+        error = subprocess.CalledProcessError(2, ["vault"], output=b"",
+                                              stderr=b"Code: 403. Errors:\nfixture-sensitive-response")
+        with patch.object(release, "run", side_effect=error):
+            with self.assertRaisesRegex(ValueError, r"native-store-preview-play-upload-keystore \(HTTP 403\)") as ctx:
+                release.vault_value("native-store-preview", "play-upload-keystore")
+        self.assertNotIn("fixture-sensitive-response", str(ctx.exception))
 
     def test_apple_upload_checks_archive_identity(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(release, "ROOT", Path(folder).resolve()):

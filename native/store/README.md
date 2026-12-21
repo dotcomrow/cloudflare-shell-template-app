@@ -69,18 +69,16 @@ upload check that the reviewed commit is still the head of `prod`. Preview
 Play uploads use a test track. Apple preview releases should use the preview
 App Store Connect record and TestFlight.
 
-- **Google Play** builds unsigned bundles on a GitHub-hosted Linux runner.
-  Signing and upload use the Vault-capable PVE runner. Set
-  `SUNCOAST_PLAY_RUNNER_LABEL` to its existing label if it differs from
-  `pve`. The Linux x64 runner needs Docker, Python 3.10 or later, curl and
-  its existing Vault access. The job downloads and verifies a pinned Vault
-  CLI in the runner's temporary directory. It uses the runner's `VAULT_ADDR`
-  when set, or the existing loopback tunnel by default. Automated uploads
-  also need OpenSSL on the runner. The shared `android-image/Dockerfile` provides Java 17 and Android
-  SDK 36. The workflow builds the image from the reviewed checkout and runs
-  Gradle without signing credentials. It reads the signing inputs from Vault
-  on the runner and uses a separate network-disabled container to sign the
-  bundle. Upload mode then submits an edit to the configured track. For a new Play Console app,
+- **Google Play** compiles unsigned bundles in the shared Android Docker
+  image on a GitHub-hosted Linux runner. Sign and upload jobs download the
+  unsigned artifact from the same workflow run. They execute on the
+  Vault-capable Linux x64 PVE runner. Set `SUNCOAST_PLAY_RUNNER_LABEL` if
+  the runner label differs from `pve`. The signing job downloads and
+  verifies Java 17 and the Vault CLI into the runner's temporary directory.
+  It uses the runner's `VAULT_ADDR` when set, or the existing loopback
+  tunnel by default. Automated uploads also need OpenSSL on the runner.
+  Upload mode submits an edit to the configured track.
+  For a new Play Console app,
   choose Android's `sign` mode to download the signed AAB for the first
   release in Play Console. This mode reads the upload keystore and passwords
   from Vault. It makes no Play Developer API calls and does not need the

@@ -1,10 +1,13 @@
 """Build the configured native project and optionally submit it to its store."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import plistlib
 import re
+import secrets
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +23,7 @@ PRODUCT_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+")
 GRADLE_MODULE = re.compile(r"(?::[A-Za-z][A-Za-z0-9_-]*)+")
 APPLE_KEY_ID = re.compile(r"[A-Z0-9]{10}")
 UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+APPLE_HOST = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+")
 PLAY_TRACKS = ("internal", "alpha", "beta", "production")
 
 
@@ -113,6 +117,147 @@ def android(target, release_channel, prefix, mode, output, scratch):
     print(f"Submitted Android version code {version} to Google Play track {track}.")
 
 
+def ios_build_settings(target):
+    app_host = configured(target["app_host"], APPLE_HOST, "app hostname")
+    gateway_host = configured(target["gateway_host"], APPLE_HOST, "gateway hostname")
+    app_slug = configured(target["gateway_app_slug"], SLUG, "gateway app slug")
+    name = configured(target["display_name"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}"), "app name")
+    version = configured(target["version"], re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"), "app version")
+    run_number = int(configured(os.environ["GITHUB_RUN_NUMBER"], re.compile(r"[0-9]{1,6}"), "workflow run number"))
+    attempt = int(configured(os.environ["GITHUB_RUN_ATTEMPT"], re.compile(r"[1-9][0-9]?"), "workflow run attempt"))
+    return [
+        f"SUNCOAST_APP_HOST={app_host}", f"SUNCOAST_GATEWAY_HOST={gateway_host}",
+        f"SUNCOAST_APP_SLUG={app_slug}", f"SUNCOAST_APP_NAME={name}", f"MARKETING_VERSION={version}",
+        f"CURRENT_PROJECT_VERSION={1 + run_number // 100}.{run_number % 100}.{attempt}",
+    ]
+
+
+def validate_ios_profile(profile, team_id, bundle_id, host):
+    entitlements = profile.get("Entitlements", {})
+    domains = entitlements.get("com.apple.developer.associated-domains", [])
+    if (profile.get("TeamIdentifier") != [team_id]
+            or entitlements.get("application-identifier") != f"{team_id}.{bundle_id}"
+            or entitlements.get("get-task-allow") is not False
+            or "ProvisionedDevices" in profile or profile.get("ProvisionsAllDevices", False)
+            or not isinstance(domains, list) or ("*" not in domains and f"webcredentials:{host}" not in domains)):
+        raise ValueError("Use an App Store provisioning profile for this team and bundle with Associated Domains")
+    return configured(profile.get("UUID"), UUID, "provisioning profile UUID")
+
+
+@contextmanager
+def ios_signing(prefix, target, bundle_id, scratch):
+    # A Mac can run several runner services. Serialize changes to the
+    # runner user's keychain search list and provisioning profile directory.
+    from fcntl import flock, LOCK_EX
+
+    team_id = configured(vault_value(prefix, "apple-team-id").decode().strip(), APPLE_KEY_ID, "Apple Team ID")
+    profile_bytes = b64decode(vault_value(prefix, "apple-provisioning-profile").strip(), validate=True)
+    profile_file = scratch / "app.mobileprovision"
+    profile_file.write_bytes(profile_bytes)
+    decoded = run(["security", "cms", "-D", "-i", str(profile_file)], capture_output=True).stdout
+    uuid = validate_ios_profile(plistlib.loads(decoded), team_id, bundle_id, target["app_host"])
+
+    certificate = scratch / "distribution.p12"
+    certificate.write_bytes(b64decode(vault_value(prefix, "apple-distribution-p12").strip(), validate=True))
+    certificate_password = vault_value(prefix, "apple-distribution-password").decode().rstrip("\n")
+    keychain_password = secrets.token_urlsafe(24)
+    keychain = str(scratch / "signing.keychain-db")
+    profiles = Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+    profiles.mkdir(parents=True, exist_ok=True)
+    installed = profiles / f"{uuid}.mobileprovision"
+
+    with (profiles / ".suncoast-store.lock").open("a") as lock:
+        flock(lock, LOCK_EX)
+        search_list = shlex.split(run(["security", "list-keychains", "-d", "user"],
+                                      capture_output=True, text=True).stdout)
+        created = False
+        added_profile = False
+        try:
+            run(["security", "create-keychain", "-p", keychain_password, keychain], capture_output=True)
+            created = True
+            run(["security", "unlock-keychain", "-p", keychain_password, keychain], capture_output=True)
+            run(["security", "import", str(certificate), "-k", keychain, "-P", certificate_password,
+                 "-T", "/usr/bin/codesign"], capture_output=True)
+            run(["security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s",
+                 "-k", keychain_password, keychain], capture_output=True)
+            run(["security", "list-keychains", "-d", "user", "-s", keychain, *search_list])
+            if installed.exists():
+                if installed.read_bytes() != profile_bytes:
+                    raise ValueError("A different provisioning profile is already installed with this UUID")
+            else:
+                with installed.open("xb") as profile_output:
+                    added_profile = True
+                    profile_output.write(profile_bytes)
+            yield team_id, uuid
+        finally:
+            try:
+                if added_profile:
+                    installed.unlink(missing_ok=True)
+            finally:
+                if created:
+                    try:
+                        run(["security", "list-keychains", "-d", "user", "-s", *search_list])
+                    finally:
+                        run(["security", "delete-keychain", keychain], capture_output=True)
+
+
+def ios(target, prefix, upload, output, scratch):
+    project = root_path(ROOT, target["project"])
+    scheme = configured(target["scheme"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}"), "Xcode scheme")
+    bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
+    match = re.search(r"^Xcode ([0-9]+)\.", run(["xcodebuild", "-version"],
+                       capture_output=True, text=True).stdout, re.MULTILINE)
+    if not match or int(match.group(1)) < 26:
+        raise ValueError("Install and select Xcode 26 or later on the Apple runner")
+    archive = scratch / "store.xcarchive"
+    archive_command = [
+        "xcodebuild", "-project", str(project), "-scheme", scheme, "-configuration", "Release",
+        "-destination", "generic/platform=iOS", "-archivePath", str(archive), "-quiet",
+        f"PRODUCT_BUNDLE_IDENTIFIER={bundle_id}", *ios_build_settings(target),
+    ]
+
+    def build(signing):
+        run([*archive_command, *signing, "archive"], cwd=ROOT)
+        info = plistlib.loads((archive / "Info.plist").read_bytes()).get("ApplicationProperties", {})
+        if info.get("CFBundleIdentifier") != bundle_id:
+            raise ValueError("The archived bundle ID differs from the selected store profile")
+        app = root_path((archive / "Products").resolve(), info["ApplicationPath"])
+        settings = plistlib.loads((app / "Info.plist").read_bytes())
+        if settings.get("SuncoastAppHost") != target["app_host"]:
+            raise ValueError("The archived app hostname differs from the selected store profile")
+
+    if upload:
+        key_id = configured(vault_value(prefix, "apple-connect-key-id").decode().strip(),
+                            APPLE_KEY_ID, "App Store Connect Key ID")
+        issuer = configured(vault_value(prefix, "apple-connect-issuer-id").decode().strip(),
+                            UUID, "App Store Connect issuer ID")
+        private_key = scratch / f"AuthKey_{key_id}.p8"
+        private_key.write_bytes(vault_value(prefix, "apple-connect-private-key"))
+        with ios_signing(prefix, target, bundle_id, scratch) as (team_id, profile):
+            build([f"DEVELOPMENT_TEAM={team_id}", "CODE_SIGN_STYLE=Manual",
+                   "CODE_SIGN_IDENTITY=Apple Distribution", f"PROVISIONING_PROFILE={profile}"])
+            require_reviewed_revision()
+            export_options = scratch / "ExportOptions.plist"
+            export_options.write_bytes(plistlib.dumps({
+                "method": "app-store-connect",
+                "destination": "upload",
+                "teamID": team_id,
+                "signingStyle": "manual",
+                "signingCertificate": "Apple Distribution",
+                "provisioningProfiles": {bundle_id: profile},
+                "manageAppVersionAndBuildNumber": False,
+            }))
+            run(["xcodebuild", "-exportArchive", "-archivePath", str(archive),
+                 "-exportPath", str(scratch / "export"), "-exportOptionsPlist", str(export_options),
+                 "-allowProvisioningUpdates", "-authenticationKeyPath", str(private_key),
+                 "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer], cwd=ROOT)
+            print(f"Uploaded {bundle_id} for iOS to App Store Connect.")
+    else:
+        build(["CODE_SIGNING_ALLOWED=NO"])
+
+    run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
+
+
 def apple(platform, target, prefix, upload, output, scratch):
     project = root_path(ROOT, target["project"])
     switch = {".xcodeproj": "-project", ".xcworkspace": "-workspace"}.get(project.suffix)
@@ -197,6 +342,8 @@ def main():
         output.mkdir()
         if args.platform == "android":
             android(target, args.release_channel, prefix, args.mode, output, scratch)
+        elif args.platform == "ios" and "app_host" in target:
+            ios(target, prefix, upload, output, scratch)
         elif args.platform in ("ios", "macos"):
             apple(args.platform, target, prefix, upload, output, scratch)
         else:

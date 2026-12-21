@@ -2223,18 +2223,26 @@ export async function fetchAppShellArdConfiguration() {
   return { siteKey, configuration: parseJsonIfString(record?.content_json) };
 }
 
-export async function fetchAppShellAndroidAssetLinks(hostname: string): Promise<{ contentJson: unknown } | null> {
+async function fetchAppShellAssociation(contentKey: string): Promise<{ contentJson: unknown } | null> {
   const siteKey = requireNonEmptyEnv("DIRECTUS_CONTENT_SITE_KEY");
   const releaseChannel = requireReleaseChannelEnv("DIRECTUS_CONTENT_RELEASE_CHANNEL");
   const record = await fetchSingleCollectionRecord(CONTENT_ITEMS_COLLECTION, ["content_json"], {
     _and: [
       { status: { _eq: "published" } },
-      { content_key: { _eq: `android-assetlinks:${hostname}` } },
+      { content_key: { _eq: contentKey } },
       { site_key: { _eq: siteKey } },
       { release_channel: { _eq: releaseChannel } },
     ],
   });
   return record ? { contentJson: parseJsonIfString(record.content_json) } : null;
+}
+
+export function fetchAppShellAndroidAssetLinks(hostname: string) {
+  return fetchAppShellAssociation(`android-assetlinks:${hostname}`);
+}
+
+export function fetchAppShellAppleAssociation(hostname: string) {
+  return fetchAppShellAssociation(`apple-app-site-association:${hostname}`);
 }
 
 export async function fetchAppShellPublicPage(slug: string): Promise<AppShellSitemapEntry | null> {

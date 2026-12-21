@@ -1,0 +1,14 @@
+{
+  "app": "internal",
+  "release_channel": "production",
+  "ios": {
+    "project": "native/apple/ios/App.xcodeproj",
+    "scheme": "Suncoast",
+    "bundle_id": "systems.suncoast.internal",
+    "display_name": "Suncoast Internal",
+    "app_host": "internal.suncoast.systems",
+    "gateway_host": "login-internal.suncoast.systems",
+    "gateway_app_slug": "internal",
+    "version": "1.0.0"
+  }
+}

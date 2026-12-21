@@ -1,0 +1,14 @@
+{
+  "app": "www",
+  "release_channel": "preview",
+  "ios": {
+    "project": "native/apple/ios/App.xcodeproj",
+    "scheme": "Suncoast",
+    "bundle_id": "systems.suncoast.www.preview",
+    "display_name": "Suncoast Systems Preview",
+    "app_host": "www-preview.suncoast.systems",
+    "gateway_host": "login.suncoast.systems",
+    "gateway_app_slug": "www-preview",
+    "version": "1.0.0"
+  }
+}

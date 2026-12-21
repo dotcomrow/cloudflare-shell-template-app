@@ -1,0 +1,14 @@
+{
+  "app": "research",
+  "release_channel": "production",
+  "ios": {
+    "project": "native/apple/ios/App.xcodeproj",
+    "scheme": "Suncoast",
+    "bundle_id": "systems.suncoast.signal",
+    "display_name": "Suncoast Signal",
+    "app_host": "research.suncoast.systems",
+    "gateway_host": "login.suncoast.systems",
+    "gateway_app_slug": "research",
+    "version": "1.0.0"
+  }
+}

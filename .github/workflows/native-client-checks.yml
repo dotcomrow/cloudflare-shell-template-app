@@ -10,9 +10,6 @@ on:
 permissions:
   contents: read
 
-env:
-  FLUTTER_VERSION: "3.50.3"
-
 defaults:
   run:
     working-directory: native/flutter
@@ -24,10 +21,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
+      - uses: ./.github/actions/setup-native-flutter
       - run: flutter pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-pub
@@ -60,10 +54,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
+      - uses: ./.github/actions/setup-native-flutter
       - run: flutter pub get --enforce-lockfile
       - run: ${{ matrix.command }}
 

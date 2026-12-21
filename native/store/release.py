@@ -68,46 +68,57 @@ def require_reviewed_revision():
 
 
 def vault_value(prefix, suffix):
-    result = run(["vault", "kv", "get", "-mount=secret", "-field=value", f"{prefix}-{suffix}"],
-                 capture_output=True)
+    try:
+        result = run(["vault", "kv", "get", "-mount=secret", "-field=value", f"{prefix}-{suffix}"],
+                     capture_output=True)
+    except subprocess.CalledProcessError as error:
+        diagnostic = error.stderr or b""
+        status = re.search(rb"(?m)^Code: ([45][0-9]{2})\b", diagnostic)
+        if status:
+            reason = f"HTTP {status.group(1).decode()}"
+        elif b"No value found at " in diagnostic:
+            reason = "no value found"
+        else:
+            reason = f"Vault CLI exited with status {error.returncode}"
+        raise ValueError(f"Could not read Vault input {prefix}-{suffix} ({reason})") from None
     if not result.stdout:
         raise ValueError(f"Vault returned an empty {suffix}")
     return result.stdout
 
 
-def android_docker_command():
-    return ["docker", "run", "--rm", "--platform", "linux/amd64", "--user", f"{os.getuid()}:{os.getgid()}",
-            "--cap-drop=ALL", "--security-opt=no-new-privileges"]
-
-
-def android(target, release_channel, prefix, mode, output, scratch, container=False):
-    project = root_path(ROOT, target["project"])
-    module = configured(target["module"], GRADLE_MODULE, "Gradle module")
+def android(target, release_channel, prefix, mode, output, scratch, container=False, unsigned_bundle_dir=None):
     package = configured(target["package_id"], PRODUCT_ID, "Android package ID")
     track = target["track"]
     if track not in PLAY_TRACKS or (release_channel == "preview" and track == "production"):
         raise ValueError("Choose a valid Play track for the requested release channel")
-    bundle = root_path(project, target["bundle"])
-    if bundle.suffix != ".aab":
-        raise ValueError("The configured Gradle output must be an AAB")
-
-    tasks = ["--no-daemon", f"{module}:check", f"{module}:bundleRelease"]
-    if container or mode != "build":
-        image_file = scratch / "android-image-id"
-        run(["docker", "build", "--platform", "linux/amd64", "--iidfile", str(image_file),
-             str(ROOT / "native/store/android-image")])
-        image = configured(image_file.read_text().strip(), re.compile(r"sha256:[0-9a-f]{64}"), "Docker image ID")
-        run([*android_docker_command(), "--mount", f"type=bind,src={project},dst=/project",
-             "--workdir", "/project", "--env", "HOME=/tmp", "--env", "GRADLE_USER_HOME=/tmp/gradle",
-             "--env", "ANDROID_USER_HOME=/tmp/android",
-             "--env", "GITHUB_RUN_NUMBER", "--env", "GITHUB_RUN_ATTEMPT", image, "./gradlew", *tasks])
-    else:
-        run([str(project / "gradlew"), *tasks], cwd=project)
     artifact = output / f"{package}.aab"
-    shutil.copyfile(bundle, artifact)
     if mode == "build":
+        project = root_path(ROOT, target["project"])
+        module = configured(target["module"], GRADLE_MODULE, "Gradle module")
+        bundle = root_path(project, target["bundle"])
+        if bundle.suffix != ".aab":
+            raise ValueError("The configured Gradle output must be an AAB")
+
+        tasks = ["--no-daemon", f"{module}:check", f"{module}:bundleRelease"]
+        if container:
+            image_file = scratch / "android-image-id"
+            run(["docker", "build", "--platform", "linux/amd64", "--iidfile", str(image_file),
+                 str(ROOT / "native/store/android-image")])
+            image = configured(image_file.read_text().strip(), re.compile(r"sha256:[0-9a-f]{64}"), "Docker image ID")
+            run(["docker", "run", "--rm", "--platform", "linux/amd64", "--user", f"{os.getuid()}:{os.getgid()}",
+                 "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                 "--mount", f"type=bind,src={project},dst=/project",
+                 "--workdir", "/project", "--env", "HOME=/tmp", "--env", "GRADLE_USER_HOME=/tmp/gradle",
+                 "--env", "ANDROID_USER_HOME=/tmp/android",
+                 "--env", "GITHUB_RUN_NUMBER", "--env", "GITHUB_RUN_ATTEMPT", image, "./gradlew", *tasks])
+        else:
+            run([str(project / "gradlew"), *tasks], cwd=project)
+        shutil.copyfile(bundle, artifact)
         return
 
+    if unsigned_bundle_dir is None:
+        raise ValueError("Provide the unsigned bundle directory for Android signing")
+    shutil.copyfile(root_path(unsigned_bundle_dir.resolve(), artifact.name), artifact)
     with ZipFile(artifact) as package_file:
         if any(re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", name, re.IGNORECASE)
                for name in package_file.namelist()):
@@ -120,13 +131,10 @@ def android(target, release_channel, prefix, mode, output, scratch, container=Fa
     for name in ("store-password", "key-password"):
         (signing / name).write_bytes(vault_value(prefix, f"play-upload-{name}").rstrip(b"\n"))
     key_alias = configured(target["key_alias"], re.compile(r"[A-Za-z0-9._-]{1,80}"), "upload key alias")
-    # Signing runs after Gradle has exited, with no network or Vault access.
-    run([*android_docker_command(), "--network", "none", "--read-only",
-         "--tmpfs", "/tmp:rw,nosuid,nodev", "--env", "HOME=/tmp",
-         "--mount", f"type=bind,src={signing},dst=/signing,readonly",
-         "--mount", f"type=bind,src={output},dst=/artifacts", image,
-         "jarsigner", "-keystore", "/signing/keystore", "-storepass:file", "/signing/store-password",
-         "-keypass:file", "/signing/key-password", f"/artifacts/{artifact.name}", key_alias])
+    # The hosted build receives no signing inputs. Keep Vault credentials out of jarsigner's environment.
+    run(["jarsigner", "-keystore", str(signing / "keystore"), "-storepass:file", str(signing / "store-password"),
+         "-keypass:file", str(signing / "key-password"), str(artifact), key_alias],
+        env={"PATH": os.environ["PATH"], "HOME": str(scratch)})
     if mode == "sign":
         print(f"Signed the Android app bundle for {package}.")
         return
@@ -349,6 +357,7 @@ def main():
     parser.add_argument("release_channel", choices=("preview", "production"))
     parser.add_argument("mode", choices=("build", "sign", "upload"))
     parser.add_argument("--android-container", action="store_true", help="Build unsigned Android bundles in Docker")
+    parser.add_argument("--unsigned-bundle-dir", type=Path, help="Directory containing the Android build artifact")
     args = parser.parse_args()
     if args.mode == "sign" and args.platform != "android":
         parser.error("The sign mode is available for Android bundles")
@@ -371,7 +380,8 @@ def main():
         output = scratch / "artifacts"
         output.mkdir()
         if args.platform == "android":
-            android(target, args.release_channel, prefix, args.mode, output, scratch, args.android_container)
+            android(target, args.release_channel, prefix, args.mode, output, scratch,
+                    args.android_container, args.unsigned_bundle_dir)
         elif args.platform == "ios" and "app_host" in target:
             ios(target, prefix, upload, output, scratch)
         elif args.platform in ("ios", "macos"):

@@ -45,7 +45,9 @@ existing platform operations. They watch the Kafka receipt over the shared
 GraphQL WebSocket and refresh deployment status while the controls are open.
 Android releases are scoped to the app record for Internal Preview, matching
 the web controls. The same store workflow provides unsigned builds, signed
-builds, Internal testing uploads, history, and bundle links. Use a signed
+builds, Internal testing uploads, history, and bundle links. Active builds
+refresh every 30 seconds for up to 30 minutes while the release screen stays
+open. The user can refresh history manually at any time. Use a signed
 test build to verify the live controls and permissions before broader rollout.
 
 ## Versioned Directus configuration
@@ -79,11 +81,12 @@ a web build, unsigned Android bundle, iOS simulator build, macOS debug app,
 and a Windows release executable with its dependencies. Use the appropriate
 store workflow for signing and publication.
 
-The browser output is `flutter build web --base-href /flutter/`. Serve the
-generated files at `/flutter/` on Internal Preview. That path also receives the
-Google callback and validates the state saved in the current browser tab. Since
-it is an independent Flutter shell, it owns one GraphQL WebSocket for its
-screens. The existing React shell continues to own its own page's transport.
+The managed Internal Preview deployment runs `npm run cf:stage-flutter-web`
+after the regular shell build. This builds the same Flutter source used by the
+installed clients and stages it at `/flutter/` on Internal Preview. The route
+also receives the Google callback and validates the state saved in the current
+browser tab. It uses the existing same-origin GraphQL WebSocket proxy. The
+regular Internal browser app continues to serve the root route.
 
 The Google Play workflow's `managed` client reads the reviewed
 `native/store/profiles/<app>/<channel>.json` profile. To opt in a migrated

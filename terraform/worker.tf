@@ -54,7 +54,10 @@ resource "cloudflare_worker_version" "app_production" {
   assets = {
     directory = local.worker_assets_dir
     config = {
-      run_worker_first = ["/release-metadata.json"]
+      run_worker_first = concat(
+        ["/release-metadata.json"],
+        local.is_preview_deployment && local.preview_hostname == "internal-preview.suncoast.systems" ? ["/flutter", "/flutter/*"] : [],
+      )
     }
   }
 

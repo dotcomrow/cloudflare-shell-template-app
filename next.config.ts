@@ -50,6 +50,14 @@ export default withPWAInit({
     clientsClaim: true,
     runtimeCaching: [
       {
+        // Flutter browser assets use stable names and must stay in sync on rollout.
+        urlPattern: ({ sameOrigin, url: { hostname, pathname } }) =>
+          sameOrigin && hostname === "internal-preview.suncoast.systems" &&
+          (pathname === "/flutter" || pathname.startsWith("/flutter/")),
+        handler: "NetworkOnly",
+        method: "GET",
+      },
+      {
         // CMS pages can contain authentication or browser-enrollment state in
         // their first server render. Never reuse a document captured for a
         // different request context.

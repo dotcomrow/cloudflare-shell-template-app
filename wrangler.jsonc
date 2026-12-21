@@ -12,7 +12,7 @@
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS",
-    "run_worker_first": ["/release-metadata.json"]
+    "run_worker_first": ["/release-metadata.json", "/flutter", "/flutter/*"]
   },
   "env": {
     "production": {

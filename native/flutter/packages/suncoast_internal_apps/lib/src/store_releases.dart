@@ -23,7 +23,10 @@ class AndroidStoreReleases extends StatefulWidget {
 }
 
 class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
+  static const _maxHistoryRefreshes = 60;
   final _tracking = OperationTracking();
+  int _historyRefreshesRemaining = _maxHistoryRefreshes;
+  Timer? _historyRefresh;
   List<StoreRun> _runs = const [];
   bool _working = false;
   bool _receivedHistory = false;
@@ -45,22 +48,27 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
 
   @override
   void dispose() {
+    _historyRefresh?.cancel();
     _tracking.close();
     super.dispose();
   }
 
-  Future<void> _request(StoreMode mode) async {
+  Future<void> _request(StoreMode mode, {bool autoRefresh = false}) async {
     if (_working || (mode != StoreMode.list && !_canSubmit)) return;
     return _run(
       () => widget.platform.storeReleases(widget.app, mode, _tracking),
       started: mode != StoreMode.list,
+      autoRefresh: autoRefresh,
     );
   }
 
   Future<void> _run(
     Future<List<StoreRun>> Function() request, {
     required bool started,
+    bool autoRefresh = false,
   }) async {
+    _historyRefresh?.cancel();
+    if (!autoRefresh) _historyRefreshesRemaining = _maxHistoryRefreshes;
     setState(() {
       _working = true;
       _notice = null;
@@ -74,7 +82,7 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
         _receivedHistory = true;
         _pendingReceipt = null;
         if (started) {
-          _notice = 'Workflow started. Refresh history to follow the build.';
+          _notice = 'Workflow started. Build history refreshes while it runs.';
         }
       });
     } on OperationPending catch (pending) {
@@ -96,7 +104,18 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
         });
       }
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (mounted) {
+        setState(() => _working = false);
+        if (_historyRefreshesRemaining > 0 &&
+            _pendingReceipt == null &&
+            _runs.any((run) => run.active)) {
+          _historyRefreshesRemaining--;
+          _historyRefresh = Timer(
+            const Duration(seconds: 30),
+            () => unawaited(_request(StoreMode.list, autoRefresh: true)),
+          );
+        }
+      }
     }
   }
 

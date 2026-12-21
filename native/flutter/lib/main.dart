@@ -4,15 +4,27 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'module_config.dart';
+import 'native_profile.dart';
 import 'native_shell.dart';
+import 'shell_http.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final config = jsonDecode(
-    await rootBundle.loadString('config/internal-preview.json'),
+  final shell = NativeShell();
+  final auth = shell.resumeSignIn().catchError((Object _) => false);
+  final fallback = resolveModules(
+    jsonDecode(await rootBundle.loadString('config/internal-preview.json')),
   );
+  final modules = await readShellJson(
+    NativeProfile.moduleConfiguration,
+    timeout: const Duration(seconds: 2),
+  ).then(resolveModules).catchError((Object _) => fallback);
   runApp(
-    InternalPreview(shell: NativeShell(), modules: resolveModules(config)),
+    InternalPreview(
+      shell: shell,
+      modules: modules,
+      initiallySignedIn: await auth,
+    ),
   );
 }
 
@@ -21,9 +33,11 @@ class InternalPreview extends StatelessWidget {
     super.key,
     required this.shell,
     this.modules = defaultModules,
+    this.initiallySignedIn = false,
   });
 
   final ShellServices shell;
+  final bool initiallySignedIn;
   final List<ModuleConfig> modules;
 
   @override
@@ -33,15 +47,24 @@ class InternalPreview extends StatelessWidget {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff285a70)),
       ),
-      home: _Home(shell: shell, modules: modules),
+      home: _Home(
+        shell: shell,
+        modules: modules,
+        initiallySignedIn: initiallySignedIn,
+      ),
     );
   }
 }
 
 class _Home extends StatefulWidget {
-  const _Home({required this.shell, required this.modules});
+  const _Home({
+    required this.shell,
+    required this.modules,
+    required this.initiallySignedIn,
+  });
 
   final ShellServices shell;
+  final bool initiallySignedIn;
   final List<ModuleConfig> modules;
 
   @override
@@ -50,7 +73,7 @@ class _Home extends StatefulWidget {
 
 class _HomeState extends State<_Home> {
   bool _working = false;
-  bool _signedIn = false;
+  late bool _signedIn = widget.initiallySignedIn;
   String? _signInError;
   int _selected = 0;
 
@@ -139,9 +162,7 @@ class _HomeState extends State<_Home> {
                             child: const Text('Continue with Google'),
                           )
                         else
-                          const Text(
-                            'Windows sign-in is unavailable in this pilot.',
-                          ),
+                          const Text('Sign-in is unavailable on this client.'),
                         if (_working)
                           const Padding(
                             padding: EdgeInsets.only(top: 16),

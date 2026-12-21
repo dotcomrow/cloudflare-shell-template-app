@@ -19,6 +19,7 @@ android {
         applicationId = "systems.suncoast.internal.preview"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
+        manifestPlaceholders["suncoastAppLabel"] = "Suncoast Internal Preview"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
@@ -29,6 +30,14 @@ android {
         versionName = flutter.versionName
     }
 
+    buildTypes {
+        release {
+            if (providers.environmentVariable("SUNCOAST_FLUTTER_SIDELOAD").orNull == "yes") {
+                applicationIdSuffix = ".flutterpilot"
+                manifestPlaceholders["suncoastAppLabel"] = "Suncoast Flutter Preview"
+            }
+        }
+    }
 }
 
 kotlin {

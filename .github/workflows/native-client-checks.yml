@@ -44,6 +44,9 @@ jobs:
           - platform: macos
             runner: macos-26
             command: flutter build macos --debug --no-pub
+          - platform: web
+            runner: ubuntu-latest
+            command: flutter build web --base-href /flutter/ --no-pub
           - platform: windows
             runner: windows-2025
             command: flutter build windows --no-pub
@@ -57,6 +60,14 @@ jobs:
       - uses: ./.github/actions/setup-native-flutter
       - run: flutter pub get --enforce-lockfile
       - run: ${{ matrix.command }}
+      - name: Validate the installable Android test package
+        if: matrix.platform == 'android'
+        env:
+          SUNCOAST_FLUTTER_SIDELOAD: "yes"
+        run: |
+          flutter build apk --no-pub
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging build/app/outputs/flutter-apk/app-release.apk \
+            | grep -F "name='systems.suncoast.internal.preview.flutterpilot'"
 
   gate:
     name: Native compatibility
@@ -64,7 +75,7 @@ jobs:
     needs: [contract, build]
     runs-on: ubuntu-latest
     steps:
-      - name: Require tests and all four builds
+      - name: Require tests and all five builds
         working-directory: .
         env:
           CONTRACT: ${{ needs.contract.result }}

@@ -41,6 +41,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  android-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Build the Internal Preview bundle with the shared Docker image
+        run: python3 native/store/release.py android internal preview build --android-container
+
   release-tools:
     runs-on: ubuntu-latest
     timeout-minutes: 8

@@ -75,7 +75,12 @@ def vault_value(prefix, suffix):
     return result.stdout
 
 
-def android(target, release_channel, prefix, mode, output, scratch):
+def android_docker_command():
+    return ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+            "--cap-drop=ALL", "--security-opt=no-new-privileges"]
+
+
+def android(target, release_channel, prefix, mode, output, scratch, container=False):
     project = root_path(ROOT, target["project"])
     module = configured(target["module"], GRADLE_MODULE, "Gradle module")
     package = configured(target["package_id"], PRODUCT_ID, "Android package ID")
@@ -86,7 +91,17 @@ def android(target, release_channel, prefix, mode, output, scratch):
     if bundle.suffix != ".aab":
         raise ValueError("The configured Gradle output must be an AAB")
 
-    run([str(project / "gradlew"), "--no-daemon", f"{module}:check", f"{module}:bundleRelease"], cwd=project)
+    tasks = ["--no-daemon", f"{module}:check", f"{module}:bundleRelease"]
+    if container or mode != "build":
+        image_file = scratch / "android-image-id"
+        run(["docker", "build", "--platform", "linux/amd64", "--iidfile", str(image_file),
+             str(ROOT / "native/store/android-image")])
+        image = configured(image_file.read_text().strip(), re.compile(r"sha256:[0-9a-f]{64}"), "Docker image ID")
+        run([*android_docker_command(), "--mount", f"type=bind,src={project},dst=/project",
+             "--workdir", "/project", "--env", "HOME=/tmp", "--env", "GRADLE_USER_HOME=/tmp/gradle",
+             "--env", "GITHUB_RUN_NUMBER", "--env", "GITHUB_RUN_ATTEMPT", image, "./gradlew", *tasks])
+    else:
+        run([str(project / "gradlew"), *tasks], cwd=project)
     artifact = output / f"{package}.aab"
     shutil.copyfile(bundle, artifact)
     if mode == "build":
@@ -98,15 +113,19 @@ def android(target, release_channel, prefix, mode, output, scratch):
             raise ValueError("Use an unsigned Gradle release bundle for workflow signing")
 
     require_reviewed_revision()
-    key_store = scratch / "upload-keystore"
-    key_store.write_bytes(b64decode(vault_value(prefix, "play-upload-keystore").strip(), validate=True))
-    signing_environment = os.environ | {
-        "SUNCOAST_ANDROID_STORE_PASSWORD": vault_value(prefix, "play-upload-store-password").decode().rstrip("\n"),
-        "SUNCOAST_ANDROID_KEY_PASSWORD": vault_value(prefix, "play-upload-key-password").decode().rstrip("\n"),
-    }
+    signing = scratch / "android-signing"
+    signing.mkdir(mode=0o700)
+    (signing / "keystore").write_bytes(b64decode(vault_value(prefix, "play-upload-keystore").strip(), validate=True))
+    for name in ("store-password", "key-password"):
+        (signing / name).write_bytes(vault_value(prefix, f"play-upload-{name}").rstrip(b"\n"))
     key_alias = configured(target["key_alias"], re.compile(r"[A-Za-z0-9._-]{1,80}"), "upload key alias")
-    run(["jarsigner", "-keystore", str(key_store), "-storepass:env", "SUNCOAST_ANDROID_STORE_PASSWORD",
-         "-keypass:env", "SUNCOAST_ANDROID_KEY_PASSWORD", str(artifact), key_alias], env=signing_environment)
+    # Signing runs after Gradle has exited, with no network or Vault access.
+    run([*android_docker_command(), "--network", "none", "--read-only",
+         "--tmpfs", "/tmp:rw,nosuid,nodev", "--env", "HOME=/tmp",
+         "--mount", f"type=bind,src={signing},dst=/signing,readonly",
+         "--mount", f"type=bind,src={output},dst=/artifacts", image,
+         "jarsigner", "-keystore", "/signing/keystore", "-storepass:file", "/signing/store-password",
+         "-keypass:file", "/signing/key-password", f"/artifacts/{artifact.name}", key_alias])
     if mode == "sign":
         print(f"Signed the Android app bundle for {package}.")
         return
@@ -320,6 +339,7 @@ def main():
     parser.add_argument("app")
     parser.add_argument("release_channel", choices=("preview", "production"))
     parser.add_argument("mode", choices=("build", "sign", "upload"))
+    parser.add_argument("--android-container", action="store_true", help="Build unsigned Android bundles in Docker")
     args = parser.parse_args()
     if args.mode == "sign" and args.platform != "android":
         parser.error("The sign mode is available for Android bundles")
@@ -341,7 +361,7 @@ def main():
         output = scratch / "artifacts"
         output.mkdir()
         if args.platform == "android":
-            android(target, args.release_channel, prefix, args.mode, output, scratch)
+            android(target, args.release_channel, prefix, args.mode, output, scratch, args.android_container)
         elif args.platform == "ios" and "app_host" in target:
             ios(target, prefix, upload, output, scratch)
         elif args.platform in ("ios", "macos"):

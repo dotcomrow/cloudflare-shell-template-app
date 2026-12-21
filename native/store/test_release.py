@@ -61,9 +61,15 @@ class ReleaseTests(unittest.TestCase):
                 "play-upload-store-password": b"store-password",
                 "play-upload-key-password": b"key-password",
             }
+            image = "sha256:" + "a" * 64
+
+            def docker_command(args, **_kwargs):
+                if args[:2] == ["docker", "build"]:
+                    Path(args[args.index("--iidfile") + 1]).write_text(image + "\n")
+
             with (
                 patch.object(release, "ROOT", root),
-                patch.object(release, "run") as run,
+                patch.object(release, "run", side_effect=docker_command) as run,
                 patch.object(release, "require_reviewed_revision") as require_reviewed,
                 patch.object(release, "vault_value", side_effect=lambda _, suffix: values[suffix]) as vault,
                 patch.object(release, "service_account_token") as token,
@@ -71,7 +77,15 @@ class ReleaseTests(unittest.TestCase):
             ):
                 release.android(target, "preview", "internal-preview", "sign", output, root)
             require_reviewed.assert_called_once_with()
-            self.assertEqual(run.call_args_list[-1].args[0][0], "jarsigner")
+            _, build, sign = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(build[:2], ["docker", "run"])
+            self.assertEqual(build[-5:], [image, "./gradlew", "--no-daemon", ":app:check", ":app:bundleRelease"])
+            self.assertNotIn("signing", " ".join(build))
+            self.assertIn("--network", sign)
+            self.assertEqual(sign[sign.index("--network") + 1], "none")
+            self.assertEqual(sign[sign.index(image) + 1], "jarsigner")
+            self.assertNotIn("store-password", sign)
+            self.assertEqual((root / "android-signing/keystore").read_bytes(), b"keystore")
             self.assertEqual([call.args[1] for call in vault.call_args_list], list(values))
             self.assertEqual(list(output.iterdir()), [output / "systems.suncoast.internal.preview.aab"])
             token.assert_not_called()

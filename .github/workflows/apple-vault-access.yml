@@ -2,6 +2,12 @@ name: Apple signing Vault access
 
 on:
   workflow_dispatch:
+    inputs:
+      app:
+        description: Managed app whose iOS provisioning profile is checked
+        type: string
+        required: true
+        default: internal
   pull_request:
     paths:
       - ".github/workflows/apple-vault-access.yml"
@@ -36,5 +42,7 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
-      - name: Verify Internal Preview signing access without uploading
-        run: python3 .github/scripts/check_apple_vault.py
+      - name: Verify preview signing access without uploading
+        env:
+          APP: ${{ inputs.app }}
+        run: python3 .github/scripts/check_apple_vault.py --app "$APP"

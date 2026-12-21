@@ -152,12 +152,14 @@ Internal Preview and use internal TestFlight testing for the first build.
 ## Vault values
 
 The upload runners use their existing Vault authentication. Each entry is
-under `secret/data/` and has a single `value` field. Replace
-`<app>-<channel>` with the selected profile's app and channel.
+under `secret/data/` and has a single `value` field. For Android and iOS,
+prefix each suffix below with `native-store-preview` or
+`native-store-production`. Every app uses the same credentials for its
+environment. Store preview and production values separately.
 
 | Secret name suffix | Value |
 | --- | --- |
-| `-play-upload-keystore` | Base64 Android upload keystore |
+| `-play-upload-keystore` | Base64 Android upload keystore containing the `upload` alias |
 | `-play-upload-store-password` | Keystore password |
 | `-play-upload-key-password` | Upload key password |
 | `-play-publisher-service-account` | Google Play publishing service-account JSON |
@@ -167,12 +169,23 @@ under `secret/data/` and has a single `value` field. Replace
 | `-apple-connect-private-key` | Contents of the App Store Connect `.p8` API key |
 | `-apple-distribution-p12` | Base64 PKCS#12 distribution certificate and private key |
 | `-apple-distribution-password` | Distribution PKCS#12 export password |
-| `-apple-provisioning-profile` | Base64 App Store Connect `.mobileprovision` file |
+| `-apple-provisioning-profile-<bundle-id>` | Base64 App Store Connect `.mobileprovision` file for that exact iOS bundle ID |
 
-Keep the upload key and store credentials in the approved persistent secret
-backing store. Allow the upload runner to read only the entries for its
-assigned app and channel. The Apple upload key is separate from the APNs key
-that sends notifications. For Internal Preview, the first Apple path is
-`secret/data/internal-preview-apple-team-id`. Use the same prefix for
-the remaining Apple values. Pull request checks build unsigned archives
-and use no store credentials.
+For example, Internal Preview uses
+`secret/data/native-store-preview-play-upload-keystore` and
+`secret/data/native-store-preview-apple-distribution-p12`. The iOS profile is
+`secret/data/native-store-preview-apple-provisioning-profile-systems.suncoast.internal.preview`.
+Each App Store provisioning profile must select its own explicit App ID and
+the shared distribution certificate for that environment. App Store Connect
+team API keys are scoped by role across the account. GitHub and Vault separate
+the preview and production credentials used by the release process.
+
+Register the shared Android upload certificate for each Play package and use
+the environment's Play service account with app-specific grants. Moving an
+existing app to a different upload key requires a Play upload-key reset.
+
+Persist values in the approved secret backing store and grant read access to
+the environment's release identity. If old app-prefixed values already exist,
+populate the new paths with the same registered credentials before switching.
+The Apple release credentials are separate from the APNs key. Pull request
+checks build unsigned archives without store credentials.

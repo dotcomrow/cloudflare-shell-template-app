@@ -1,4 +1,4 @@
-"""Verify the Mac runner can read Internal Apple signing inputs for one channel."""
+"""Verify the Mac runner can read shared Apple signing inputs for one channel."""
 
 import argparse
 from contextlib import contextmanager
@@ -9,12 +9,16 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "native/store"))
+from release import PRODUCT_ID, configured, load_profile
 
 PROXY = "teleport.app.suncoast.systems"
 TELEPORT_VERSION = "18.7.6"
@@ -25,7 +29,7 @@ TELEPORT_ARCHIVES = {
 VAULT = "http://127.0.0.1:18200/v1"
 SIGNING_SUFFIXES = (
     "team-id", "connect-key-id", "connect-issuer-id", "connect-private-key",
-    "distribution-p12", "distribution-password", "provisioning-profile",
+    "distribution-p12", "distribution-password",
 )
 REQUEST_TIMEOUT = 10
 
@@ -43,8 +47,10 @@ class NoRedirect(HTTPRedirectHandler):
 OPENER = build_opener(ProxyHandler({}), NoRedirect())
 
 
-def signing_paths(channel):
-    return tuple(f"secret/data/internal-{channel}-apple-{suffix}" for suffix in SIGNING_SUFFIXES)
+def signing_paths(channel, bundle_id):
+    prefix = f"secret/data/native-store-{channel}-apple"
+    return (*(f"{prefix}-{suffix}" for suffix in SIGNING_SUFFIXES),
+            f"{prefix}-provisioning-profile-{bundle_id}")
 
 
 def json_request(url, headers=None, data=None):
@@ -161,10 +167,10 @@ def github_identity(audience):
         raise VerificationError("Could not obtain the workflow's short-lived GitHub identity.") from None
 
 
-def verify_vault_reads(channel):
-    paths = signing_paths(channel)
+def verify_vault_reads(channel, bundle_id):
+    paths = signing_paths(channel, bundle_id)
     other_channel = "production" if channel == "preview" else "preview"
-    denied = (*signing_paths(other_channel), "secret/metadata")
+    denied = (*signing_paths(other_channel, bundle_id), "secret/metadata")
     try:
         auth = json_request(f"{VAULT}/auth/jwt-github-apple-releases/login",
                             data={
@@ -175,7 +181,7 @@ def verify_vault_reads(channel):
         if not isinstance(token, str) or not token:
             raise VerificationError("empty Vault token")
     except (KeyError, VerificationError) as error:
-        raise VerificationError(f"The Internal {channel} Vault login failed ({error}).") from None
+        raise VerificationError(f"The {channel} Vault login failed ({error}).") from None
 
     credentials = {"X-Vault-Token": token}
     try:
@@ -185,7 +191,7 @@ def verify_vault_reads(channel):
         if any(access.get(path) != ["read"] for path in paths):
             raise VerificationError("The Vault role did not grant exactly read access to all seven signing paths.")
         if any(access.get(path) != ["deny"] for path in denied):
-            raise VerificationError("The Vault role granted access outside the requested Internal signing channel.")
+            raise VerificationError("The Vault role granted access outside the requested signing channel.")
 
         failures = []
         for path in paths:
@@ -197,7 +203,7 @@ def verify_vault_reads(channel):
                 failures.append(f"{path.rsplit('/', 1)[-1]} ({error})")
         if failures:
             raise VerificationError("Signing inputs could not be read: " + ", ".join(failures))
-        print(f"Verified all seven Internal {channel} signing secrets. {other_channel.capitalize()} and metadata access denied.")
+        print(f"Verified all seven {channel} signing inputs for {bundle_id}. {other_channel.capitalize()} and metadata access denied.")
     finally:
         try:
             json_request(f"{VAULT}/auth/token/revoke-self", credentials, {})
@@ -209,6 +215,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--connection-only", action="store_true", help="Check the Mac client and proxy with no identity.")
     parser.add_argument("--release-channel", choices=("preview", "production"), default="preview")
+    parser.add_argument("--app", default="internal", help="Managed app profile whose iOS provisioning profile is checked.")
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -217,8 +224,10 @@ def main():
             print(f"Verified the pinned Teleport {TELEPORT_VERSION} Mac client.", flush=True)
             verify_proxy()
             if not args.connection_only:
+                target = load_profile(args.app, args.release_channel, "ios")
+                bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
                 with vault_tunnel(tbot, Path(directory), args.release_channel):
-                    verify_vault_reads(args.release_channel)
+                    verify_vault_reads(args.release_channel, bundle_id)
     except VerificationError as error:
         raise SystemExit(str(error)) from None
     except (OSError, TypeError, KeyError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:

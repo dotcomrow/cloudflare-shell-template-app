@@ -38,3 +38,35 @@ List<ModuleConfig> resolveModules(Object? config) {
   }
   return modules.isEmpty ? defaultModules : List.unmodifiable(modules);
 }
+
+typedef ConfiguredImage = ({Uri url, String alt});
+
+Map<String, ConfiguredImage> resolveImages(Object? config, String host) {
+  if (config is! Map<String, dynamic> || config['version'] != 1) {
+    return const {};
+  }
+  final entries = config['images'];
+  if (entries is! Map<String, dynamic>) return const {};
+
+  final fileIdPattern = RegExp(
+    r'^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$',
+  );
+  final images = <String, ConfiguredImage>{};
+  for (final entry in entries.entries.take(50)) {
+    final image = entry.value;
+    if (image is! Map<String, dynamic>) continue;
+    final fileId = image['file_id'];
+    final alt = image['alt'];
+    if (fileId is! String ||
+        !fileIdPattern.hasMatch(fileId) ||
+        alt is! String ||
+        alt.length > 160) {
+      continue;
+    }
+    images[entry.key] = (
+      url: Uri.https(host, '/assets/${fileId.toLowerCase()}'),
+      alt: alt.trim(),
+    );
+  }
+  return Map.unmodifiable(images);
+}

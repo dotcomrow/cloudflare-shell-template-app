@@ -18,6 +18,16 @@ A failed or incompatible read uses the bundled navigation. Configuration
 contains display data and must never contain executable code or credentials.
 Keep module IDs and existing GraphQL contracts stable for installed clients.
 
+Images are optional entries in the same Directus record. Upload the file in
+Directus Files, then configure an image slot with its file UUID and alternative
+text. For example, the shared sign-in screen reads
+`images.sign-in-logo` with the fields `file_id` and `alt`. The app loads the
+selected file through the same app hostname's `/assets/<UUID>` route. Each
+site and release channel can choose its own files. Existing clients ignore
+image slots they do not support. Store launcher images need to be packaged
+from Directus assets when the corresponding build workflow supports it.
+
+
 ## Build and test
 
 Use Flutter 3.50.3. Run `flutter pub get --enforce-lockfile`, `flutter analyze`,

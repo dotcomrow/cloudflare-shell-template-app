@@ -12,17 +12,21 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final shell = NativeShell();
   final auth = shell.resumeSignIn().catchError((Object _) => false);
-  final fallback = resolveModules(
-    jsonDecode(await rootBundle.loadString('config/internal-preview.json')),
+  final fallback = jsonDecode(
+    await rootBundle.loadString('config/internal-preview.json'),
   );
-  final modules = await readShellJson(
+  final configuration = await readShellJson(
     NativeProfile.moduleConfiguration,
     timeout: const Duration(seconds: 2),
-  ).then(resolveModules).catchError((Object _) => fallback);
+  ).catchError((Object _) => fallback);
   runApp(
     InternalPreview(
       shell: shell,
-      modules: modules,
+      modules: resolveModules(configuration),
+      signInLogo: resolveImages(
+        configuration,
+        NativeProfile.host,
+      )['sign-in-logo'],
       initiallySignedIn: await auth,
     ),
   );
@@ -34,10 +38,12 @@ class InternalPreview extends StatelessWidget {
     required this.shell,
     this.modules = defaultModules,
     this.initiallySignedIn = false,
+    this.signInLogo,
   });
 
   final ShellServices shell;
   final bool initiallySignedIn;
+  final ConfiguredImage? signInLogo;
   final List<ModuleConfig> modules;
 
   @override
@@ -51,6 +57,7 @@ class InternalPreview extends StatelessWidget {
         shell: shell,
         modules: modules,
         initiallySignedIn: initiallySignedIn,
+        signInLogo: signInLogo,
       ),
     );
   }
@@ -61,10 +68,12 @@ class _Home extends StatefulWidget {
     required this.shell,
     required this.modules,
     required this.initiallySignedIn,
+    required this.signInLogo,
   });
 
   final ShellServices shell;
   final bool initiallySignedIn;
+  final ConfiguredImage? signInLogo;
   final List<ModuleConfig> modules;
 
   @override
@@ -151,6 +160,16 @@ class _HomeState extends State<_Home> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (widget.signInLogo case final image?)
+                          Image.network(
+                            image.url.toString(),
+                            height: 72,
+                            alignment: AlignmentDirectional.centerStart,
+                            fit: BoxFit.contain,
+                            semanticLabel: image.alt,
+                            excludeFromSemantics: image.alt.isEmpty,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
                         Text(
                           'Suncoast Systems',
                           style: Theme.of(context).textTheme.headlineSmall,

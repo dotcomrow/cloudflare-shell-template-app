@@ -24,3 +24,16 @@ test("distinguishes missing configuration from invalid or unavailable data", asy
   assert.equal((await nativeModuleResponse(async () => ({contentJson: {version: 2}}))).status, 503);
   assert.equal((await nativeModuleResponse(async () => { throw new Error("fixture"); })).status, 503);
 });
+
+test("publishes scoped Directus image references without exposing arbitrary URLs", async () => {
+  const fileId = "a4c2432c-77a7-46e5-9588-9efeb6c2ade9";
+  const response = await nativeModuleResponse(async () => ({
+    contentJson: { version: 1, modules: [], images: {
+      "sign-in-logo": {file_id: fileId, alt: " Company logo ", url: "https://other.example"},
+      "invalid": {file_id: "https://other.example", alt: ""},
+    } },
+  }));
+  assert.deepEqual(await response.json(), {version: 1, modules: [], images: {
+    "sign-in-logo": {file_id: fileId, alt: "Company logo"},
+  }});
+});

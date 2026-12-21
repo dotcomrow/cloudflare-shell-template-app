@@ -70,4 +70,24 @@ void main() {
       throwsException,
     );
   });
+  test(
+    'image slots are pinned to Directus assets on the configured shell host',
+    () {
+      const file = '6c7a728e-6954-402e-b3e9-4dd876a4a27d';
+      const host = 'internal-preview.suncoast.systems';
+      final images = resolveImages({
+        'version': 1,
+        'images': {
+          'sign-in-logo': {'file_id': file, 'alt': 'Suncoast Systems'},
+          'untrusted': {'file_id': 'https://other.example/logo.png', 'alt': ''},
+        },
+      }, host);
+      expect(images.keys, ['sign-in-logo']);
+      expect(
+        images['sign-in-logo']?.url.toString(),
+        'https://$host/assets/$file',
+      );
+      expect(resolveImages({'version': 2}, host), isEmpty);
+    },
+  );
 }

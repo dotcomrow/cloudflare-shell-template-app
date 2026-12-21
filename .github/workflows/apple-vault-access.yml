@@ -1,0 +1,40 @@
+name: Apple signing Vault access
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/apple-vault-access.yml"
+      - ".github/scripts/check_apple_vault.py"
+      - ".github/scripts/test_check_apple_vault.py"
+
+permissions:
+  contents: read
+
+jobs:
+  connection-check:
+    if: github.event_name == 'pull_request'
+    runs-on: MacOS-Build-Runner
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Test the Vault access verifier with fixtures
+        run: python3 -m unittest discover -s .github/scripts -p test_check_apple_vault.py
+      - name: Test the Mac client and Teleport reachability
+        run: python3 .github/scripts/check_apple_vault.py --connection-only
+
+  sign-secrets-check:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/prod'
+    runs-on: MacOS-Build-Runner
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Verify Internal Preview signing access without uploading
+        run: python3 .github/scripts/check_apple_vault.py

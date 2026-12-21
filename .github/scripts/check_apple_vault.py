@@ -1,0 +1,225 @@
+"""Verify the Mac runner can read Internal Preview's Apple signing inputs."""
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+PROXY = "teleport.app.suncoast.systems"
+TELEPORT_VERSION = "18.7.6"
+TELEPORT_ARCHIVES = {
+    "arm64": ("arm64", "6c2df0dab0bfc20cfb5e4e2160a1e6cc573bda4481b591c2d8078c2447a3ebb2"),
+    "x86_64": ("amd64", "4ee5570482fdd9cbab222a448f52b30e6568eb064a20ba90257006cd234cf6c6"),
+}
+VAULT = "http://127.0.0.1:18200/v1"
+TELEPORT_BOT = "apple-preview-github"
+VAULT_AUDIENCE = "vault-apple-internal-preview"
+VAULT_ROLE = "internal-preview"
+SIGNING_PATHS = tuple(
+    f"secret/data/internal-preview-apple-{suffix}"
+    for suffix in (
+        "team-id", "connect-key-id", "connect-issuer-id", "connect-private-key",
+        "distribution-p12", "distribution-password", "provisioning-profile",
+    )
+)
+OUT_OF_SCOPE = ("secret/data/internal-production-apple-connect-private-key", "secret/metadata")
+REQUEST_TIMEOUT = 10
+
+
+class VerificationError(Exception):
+    """A failure message that is safe to emit to the workflow log."""
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+# Neither Vault tokens nor upstream workflow credentials should be forwarded.
+OPENER = build_opener(ProxyHandler({}), NoRedirect())
+
+
+def json_request(url, headers=None, data=None):
+    request = Request(url, headers=headers or {}, data=None if data is None else json.dumps(data).encode())
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with OPENER.open(request, timeout=REQUEST_TIMEOUT) as result:
+            body = result.read()
+            return json.loads(body) if body else {}
+    except HTTPError as error:
+        raise VerificationError(f"HTTP {error.code}") from None
+    except (URLError, TimeoutError, ValueError):
+        raise VerificationError("connection or response error") from None
+
+
+def install_tbot(directory):
+    if platform.system() != "Darwin" or platform.machine() not in TELEPORT_ARCHIVES:
+        raise VerificationError("This check requires the hosted Mac runner.")
+    arch, expected_sha = TELEPORT_ARCHIVES[platform.machine()]
+    filename = f"teleport-v{TELEPORT_VERSION}-darwin-{arch}-bin.tar.gz"
+    archive = directory / filename
+    try:
+        with OPENER.open(f"https://cdn.teleport.dev/{filename}", timeout=60) as response, archive.open("wb") as output:
+            shutil.copyfileobj(response, output)
+    except (URLError, TimeoutError):
+        raise VerificationError("Could not download the pinned Teleport Mac client.") from None
+
+    with archive.open("rb") as downloaded:
+        digest = hashlib.sha256()
+        for block in iter(lambda: downloaded.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != expected_sha:
+        raise VerificationError("The Teleport Mac client checksum differs from the pinned archive.")
+
+    binary = directory / "tbot"
+    with tarfile.open(archive, "r:gz") as package:
+        member = package.getmember("teleport/tbot")
+        if not member.isfile():
+            raise VerificationError("The Teleport archive has no regular tbot executable.")
+        with package.extractfile(member) as source, binary.open("xb") as output:
+            shutil.copyfileobj(source, output)
+    binary.chmod(0o700)
+    subprocess.run([str(binary), "version"], check=True, timeout=15, capture_output=True)
+    return binary
+
+
+def verify_proxy():
+    try:
+        response = json_request(f"https://{PROXY}/v1/webapi/find")
+    except VerificationError as error:
+        raise VerificationError(f"Could not reach the Teleport proxy from this runner ({error}).") from None
+    if not isinstance(response.get("server_version"), str):
+        raise VerificationError("The Teleport proxy did not return its version.")
+    print("Mac runner reached the Teleport proxy over TLS.", flush=True)
+
+
+@contextmanager
+def vault_tunnel(binary, directory):
+    config = directory / "tbot.yaml"
+    config.write_text(json.dumps({
+        "version": "v2",
+        "proxy_server": f"{PROXY}:443",
+        "onboarding": {"join_method": "github", "token": TELEPORT_BOT},
+        "certificate_ttl": "10m",
+        "renewal_interval": "2m",
+        "storage": {"type": "memory"},
+        "services": [{"type": "application-tunnel", "app_name": "vault", "listen": "tcp://127.0.0.1:18200"}],
+    }))
+    proc = subprocess.Popen([str(binary), "start", "-c", str(config)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise VerificationError("Teleport exited before opening the Vault tunnel. Check the bot join and app access.")
+            try:
+                health = json_request(f"{VAULT}/sys/health?standbyok=true&perfstandbyok=true")
+            except VerificationError:
+                time.sleep(1)
+                continue
+            if health.get("initialized") is True and health.get("sealed") is False:
+                break
+            time.sleep(1)
+        else:
+            raise VerificationError("The Teleport tunnel did not reach a healthy Vault instance.")
+        print("Vault responded through the runner's loopback Teleport tunnel.", flush=True)
+        yield
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def github_identity():
+    try:
+        request_url = urlsplit(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"])
+        request_token = os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+        if request_url.scheme != "https":
+            raise VerificationError("unexpected GitHub identity endpoint")
+        query = [(key, value) for key, value in parse_qsl(request_url.query) if key != "audience"]
+        query.append(("audience", VAULT_AUDIENCE))
+        response = json_request(urlunsplit(request_url._replace(query=urlencode(query))),
+                                {"Authorization": f"Bearer {request_token}"})
+        jwt = response["value"]
+        if not isinstance(jwt, str) or not jwt:
+            raise VerificationError("empty GitHub identity")
+        return jwt
+    except (KeyError, VerificationError):
+        raise VerificationError("Could not obtain the workflow's short-lived GitHub identity.") from None
+
+
+def verify_vault_reads():
+    try:
+        auth = json_request(f"{VAULT}/auth/jwt-github-apple-releases/login",
+                            data={"role": VAULT_ROLE, "jwt": github_identity()})
+        token = auth["auth"]["client_token"]
+        if not isinstance(token, str) or not token:
+            raise VerificationError("empty Vault token")
+    except (KeyError, VerificationError) as error:
+        raise VerificationError(f"The Internal Preview Vault login failed ({error}).") from None
+
+    credentials = {"X-Vault-Token": token}
+    try:
+        response = json_request(f"{VAULT}/sys/capabilities-self", credentials,
+                                {"paths": [*SIGNING_PATHS, *OUT_OF_SCOPE]})
+        access = response.get("data", response)
+        if any(access.get(path) != ["read"] for path in SIGNING_PATHS):
+            raise VerificationError("The Vault role did not grant exactly read access to all seven signing paths.")
+        if any(access.get(path) != ["deny"] for path in OUT_OF_SCOPE):
+            raise VerificationError("The Vault role granted access outside the Internal Preview signing scope.")
+
+        failures = []
+        for path in SIGNING_PATHS:
+            try:
+                secret = json_request(f"{VAULT}/{path}", credentials)["data"]["data"]["value"]
+                if not isinstance(secret, str) or not secret.strip():
+                    raise VerificationError("empty value")
+            except (KeyError, VerificationError) as error:
+                failures.append(f"{path.rsplit('/', 1)[-1]} ({error})")
+        if failures:
+            raise VerificationError("Signing inputs could not be read: " + ", ".join(failures))
+        print("Verified all seven Internal Preview signing secrets are readable. Production and metadata access denied.")
+    finally:
+        try:
+            json_request(f"{VAULT}/auth/token/revoke-self", credentials, {})
+        except VerificationError:
+            print("Could not revoke the job token. It expires automatically.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--connection-only", action="store_true", help="Check the Mac client and proxy with no identity.")
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        with tempfile.TemporaryDirectory(prefix="apple-vault-check-") as directory:
+            tbot = install_tbot(Path(directory))
+            print(f"Verified the pinned Teleport {TELEPORT_VERSION} Mac client.", flush=True)
+            verify_proxy()
+            if not args.connection_only:
+                with vault_tunnel(tbot, Path(directory)):
+                    verify_vault_reads()
+    except VerificationError as error:
+        raise SystemExit(str(error)) from None
+    except (OSError, TypeError, KeyError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
+        raise SystemExit(f"Apple Vault verification stopped ({type(error).__name__}).") from None
+
+
+if __name__ == "__main__":
+    main()

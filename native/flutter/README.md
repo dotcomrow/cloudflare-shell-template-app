@@ -40,7 +40,16 @@ Google callback and validates the state saved in the current browser tab. Since
 it is an independent Flutter shell, it owns one GraphQL WebSocket for its
 screens. The existing React shell continues to own its own page's transport.
 
-The Google Play workflow supports `app=internal`, `release_channel=preview`,
+The Google Play workflow's `managed` client builds the Flutter AAB for
+Internal Preview in build, sign, and upload modes. It retains package
+`systems.suncoast.internal.preview` and the existing workflow's monotonic version
+codes. The preview publisher uploads only to the Internal testing track.
+The preview host's Android association must include the certificate Google
+Play uses to sign APKs for that package. Other app profiles retain their
+configured build. The explicit `web-wrapper` client still builds the prior
+Internal Preview wrapper if needed for a rollback.
+
+For a separate sideload test, the workflow supports `app=internal`, `release_channel=preview`,
 `mode=sign`, `client=flutter-pilot` from reviewed `prod`. This builds a signed,
 sideloadable APK in the regular preview signing environment. The separate
 package `systems.suncoast.internal.preview.flutterpilot` uses the preview

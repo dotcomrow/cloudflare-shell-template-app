@@ -19,10 +19,10 @@ on:
         options: [build, sign, verify, upload]
         default: build
       client:
-        description: Flutter pilot generates an installable Internal Preview APK in sign mode
+        description: Managed builds Flutter for Internal Preview. Flutter pilot builds a sideload APK.
         type: choice
-        options: [web-wrapper, flutter-pilot]
-        default: web-wrapper
+        options: [managed, flutter-pilot, web-wrapper]
+        default: managed
       request_id:
         description: Internal operation ID for linking an Apps release to its run
         required: false
@@ -40,6 +40,8 @@ jobs:
     if: github.ref == 'refs/heads/prod' && inputs.mode != 'verify'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      FLUTTER_PLAY_BUNDLE: ${{ inputs.client != 'web-wrapper' && inputs.client != 'flutter-pilot' && inputs.app == 'internal' && inputs.release_channel == 'preview' }}
     outputs:
       unsigned_artifact_id: ${{ steps.bundle.outputs.artifact-id }}
       signing_manifest_sha256: ${{ steps.checksum.outputs.sha256 }}
@@ -55,12 +57,12 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: test "$APP/$CHANNEL/$MODE" = internal/preview/sign
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
-        if: inputs.client == 'flutter-pilot'
+        if: inputs.client == 'flutter-pilot' || env.FLUTTER_PLAY_BUNDLE == 'true'
         with:
           distribution: temurin
           java-version: "17"
       - uses: ./.github/actions/setup-native-flutter
-        if: inputs.client == 'flutter-pilot'
+        if: inputs.client == 'flutter-pilot' || env.FLUTTER_PLAY_BUNDLE == 'true'
       - name: Build and validate the unsigned Flutter pilot APK
         id: flutter
         if: inputs.client == 'flutter-pilot'
@@ -77,8 +79,26 @@ jobs:
           "$sdk_tools/zipalign" -P 16 4 "$apk" "$unsigned_dir/internal-preview-flutter-unsigned.apk"
           cp "$sdk_tools/lib/apksigner.jar" "$unsigned_dir/apksigner.jar"
           printf 'artifacts=%s\n' "$unsigned_dir" >> "$GITHUB_OUTPUT"
+      - name: Compile the Flutter bundle for the Internal Preview Play listing
+        id: flutter_bundle
+        if: env.FLUTTER_PLAY_BUNDLE == 'true'
+        shell: bash
+        working-directory: native/flutter
+        env:
+          SUNCOAST_FLUTTER_SIDELOAD: "no"
+        run: |
+          # Keep the same monotonic version code sequence as the existing Play listing.
+          [[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,7}$ ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]?$ ]]
+          (( GITHUB_RUN_NUMBER <= 20000000 ))
+          version_code=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          flutter pub get --enforce-lockfile
+          flutter build appbundle --no-pub --build-number "$version_code"
+          unsigned_dir=$(mktemp -d "$RUNNER_TEMP/flutter-play.XXXXXX")
+          cp build/app/outputs/bundle/release/app-release.aab "$unsigned_dir/systems.suncoast.internal.preview.aab"
+          printf 'artifacts=%s\n' "$unsigned_dir" >> "$GITHUB_OUTPUT"
       - name: Compile the unsigned Android bundle in Docker
-        if: inputs.client != 'flutter-pilot'
+        if: inputs.client != 'flutter-pilot' && env.FLUTTER_PLAY_BUNDLE != 'true'
         id: release
         env:
           APP: ${{ inputs.app }}
@@ -88,7 +108,7 @@ jobs:
         id: checksum
         shell: bash
         env:
-          BUNDLE_DIR: ${{ steps.flutter.outputs.artifacts || steps.release.outputs.artifacts }}
+          BUNDLE_DIR: ${{ steps.flutter.outputs.artifacts || steps.flutter_bundle.outputs.artifacts || steps.release.outputs.artifacts }}
         run: |
           shopt -s nullglob
           cd "$BUNDLE_DIR"
@@ -103,10 +123,10 @@ jobs:
         with:
           name: ${{ inputs.mode == 'build' && format('play-{0}-{1}', inputs.app, inputs.release_channel) || 'android-unsigned-signing-input' }}
           path: |
-            ${{ steps.flutter.outputs.artifacts || steps.release.outputs.artifacts }}/*.aab
-            ${{ steps.flutter.outputs.artifacts || steps.release.outputs.artifacts }}/*.apk
-            ${{ steps.flutter.outputs.artifacts || steps.release.outputs.artifacts }}/*.jar
-            ${{ steps.flutter.outputs.artifacts || steps.release.outputs.artifacts }}/SHA256SUMS
+            ${{ steps.flutter.outputs.artifacts || steps.flutter_bundle.outputs.artifacts || steps.release.outputs.artifacts }}/*.aab
+            ${{ steps.flutter.outputs.artifacts || steps.flutter_bundle.outputs.artifacts || steps.release.outputs.artifacts }}/*.apk
+            ${{ steps.flutter.outputs.artifacts || steps.flutter_bundle.outputs.artifacts || steps.release.outputs.artifacts }}/*.jar
+            ${{ steps.flutter.outputs.artifacts || steps.flutter_bundle.outputs.artifacts || steps.release.outputs.artifacts }}/SHA256SUMS
           if-no-files-found: error
           retention-days: ${{ inputs.mode != 'build' && 1 || '' }}
 

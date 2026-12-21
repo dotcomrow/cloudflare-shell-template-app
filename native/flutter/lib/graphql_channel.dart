@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'graphql_socket_native.dart'
@@ -27,14 +28,20 @@ final class GraphqlChannel {
       final socket = await connectGraphqlSocket(endpoint, _timeout);
       opened = socket;
       if (_closed || socket.protocol != 'graphql-transport-ws') {
-        throw const GraphqlFailure();
+        throw const GraphqlFailure(GraphqlError.connection);
       }
       _socket = socket;
       final ack = Completer<WebSocketChannel>();
       _ack = ack;
       socket.stream.listen(
         (message) => _receive(socket, message),
-        onDone: () => _disconnect(socket),
+        onDone: () => _disconnect(
+          socket,
+          failure: switch (socket.closeCode) {
+            4401 || 4403 => const GraphqlFailure(GraphqlError.session),
+            _ => const GraphqlFailure(GraphqlError.connection),
+          },
+        ),
         onError: (Object _) => _disconnect(socket),
       );
       _send(socket, {
@@ -44,9 +51,10 @@ final class GraphqlChannel {
         },
       });
       return await ack.future.timeout(_timeout);
-    } catch (_) {
+    } catch (error) {
       if (opened != null) _disconnect(opened);
-      throw const GraphqlFailure();
+      if (error is GraphqlFailure) rethrow;
+      throw const GraphqlFailure(GraphqlError.connection);
     } finally {
       _connecting = null;
     }
@@ -79,10 +87,15 @@ final class GraphqlChannel {
           if (data is Map<String, dynamic> && payload['errors'] == null) {
             result.complete(data);
           } else {
-            result.completeError(const GraphqlFailure());
+            result.completeError(
+              _operationFailure(payload is Map ? payload['errors'] : null),
+            );
           }
           _send(socket, {'type': 'complete', 'id': id});
         case 'error':
+          _pending
+              .remove(id)
+              ?.completeError(_operationFailure(message['payload']));
         case 'complete':
           _pending.remove(id)?.completeError(const GraphqlFailure());
       }
@@ -93,15 +106,19 @@ final class GraphqlChannel {
 
   Future<Map<String, dynamic>> execute(
     String document,
-    Map<String, dynamic> variables,
-  ) async {
-    if (_closed) throw const GraphqlFailure();
+    Map<String, dynamic> variables, {
+    String? operationName,
+    Duration? operationTimeout,
+  }) async {
+    if (_closed) throw const GraphqlFailure(GraphqlError.session);
     final socket =
         await (_connecting ??
             (_socket != null
                 ? Future.value(_socket!)
                 : (_connecting = _connect())));
-    if (_closed || !identical(socket, _socket)) throw const GraphqlFailure();
+    if (!identical(socket, _socket)) {
+      throw const GraphqlFailure(GraphqlError.connection);
+    }
     final id = (++_sequence).toString();
     final result = Completer<Map<String, dynamic>>();
     _pending[id] = result;
@@ -109,29 +126,42 @@ final class GraphqlChannel {
       _send(socket, {
         'id': id,
         'type': 'subscribe',
-        'payload': {'query': document, 'variables': variables},
+        'payload': {
+          'query': document,
+          'variables': variables,
+          'operationName': ?operationName,
+        },
       });
-      return await result.future.timeout(_timeout);
-    } catch (_) {
+      return await result.future.timeout(operationTimeout ?? _timeout);
+    } on TimeoutException {
+      if (_pending.remove(id) != null && identical(_socket, socket)) {
+        _send(socket, {'type': 'complete', 'id': id});
+      }
+      throw const GraphqlFailure(GraphqlError.timeout);
+    } catch (error) {
       if (_pending.remove(id) != null && identical(_socket, socket)) {
         _disconnect(socket);
       }
-      throw const GraphqlFailure();
+      if (error is GraphqlFailure) rethrow;
+      throw const GraphqlFailure(GraphqlError.connection);
     }
   }
 
   void _send(WebSocketChannel socket, Map<String, dynamic> data) =>
       socket.sink.add(jsonEncode(data));
 
-  void _disconnect(WebSocketChannel socket) {
+  void _disconnect(
+    WebSocketChannel socket, {
+    GraphqlFailure failure = const GraphqlFailure(GraphqlError.connection),
+  }) {
     unawaited(socket.sink.close().then<void>((_) {}, onError: (Object _) {}));
     if (!identical(socket, _socket)) return;
     _socket = null;
     final ack = _ack;
     _ack = null;
-    ack?.completeError(const GraphqlFailure());
+    ack?.completeError(failure);
     for (final operation in _pending.values) {
-      operation.completeError(const GraphqlFailure());
+      operation.completeError(failure);
     }
     _pending.clear();
   }
@@ -139,10 +169,27 @@ final class GraphqlChannel {
   void close() {
     _closed = true;
     final socket = _socket;
-    if (socket != null) _disconnect(socket);
+    if (socket != null) {
+      _disconnect(socket, failure: const GraphqlFailure(GraphqlError.session));
+    }
   }
 }
 
-final class GraphqlFailure implements Exception {
-  const GraphqlFailure();
+GraphqlFailure _operationFailure(Object? payload) {
+  if (payload is List) {
+    for (final error in payload.whereType<Map>()) {
+      final extensions = error['extensions'];
+      final code = extensions is Map ? extensions['code'] : null;
+      final upstream = extensions is Map ? extensions['upstream'] : null;
+      if (code == 'invalid-jwt' ||
+          code == 'jwt-expired' ||
+          (code == 'upstream_http_error' &&
+              upstream is Map &&
+              '${upstream['status'] ?? upstream['http_status_code']}' ==
+                  '401')) {
+        return const GraphqlFailure(GraphqlError.session);
+      }
+    }
+  }
+  return const GraphqlFailure();
 }

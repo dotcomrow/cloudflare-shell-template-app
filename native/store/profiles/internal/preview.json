@@ -7,7 +7,8 @@
     "package_id": "systems.suncoast.internal.preview",
     "bundle": "app/build/outputs/bundle/release/app-release.aab",
     "track": "internal",
-    "key_alias": "upload"
+    "key_alias": "upload",
+    "client": "flutter"
   },
   "ios": {
     "project": "native/apple/ios/App.xcodeproj",
@@ -18,5 +19,12 @@
     "gateway_host": "login-internal.suncoast.systems",
     "gateway_app_slug": "internal-preview",
     "version": "1.0.0"
+  },
+  "flutter": {
+    "module_family": "internal",
+    "display_name": "Suncoast Internal Preview",
+    "app_host": "internal-preview.suncoast.systems",
+    "gateway_host": "login-internal.suncoast.systems",
+    "gateway_app_slug": "internal-preview"
   }
 }

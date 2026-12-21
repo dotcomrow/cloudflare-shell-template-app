@@ -1,42 +1,32 @@
-/// Stable, compiled module identifiers understood by this app version.
-enum ModuleId {
-  apps('internal.apps');
+typedef ModuleConfig = ({String id, String label});
 
-  const ModuleId(this.key);
-  final String key;
-}
-
-typedef ModuleConfig = ({ModuleId id, String label});
-
-const defaultModules = [(id: ModuleId.apps, label: 'Apps')];
-
-/// Configuration selects compiled modules and controls their labels and order.
-/// Unknown modules and unsupported versions are safe on older installs.
-List<ModuleConfig> resolveModules(Object? config) {
+/// Directus can reorder, relabel, or disable the modules compiled into this app.
+List<ModuleConfig> resolveModules(
+  Object? config,
+  Map<String, String> compiled,
+) {
+  final defaults = [
+    for (final entry in compiled.entries) (id: entry.key, label: entry.value),
+  ];
   if (config is! Map<String, dynamic> || config['version'] != 1) {
-    return defaultModules;
+    return defaults;
   }
   final entries = config['modules'];
-  if (entries is! List) return defaultModules;
+  if (entries is! List) return defaults;
 
   final modules = <ModuleConfig>[];
-  final seen = <ModuleId>{};
+  final seen = <String>{};
+  var hasKnownModule = false;
   for (final entry in entries.whereType<Map<String, dynamic>>()) {
-    if (entry['enabled'] == false) continue;
-    final module = ModuleId.values
-        .where((module) => module.key == entry['id'])
-        .firstOrNull;
+    final id = entry['id'];
+    if (id is! String || !compiled.containsKey(id)) continue;
     final label = entry['label'];
-    if (module == null ||
-        label is! String ||
-        label.trim().isEmpty ||
-        label.length > 64 ||
-        !seen.add(module)) {
-      continue;
-    }
-    modules.add((id: module, label: label.trim()));
+    if (label is! String || label.trim().isEmpty || label.length > 64) continue;
+    if (!seen.add(id)) continue;
+    hasKnownModule = true;
+    if (entry['enabled'] != false) modules.add((id: id, label: label.trim()));
   }
-  return modules.isEmpty ? defaultModules : List.unmodifiable(modules);
+  return hasKnownModule ? List.unmodifiable(modules) : defaults;
 }
 
 typedef ConfiguredImage = ({Uri url, String alt});

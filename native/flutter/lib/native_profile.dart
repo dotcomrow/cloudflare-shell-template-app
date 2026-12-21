@@ -2,9 +2,27 @@ import 'dart:convert';
 import 'dart:math';
 
 final class NativeProfile {
-  static const appSlug = 'internal-preview';
-  static const host = 'internal-preview.suncoast.systems';
-  static const gatewayHost = 'login-internal.suncoast.systems';
+  static const moduleFamily = String.fromEnvironment(
+    'SUNCOAST_MODULE_FAMILY',
+    defaultValue: 'internal',
+  );
+
+  static const appSlug = String.fromEnvironment(
+    'SUNCOAST_APP_SLUG',
+    defaultValue: 'internal-preview',
+  );
+  static const host = String.fromEnvironment(
+    'SUNCOAST_APP_HOST',
+    defaultValue: 'internal-preview.suncoast.systems',
+  );
+  static const gatewayHost = String.fromEnvironment(
+    'SUNCOAST_GATEWAY_HOST',
+    defaultValue: 'login-internal.suncoast.systems',
+  );
+  static const displayName = String.fromEnvironment(
+    'SUNCOAST_DISPLAY_NAME',
+    defaultValue: 'Suncoast Internal Preview',
+  );
   static const callbackPath = '/auth/callback';
   static final graphql = Uri(scheme: 'wss', host: host, path: '/graphql');
   static final moduleConfiguration = Uri.https(

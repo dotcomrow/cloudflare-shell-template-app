@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 import 'graphql_channel.dart';
 import 'native_profile.dart';
@@ -7,10 +7,9 @@ import 'sign_in_native.dart'
     if (dart.library.js_interop) 'sign_in_web.dart'
     as platform;
 
-abstract interface class ShellServices {
+abstract interface class ShellServices implements ModuleServices {
   bool get supportsSignIn;
   Future<void> signIn();
-  Future<List<AppRecord>> loadApps();
   void signOut();
 }
 
@@ -57,26 +56,22 @@ final class NativeShell implements ShellServices {
   }
 
   @override
-  Future<List<AppRecord>> loadApps() async {
+  Future<Map<String, dynamic>> execute(
+    String document,
+    Map<String, dynamic> variables, {
+    String? operationName,
+    Duration? operationTimeout,
+  }) {
     final graphql = _graphql;
-    if (graphql == null) throw const GraphqlFailure();
-    final data = await graphql.execute(
-      r'''
-      mutation PlatformManagementAction($input: json!) {
-        platformManagementAction: gravitee_directus_api_readitemsplatformapps(input: $input)
-      }
-      ''',
-      {
-        'input': {
-          'query': {
-            'fields': 'app_key,display_name,deployment_status,keycloak_realm',
-            'sort': 'keycloak_realm,app_key',
-            'limit': 500,
-          },
-        },
-      },
+    if (graphql == null) {
+      return Future.error(const GraphqlFailure(GraphqlError.session));
+    }
+    return graphql.execute(
+      document,
+      variables,
+      operationName: operationName,
+      operationTimeout: operationTimeout,
     );
-    return AppRecord.parseList(data['platformManagementAction']);
   }
 
   @override
@@ -85,46 +80,4 @@ final class NativeShell implements ShellServices {
     _graphql?.close();
     _graphql = null;
   }
-}
-
-final class AppRecord {
-  const AppRecord(this.name, this.key, this.status);
-
-  final String name;
-  final String key;
-  final String status;
-
-  static List<AppRecord> parseList(Object? value) {
-    for (var depth = 0; depth < 6; depth++) {
-      if (value is List) {
-        return [
-          for (final row in value.whereType<Map<String, dynamic>>())
-            if (row['app_key'] case final String key when key.isNotEmpty)
-              AppRecord(
-                _text(row['display_name'], key),
-                key,
-                _text(row['deployment_status'], 'Unknown'),
-              ),
-        ];
-      }
-      if (value is String) {
-        value = jsonDecode(value);
-        continue;
-      }
-      if (value is! Map) break;
-      value =
-          value['body'] ??
-          value['response'] ??
-          value['result'] ??
-          value['payload'] ??
-          value['data'] ??
-          value['items'] ??
-          value['records'] ??
-          value['rows'];
-    }
-    throw const GraphqlFailure();
-  }
-
-  static String _text(Object? value, String fallback) =>
-      value is String && value.trim().isNotEmpty ? value.trim() : fallback;
 }

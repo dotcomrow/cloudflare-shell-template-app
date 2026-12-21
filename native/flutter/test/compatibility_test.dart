@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:preview/module_config.dart';
 import 'package:preview/native_profile.dart';
-import 'package:preview/native_shell.dart';
 
 void main() {
+  const compiled = {'internal.apps': 'Apps'};
+  const fallback = [(id: 'internal.apps', label: 'Apps')];
   test(
     'version 1 clients ignore new modules and keep compatible configuration',
     () {
@@ -19,16 +20,25 @@ void main() {
             },
             {'id': 'internal.apps', 'label': 'Duplicate'},
           ],
-        }),
-        [(id: ModuleId.apps, label: 'Applications')],
+        }, compiled),
+        [(id: 'internal.apps', label: 'Applications')],
       );
-      expect(resolveModules({'version': 2, 'modules': []}), defaultModules);
+      expect(resolveModules({'version': 2, 'modules': []}, compiled), fallback);
       expect(
         resolveModules({
           'version': 1,
           'modules': ['invalid'],
-        }),
-        defaultModules,
+        }, compiled),
+        fallback,
+      );
+      expect(
+        resolveModules({
+          'version': 1,
+          'modules': [
+            {'id': 'internal.apps', 'label': 'Apps', 'enabled': false},
+          ],
+        }, compiled),
+        isEmpty,
       );
     },
   );
@@ -59,17 +69,6 @@ void main() {
     );
   });
 
-  test('Apps retains compatibility with the Directus action envelope', () {
-    final apps = AppRecord.parseList({
-      'body': '{"data":[{"app_key":"internal","display_name":"Internal"}]}',
-    });
-    expect(apps.single.name, 'Internal');
-    expect(apps.single.status, 'Unknown');
-    expect(
-      () => AppRecord.parseList({'error': 'request failed'}),
-      throwsException,
-    );
-  });
   test(
     'image slots are pinned to Directus assets on the configured shell host',
     () {

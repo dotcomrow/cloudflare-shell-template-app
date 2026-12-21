@@ -1,8 +1,6 @@
-import 'dart:convert';
-
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'compiled_modules.dart';
 import 'module_config.dart';
 import 'native_profile.dart';
 import 'native_shell.dart';
@@ -12,17 +10,14 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final shell = NativeShell();
   final auth = shell.resumeSignIn().catchError((Object _) => false);
-  final fallback = jsonDecode(
-    await rootBundle.loadString('config/internal-preview.json'),
-  );
   final configuration = await readShellJson(
     NativeProfile.moduleConfiguration,
     timeout: const Duration(seconds: 2),
-  ).catchError((Object _) => fallback);
+  ).catchError((Object _) => null);
   runApp(
-    InternalPreview(
+    SuncoastApp(
       shell: shell,
-      modules: resolveModules(configuration),
+      configuration: configuration,
       signInLogo: resolveImages(
         configuration,
         NativeProfile.host,
@@ -32,11 +27,12 @@ Future<void> main() async {
   );
 }
 
-class InternalPreview extends StatelessWidget {
-  const InternalPreview({
+class SuncoastApp extends StatelessWidget {
+  const SuncoastApp({
     super.key,
     required this.shell,
-    this.modules = defaultModules,
+    this.configuration,
+    this.moduleFamily = NativeProfile.moduleFamily,
     this.initiallySignedIn = false,
     this.signInLogo,
   });
@@ -44,18 +40,24 @@ class InternalPreview extends StatelessWidget {
   final ShellServices shell;
   final bool initiallySignedIn;
   final ConfiguredImage? signInLogo;
-  final List<ModuleConfig> modules;
+  final Object? configuration;
+  final String moduleFamily;
 
   @override
   Widget build(BuildContext context) {
+    final compiled =
+        moduleFamilies[moduleFamily] ?? const <String, CompiledModule>{};
+    final modules = resolveModules(configuration, {
+      for (final entry in compiled.entries) entry.key: entry.value.label,
+    });
     return MaterialApp(
-      title: 'Suncoast Internal Preview',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff285a70)),
-      ),
+      title: NativeProfile.displayName,
+      theme: _shellTheme(Brightness.light),
+      darkTheme: _shellTheme(Brightness.dark),
       home: _Home(
         shell: shell,
         modules: modules,
+        compiled: compiled,
         initiallySignedIn: initiallySignedIn,
         signInLogo: signInLogo,
       ),
@@ -63,10 +65,36 @@ class InternalPreview extends StatelessWidget {
   }
 }
 
+ThemeData _shellTheme(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final colorScheme = ColorScheme.fromSeed(
+    seedColor: const Color(0xff1f5de7),
+    brightness: brightness,
+    surface: dark ? const Color(0xff0f172a) : Colors.white,
+    onSurface: dark ? const Color(0xffe2e8f0) : const Color(0xff0f172a),
+    outlineVariant: dark ? const Color(0xff334155) : const Color(0xffd5dcef),
+  );
+  return ThemeData(
+    colorScheme: colorScheme,
+    scaffoldBackgroundColor: dark
+        ? const Color(0xff070d18)
+        : const Color(0xfff5f7fb),
+    cardTheme: CardThemeData(
+      color: colorScheme.surface,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+    ),
+  );
+}
+
 class _Home extends StatefulWidget {
   const _Home({
     required this.shell,
     required this.modules,
+    required this.compiled,
     required this.initiallySignedIn,
     required this.signInLogo,
   });
@@ -75,6 +103,7 @@ class _Home extends StatefulWidget {
   final bool initiallySignedIn;
   final ConfiguredImage? signInLogo;
   final List<ModuleConfig> modules;
+  final Map<String, CompiledModule> compiled;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -85,6 +114,7 @@ class _HomeState extends State<_Home> {
   late bool _signedIn = widget.initiallySignedIn;
   String? _signInError;
   int _selected = 0;
+  final _scaffold = GlobalKey<ScaffoldState>();
 
   Future<void> _signIn() async {
     setState(() {
@@ -120,10 +150,16 @@ class _HomeState extends State<_Home> {
   @override
   Widget build(BuildContext context) {
     final modules = widget.modules;
-    final module = modules[_selected];
+    final module = modules.elementAtOrNull(_selected);
+    final buildModule = widget.compiled[module?.id]?.build;
     return Scaffold(
+      key: _scaffold,
       appBar: AppBar(
-        title: Text(_signedIn ? module.label : 'Internal Preview'),
+        title: Text(
+          _signedIn
+              ? module?.label ?? NativeProfile.displayName
+              : NativeProfile.displayName,
+        ),
         actions: [
           if (_signedIn)
             IconButton(
@@ -133,15 +169,17 @@ class _HomeState extends State<_Home> {
             ),
         ],
       ),
-      bottomNavigationBar: _signedIn && modules.length > 1
-          ? NavigationBar(
+      drawer: _signedIn && modules.length > 1
+          ? NavigationDrawer(
               selectedIndex: _selected,
-              onDestinationSelected: (index) =>
-                  setState(() => _selected = index),
-              destinations: [
+              onDestinationSelected: (index) {
+                setState(() => _selected = index);
+                _scaffold.currentState?.closeDrawer();
+              },
+              children: [
                 for (final entry in modules)
-                  NavigationDestination(
-                    label: entry.label,
+                  NavigationDrawerDestination(
+                    label: Text(entry.label),
                     icon: const Icon(Icons.apps),
                   ),
               ],
@@ -149,9 +187,12 @@ class _HomeState extends State<_Home> {
           : null,
       body: SafeArea(
         child: _signedIn
-            ? switch (module.id) {
-                ModuleId.apps => _Apps(load: widget.shell.loadApps),
-              }
+            ? buildModule == null
+                  ? const Center(child: Text('No sections are configured.'))
+                  : KeyedSubtree(
+                      key: ValueKey(module?.id),
+                      child: buildModule(widget.shell),
+                    )
             : Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
@@ -202,90 +243,6 @@ class _HomeState extends State<_Home> {
                   ),
                 ),
               ),
-      ),
-    );
-  }
-}
-
-class _Apps extends StatefulWidget {
-  const _Apps({required this.load});
-
-  final Future<List<AppRecord>> Function() load;
-
-  @override
-  State<_Apps> createState() => _AppsState();
-}
-
-class _AppsState extends State<_Apps> {
-  late Future<List<AppRecord>> _apps = widget.load();
-
-  Future<void> _refresh() async {
-    final next = widget.load();
-    setState(() => _apps = next);
-    try {
-      await next;
-    } catch (_) {
-      // FutureBuilder presents the error with a retry control.
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 820),
-        child: FutureBuilder(
-          future: _apps,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(
-                child: CircularProgressIndicator(
-                  semanticsLabel: 'Loading apps',
-                ),
-              );
-            }
-            if (snapshot.hasError) {
-              return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('Apps could not be loaded.'),
-                    TextButton(onPressed: _refresh, child: const Text('Retry')),
-                  ],
-                ),
-              );
-            }
-            final apps = snapshot.requireData;
-            return RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: TextButton.icon(
-                      onPressed: _refresh,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Refresh'),
-                    ),
-                  ),
-                  if (apps.isEmpty)
-                    const ListTile(title: Text('No apps available.')),
-                  for (final app in apps)
-                    Card(
-                      child: ListTile(
-                        title: Text(app.name),
-                        subtitle: Text('${app.key}\n${app.status}'),
-                        isThreeLine: true,
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
       ),
     );
   }

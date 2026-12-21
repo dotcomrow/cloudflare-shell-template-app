@@ -15,11 +15,12 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "systems.suncoast.internal.preview"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        manifestPlaceholders["suncoastAppLabel"] = "Suncoast Internal Preview"
+        applicationId = providers.environmentVariable("SUNCOAST_ANDROID_PACKAGE_ID")
+            .getOrElse("systems.suncoast.internal.preview")
+        manifestPlaceholders["suncoastAppLabel"] = providers.environmentVariable("SUNCOAST_DISPLAY_NAME")
+            .getOrElse("Suncoast Internal Preview")
+        manifestPlaceholders["suncoastAppHost"] = providers.environmentVariable("SUNCOAST_APP_HOST")
+            .getOrElse("internal-preview.suncoast.systems")
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION

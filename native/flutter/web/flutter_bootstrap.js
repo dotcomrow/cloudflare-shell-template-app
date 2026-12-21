@@ -1,5 +1,5 @@
-{{flutter_js}}
-{{flutter_build_config}}
+eval('{{flutter_js}}');
+eval('{{flutter_build_config}}');
 
 _flutter.loader.load({
   config: {

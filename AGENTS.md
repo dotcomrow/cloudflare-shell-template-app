@@ -59,7 +59,7 @@ Design the shared interface mobile first. Verify core workflows at phone widths
 and keep them usable with desktop window resizing, keyboard navigation, and
 pointer input. Continue to publish the browser app alongside the store builds.
 
-For each managed app distributed through stores, maintain one cross-platform
+For each managed app distributed through stores, maintain one Flutter
 application codebase that builds for Android, iOS, macOS, and Windows. Share
 screens, navigation, application logic, and service contracts across targets.
 Keep platform-specific code focused on operating system integrations, such as
@@ -84,6 +84,18 @@ Use one account identity, shared GraphQL operations, and Kafka for service
 messaging across the clients. Keep preview and production routing separate.
 The shared native runtime owns authentication and the GraphQL WebSocket.
 Route app screens and platform integrations through that runtime.
+
+Use Directus to configure compiled Flutter modules through versioned data.
+Keep module IDs and the GraphQL contracts used by installed releases stable.
+Make compatible additions within a version and support older versions during
+rollout. Ignore unknown module IDs and fields, and use bundled defaults for
+unsupported versions. Add new executable modules in a store release.
+
+For native client changes, require the compatibility tests and build checks
+for Android, iOS, macOS, and Windows. Test both phone and desktop layouts and
+verify platform integrations on signed builds before publishing. Run the
+existing browser checks for changes to contracts that both clients use.
+
 Register each eligible browser or native app installation through the shared
 notification service and respect the user's saved device preference.
 

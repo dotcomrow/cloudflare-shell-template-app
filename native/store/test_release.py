@@ -106,10 +106,42 @@ class ReleaseTests(unittest.TestCase):
                     "ApplicationProperties": {"CFBundleIdentifier": "systems.suncoast.different"}
                 }))
 
-            with patch.object(release, "run", side_effect=fake_archive) as run, patch.object(release, "vault_value", return_value=b"fake"):
+            values = {
+                "apple-team-id": b"TEAMID0123",
+                "apple-connect-key-id": b"KEYID01234",
+                "apple-connect-issuer-id": b"2dde079a-49ba-4d55-9477-0f413096adb7",
+                "apple-connect-private-key": b"fixture",
+            }
+            with (
+                patch.object(release, "run", side_effect=fake_archive) as run,
+                patch.object(release, "vault_value", side_effect=lambda _, suffix: values[suffix]) as vault,
+            ):
                 with self.assertRaisesRegex(ValueError, "bundle ID differs"):
-                    release.apple("ios", target, "internal-preview", True, scratch, scratch)
+                    release.apple("ios", target, "native-store-preview", True, scratch, scratch)
                 self.assertEqual(run.call_count, 1)
+                self.assertEqual([call.args for call in vault.call_args_list],
+                                 [("native-store-preview", suffix) for suffix in values])
+
+    def test_release_uses_shared_vault_prefix_for_every_android_and_ios_app(self):
+        for platform in ("android", "ios"):
+            for app in ("internal", "research"):
+                for channel in ("preview", "production"):
+                    with self.subTest(platform=platform, app=app, channel=channel):
+                        target = {"app_host": "example.test"}
+                        with (
+                            tempfile.TemporaryDirectory() as folder,
+                            patch.dict(os.environ, {
+                                "RUNNER_TEMP": folder, "GITHUB_OUTPUT": str(Path(folder) / "github-output"),
+                                "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1",
+                            }),
+                            patch("sys.argv", ["release.py", platform, app, channel, "build"]),
+                            patch.object(release, "load_profile", return_value=target) as profile,
+                            patch.object(release, platform) as build,
+                            patch.object(release.os, "umask"),
+                        ):
+                            release.main()
+                        profile.assert_called_once_with(app, channel, platform)
+                        self.assertIn(f"native-store-{channel}", build.call_args.args)
 
     def test_ios_profiles_use_separate_app_identities(self):
         ids = set()

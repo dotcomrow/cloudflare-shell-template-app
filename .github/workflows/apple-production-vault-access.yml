@@ -2,6 +2,12 @@ name: Apple production signing Vault access
 
 on:
   workflow_dispatch:
+    inputs:
+      app:
+        description: Managed app whose iOS provisioning profile is checked
+        type: string
+        required: true
+        default: internal
 
 permissions:
   contents: read
@@ -18,5 +24,7 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
-      - name: Verify Internal production signing access without uploading
-        run: python3 .github/scripts/check_apple_vault.py --release-channel production
+      - name: Verify production signing access without uploading
+        env:
+          APP: ${{ inputs.app }}
+        run: python3 .github/scripts/check_apple_vault.py --release-channel production --app "$APP"

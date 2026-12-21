@@ -171,7 +171,7 @@ def ios_signing(prefix, target, bundle_id, scratch):
     from fcntl import flock, LOCK_EX
 
     team_id = configured(vault_value(prefix, "apple-team-id").decode().strip(), APPLE_KEY_ID, "Apple Team ID")
-    profile_bytes = b64decode(vault_value(prefix, "apple-provisioning-profile").strip(), validate=True)
+    profile_bytes = b64decode(vault_value(prefix, f"apple-provisioning-profile-{bundle_id}").strip(), validate=True)
     profile_file = scratch / "app.mobileprovision"
     profile_file.write_bytes(profile_bytes)
     decoded = run(["security", "cms", "-D", "-i", str(profile_file)], capture_output=True).stdout
@@ -290,13 +290,21 @@ def apple(platform, target, prefix, upload, output, scratch):
     authentication = []
     archive_signing = ["CODE_SIGNING_ALLOWED=NO"]
     if upload:
-        team_id = configured(target["team_id"], APPLE_KEY_ID, "Apple Team ID")
-        key_id = configured(target["connect_key_id"], APPLE_KEY_ID, "App Store Connect Key ID")
-        issuer_id = configured(target["connect_issuer_id"], UUID, "App Store Connect issuer ID")
+        if platform == "ios":
+            team_id = vault_value(prefix, "apple-team-id").decode().strip()
+            key_id = vault_value(prefix, "apple-connect-key-id").decode().strip()
+            issuer = vault_value(prefix, "apple-connect-issuer-id").decode().strip()
+        else:
+            team_id = target["team_id"]
+            key_id = target["connect_key_id"]
+            issuer = target["connect_issuer_id"]
+        team_id = configured(team_id, APPLE_KEY_ID, "Apple Team ID")
+        key_id = configured(key_id, APPLE_KEY_ID, "App Store Connect Key ID")
+        issuer = configured(issuer, UUID, "App Store Connect issuer ID")
         key = scratch / f"AuthKey_{key_id}.p8"
         key.write_bytes(vault_value(prefix, "apple-connect-private-key"))
         authentication = ["-allowProvisioningUpdates", "-authenticationKeyPath", str(key),
-                          "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer_id]
+                          "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer]
         archive_signing = [f"DEVELOPMENT_TEAM={team_id}"]
 
     run(["xcodebuild", switch, str(project), "-scheme", scheme, "-configuration", "Release",
@@ -351,7 +359,8 @@ def main():
 
     target = load_profile(args.app, args.release_channel, args.platform)
     upload = args.mode == "upload"
-    prefix = f"{args.app}-{args.release_channel}"
+    prefix = (f"native-store-{args.release_channel}" if args.platform in ("android", "ios")
+              else f"{args.app}-{args.release_channel}")
     temporary_root = Path(os.environ["RUNNER_TEMP"])
     run_id = configured(os.environ["GITHUB_RUN_ID"], re.compile(r"[0-9]+"), "workflow run ID")
     attempt = configured(os.environ["GITHUB_RUN_ATTEMPT"], re.compile(r"[0-9]+"), "workflow run attempt")

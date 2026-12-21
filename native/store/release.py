@@ -86,6 +86,31 @@ def vault_value(prefix, suffix):
     return result.stdout
 
 
+def prepare_android_signing(prefix, scratch):
+    signing = scratch / "android-signing"
+    signing.mkdir(mode=0o700)
+    (signing / "keystore").write_bytes(b64decode(vault_value(prefix, "play-upload-keystore").strip(), validate=True))
+    for name in ("store-password", "key-password"):
+        (signing / name).write_bytes(vault_value(prefix, f"play-upload-{name}").rstrip(b"\n"))
+    return signing
+
+
+def sign_flutter_preview_apk(target, prefix, unsigned_dir, output, scratch):
+    require_reviewed_revision()
+    signer = root_path(unsigned_dir.resolve(), "apksigner.jar")
+    apk = root_path(unsigned_dir.resolve(), "internal-preview-flutter-unsigned.apk")
+    signed = output / "internal-preview-flutter.apk"
+    signing = prepare_android_signing(prefix, scratch)
+    alias = configured(target["key_alias"], re.compile(r"[A-Za-z0-9._-]{1,80}"), "upload key alias")
+    environment = {"PATH": os.environ["PATH"], "HOME": str(scratch)}
+    command = ["java", "-jar", str(signer)]
+    run([*command, "sign", "--ks", str(signing / "keystore"), "--ks-key-alias", alias,
+         "--ks-pass", f"file:{signing / 'store-password'}",
+         "--key-pass", f"file:{signing / 'key-password'}",
+         "--out", str(signed), str(apk)], env=environment)
+    run([*command, "verify", "--print-certs", str(signed)], env=environment)
+
+
 def android(target, release_channel, prefix, mode, output, scratch, container=False, unsigned_bundle_dir=None):
     package = configured(target["package_id"], PRODUCT_ID, "Android package ID")
     track = target["track"]
@@ -125,11 +150,7 @@ def android(target, release_channel, prefix, mode, output, scratch, container=Fa
             raise ValueError("Use an unsigned Gradle release bundle for workflow signing")
 
     require_reviewed_revision()
-    signing = scratch / "android-signing"
-    signing.mkdir(mode=0o700)
-    (signing / "keystore").write_bytes(b64decode(vault_value(prefix, "play-upload-keystore").strip(), validate=True))
-    for name in ("store-password", "key-password"):
-        (signing / name).write_bytes(vault_value(prefix, f"play-upload-{name}").rstrip(b"\n"))
+    signing = prepare_android_signing(prefix, scratch)
     key_alias = configured(target["key_alias"], re.compile(r"[A-Za-z0-9._-]{1,80}"), "upload key alias")
     # The hosted build receives no signing inputs. Keep Vault credentials out of jarsigner's environment.
     run(["jarsigner", "-keystore", str(signing / "keystore"), "-storepass:file", str(signing / "store-password"),
@@ -358,7 +379,14 @@ def main():
     parser.add_argument("mode", choices=("build", "sign", "upload"))
     parser.add_argument("--android-container", action="store_true", help="Build unsigned Android bundles in Docker")
     parser.add_argument("--unsigned-bundle-dir", type=Path, help="Directory containing the Android build artifact")
+    parser.add_argument("--flutter-preview-apk", action="store_true", help="Sign the Internal Preview Flutter test APK")
     args = parser.parse_args()
+    if args.flutter_preview_apk and (
+        (args.platform, args.app, args.release_channel, args.mode)
+        != ("android", "internal", "preview", "sign") or args.unsigned_bundle_dir is None
+    ):
+        parser.error("Flutter APK signing is available only in Internal Preview sign mode")
+
     if args.mode == "sign" and args.platform != "android":
         parser.error("The sign mode is available for Android bundles")
     if args.mode == "upload" and args.platform == "windows":
@@ -379,7 +407,9 @@ def main():
         scratch = Path(folder)
         output = scratch / "artifacts"
         output.mkdir()
-        if args.platform == "android":
+        if args.flutter_preview_apk:
+            sign_flutter_preview_apk(target, prefix, args.unsigned_bundle_dir, output, scratch)
+        elif args.platform == "android":
             android(target, args.release_channel, prefix, args.mode, output, scratch,
                     args.android_container, args.unsigned_bundle_dir)
         elif args.platform == "ios" and "app_host" in target:

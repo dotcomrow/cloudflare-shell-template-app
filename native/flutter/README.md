@@ -1,48 +1,43 @@
-# Internal Preview native pilot
+# Internal Preview Flutter pilot
 
-One Flutter source tree builds for Android, iOS, macOS, and Windows. The
-pilot covers Google sign-in and the read-only Apps list. Application screens
-are rendered by Flutter. Google sign-in uses the operating system's
-authentication surface. Windows currently opens to an availability message
-until the auth gateway supports a secure desktop callback.
+One Flutter application builds for the browser, Android, iOS, macOS, and
+Windows. The pilot covers Google sign-in and the read-only Apps list. Flutter
+renders the shared screens. Platform launchers and a small auth and transport
+adapter handle OS and browser differences. Windows Google sign-in awaits a
+supported gateway callback. The existing browser application remains available
+while its workflows move to the shared Flutter source.
 
-## Compatibility contract
+## Versioned Directus configuration
 
-The web shell and its JavaScript MFEs continue to serve browsers. Native modules
-are registered in Dart and shipped in store releases. Both clients use the same
-GraphQL operations and existing backend authorization. The native shell owns
-one authenticated, multiplexed WebSocket. Modules use the shell's services.
+In Directus Content Items, publish `native-modules-v1` for the site's existing
+site key and release channel with translation disabled. For Internal Preview
+use `internal` and `preview`. Its Content JSON contains a version number and a
+list of compiled module IDs and labels. The shared shell serves the validated
+document at `/.well-known/suncoast-modules.json` on each configured app hostname.
+A failed or incompatible read uses the bundled navigation. Configuration
+contains display data and must never contain executable code or credentials.
+Keep module IDs and existing GraphQL contracts stable for installed clients.
 
-The bundled `config/internal-preview.json` is a version 1 example of the module
-configuration that Directus can provide. It selects from compiled module IDs
-and may change their order and labels. This pilot reads its bundled copy. A
-published Directus source is a follow-up before live configuration is enabled.
-An older app ignores module IDs and fields it does not understand and uses its
-bundled defaults for unsupported versions or unusable navigation. Keep IDs
-stable. Add fields and modules compatibly within an existing version, and retain
-an older version until older supported clients have been upgraded. Configuration
-contains data such as labels and ordering. It must never contain executable code,
-HTML UI, credentials, or service endpoints.
+## Build and test
 
-The `Native compatibility` check aggregates analysis, contract tests,
-phone-width and desktop-width widget tests, and build checks for all four
-targets. Make it a required check for the release branch once the initial
-workflow has run. Store publishing has a separate review and signing flow.
+Use Flutter 3.50.3. Run `flutter pub get --enforce-lockfile`, `flutter analyze`,
+and `flutter test` from this directory. The required Native compatibility check
+runs these checks and builds all five targets.
 
-## Preview verification
+The browser output is `flutter build web --base-href /flutter/`. Serve the
+generated files at `/flutter/` on Internal Preview. That path also receives the
+Google callback and validates the state saved in the current browser tab. Since
+it is an independent Flutter shell, it owns one GraphQL WebSocket for its
+screens. The existing React shell continues to own its own page's transport.
 
-Use Flutter 3.50.3. In this directory run:
+The Google Play workflow supports `app=internal`, `release_channel=preview`,
+`mode=sign`, `client=flutter-pilot` from reviewed `prod`. This builds a signed,
+sideloadable APK in the regular preview signing environment. The separate
+package `systems.suncoast.internal.preview.flutterpilot` uses the preview
+hostname's Android association for the upload-key certificate. The APK is a
+review artifact with no store upload step. Verify live Google sign-in and the
+Apps list on a device.
 
-```sh
-flutter pub get --enforce-lockfile
-flutter analyze
-flutter test
-```
-
-Device testing for Google sign-in requires verified Android App Links and
-Apple Associated Domains for the pilot's signed app IDs. The HTTPS sign-in
-callback requires iOS 17.4 or macOS 14.4 or newer. Verify sign-in and the live
-Apps list on signed builds before switching any store workflow to Flutter.
-The Windows build check compiles the Windows app. Microsoft Store packaging,
-auth, and signing need separate device validation. The pilot does not publish
-or upload any store build.
+Apple HTTPS sign-in requires a signed app, an Apple Associated Domains record,
+and iOS 17.4 or macOS 14.4 or newer. Apple and Microsoft Store signing and
+packaging for Flutter are later steps.

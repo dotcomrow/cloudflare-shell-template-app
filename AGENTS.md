@@ -60,14 +60,14 @@ and keep them usable with desktop window resizing, keyboard navigation, and
 pointer input. Continue to publish the browser app alongside the store builds.
 
 For each managed app distributed through stores, maintain one Flutter
-application codebase that builds for Android, iOS, macOS, and Windows. Share
+application codebase that builds for the web, Android, iOS, macOS, and Windows. Share
 screens, navigation, application logic, and service contracts across targets.
 Keep platform-specific code focused on operating system integrations, such as
 sign-in, notifications, secure storage, and application lifecycle.
 
 Render startup, navigation, and core workflows inside the installed app with
-the native client's UI framework. Keep browser-rendered workflows in the
-browser app. Use platform credential APIs for sign-in where supported. If a
+Flutter. Build the same Flutter screens for the browser and use the shared
+web shell for hosting and web-specific platform integration. Use platform credential APIs for sign-in where supported. If a
 provider requires an external authorization surface, use the system
 authentication session and return through a verified app callback.
 
@@ -92,7 +92,7 @@ rollout. Ignore unknown module IDs and fields, and use bundled defaults for
 unsupported versions. Add new executable modules in a store release.
 
 For native client changes, require the compatibility tests and build checks
-for Android, iOS, macOS, and Windows. Test both phone and desktop layouts and
+for the web, Android, iOS, macOS, and Windows. Test both phone and desktop layouts and
 verify platform integrations on signed builds before publishing. Run the
 existing browser checks for changes to contracts that both clients use.
 

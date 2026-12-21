@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'graphql_socket_native.dart'
+    if (dart.library.js_interop) 'graphql_socket_web.dart';
 
 /// One connection per signed-in native shell, shared by all compiled modules.
 final class GraphqlChannel {
@@ -10,36 +14,29 @@ final class GraphqlChannel {
   final String _accessToken;
   static const _timeout = Duration(seconds: 15);
 
-  WebSocket? _socket;
-  Future<WebSocket>? _connecting;
-  Completer<WebSocket>? _ack;
+  WebSocketChannel? _socket;
+  Future<WebSocketChannel>? _connecting;
+  Completer<WebSocketChannel>? _ack;
   final _pending = <String, Completer<Map<String, dynamic>>>{};
   var _sequence = 0;
   var _closed = false;
 
-  Future<WebSocket> _connect() async {
-    final client = _DirectHandshakeClient(_timeout);
-    WebSocket? opened;
+  Future<WebSocketChannel> _connect() async {
+    WebSocketChannel? opened;
     try {
-      final socket = await WebSocket.connect(
-        endpoint.toString(),
-        protocols: ['graphql-transport-ws'],
-        customClient: client,
-        maxPayloadLength: 1024 * 1024,
-      ).timeout(_timeout);
+      final socket = await connectGraphqlSocket(endpoint, _timeout);
       opened = socket;
       if (_closed || socket.protocol != 'graphql-transport-ws') {
         throw const GraphqlFailure();
       }
       _socket = socket;
-      final ack = Completer<WebSocket>();
+      final ack = Completer<WebSocketChannel>();
       _ack = ack;
-      socket.listen(
+      socket.stream.listen(
         (message) => _receive(socket, message),
         onDone: () => _disconnect(socket),
         onError: (Object _) => _disconnect(socket),
       );
-      socket.pingInterval = const Duration(seconds: 25);
       _send(socket, {
         'type': 'connection_init',
         'payload': {
@@ -51,12 +48,11 @@ final class GraphqlChannel {
       if (opened != null) _disconnect(opened);
       throw const GraphqlFailure();
     } finally {
-      client.close(force: true);
       _connecting = null;
     }
   }
 
-  void _receive(WebSocket socket, Object? raw) {
+  void _receive(WebSocketChannel socket, Object? raw) {
     if (!identical(socket, _socket)) return;
     try {
       if (raw is! String || raw.length > 1024 * 1024) {
@@ -124,11 +120,11 @@ final class GraphqlChannel {
     }
   }
 
-  void _send(WebSocket socket, Map<String, dynamic> data) =>
-      socket.add(jsonEncode(data));
+  void _send(WebSocketChannel socket, Map<String, dynamic> data) =>
+      socket.sink.add(jsonEncode(data));
 
-  void _disconnect(WebSocket socket) {
-    unawaited(socket.close().then<void>((_) {}, onError: (Object _) {}));
+  void _disconnect(WebSocketChannel socket) {
+    unawaited(socket.sink.close().then<void>((_) {}, onError: (Object _) {}));
     if (!identical(socket, _socket)) return;
     _socket = null;
     final ack = _ack;
@@ -149,23 +145,4 @@ final class GraphqlChannel {
 
 final class GraphqlFailure implements Exception {
   const GraphqlFailure();
-}
-
-/// Keep the authentication handshake pinned to the configured endpoint.
-final class _DirectHandshakeClient implements HttpClient {
-  _DirectHandshakeClient(Duration timeout)
-    : _client = (HttpClient()..connectionTimeout = timeout);
-
-  final HttpClient _client;
-
-  @override
-  Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    return (await _client.openUrl(method, url))..followRedirects = false;
-  }
-
-  @override
-  void close({bool force = false}) => _client.close(force: force);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

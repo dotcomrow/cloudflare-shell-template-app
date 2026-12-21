@@ -76,7 +76,7 @@ def vault_value(prefix, suffix):
 
 
 def android_docker_command():
-    return ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+    return ["docker", "run", "--rm", "--platform", "linux/amd64", "--user", f"{os.getuid()}:{os.getgid()}",
             "--cap-drop=ALL", "--security-opt=no-new-privileges"]
 
 
@@ -99,6 +99,7 @@ def android(target, release_channel, prefix, mode, output, scratch, container=Fa
         image = configured(image_file.read_text().strip(), re.compile(r"sha256:[0-9a-f]{64}"), "Docker image ID")
         run([*android_docker_command(), "--mount", f"type=bind,src={project},dst=/project",
              "--workdir", "/project", "--env", "HOME=/tmp", "--env", "GRADLE_USER_HOME=/tmp/gradle",
+             "--env", "ANDROID_USER_HOME=/tmp/android",
              "--env", "GITHUB_RUN_NUMBER", "--env", "GITHUB_RUN_ATTEMPT", image, "./gradlew", *tasks])
     else:
         run([str(project / "gradlew"), *tasks], cwd=project)

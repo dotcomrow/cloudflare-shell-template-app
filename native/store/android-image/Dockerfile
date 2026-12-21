@@ -17,6 +17,6 @@ RUN set -eu; \
     mv /tmp/android-tools/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest"; \
     rm -rf /tmp/android-tools /tmp/android-tools.zip; \
     yes | sdkmanager --licenses >/dev/null; \
-    sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+    sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0'
 
 ENTRYPOINT []

@@ -65,6 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require tests and all four builds
+        working-directory: .
         env:
           CONTRACT: ${{ needs.contract.result }}
           BUILD: ${{ needs.build.result }}

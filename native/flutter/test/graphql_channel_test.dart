@@ -1,0 +1,84 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:preview/graphql_channel.dart';
+
+void main() {
+  test(
+    'parallel operations share one authenticated GraphQL websocket',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var connections = 0;
+      server.listen((request) async {
+        connections++;
+        final socket = await WebSocketTransformer.upgrade(
+          request,
+          protocolSelector: (protocols) => protocols.single,
+        );
+        socket.listen((raw) {
+          final message = jsonDecode(raw as String) as Map;
+          switch (message['type']) {
+            case 'connection_init':
+              expect(
+                message['payload']['headers']['Authorization'],
+                'Bearer test',
+              );
+              socket.add(jsonEncode({'type': 'connection_ack'}));
+            case 'subscribe':
+              socket.add(
+                jsonEncode({
+                  'type': 'next',
+                  'id': message['id'],
+                  'payload': {'data': message['payload']['variables']},
+                }),
+              );
+          }
+        });
+      });
+
+      final channel = GraphqlChannel(
+        Uri(scheme: 'ws', host: server.address.address, port: server.port),
+        'test',
+      );
+      addTearDown(channel.close);
+      final results = await Future.wait([
+        channel.execute('query First { first }', {'result': 'first'}),
+        channel.execute('query Second { second }', {'result': 'second'}),
+      ]);
+      expect(connections, 1);
+      expect(results[0]['result'], 'first');
+      expect(results[1]['result'], 'second');
+    },
+  );
+  test('never sends a credential to a redirected websocket', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var redirected = false;
+    server.listen((request) async {
+      if (request.uri.path == '/graphql') {
+        await request.response.redirect(Uri(path: '/unexpected'));
+      } else {
+        redirected = true;
+        await request.response.close();
+      }
+    });
+
+    final channel = GraphqlChannel(
+      Uri(
+        scheme: 'ws',
+        host: server.address.address,
+        port: server.port,
+        path: '/graphql',
+      ),
+      'test',
+    );
+    addTearDown(channel.close);
+    await expectLater(
+      channel.execute('query Test { test }', {}),
+      throwsA(isA<GraphqlFailure>()),
+    );
+    expect(redirected, false);
+  });
+}

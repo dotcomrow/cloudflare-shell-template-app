@@ -43,6 +43,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Check signing runner tools
+        if: inputs.mode != 'build'
+        run: |
+          docker version --format '{{.Server.Version}}'
+          vault version
       - name: Build, sign, or upload the Google Play bundle
         id: release
         env:

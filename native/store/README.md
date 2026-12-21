@@ -72,10 +72,13 @@ App Store Connect record and TestFlight.
 - **Google Play** builds unsigned bundles on a GitHub-hosted Linux runner.
   Signing and upload use the Vault-capable PVE runner. Set
   `SUNCOAST_PLAY_RUNNER_LABEL` to its existing label if it differs from
-  `pve`. Install Java 17, Android SDK 36, Python 3.10 or later, OpenSSL,
-  and the Vault CLI on that runner. The app's Gradle wrapper builds an
-  unsigned release bundle. The workflow signs it with the upload key and
-  submits an edit to the configured track. For a new Play Console app,
+  `pve`. The runner needs Docker, Python 3.10 or later, the Vault CLI and
+  its existing Vault access. Automated uploads also need OpenSSL on the
+  runner. The shared `android-image/Dockerfile` provides Java 17 and Android
+  SDK 36. The workflow builds the image from the reviewed checkout and runs
+  Gradle without signing credentials. It reads the signing inputs from Vault
+  on the runner and uses a separate network-disabled container to sign the
+  bundle. Upload mode then submits an edit to the configured track. For a new Play Console app,
   choose Android's `sign` mode to download the signed AAB for the first
   release in Play Console. This mode reads the upload keystore and passwords
   from Vault. It makes no Play Developer API calls and does not need the

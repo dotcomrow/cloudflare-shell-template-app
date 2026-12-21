@@ -118,13 +118,14 @@ Internal Preview and use internal TestFlight testing for the first build.
    **Associated Domains**. [Register an App ID](https://developer.apple.com/help/account/identifiers/register-an-app-id/).
 3. Create the iOS app record in App Store Connect with that App ID. Use a
    unique SKU such as the bundle ID. [Add a new app](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/).
-4. Create or reuse an Apple Distribution certificate, export its certificate
-   and private key as a password-protected PKCS#12 file, and create an
-   **App Store Connect** provisioning profile for that certificate and
-   App ID. [Create the provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/).
-5. Create a team App Store Connect API key with the Developer role for
-   binary uploads. Record its Key ID and Issuer ID and save the `.p8` file.
-   Team keys apply across apps in the team. [App Store Connect API setup](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/).
+4. Use the environment's shared Apple Distribution certificate. For the
+   first app in that environment, export the certificate and private key as
+   a password-protected PKCS#12 file. For every App ID, create its own
+   **App Store Connect** provisioning profile using that certificate. [Create the provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/).
+5. For the first app in each environment, create a team App Store Connect
+   API key with the Developer role for binary uploads. Record its Key ID
+   and Issuer ID and save the `.p8` file. Reuse that environment's key for
+   subsequent apps. Team keys apply across apps in the team. [App Store Connect API setup](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/).
 6. Store the values in Vault using the names below. Register a Mac runner
    with the repository and give it the `vault` label or set the repository
    variable `SUNCOAST_APPLE_RUNNER_LABEL` to its dedicated label. It needs

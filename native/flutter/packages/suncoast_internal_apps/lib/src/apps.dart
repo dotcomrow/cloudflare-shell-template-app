@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
+import 'package:suncoast_ui/suncoast_ui.dart';
 
+import 'deployment_controls.dart';
 import 'platform.dart';
+import 'presentation.dart';
+import 'store_releases.dart';
 
 class InternalApps extends StatelessWidget {
   const InternalApps({super.key, required this.services});
@@ -19,7 +23,7 @@ class InternalApps extends StatelessWidget {
         Card(
           child: ListTile(
             title: Text(app.name),
-            subtitle: Text([app.key, _label(app.status)].join(' · ')),
+            subtitle: Text([app.key, statusLabel(app.status)].join(' · ')),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
@@ -47,7 +51,7 @@ class _AppDetails extends StatelessWidget {
         ListTile(title: const Text('Realm'), subtitle: Text(app.realm)),
       ListTile(
         title: const Text('Deployment status'),
-        subtitle: Text(_label(app.status)),
+        subtitle: Text(statusLabel(app.status)),
       ),
       if (app.version.isNotEmpty)
         ListTile(
@@ -57,7 +61,7 @@ class _AppDetails extends StatelessWidget {
       if (app.lastDeployedAt case final time?)
         ListTile(
           title: const Text('Last deployed'),
-          subtitle: Text(_formatTime(context, time)),
+          subtitle: Text(shortTime(context, time)),
         ),
     ];
 
@@ -67,6 +71,30 @@ class _AppDetails extends StatelessWidget {
         child: _Inventory<DeploymentRecord>(
           heading: [
             ...details,
+            if (app.id.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.rocket_launch_outlined),
+                title: const Text('Deployment controls'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        DeploymentControls(app: app, platform: platform),
+                  ),
+                ),
+              ),
+            if (app.supportsStoreReleases)
+              ListTile(
+                leading: const Icon(Icons.storefront_outlined),
+                title: const Text('Android releases'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        AndroidStoreReleases(app: app, platform: platform),
+                  ),
+                ),
+              ),
             const Divider(),
             ListTile(
               title: Text(
@@ -83,12 +111,12 @@ class _AppDetails extends StatelessWidget {
           rows: (operations) => [
             for (final operation in operations)
               ListTile(
-                title: Text(_label(operation.type)),
+                title: Text(statusLabel(operation.type)),
                 subtitle: Text(
                   [
-                    _label(operation.status),
+                    statusLabel(operation.status),
                     if (operation.date case final time?)
-                      _formatTime(context, time),
+                      shortTime(context, time),
                   ].join(' · '),
                 ),
               ),
@@ -97,18 +125,6 @@ class _AppDetails extends StatelessWidget {
       ),
     );
   }
-}
-
-String _label(String value) {
-  final text = value.replaceAll(RegExp(r'[_-]+'), ' ').trim();
-  return text.isEmpty ? value : '${text[0].toUpperCase()}${text.substring(1)}';
-}
-
-String _formatTime(BuildContext context, DateTime date) {
-  final local = date.toLocal();
-  final format = MaterialLocalizations.of(context);
-  return '${format.formatMediumDate(local)}, '
-      '${format.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
 }
 
 /// Keep the current records visible when a refresh is slow or fails.
@@ -169,12 +185,14 @@ class _InventoryState<T> extends State<_Inventory<T>> {
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 820),
+        constraints: BoxConstraints(
+          maxWidth: SuncoastLayout.of(context).contentWidth,
+        ),
         child: RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.all(SuncoastLayout.of(context).pagePadding),
             children: [
               ...widget.heading,
               Align(

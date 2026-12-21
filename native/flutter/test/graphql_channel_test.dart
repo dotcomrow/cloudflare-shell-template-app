@@ -36,6 +36,17 @@ void main() {
                   'payload': {'data': message['payload']['variables']},
                 }),
               );
+              if (message['payload']['operationName'] == 'WatchOperation') {
+                socket.add(
+                  jsonEncode({
+                    'type': 'next',
+                    'id': message['id'],
+                    'payload': {
+                      'data': {'result': 'finished'},
+                    },
+                  }),
+                );
+              }
           }
         });
       });
@@ -52,6 +63,16 @@ void main() {
       expect(connections, 1);
       expect(results[0]['result'], 'first');
       expect(results[1]['result'], 'second');
+      final progress = await channel
+          .subscribe('subscription WatchOperation { result }', {
+            'result': 'running',
+          }, operationName: 'WatchOperation')
+          .take(2)
+          .toList();
+      expect(progress.map((message) => message['result']), [
+        'running',
+        'finished',
+      ]);
       final expires = channel.execute('query Slow { slow }', {
         'result': 'hold',
       }, operationTimeout: const Duration(milliseconds: 20));

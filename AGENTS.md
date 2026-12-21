@@ -59,6 +59,11 @@ Design the shared interface mobile first. Verify core workflows at phone widths
 and keep them usable with desktop window resizing, keyboard navigation, and
 pointer input. Continue to publish the browser app alongside the store builds.
 
+Use the shared `suncoast_ui` Flutter theme and controls as the app defaults.
+Allow an app's design to replace palette, typography, spacing, and shapes
+and let features implement custom layouts. Verify designer-supplied
+screens at relevant viewport sizes and with large text.
+
 For each managed app distributed through stores, maintain one Flutter
 application codebase that builds for the web, Android, iOS, macOS, and Windows. Share
 screens, navigation, application logic, and service contracts across targets.

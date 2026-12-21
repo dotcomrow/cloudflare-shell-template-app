@@ -6,9 +6,15 @@ abstract interface class ModuleServices {
     String? operationName,
     Duration? operationTimeout,
   });
+
+  Stream<Map<String, dynamic>> subscribe(
+    String document,
+    Map<String, dynamic> variables, {
+    String? operationName,
+  });
 }
 
-enum GraphqlError { connection, session, operation, timeout }
+enum GraphqlError { connection, session, denied, operation, timeout }
 
 final class GraphqlFailure implements Exception {
   const GraphqlFailure([this.kind = GraphqlError.operation]);

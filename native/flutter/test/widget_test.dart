@@ -55,6 +55,13 @@ class _Shell implements ShellServices {
   }
 
   @override
+  Stream<Map<String, dynamic>> subscribe(
+    String document,
+    Map<String, dynamic> variables, {
+    String? operationName,
+  }) => const Stream.empty();
+
+  @override
   void signOut() {}
 }
 
@@ -88,6 +95,7 @@ void main() {
       expect(find.text('Succeeded'), findsOneWidget);
       expect(find.text('Update'), findsOneWidget);
       expect(find.text('Delete'), findsNothing);
+      expect(find.text('Android releases'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Sign out'));

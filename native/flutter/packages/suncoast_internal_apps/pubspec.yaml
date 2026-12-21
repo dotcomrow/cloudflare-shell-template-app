@@ -10,3 +10,6 @@ dependencies:
   material_ui: ^1.1.0
   suncoast_module_contract:
     path: ../suncoast_module_contract
+  suncoast_ui:
+    path: ../suncoast_ui
+  url_launcher: ^6.3.3

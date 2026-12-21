@@ -59,15 +59,31 @@ Design the shared interface mobile first. Verify core workflows at phone widths
 and keep them usable with desktop window resizing, keyboard navigation, and
 pointer input. Continue to publish the browser app alongside the store builds.
 
-Keep the Google Play, iOS App Store, and Mac App Store build and publish
-workflows in this shared template, available to every managed app. Treat the
-Microsoft Store build as an optional target configured per app. Use app-specific
-configuration for the hostname, package or bundle identifier, store target, and
-release environment. Fetch publishing credentials and signing material through
-the approved secret provider for each target.
+For each managed app distributed through stores, maintain one cross-platform
+application codebase that builds for Android, iOS, macOS, and Windows. Share
+screens, navigation, application logic, and service contracts across targets.
+Keep platform-specific code focused on operating system integrations, such as
+sign-in, notifications, secure storage, and application lifecycle.
+
+Render startup, navigation, and core workflows inside the installed app with
+the native client's UI framework. Keep browser-rendered workflows in the
+browser app. Use platform credential APIs for sign-in where supported. If a
+provider requires an external authorization surface, use the system
+authentication session and return through a verified app callback.
+
+Keep the Google Play, iOS App Store, Mac App Store, and Microsoft Store build and
+publish workflows available through this shared template. Use the required
+toolchain and runner for each target, and keep packaging and signing specific to
+the platform. Configure each app's hostname, package or bundle identifier,
+store target, and release environment. Fetch publishing credentials and signing
+material through the approved secret provider for each target. In Android
+release reports, include a scannable QR code for the verified install or tester
+opt-in URL.
 
 Use one account identity, shared GraphQL operations, and Kafka for service
 messaging across the clients. Keep preview and production routing separate.
+The shared native runtime owns authentication and the GraphQL WebSocket.
+Route app screens and platform integrations through that runtime.
 Register each eligible browser or native app installation through the shared
 notification service and respect the user's saved device preference.
 

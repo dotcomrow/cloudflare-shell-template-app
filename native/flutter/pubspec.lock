@@ -281,6 +281,13 @@ packages:
       relative: true
     source: path
     version: "1.0.0"
+  suncoast_ui:
+    dependency: "direct main"
+    description:
+      path: "packages/suncoast_ui"
+      relative: true
+    source: path
+    version: "1.0.0"
   term_glyph:
     dependency: transitive
     description:

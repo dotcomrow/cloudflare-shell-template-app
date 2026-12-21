@@ -18,7 +18,7 @@ final class GraphqlChannel {
   WebSocketChannel? _socket;
   Future<WebSocketChannel>? _connecting;
   Completer<WebSocketChannel>? _ack;
-  final _pending = <String, Completer<Map<String, dynamic>>>{};
+  final _pending = <String, StreamController<Map<String, dynamic>>>{};
   var _sequence = 0;
   var _closed = false;
 
@@ -80,24 +80,23 @@ final class GraphqlChannel {
             if (message.containsKey('payload')) 'payload': message['payload'],
           });
         case 'next':
-          final result = _pending.remove(id);
-          if (result == null) return;
+          final stream = _pending[id];
+          if (stream == null) return;
           final payload = message['payload'];
           final data = payload is Map ? payload['data'] : null;
           if (data is Map<String, dynamic> && payload['errors'] == null) {
-            result.complete(data);
+            stream.add(data);
           } else {
-            result.completeError(
+            _finish(
+              id,
               _operationFailure(payload is Map ? payload['errors'] : null),
             );
+            _send(socket, {'type': 'complete', 'id': id});
           }
-          _send(socket, {'type': 'complete', 'id': id});
         case 'error':
-          _pending
-              .remove(id)
-              ?.completeError(_operationFailure(message['payload']));
+          _finish(id, _operationFailure(message['payload']));
         case 'complete':
-          _pending.remove(id)?.completeError(const GraphqlFailure());
+          _finish(id);
       }
     } catch (_) {
       _disconnect(socket);
@@ -110,41 +109,91 @@ final class GraphqlChannel {
     String? operationName,
     Duration? operationTimeout,
   }) async {
-    if (_closed) throw const GraphqlFailure(GraphqlError.session);
-    final socket =
-        await (_connecting ??
-            (_socket != null
-                ? Future.value(_socket!)
-                : (_connecting = _connect())));
-    if (!identical(socket, _socket)) {
-      throw const GraphqlFailure(GraphqlError.connection);
-    }
-    final id = (++_sequence).toString();
-    final result = Completer<Map<String, dynamic>>();
-    _pending[id] = result;
     try {
-      _send(socket, {
-        'id': id,
-        'type': 'subscribe',
-        'payload': {
-          'query': document,
-          'variables': variables,
-          'operationName': ?operationName,
-        },
-      });
-      return await result.future.timeout(operationTimeout ?? _timeout);
+      return await subscribe(
+        document,
+        variables,
+        operationName: operationName,
+      ).timeout(operationTimeout ?? _timeout).first;
     } on TimeoutException {
-      if (_pending.remove(id) != null && identical(_socket, socket)) {
-        _send(socket, {'type': 'complete', 'id': id});
-      }
       throw const GraphqlFailure(GraphqlError.timeout);
-    } catch (error) {
-      if (_pending.remove(id) != null && identical(_socket, socket)) {
-        _disconnect(socket);
-      }
-      if (error is GraphqlFailure) rethrow;
-      throw const GraphqlFailure(GraphqlError.connection);
+    } on StateError {
+      throw const GraphqlFailure();
     }
+  }
+
+  Stream<Map<String, dynamic>> subscribe(
+    String document,
+    Map<String, dynamic> variables, {
+    String? operationName,
+  }) {
+    late final StreamController<Map<String, dynamic>> controller;
+    WebSocketChannel? attached;
+    String? id;
+    var canceled = false;
+
+    Future<void> start() async {
+      try {
+        if (_closed) throw const GraphqlFailure(GraphqlError.session);
+        final socket =
+            await (_connecting ??
+                (_socket != null
+                    ? Future.value(_socket!)
+                    : (_connecting = _connect())));
+        if (canceled) return;
+        if (!identical(socket, _socket)) {
+          throw const GraphqlFailure(GraphqlError.connection);
+        }
+        attached = socket;
+        final operationId = (++_sequence).toString();
+        id = operationId;
+        _pending[operationId] = controller;
+        _send(socket, {
+          'id': operationId,
+          'type': 'subscribe',
+          'payload': {
+            'query': document,
+            'variables': variables,
+            'operationName': ?operationName,
+          },
+        });
+      } catch (error) {
+        if (canceled || controller.isClosed) return;
+        _pending.remove(id);
+        controller.addError(
+          error is GraphqlFailure
+              ? error
+              : const GraphqlFailure(GraphqlError.connection),
+        );
+        unawaited(controller.close());
+      }
+    }
+
+    controller = StreamController<Map<String, dynamic>>(
+      onListen: () => unawaited(start()),
+      onCancel: () {
+        canceled = true;
+        final socket = attached;
+        if (id != null &&
+            _pending.remove(id) != null &&
+            socket != null &&
+            identical(socket, _socket)) {
+          try {
+            _send(socket, {'type': 'complete', 'id': id});
+          } catch (_) {
+            _disconnect(socket);
+          }
+        }
+      },
+    );
+    return controller.stream;
+  }
+
+  void _finish(Object? id, [GraphqlFailure? failure]) {
+    final stream = _pending.remove(id);
+    if (stream == null) return;
+    if (failure != null) stream.addError(failure);
+    unawaited(stream.close());
   }
 
   void _send(WebSocketChannel socket, Map<String, dynamic> data) =>
@@ -160,10 +209,9 @@ final class GraphqlChannel {
     final ack = _ack;
     _ack = null;
     ack?.completeError(failure);
-    for (final operation in _pending.values) {
-      operation.completeError(failure);
+    for (final id in _pending.keys.toList()) {
+      _finish(id, failure);
     }
-    _pending.clear();
   }
 
   void close() {
@@ -181,6 +229,14 @@ GraphqlFailure _operationFailure(Object? payload) {
       final extensions = error['extensions'];
       final code = extensions is Map ? extensions['code'] : null;
       final upstream = extensions is Map ? extensions['upstream'] : null;
+      if (code == 'access-denied' ||
+          code == 'permission-error' ||
+          (code == 'upstream_http_error' &&
+              upstream is Map &&
+              '${upstream['status'] ?? upstream['http_status_code']}' ==
+                  '403')) {
+        return const GraphqlFailure(GraphqlError.denied);
+      }
       if (code == 'invalid-jwt' ||
           code == 'jwt-expired' ||
           (code == 'upstream_http_error' &&

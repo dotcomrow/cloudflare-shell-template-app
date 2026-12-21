@@ -16,6 +16,8 @@ dependencies:
   material_ui: ^1.1.0
   suncoast_internal_apps:
     path: packages/suncoast_internal_apps
+  suncoast_ui:
+    path: packages/suncoast_ui
   suncoast_module_contract:
     path: packages/suncoast_module_contract
 

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:suncoast_ui/suncoast_ui.dart';
 
 import 'compiled_modules.dart';
 import 'module_config.dart';
@@ -35,6 +36,8 @@ class SuncoastApp extends StatelessWidget {
     this.moduleFamily = NativeProfile.moduleFamily,
     this.initiallySignedIn = false,
     this.signInLogo,
+    this.theme,
+    this.darkTheme,
   });
 
   final ShellServices shell;
@@ -42,6 +45,8 @@ class SuncoastApp extends StatelessWidget {
   final ConfiguredImage? signInLogo;
   final Object? configuration;
   final String moduleFamily;
+  final ThemeData? theme;
+  final ThemeData? darkTheme;
 
   @override
   Widget build(BuildContext context) {
@@ -52,8 +57,8 @@ class SuncoastApp extends StatelessWidget {
     });
     return MaterialApp(
       title: NativeProfile.displayName,
-      theme: _shellTheme(Brightness.light),
-      darkTheme: _shellTheme(Brightness.dark),
+      theme: theme ?? suncoastTheme(brightness: Brightness.light),
+      darkTheme: darkTheme ?? suncoastTheme(brightness: Brightness.dark),
       home: _Home(
         shell: shell,
         modules: modules,
@@ -63,31 +68,6 @@ class SuncoastApp extends StatelessWidget {
       ),
     );
   }
-}
-
-ThemeData _shellTheme(Brightness brightness) {
-  final dark = brightness == Brightness.dark;
-  final colorScheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xff1f5de7),
-    brightness: brightness,
-    surface: dark ? const Color(0xff0f172a) : Colors.white,
-    onSurface: dark ? const Color(0xffe2e8f0) : const Color(0xff0f172a),
-    outlineVariant: dark ? const Color(0xff334155) : const Color(0xffd5dcef),
-  );
-  return ThemeData(
-    colorScheme: colorScheme,
-    scaffoldBackgroundColor: dark
-        ? const Color(0xff070d18)
-        : const Color(0xfff5f7fb),
-    cardTheme: CardThemeData(
-      color: colorScheme.surface,
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(12),
-      ),
-    ),
-  );
 }
 
 class _Home extends StatefulWidget {

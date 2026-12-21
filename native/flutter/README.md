@@ -23,6 +23,31 @@ Port JavaScript MFE screens to Flutter to use them on all five targets.
 Keep existing service contracts and Directus content. The original web
 shell can still mount JavaScript MFEs during the migration.
 
+## Suncoast theme and feature designs
+
+Use the `suncoast_ui` package for Flutter apps. Its light and dark themes,
+page spacing, status chips, and confirmations are the shared defaults.
+They use the blue accent and neutral surfaces already present in Internal
+and Signal. The Directus-rendered public website keeps its web theme.
+
+An app can pass its own color scheme, text theme, card shape, and page layout
+to `suncoastTheme`, or install a complete light and dark theme in
+`SuncoastApp`. A feature can use custom widgets and layouts from a designer
+while sharing the app's navigation, sign-in, and service contracts. Review
+designer-supplied screens at phone and desktop sizes, with large text and
+both brightness settings. Keep platform integrations behind the shell
+when using the same feature package on web and installed devices.
+
+## Internal Apps controls
+
+Deployment controls start or cancel a managed app deployment through the
+existing platform operations. They watch the Kafka receipt over the shared
+GraphQL WebSocket and refresh deployment status while the controls are open.
+Android releases are scoped to the app record for Internal Preview, matching
+the web controls. The same store workflow provides unsigned builds, signed
+builds, Internal testing uploads, history, and bundle links. Use a signed
+test build to verify the live controls and permissions before broader rollout.
+
 ## Versioned Directus configuration
 
 In Directus Content Items, publish `native-modules-v1` for the site's existing

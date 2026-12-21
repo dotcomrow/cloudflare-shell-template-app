@@ -75,6 +75,20 @@ final class NativeShell implements ShellServices {
   }
 
   @override
+  Stream<Map<String, dynamic>> subscribe(
+    String document,
+    Map<String, dynamic> variables, {
+    String? operationName,
+  }) {
+    return _graphql?.subscribe(
+          document,
+          variables,
+          operationName: operationName,
+        ) ??
+        Stream.error(const GraphqlFailure(GraphqlError.session));
+  }
+
+  @override
   void signOut() {
     _generation++;
     _graphql?.close();

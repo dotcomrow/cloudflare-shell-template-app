@@ -76,7 +76,11 @@ App Store Connect record and TestFlight.
   the runner label differs from `pve`. The signing job downloads and
   verifies Java 17 and the Vault CLI into the runner's temporary directory.
   It uses the runner's `VAULT_ADDR` when set, or the existing loopback
-  tunnel by default. Automated uploads also need OpenSSL on the runner.
+  tunnel by default. The signing job exchanges its GitHub OIDC identity for a
+  short-lived Vault token tied to its release environment and mode. Deploy the
+  Google Play Vault roles from `k8s-teleport` before using sign or upload mode.
+  Only the upload role can read the Play publisher credentials. Automated
+  uploads also need OpenSSL on the runner.
   Upload mode submits an edit to the configured track.
   For a new Play Console app,
   choose Android's `sign` mode to download the signed AAB for the first
@@ -155,8 +159,7 @@ Internal Preview and use internal TestFlight testing for the first build.
 
 ## Vault values
 
-The upload runners use their existing Vault authentication. Each entry is
-under `secret/data/` and has a single `value` field. For Android and iOS,
+Each Vault entry is under `secret/data/` and has a single `value` field. For Android and iOS,
 prefix each suffix below with `native-store-preview` or
 `native-store-production`. Every app uses the same credentials for its
 environment. Store preview and production values separately.

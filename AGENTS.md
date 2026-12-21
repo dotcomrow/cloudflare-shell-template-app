@@ -85,6 +85,11 @@ messaging across the clients. Keep preview and production routing separate.
 The shared native runtime owns authentication and the GraphQL WebSocket.
 Route app screens and platform integrations through that runtime.
 
+Build each native feature as a Flutter package registered with the shared
+shell by a stable module ID. Feature packages use the shell's module service
+contract for GraphQL. Port JavaScript MFE screens to Flutter and retain their
+existing service contracts. The shared Flutter code must also compile for web.
+
 Use Directus to configure compiled Flutter modules through versioned data.
 Keep module IDs and the GraphQL contracts used by installed releases stable.
 Make compatible additions within a version and support older versions during

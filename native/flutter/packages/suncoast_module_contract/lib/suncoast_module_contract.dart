@@ -1,0 +1,17 @@
+/// The host owns credentials and multiplexes all feature operations.
+abstract interface class ModuleServices {
+  Future<Map<String, dynamic>> execute(
+    String document,
+    Map<String, dynamic> variables, {
+    String? operationName,
+    Duration? operationTimeout,
+  });
+}
+
+enum GraphqlError { connection, session, operation, timeout }
+
+final class GraphqlFailure implements Exception {
+  const GraphqlFailure([this.kind = GraphqlError.operation]);
+
+  final GraphqlError kind;
+}

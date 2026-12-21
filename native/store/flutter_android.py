@@ -1,0 +1,94 @@
+"""Select and compile Flutter using a reviewed Android store profile."""
+
+import argparse
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from release import APPLE_HOST, PRODUCT_ID, ROOT, SLUG, configured, load_profile, run
+
+CLIENTS = ("managed", "web-wrapper", "flutter-pilot")
+CHANNELS = ("preview", "production")
+
+
+def plan(app, channel, client):
+    android = load_profile(app, channel, "android")
+    if client != "managed":
+        return {"client": client}
+    implementation = android.get("client", "web-wrapper")
+    if implementation == "web-wrapper":
+        return {"client": implementation}
+    if implementation != "flutter":
+        raise ValueError("Unknown Android client in store profile")
+
+    flutter = load_profile(app, channel, "flutter")
+    if flutter.get("module_family") != "internal" or app != "internal":
+        raise ValueError("The app needs a compiled Flutter module family")
+    return {
+        "client": implementation,
+        "module_family": flutter["module_family"],
+        "package_id": configured(android["package_id"], PRODUCT_ID, "Android package ID"),
+        "display_name": configured(flutter["display_name"], re.compile(r"[A-Za-z0-9 ._-]{1,80}"), "app name"),
+        "app_host": configured(flutter["app_host"], APPLE_HOST, "app hostname"),
+        "gateway_host": configured(flutter["gateway_host"], APPLE_HOST, "gateway hostname"),
+        "app_slug": configured(flutter["gateway_app_slug"], SLUG, "gateway app slug"),
+    }
+
+
+def compile_bundle(settings):
+    if settings["client"] != "flutter":
+        raise ValueError("This profile does not select the Flutter client")
+    run_number = int(configured(os.environ["GITHUB_RUN_NUMBER"], re.compile(r"[1-9][0-9]{0,7}"), "run number"))
+    run_attempt = int(configured(os.environ["GITHUB_RUN_ATTEMPT"], re.compile(r"[1-9][0-9]?"), "run attempt"))
+    # Use the same version code sequence as earlier releases on this Play listing.
+    if run_number > 20_000_000:
+        raise ValueError("The Android version code is outside the allowed range")
+    version = run_number * 100 + run_attempt
+    project = ROOT / "native/flutter"
+    settings_env = {
+        "SUNCOAST_MODULE_FAMILY": settings["module_family"],
+        "SUNCOAST_APP_HOST": settings["app_host"],
+        "SUNCOAST_APP_SLUG": settings["app_slug"],
+        "SUNCOAST_GATEWAY_HOST": settings["gateway_host"],
+        "SUNCOAST_DISPLAY_NAME": settings["display_name"],
+    }
+    environment = {
+        **os.environ,
+        **settings_env,
+        "SUNCOAST_ANDROID_PACKAGE_ID": settings["package_id"],
+        "SUNCOAST_FLUTTER_SIDELOAD": "no",
+    }
+    run(["flutter", "pub", "get", "--enforce-lockfile"], cwd=project, env=environment)
+    run(
+        ["flutter", "build", "appbundle", "--no-pub", "--build-number", str(version),
+         *(f"--dart-define={key}={value}" for key, value in settings_env.items())],
+        cwd=project, env=environment,
+    )
+    output = Path(tempfile.mkdtemp(prefix="flutter-play-", dir=os.environ["RUNNER_TEMP"]))
+    shutil.copyfile(
+        project / "build/app/outputs/bundle/release/app-release.aab",
+        output / f"{settings['package_id']}.aab",
+    )
+    return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("plan", "build"))
+    parser.add_argument("app")
+    parser.add_argument("release_channel", choices=CHANNELS)
+    parser.add_argument("client", choices=CLIENTS)
+    args = parser.parse_args()
+    settings = plan(args.app, args.release_channel, args.client)
+    outputs = {"client": settings["client"]}
+    if args.mode == "build":
+        outputs["artifacts"] = compile_bundle(settings)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
+        for key, value in outputs.items():
+            output_file.write(f"{key}={value}\n")
+
+
+if __name__ == "__main__":
+    main()

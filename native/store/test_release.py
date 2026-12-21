@@ -9,11 +9,31 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import flutter_android
 import google_play
 import release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_managed_flutter_uses_the_selected_profile_and_preserves_other_clients(self):
+        profile = flutter_android.plan("internal", "preview", "managed")
+        self.assertEqual(profile["client"], "flutter")
+        self.assertEqual(profile["package_id"], "systems.suncoast.internal.preview")
+        self.assertEqual(profile["app_host"], "internal-preview.suncoast.systems")
+        self.assertEqual(profile["app_slug"], "internal-preview")
+        self.assertEqual(flutter_android.plan("internal", "preview", "web-wrapper"), {"client": "web-wrapper"})
+        with patch.object(flutter_android, "load_profile", return_value={"package_id": "systems.suncoast.other"}):
+            self.assertEqual(flutter_android.plan("other", "production", "managed"), {"client": "web-wrapper"})
+        with self.assertRaisesRegex(ValueError, "No android target"):
+            flutter_android.plan("internal", "production", "managed")
+
+    def test_flutter_opt_in_requires_an_implemented_module_family(self):
+        android = {"client": "flutter", "package_id": "systems.suncoast.research.preview"}
+        flutter = {"module_family": "research"}
+        with patch.object(flutter_android, "load_profile", side_effect=[android, flutter]):
+            with self.assertRaisesRegex(ValueError, "compiled Flutter module family"):
+                flutter_android.plan("research", "preview", "managed")
+
     def test_profile_must_match_the_app_and_channel(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(release, "ROOT", Path(folder).resolve()):
             profiles = Path(folder) / "native/store/profiles/internal"

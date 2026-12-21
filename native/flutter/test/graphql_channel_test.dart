@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:preview/graphql_channel.dart';
+import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 void main() {
   test(
@@ -27,6 +28,7 @@ void main() {
               );
               socket.add(jsonEncode({'type': 'connection_ack'}));
             case 'subscribe':
+              if (message['payload']['variables']['result'] == 'hold') return;
               socket.add(
                 jsonEncode({
                   'type': 'next',
@@ -50,6 +52,24 @@ void main() {
       expect(connections, 1);
       expect(results[0]['result'], 'first');
       expect(results[1]['result'], 'second');
+      final expires = channel.execute('query Slow { slow }', {
+        'result': 'hold',
+      }, operationTimeout: const Duration(milliseconds: 20));
+      await expectLater(
+        expires,
+        throwsA(
+          isA<GraphqlFailure>().having(
+            (error) => error.kind,
+            'kind',
+            GraphqlError.timeout,
+          ),
+        ),
+      );
+      final next = await channel.execute('query Next { next }', {
+        'result': 'next',
+      });
+      expect(next['result'], 'next');
+      expect(connections, 1);
     },
   );
   test('never sends a credential to a redirected websocket', () async {

@@ -1,11 +1,27 @@
-# Internal Preview Flutter pilot
+# Shared Flutter client
 
 One Flutter application builds for the browser, Android, iOS, macOS, and
-Windows. The pilot covers Google sign-in and the read-only Apps list. Flutter
-renders the shared screens. Platform launchers and a small auth and transport
+Windows. Internal Preview supports Google sign-in, the Apps inventory,
+app details and recent deployment history. Flutter renders the shared screens. Platform launchers and a small auth and transport
 adapter handle OS and browser differences. Windows Google sign-in awaits a
 supported gateway callback. The existing browser application remains available
 while its workflows move to the shared Flutter source.
+
+## Add a Flutter module
+
+1. Implement the screens in a Flutter feature package. The
+   `suncoast_internal_apps` package shows how to mount a feature and call
+   real GraphQL operations through `suncoast_module_contract`.
+2. Add the reviewed package dependency and register its stable module ID
+   and widget builder in `lib/compiled_modules.dart` for the app's module
+   family. Put authentication, sockets, and credentials in the host.
+3. Configure the module in Directus. Installed apps can enable compiled
+   modules and change labels, order, or content without a build.
+4. Compile the app for browsers and stores when shipping new feature code.
+
+Port JavaScript MFE screens to Flutter to use them on all five targets.
+Keep existing service contracts and Directus content. The original web
+shell can still mount JavaScript MFEs during the migration.
 
 ## Versioned Directus configuration
 
@@ -32,7 +48,11 @@ from Directus assets when the corresponding build workflow supports it.
 
 Use Flutter 3.50.3. Run `flutter pub get --enforce-lockfile`, `flutter analyze`,
 and `flutter test` from this directory. The required Native compatibility check
-runs these checks and builds all five targets.
+runs these checks and builds all five targets. Run **Native client checks**
+manually to retain build artifacts for all five targets in one run. It produces
+a web build, unsigned Android bundle, iOS simulator build, macOS debug app,
+and a Windows release executable with its dependencies. Use the appropriate
+store workflow for signing and publication.
 
 The browser output is `flutter build web --base-href /flutter/`. Serve the
 generated files at `/flutter/` on Internal Preview. That path also receives the
@@ -40,22 +60,27 @@ Google callback and validates the state saved in the current browser tab. Since
 it is an independent Flutter shell, it owns one GraphQL WebSocket for its
 screens. The existing React shell continues to own its own page's transport.
 
-The Google Play workflow's `managed` client builds the Flutter AAB for
-Internal Preview in build, sign, and upload modes. It retains package
-`systems.suncoast.internal.preview` and the existing workflow's monotonic version
-codes. The preview publisher uploads only to the Internal testing track.
-The preview host's Android association must include the certificate Google
-Play uses to sign APKs for that package. Other app profiles retain their
-configured build. The explicit `web-wrapper` client still builds the prior
-Internal Preview wrapper if needed for a rollback.
+The Google Play workflow's `managed` client reads the reviewed
+`native/store/profiles/<app>/<channel>.json` profile. To opt in a migrated
+app, set `android.client` to `flutter` and provide the Flutter module family,
+name, app hostname and gateway settings in `flutter`. The Android package ID
+comes from the same profile the signing job uses. The build uses these settings
+for the compiled client and Android sign-in association. A module family must
+have its screens wired into the shared client before it can ship. Internal
+Preview is the first configured profile.
+
+The build retains the existing Play package and monotonic version codes. The
+preview publisher uses its configured testing track. Configure the preview
+host's Android association with the certificate Google Play uses to sign APKs
+for that package. The explicit `web-wrapper` client remains available for a
+rollback.
 
 For a separate sideload test, the workflow supports `app=internal`, `release_channel=preview`,
 `mode=sign`, `client=flutter-pilot` from reviewed `prod`. This builds a signed,
 sideloadable APK in the regular preview signing environment. The separate
 package `systems.suncoast.internal.preview.flutterpilot` uses the preview
 hostname's Android association for the upload-key certificate. The APK is a
-review artifact with no store upload step. Verify live Google sign-in and the
-Apps list on a device.
+review artifact with no store upload step. Verify live Google sign-in, app details, and deployment history on a device.
 
 Apple HTTPS sign-in requires a signed app, an Apple Associated Domains record,
 and iOS 17.4 or macOS 14.4 or newer. Apple and Microsoft Store signing and

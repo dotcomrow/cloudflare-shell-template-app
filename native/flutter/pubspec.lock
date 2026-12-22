@@ -281,6 +281,13 @@ packages:
       relative: true
     source: path
     version: "1.0.0"
+  suncoast_internal_registry:
+    dependency: "direct main"
+    description:
+      path: "packages/suncoast_internal_registry"
+      relative: true
+    source: path
+    version: "1.0.0"
   suncoast_internal_runtime:
     dependency: "direct main"
     description:

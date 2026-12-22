@@ -36,4 +36,13 @@ abstract final class InternalCommands {
     moduleKey: 'internal.registry',
     resourceKind: 'platform.registry',
   );
+
+  static const registryDetail = PlatformCommand(
+    'platform.registry.detail.read',
+    'internal.platform.registry.detail.read',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 1),
+    moduleKey: 'internal.registry',
+    resourceKind: 'platform.registry',
+  );
 }

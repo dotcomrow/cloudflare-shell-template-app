@@ -14,6 +14,7 @@ class _ControlShell implements ShellServices {
   var currentDeployment = 'not_deployed';
   var deploymentStatus = 'succeeded';
   String? activeStoreMode;
+  var storeRunStatus = 'queued';
   var receiptReads = 0;
   bool fallBackToReceiptRead = false;
 
@@ -57,7 +58,12 @@ class _ControlShell implements ShellServices {
         receipts[id] = {
           'runs': [
             if (activeStoreMode != null)
-              {'id': 18, 'mode': activeStoreMode, 'status': 'queued'},
+              {
+                'id': 18,
+                'mode': activeStoreMode,
+                'status': storeRunStatus,
+                if (storeRunStatus == 'completed') 'conclusion': 'success',
+              },
             {
               'id': 17,
               'mode': 'sign',
@@ -257,9 +263,34 @@ void main() {
           isNull,
         );
         expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   }
+
+  testWidgets('queued store builds refresh through bundle availability', (
+    tester,
+  ) async {
+    final shell = _ControlShell();
+    await _openDetails(tester, shell, 1100);
+    await tester.tap(find.text('Android releases'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Build unsigned bundle'));
+    await tester.pumpAndSettle();
+    expect(find.text('Queued'), findsOneWidget);
+    shell.storeRunStatus = 'in_progress';
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
+    expect(shell.requestedModes, ['list', 'build', 'list']);
+    expect(find.text('In progress'), findsOneWidget);
+    shell.storeRunStatus = 'completed';
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
+    expect(find.text('Unsigned bundle'), findsOneWidget);
+    expect(find.text('Download bundle'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 1));
+    expect(shell.requestedModes, ['list', 'build', 'list', 'list']);
+  });
 
   test('designer colors and typography can replace Suncoast defaults', () {
     final colors = ColorScheme.fromSeed(seedColor: Colors.deepOrange);

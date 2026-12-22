@@ -1,0 +1,49 @@
+import { existsSync, readFileSync } from "node:fs";
+
+const {
+  SUNCOAST_WEB_APP: app,
+  SUNCOAST_WEB_CHANNEL: channel,
+  SUNCOAST_WEB_ORIGIN: siteOrigin,
+  SUNCOAST_WEB_AUTH_GATEWAY: gatewayOrigin,
+  SUNCOAST_WEB_AUTH_SLUG: appSlug,
+} = process.env;
+
+if (!/^[a-z0-9][a-z0-9_-]*$/.test(app ?? "") ||
+    !["preview", "production"].includes(channel)) {
+  throw new Error("A managed app and release channel are required for Flutter web staging.");
+}
+
+const profilePath = new URL(`../native/store/profiles/${app}/${channel}.json`, import.meta.url);
+if (existsSync(profilePath)) {
+  const profile = JSON.parse(readFileSync(profilePath, "utf8"));
+  if (profile.web?.client === "flutter") {
+    if (profile.app !== app || profile.release_channel !== channel) {
+      throw new Error("The Flutter web profile does not match the selected app and channel.");
+    }
+
+    const { module_family: family, display_name: name } = profile.flutter ?? {};
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(family ?? "") ||
+        typeof name !== "string" || !name.trim() || /[\r\n]/.test(name) ||
+        !/^[a-z0-9][a-z0-9_-]*$/.test(appSlug ?? "")) {
+      throw new Error("The Flutter module family, display name, and gateway app slug must be configured.");
+    }
+
+    const values = {
+      SUNCOAST_MODULE_FAMILY: family,
+      SUNCOAST_DISPLAY_NAME: name,
+      SUNCOAST_APP_HOST: httpsHostname(siteOrigin),
+      SUNCOAST_GATEWAY_HOST: httpsHostname(gatewayOrigin),
+      SUNCOAST_APP_SLUG: appSlug,
+    };
+    for (const [key, value] of Object.entries(values)) process.stdout.write(`${key}=${value}\n`);
+  }
+}
+
+function httpsHostname(value) {
+  const url = URL.parse(value ?? "");
+  if (url?.protocol !== "https:" || url.port || url.username || url.password ||
+      url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("Flutter web requires HTTPS app and gateway origins.");
+  }
+  return url.hostname;
+}

@@ -2,6 +2,7 @@ locals {
   worker_build_dir                         = "${path.module}/.open-next"
   worker_entry_file                        = "${local.worker_build_dir}/worker.js"
   worker_assets_dir                        = "${local.worker_build_dir}/assets"
+  flutter_web_enabled                     = fileexists("${local.worker_assets_dir}/flutter/index.html")
   openobserve_rum_application_id           = trimspace(var.app_log_openobserve_application_id) != "" ? trimspace(var.app_log_openobserve_application_id) : trimspace(var.project_name)
   openobserve_rum_service                  = trimspace(var.app_log_openobserve_service) != "" ? trimspace(var.app_log_openobserve_service) : trimspace(var.project_name)
   openobserve_rum_env                      = trimspace(var.app_log_openobserve_env) != "" ? trimspace(var.app_log_openobserve_env) : trimspace(var.deployment_environment)
@@ -54,7 +55,10 @@ resource "cloudflare_worker_version" "app_production" {
   assets = {
     directory = local.worker_assets_dir
     config = {
-      run_worker_first = ["/release-metadata.json"]
+      run_worker_first = concat(
+        ["/release-metadata.json"],
+        local.flutter_web_enabled ? ["/flutter", "/flutter/*"] : [],
+      )
     }
   }
 
@@ -97,6 +101,11 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "APP_AUTH_GATEWAY_URL"
       text = local.app_auth_gateway_url_effective
+    },
+    {
+      type = "plain_text"
+      name = "FLUTTER_WEB_ORIGIN"
+      text = local.flutter_web_enabled ? local.active_auth_gateway_base_url : ""
     },
     {
       type = "plain_text"

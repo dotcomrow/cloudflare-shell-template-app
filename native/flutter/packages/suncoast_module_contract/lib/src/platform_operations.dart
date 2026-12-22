@@ -45,14 +45,6 @@ enum PlatformCommand {
     queueTimeout: Duration(minutes: 1),
     moduleKey: 'internal.registry',
     resourceKind: 'platform.registry',
-  ),
-  registryDetail(
-    'platform.registry.detail.read',
-    'internal.platform.registry.detail.read',
-    attempts: 1,
-    queueTimeout: Duration(minutes: 1),
-    moduleKey: 'internal.registry',
-    resourceKind: 'platform.registry',
   );
 
   const PlatformCommand(

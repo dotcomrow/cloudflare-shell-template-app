@@ -1,8 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
-part 'src/registry_detail.dart';
-
 enum RegistryCollection {
   authApps('auth-apps', 'Auth apps', {
     'all': 'All apps',
@@ -195,22 +193,7 @@ class _InternalRegistryState extends State<InternalRegistry> {
     ),
   );
 
-  void _openDetail(Object? key) {
-    if (key is! String || key.isEmpty) return;
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => _RegistryDetail(
-          services: widget.services,
-          collection: widget.collection,
-          registryKey: key,
-        ),
-      ),
-    );
-  }
-
   Widget _module(Map<String, dynamic> item) => ListTile(
-    onTap: () => _openDetail(item['module_key']),
-    trailing: const Icon(Icons.chevron_right),
     title: Text(_text(item['module_key'], 'MFE')),
     subtitle: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -224,8 +207,6 @@ class _InternalRegistryState extends State<InternalRegistry> {
   );
 
   Widget _authApp(Map<String, dynamic> item) => ListTile(
-    onTap: () => _openDetail(item['slug']),
-    trailing: const Icon(Icons.chevron_right),
     title: Text(_text(item['display_name'], _text(item['slug'], 'Auth app'))),
     subtitle: Column(
       crossAxisAlignment: CrossAxisAlignment.start,

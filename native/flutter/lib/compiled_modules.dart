@@ -9,6 +9,15 @@ typedef CompiledModule = ({String label, ModuleBuilder build});
 Widget _internalApps(ModuleServices services) =>
     InternalApps(services: services);
 
+Widget _internalOrganizations(ModuleServices services) =>
+    InternalOrganizations(services: services);
+
 const moduleFamilies = <String, Map<String, CompiledModule>>{
-  'internal': {'internal.apps': (label: 'Apps', build: _internalApps)},
+  'internal': {
+    'internal.apps': (label: 'Apps', build: _internalApps),
+    'internal.organizations': (
+      label: 'Organization',
+      build: _internalOrganizations,
+    ),
+  },
 };

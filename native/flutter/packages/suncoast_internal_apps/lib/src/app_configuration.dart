@@ -45,17 +45,20 @@ final class AppOrganization {
   const AppOrganization(this.row);
 
   static const fields =
-      'id,name,organization_key,status,default_domain,default_keycloak_realm,'
+      'id,name,organization_key,status,description,default_domain,default_keycloak_realm,'
       'default_cloud_provider,settings_json';
 
   final Map<String, dynamic> row;
 
   String get id => _text(row['id']);
+  String get key => _text(row['organization_key']);
   String get name => _text(row['name'], _text(row['organization_key'], id));
   String get domain => _domain(_text(row['default_domain']));
   String get realm => _option(row['default_keycloak_realm'], appRealms);
   String get provider => _text(row['default_cloud_provider'], 'cloudflare');
   bool get active => row['status'] == 'active';
+
+  bool matches(String field, Object? value) => _matchesValue(row[field], value);
 
   String setting(List<String> paths, [String fallback = '']) {
     for (final path in paths) {
@@ -67,6 +70,53 @@ final class AppOrganization {
     }
     return fallback;
   }
+}
+
+const organizationStatuses = {
+  'active': 'Active',
+  'inactive': 'Inactive',
+  'archived': 'Archived',
+};
+
+Map<String, dynamic> organizationEditorValues({
+  required Map<String, String> input,
+  required String status,
+  required AppOrganization? existing,
+}) {
+  final domain = _domain(_text(input['default_domain']));
+  if (_text(input['default_domain']).isEmpty ||
+      domain.length > 253 ||
+      domain.split('.').length < 2) {
+    throw const AppEditorFailure('Enter a valid default domain.');
+  }
+  for (final label in domain.split('.')) {
+    _label(label, 'Default domain');
+  }
+  final name = _text(input['name']);
+  if (name.isEmpty) throw const AppEditorFailure('Enter an organization name.');
+
+  Object? settings;
+  try {
+    settings = jsonDecode(_text(input['settings_json'], '{}'));
+  } on FormatException {
+    throw const AppEditorFailure('Settings must be a valid JSON object.');
+  }
+  if (settings is! Map<String, dynamic>) {
+    throw const AppEditorFailure('Settings must be a JSON object.');
+  }
+  final values = {
+    'organization_key': _label(input['organization_key'], 'Organization key'),
+    'name': name,
+    'status': status,
+    'description': _text(input['description']),
+    'default_domain': domain,
+    'settings_json': settings,
+    if (existing == null) 'default_cloud_provider': 'cloudflare',
+  };
+  if (existing != null) {
+    values.removeWhere((field, value) => existing.matches(field, value));
+  }
+  return values;
 }
 
 final class AppConfiguration {
@@ -124,14 +174,15 @@ final class AppConfiguration {
       if (!matches(entry.key, entry.value)) entry.key: entry.value,
   };
 
-  bool matches(String field, Object? value) {
-    final previous = row[field];
-    if (previous is Map && value is Map) {
-      return jsonEncode(_orderedJson(previous)) ==
-          jsonEncode(_orderedJson(value));
-    }
-    return previous == value || (previous == null && value == '');
+  bool matches(String field, Object? value) => _matchesValue(row[field], value);
+}
+
+bool _matchesValue(Object? previous, Object? value) {
+  if (previous is Map && value is Map) {
+    return jsonEncode(_orderedJson(previous)) ==
+        jsonEncode(_orderedJson(value));
   }
+  return previous == value || (previous == null && value == '');
 }
 
 Map<String, dynamic> appEditorValues({

@@ -24,6 +24,24 @@ class _EditorShell implements ShellServices {
       'config_json': {'existing_setting': true},
     },
   };
+  final organizations = <String, Map<String, dynamic>>{
+    'test-organization': {
+      'id': 'test-organization',
+      'organization_key': 'org-test',
+      'name': 'Test organization',
+      'status': 'active',
+      'default_domain': 'example.org',
+      'default_keycloak_realm': 'external',
+      'settings_json': {
+        'appRepository': {
+          'repository': 'https://github.com/example/shell',
+          'ref': 'prod',
+        },
+        'terraform': {'project': 'Application builds'},
+      },
+    },
+  };
+  final organizationWrites = <Map<String, dynamic>>[];
   final writes = <Map<String, dynamic>>[];
   final deployments = <Map<String, dynamic>>[];
   bool operationRunning = false;
@@ -74,22 +92,16 @@ class _EditorShell implements ShellServices {
 
     Object? response;
     if (document.contains('readitemsplatformorganizations')) {
-      response = [
-        {
-          'id': 'test-organization',
-          'name': 'Test organization',
-          'status': 'active',
-          'default_domain': 'example.org',
-          'default_keycloak_realm': 'external',
-          'settings_json': {
-            'appRepository': {
-              'repository': 'https://github.com/example/shell',
-              'ref': 'prod',
-            },
-            'terraform': {'project': 'Application builds'},
-          },
-        },
-      ];
+      final id = input['query']['filter[id][_eq]'];
+      response = organizations.values
+          .where((record) => id == null || record['id'] == id)
+          .toList();
+    } else if (document.contains('createitemsplatformorganizations') ||
+        document.contains('updatesingleitemsplatformorganizations')) {
+      final body = input['body'] as Map<String, dynamic>;
+      final id = (input['path']?['id'] ?? body['id']) as String;
+      organizationWrites.add(body);
+      response = organizations[id] = {...?organizations[id], ...body};
     } else if (document.contains('readitemscmsapps')) {
       expect(input['query']['filter[app_key][_eq]'], 'customer-portal');
       response = [
@@ -151,6 +163,44 @@ Future<void> _openEdit(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('creates and edits organization settings from phone layout', (
+    tester,
+  ) async {
+    final shell = _EditorShell();
+    await _open(tester, shell);
+    await _tap(tester, find.byTooltip('Open navigation menu'));
+    await _tap(tester, find.text('Organization'));
+    await _tap(tester, find.text('Create organization'));
+    await tester.enterText(
+      find.byKey(const ValueKey('organization_key')),
+      'example-team',
+    );
+    await tester.enterText(find.byKey(const ValueKey('name')), 'Example team');
+    await tester.enterText(
+      find.byKey(const ValueKey('default_domain')),
+      'example.net',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('settings_json')),
+      '{"terraform":{"project":"Examples"}}',
+    );
+    await _tap(
+      tester,
+      find.widgetWithText(FilledButton, 'Create organization'),
+    );
+    expect(shell.organizationWrites.single['settings_json'], {
+      'terraform': {'project': 'Examples'},
+    });
+    await _tap(tester, find.text('Example team'));
+    await tester.enterText(
+      find.byKey(const ValueKey('name')),
+      'Example team edited',
+    );
+    await _tap(tester, find.widgetWithText(FilledButton, 'Save changes'));
+    expect(shell.organizationWrites.last, {'name': 'Example team edited'});
+    expect(find.text('Example team edited'), findsOneWidget);
+  });
+
   for (final existingCms in [false, true]) {
     testWidgets(
       'creates an app with ${existingCms ? 'an existing' : 'a new'} CMS record',

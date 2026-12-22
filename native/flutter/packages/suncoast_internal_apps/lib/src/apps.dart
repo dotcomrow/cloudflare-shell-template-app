@@ -3,11 +3,64 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
+import 'app_configuration.dart';
 import 'app_editor.dart';
 import 'deployment_controls.dart';
+import 'organization_editor.dart';
 import 'platform.dart';
 import 'presentation.dart';
 import 'store_releases.dart';
+
+class InternalOrganizations extends StatefulWidget {
+  const InternalOrganizations({super.key, required this.services});
+
+  final ModuleServices services;
+
+  @override
+  State<InternalOrganizations> createState() => _InternalOrganizationsState();
+}
+
+class _InternalOrganizationsState extends State<InternalOrganizations> {
+  final _inventory = GlobalKey<_InventoryState<AppOrganization>>();
+  late final _platform = InternalPlatform(widget.services);
+
+  Future<void> _openEditor([AppOrganization? organization]) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            OrganizationEditor(platform: _platform, organization: organization),
+      ),
+    );
+    if (!mounted || saved != true) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Organization saved.')));
+    await _inventory.currentState?._refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) => _Inventory<AppOrganization>(
+    key: _inventory,
+    load: _platform.loadAppOrganizations,
+    empty: 'No organizations available.',
+    failure: 'Organizations could not be loaded.',
+    action: FilledButton.icon(
+      onPressed: _openEditor,
+      icon: const Icon(Icons.add),
+      label: const Text('Create organization'),
+    ),
+    rows: (organizations) => [
+      for (final organization in organizations)
+        Card(
+          child: ListTile(
+            title: Text(organization.name),
+            subtitle: Text('${organization.key} · ${organization.domain}'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _openEditor(organization),
+          ),
+        ),
+    ],
+  );
+}
 
 class InternalApps extends StatefulWidget {
   const InternalApps({super.key, required this.services});

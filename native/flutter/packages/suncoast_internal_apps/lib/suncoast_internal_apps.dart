@@ -1,1 +1,1 @@
-export 'src/apps.dart' show InternalApps;
+export 'src/apps.dart' show InternalApps, InternalOrganizations;

@@ -169,8 +169,11 @@ class _SystemDetailsState extends State<_SystemDetails> {
   _Section _section = _Section.health;
   late final _reports = {_section: _get(_section)};
 
-  Future<SystemReport> _get(_Section section) =>
-      widget.service.report(widget.system, section.sections);
+  Future<SystemReport> _get(_Section section) => widget.service.report(
+    widget.system,
+    section.sections,
+    options: section == _Section.logs ? const {'range': 'all'} : const {},
+  );
 
   void _openLogs(String target, {bool journal = false}) {
     unawaited(
@@ -306,7 +309,7 @@ class _LogDetails extends StatefulWidget {
 
 class _LogDetailsState extends State<_LogDetails> {
   late Future<SystemReport> _report = _load();
-  bool _today = true;
+  late bool _today = widget.journal;
 
   Future<SystemReport> _load() => widget.service.report(
     widget.system,

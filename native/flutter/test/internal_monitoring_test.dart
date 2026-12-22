@@ -96,7 +96,7 @@ class _MonitoringShell implements ShellServices {
                     'status': 'running',
                   },
                 ],
-              if (input['sections'] == 'logs')
+              if (input['sections'] == 'logs' && input['range'] == 'all')
                 'logFiles': [
                   {'path': '/var/log/example.log'},
                 ],
@@ -185,15 +185,22 @@ void main() {
       expect(shell.statsInputs.last['sections'], 'storage');
       expect(find.text('/workspace'), findsOneWidget);
       await _tap(tester, 'Logs');
+      expect(shell.statsInputs.last, {
+        'system_id': 'preview-host',
+        'sections': 'logs',
+        'range': 'all',
+      });
       await _tap(tester, '/var/log/example.log');
       expect(shell.statsInputs.last, {
         'system_id': 'preview-host',
         'sections': 'logs',
         'file': '/var/log/example.log',
-        'range': 'today',
+        'range': 'all',
         'lines': 300,
       });
       expect(find.text('Test log entry'), findsOneWidget);
+      await _tap(tester, 'Today');
+      expect(shell.statsInputs.last['range'], 'today');
       await _tap(tester, 'All dates');
       expect(shell.statsInputs.last['range'], 'all');
       await tester.pageBack();

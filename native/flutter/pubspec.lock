@@ -274,6 +274,13 @@ packages:
       relative: true
     source: path
     version: "1.0.0"
+  suncoast_internal_monitoring:
+    dependency: "direct main"
+    description:
+      path: "packages/suncoast_internal_monitoring"
+      relative: true
+    source: path
+    version: "1.0.0"
   suncoast_internal_runtime:
     dependency: "direct main"
     description:

@@ -19,7 +19,9 @@ class _RegistryDetailState extends State<_RegistryDetail> {
   static const _pageSize = 10;
   late Future<Map<String, dynamic>> _detail = _load();
   OperationTracking? _tracking;
+  OperationTracking? _writeTracking;
   int _offset = 0;
+  bool _writing = false;
 
   bool get _isModule => widget.collection == RegistryCollection.modules;
 
@@ -45,9 +47,94 @@ class _RegistryDetailState extends State<_RegistryDetail> {
     _detail = _load();
   });
 
+  Future<void> _write(
+    PlatformCommand command,
+    Map<String, dynamic> payload,
+    String success,
+  ) async {
+    final tracking = OperationTracking();
+    _writeTracking = tracking;
+    setState(() => _writing = true);
+    String message;
+    try {
+      await PlatformOperations(widget.services).submit(
+        command: command,
+        resourceId: widget.registryKey,
+        resourceName: widget.registryKey,
+        payload: payload,
+        tracking: tracking,
+      );
+      message = success;
+    } on OperationPending {
+      message = 'The operation is still pending. Refresh to check its result.';
+    } on OperationRejected {
+      message = 'The operation was rejected. Review the current data before retrying.';
+    } on GraphqlFailure {
+      message = 'The operation could not start.';
+    } finally {
+      tracking.close();
+      _writeTracking = null;
+      if (mounted) setState(() => _writing = false);
+    }
+    if (!mounted) return;
+    _showPage(_offset);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _editRegistration(Map<String, dynamic> item) async {
+    final changes = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _AuthRegistrationEditor(registration: item),
+    );
+    if (!mounted || changes == null) return;
+    await _write(
+      InternalCommands.registryAuthEdit,
+      changes,
+      'Auth registration saved.',
+    );
+  }
+
+  Future<void> _promote(String version, String source) async {
+    final destination = source == 'preview' ? 'prod' : 'preview';
+    final label = destination == 'prod' ? 'Production' : 'Preview';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Promote to $label?'),
+        content: Text(
+          'Promote ${widget.registryKey} version $version to $label.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Promote'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _write(InternalCommands.registryMfePromotion, {
+      'module_key': widget.registryKey,
+      'module_version': version,
+      'source_channel': source,
+      'target_channel': destination,
+    }, 'Release promoted to $label.');
+  }
+
+  bool _can(Map<String, dynamic> data, String action) {
+    final capabilities = data['allowed_actions'];
+    return capabilities is List && capabilities.contains(action);
+  }
+
   @override
   void dispose() {
     _tracking?.close();
+    _writeTracking?.close();
     super.dispose();
   }
 
@@ -61,7 +148,8 @@ class _RegistryDetailState extends State<_RegistryDetail> {
           child: FutureBuilder<Map<String, dynamic>>(
             future: _detail,
             builder: (context, state) {
-              final loading = state.connectionState != ConnectionState.done;
+              final loading =
+                  _writing || state.connectionState != ConnectionState.done;
               final data = state.data;
               return ListView(
                 padding: const EdgeInsets.all(16),
@@ -83,7 +171,7 @@ class _RegistryDetailState extends State<_RegistryDetail> {
                   else if (_isModule)
                     ..._releases(context, data)
                   else
-                    ..._registration(context, data['item']),
+                    ..._registration(context, data),
                 ],
               );
             },
@@ -93,7 +181,8 @@ class _RegistryDetailState extends State<_RegistryDetail> {
     ),
   );
 
-  List<Widget> _registration(BuildContext context, Object? item) {
+  List<Widget> _registration(BuildContext context, Map<String, dynamic> data) {
+    final item = data['item'];
     if (item is! Map<String, dynamic> || item['slug'] != widget.registryKey) {
       return const [Text('Unable to read the Auth app registration.')];
     }
@@ -111,6 +200,14 @@ class _RegistryDetailState extends State<_RegistryDetail> {
       if (urls is List)
         for (final url in urls.whereType<String>())
           if (url != item['base_url']) _DetailField('Additional URL', url),
+      if (_can(data, 'auth-app.update') && item['updated_at'] is String)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FilledButton(
+            onPressed: () => _editRegistration(item),
+            child: const Text('Edit registration'),
+          ),
+        ),
     ];
   }
 
@@ -124,21 +221,7 @@ class _RegistryDetailState extends State<_RegistryDetail> {
       if (versions.isEmpty) const Text('No releases found.'),
       for (final row in versions.whereType<Map<String, dynamic>>())
         if (row['module_version'] case final String version)
-          Card(
-            child: ListTile(
-              title: Text(version),
-              subtitle: Text(
-                [
-                  if (row['channel'] == 'preview') 'Preview',
-                  if (row['channel'] == 'prod') 'Production',
-                  if (row['published_at'] case final String timestamp)
-                    if (DateTime.tryParse(timestamp) case final DateTime date)
-                      MaterialLocalizations.of(context)
-                          .formatShortDate(date.toLocal()),
-                ].join(' · '),
-              ),
-            ),
-          ),
+          _releaseTile(context, row, version, _can(data, 'mfe.promote')),
       Wrap(
         spacing: 12,
         children: [
@@ -157,6 +240,39 @@ class _RegistryDetailState extends State<_RegistryDetail> {
         ],
       ),
     ];
+  }
+
+  Widget _releaseTile(
+    BuildContext context,
+    Map<String, dynamic> row,
+    String version,
+    bool allowPromotion,
+  ) {
+    final channel = row['channel'];
+    final promotable =
+        allowPromotion && (channel == 'preview' || channel == 'prod');
+    return Card(
+      child: ListTile(
+        title: Text(version),
+        subtitle: Text(
+          [
+            if (channel == 'preview') 'Preview',
+            if (channel == 'prod') 'Production',
+            if (row['published_at'] case final String timestamp)
+              if (DateTime.tryParse(timestamp) case final DateTime date)
+                MaterialLocalizations.of(context)
+                    .formatShortDate(date.toLocal()),
+          ].join(' · '),
+        ),
+        trailing: promotable
+            ? IconButton(
+                tooltip: 'Promote $version',
+                onPressed: () => _promote(version, channel as String),
+                icon: const Icon(Icons.swap_horiz),
+              )
+            : null,
+      ),
+    );
   }
 }
 

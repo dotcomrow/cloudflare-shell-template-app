@@ -45,4 +45,22 @@ abstract final class InternalCommands {
     moduleKey: 'internal.registry',
     resourceKind: 'platform.registry',
   );
+
+  static const registryAuthEdit = PlatformCommand(
+    'platform.registry.auth-app.update',
+    'internal.platform.registry.auth-app.update',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 1),
+    moduleKey: 'internal.auth',
+    resourceKind: 'platform.registry.auth-app',
+  );
+
+  static const registryMfePromotion = PlatformCommand(
+    'platform.registry.mfe.promote',
+    'internal.platform.registry.mfe.promote',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 2),
+    moduleKey: 'internal.mfes',
+    resourceKind: 'platform.registry.mfe',
+  );
 }

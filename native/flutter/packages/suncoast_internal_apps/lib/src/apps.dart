@@ -3,21 +3,43 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
+import 'app_editor.dart';
 import 'deployment_controls.dart';
 import 'platform.dart';
 import 'presentation.dart';
 import 'store_releases.dart';
 
-class InternalApps extends StatelessWidget {
+class InternalApps extends StatefulWidget {
   const InternalApps({super.key, required this.services});
 
   final ModuleServices services;
 
   @override
+  State<InternalApps> createState() => _InternalAppsState();
+}
+
+class _InternalAppsState extends State<InternalApps> {
+  final _inventory = GlobalKey<_InventoryState<AppRecord>>();
+  late final _platform = InternalPlatform(widget.services);
+
+  Future<void> _createApp() async {
+    final saved = await Navigator.of(context).push<AppRecord>(
+      MaterialPageRoute(builder: (_) => AppEditor(platform: _platform)),
+    );
+    if (mounted && saved != null) await _inventory.currentState?._refresh();
+  }
+
+  @override
   Widget build(BuildContext context) => _Inventory<AppRecord>(
-    load: InternalPlatform(services).loadApps,
+    key: _inventory,
+    load: _platform.loadApps,
     empty: 'No apps available.',
     failure: 'Apps could not be loaded.',
+    action: FilledButton.icon(
+      onPressed: _createApp,
+      icon: const Icon(Icons.add),
+      label: const Text('Create app'),
+    ),
     rows: (apps) => [
       for (final app in apps)
         Card(
@@ -27,8 +49,11 @@ class InternalApps extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
-                builder: (_) =>
-                    _AppDetails(app: app, platform: InternalPlatform(services)),
+                builder: (_) => _AppDetails(
+                  app: app,
+                  platform: _platform,
+                  onSaved: () => _inventory.currentState?._refresh(),
+                ),
               ),
             ),
           ),
@@ -37,14 +62,38 @@ class InternalApps extends StatelessWidget {
   );
 }
 
-class _AppDetails extends StatelessWidget {
-  const _AppDetails({required this.app, required this.platform});
+class _AppDetails extends StatefulWidget {
+  const _AppDetails({
+    required this.app,
+    required this.platform,
+    required this.onSaved,
+  });
 
   final AppRecord app;
   final InternalPlatform platform;
+  final VoidCallback onSaved;
+
+  @override
+  State<_AppDetails> createState() => _AppDetailsState();
+}
+
+class _AppDetailsState extends State<_AppDetails> {
+  late AppRecord app = widget.app;
+
+  Future<void> _editApp() async {
+    final saved = await Navigator.of(context).push<AppRecord>(
+      MaterialPageRoute(
+        builder: (_) => AppEditor(platform: widget.platform, app: app),
+      ),
+    );
+    if (!mounted || saved == null) return;
+    setState(() => app = saved);
+    widget.onSaved();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final platform = widget.platform;
     final details = [
       ListTile(title: const Text('App key'), subtitle: Text(app.key)),
       if (app.realm.isNotEmpty)
@@ -71,6 +120,17 @@ class _AppDetails extends StatelessWidget {
         child: _Inventory<DeploymentRecord>(
           heading: [
             ...details,
+            if (app.id.isNotEmpty)
+              ListTile(
+                enabled: !app.busy,
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit app'),
+                subtitle: app.busy
+                    ? const Text('Available when deployment finishes')
+                    : null,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: app.busy ? null : _editApp,
+              ),
             if (app.id.isNotEmpty)
               ListTile(
                 leading: const Icon(Icons.rocket_launch_outlined),
@@ -130,11 +190,13 @@ class _AppDetails extends StatelessWidget {
 /// Keep the current records visible when a refresh is slow or fails.
 class _Inventory<T> extends StatefulWidget {
   const _Inventory({
+    super.key,
     required this.load,
     required this.empty,
     required this.failure,
     required this.rows,
     this.heading = const [],
+    this.action,
   });
 
   final Future<List<T>> Function() load;
@@ -142,6 +204,7 @@ class _Inventory<T> extends StatefulWidget {
   final String failure;
   final List<Widget> Function(List<T>) rows;
   final List<Widget> heading;
+  final Widget? action;
 
   @override
   State<_Inventory<T>> createState() => _InventoryState<T>();
@@ -197,10 +260,17 @@ class _InventoryState<T> extends State<_Inventory<T>> {
               ...widget.heading,
               Align(
                 alignment: AlignmentDirectional.centerEnd,
-                child: TextButton.icon(
-                  onPressed: _loading ? null : _refresh,
-                  icon: const Icon(Icons.refresh),
-                  label: Text(error == null ? 'Refresh' : 'Retry'),
+                child: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _loading ? null : _refresh,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(error == null ? 'Refresh' : 'Retry'),
+                    ),
+                    ?widget.action,
+                  ],
                 ),
               ),
               if (_loading)

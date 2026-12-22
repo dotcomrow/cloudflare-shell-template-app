@@ -82,7 +82,7 @@ final class PlatformOperations {
     required Map<String, dynamic> payload,
     required OperationTracking tracking,
   }) async {
-    final requestId = _requestId();
+    final requestId = newPlatformId();
     final Map<String, dynamic> response;
     try {
       response = await services.execute(_submitDocument, {
@@ -242,7 +242,7 @@ Map<String, dynamic> _result(Map<String, dynamic> receipt) {
   throw OperationPending(receipt['request_id'] as String);
 }
 
-String _requestId() {
+String newPlatformId() {
   final random = Random.secure();
   final bytes = List.generate(16, (_) => random.nextInt(256));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;

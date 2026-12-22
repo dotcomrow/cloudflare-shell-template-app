@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
-import 'operations.dart';
+import 'package:suncoast_module_contract/suncoast_module_contract.dart';
+
 import 'platform.dart';
 import 'presentation.dart';
 

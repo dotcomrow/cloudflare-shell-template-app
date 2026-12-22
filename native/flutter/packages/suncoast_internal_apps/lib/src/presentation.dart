@@ -2,8 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
-import 'operations.dart';
-
 String statusLabel(String value) {
   final text = value.replaceAll(RegExp(r'[_-]+'), ' ').trim();
   return text.isEmpty

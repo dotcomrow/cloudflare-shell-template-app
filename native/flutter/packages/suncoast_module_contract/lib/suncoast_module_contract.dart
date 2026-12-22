@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:math';
+
+part 'src/platform_operations.dart';
+
 /// The host owns credentials and multiplexes all feature operations.
 abstract interface class ModuleServices {
   Future<Map<String, dynamic>> execute(

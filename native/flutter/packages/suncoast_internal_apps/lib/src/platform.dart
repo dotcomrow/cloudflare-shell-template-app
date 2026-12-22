@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 import 'app_configuration.dart';
-import 'operations.dart';
 
 final class InternalPlatform {
   const InternalPlatform(this.services);
@@ -205,8 +204,8 @@ final class InternalPlatform {
   ) => PlatformOperations(services).submit(
     command: PlatformCommand.deploy,
     tracking: tracking,
-    appId: app.id,
-    appName: app.name,
+    resourceId: app.id,
+    resourceName: app.name,
     payload: {
       'app_id': app.id,
       'app_key': app.key,
@@ -246,8 +245,8 @@ final class InternalPlatform {
       await PlatformOperations(services).submit(
         command: PlatformCommand.androidRelease,
         tracking: tracking,
-        appId: app.id,
-        appName: 'Internal Preview',
+        resourceId: app.id,
+        resourceName: 'Internal Preview',
         payload: {'app_id': app.id, 'mode': mode.name},
       ),
     );

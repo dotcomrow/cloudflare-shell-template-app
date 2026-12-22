@@ -29,12 +29,41 @@ class _RegistryShell implements ShellServices {
     expect(document, contains('publish_async_request'));
     final input = variables['input'] as Map<String, dynamic>;
     expect(input['handler'], 'platform-operation-worker');
-    expect(input['operation'], 'platform.registry.inventory.read');
     if (accessDenied) throw const GraphqlFailure(GraphqlError.denied);
     final payload = input['payload'] as Map<String, dynamic>;
     requests.add(payload);
     final requestId = input['request_id'] as String;
     final modules = payload['collection'] == 'modules';
+    if (input['operation'] == 'platform.registry.detail.read') {
+      _receipts[requestId] = modules
+          ? {
+              'versions': [
+                {
+                  'module_version': 'older-release',
+                  'channel': 'prod',
+                  'published_at': '2026-12-20T14:00:00Z',
+                },
+              ],
+              'total': 11,
+              'has_more': payload['offset'] == 0,
+            }
+          : {
+              'item': {
+                'slug': 'example',
+                'display_name': 'Example app',
+                'enabled': true,
+                'base_url': 'https://example.test',
+                'base_urls': [
+                  'https://example.test',
+                  'https://preview.example.test',
+                ],
+              },
+            };
+      return {
+        'publish_async_request': {'request_id': requestId},
+      };
+    }
+    expect(input['operation'], 'platform.registry.inventory.read');
     _receipts[requestId] = {
       'items': [
         if (modules)
@@ -130,6 +159,34 @@ void main() {
     expect(shell.requests.last['collection'], 'auth-apps');
     expect(shell.requests.last['filter'], 'disabled');
     expect(find.text('No Auth apps found.'), findsOneWidget);
+  });
+
+  testWidgets('Auth opens the saved registration and its URLs', (tester) async {
+    final shell = _RegistryShell();
+    await _open(tester, shell, 'auth');
+    await tester.tap(find.text('Example app'));
+    await tester.pumpAndSettle();
+    expect(shell.requests.last, {'collection': 'auth-apps', 'key': 'example'});
+    expect(find.text('https://example.test'), findsOneWidget);
+    expect(find.text('https://preview.example.test'), findsOneWidget);
+  });
+
+  testWidgets('MFEs opens release history and paginates independently', (
+    tester,
+  ) async {
+    final shell = _RegistryShell();
+    await _open(tester, shell, 'mfes');
+    await tester.tap(find.text('signal.research'));
+    await tester.pumpAndSettle();
+    expect(find.text('older-release'), findsOneWidget);
+    expect(find.textContaining('Production'), findsOneWidget);
+    await tester.tap(find.text('More releases'));
+    await tester.pumpAndSettle();
+    expect(shell.requests.last, {
+      'collection': 'modules',
+      'key': 'signal.research',
+      'offset': 10,
+    });
   });
 
   testWidgets('Registry access denial is distinct from an empty inventory', (

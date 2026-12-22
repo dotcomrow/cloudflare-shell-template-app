@@ -13,7 +13,10 @@ if (!/^[a-z0-9][a-z0-9_-]*$/.test(app ?? "") ||
   throw new Error("A managed app and release channel are required for Flutter web staging.");
 }
 
-const profilePath = new URL(`../native/store/profiles/${app}/${channel}.json`, import.meta.url);
+const nativeProfilePath = new URL(`../native/apps/${app}/store/${channel}.json`, import.meta.url);
+const profilePath = existsSync(nativeProfilePath)
+  ? nativeProfilePath
+  : new URL(`../native/store/profiles/${app}/${channel}.json`, import.meta.url);
 if (existsSync(profilePath)) {
   const profile = JSON.parse(readFileSync(profilePath, "utf8"));
   if (profile.web?.client === "flutter") {
@@ -21,15 +24,13 @@ if (existsSync(profilePath)) {
       throw new Error("The Flutter web profile does not match the selected app and channel.");
     }
 
-    const { module_family: family, display_name: name } = profile.flutter ?? {};
-    if (!/^[a-z0-9][a-z0-9_-]*$/.test(family ?? "") ||
-        typeof name !== "string" || !name.trim() || /[\r\n]/.test(name) ||
+    const { display_name: name } = profile.flutter ?? {};
+    if (typeof name !== "string" || !name.trim() || /[\r\n]/.test(name) ||
         !/^[a-z0-9][a-z0-9_-]*$/.test(appSlug ?? "")) {
-      throw new Error("The Flutter module family, display name, and gateway app slug must be configured.");
+      throw new Error("The Flutter display name and gateway app slug must be configured.");
     }
 
     const values = {
-      SUNCOAST_MODULE_FAMILY: family,
       SUNCOAST_DISPLAY_NAME: name,
       SUNCOAST_APP_HOST: httpsHostname(siteOrigin),
       SUNCOAST_GATEWAY_HOST: httpsHostname(gatewayOrigin),

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:preview/graphql_channel.dart';
+import 'package:suncoast_flutter_shell/graphql_channel.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 void main() {

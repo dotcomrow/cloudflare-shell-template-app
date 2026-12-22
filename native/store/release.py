@@ -44,7 +44,10 @@ def root_path(base, value):
 
 def load_profile(app, release_channel, platform):
     configured(app, SLUG, "app")
-    profile = ROOT / "native/store/profiles" / app / f"{release_channel}.json"
+    filename = f"{release_channel}.json"
+    profile = ROOT / "native/apps" / app / "store" / filename
+    if not profile.is_file():
+        profile = ROOT / "native/store/profiles" / app / filename
     data = json.loads(profile.read_text())
     if data.get("app") != app or data.get("release_channel") != release_channel:
         raise ValueError("The store profile must match the requested app and release channel")

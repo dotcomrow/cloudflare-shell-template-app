@@ -4,21 +4,21 @@ import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
 import 'native_profile.dart';
 
-bool get supportsSignIn =>
+bool supportsSignIn(NativeProfile profile) =>
     Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
-Future<String> signIn() async {
+Future<String> signIn(NativeProfile profile) async {
   final state = NativeProfile.newState();
   final result = await FlutterWebAuth2.authenticate(
-    url: NativeProfile.signInUrl(state).toString(),
+    url: profile.signInUrl(state).toString(),
     callbackUrlScheme: 'https',
-    options: const FlutterWebAuth2Options(
-      httpsHost: NativeProfile.host,
+    options: FlutterWebAuth2Options(
+      httpsHost: profile.host,
       httpsPath: NativeProfile.callbackPath,
       useWebview: false,
     ),
   );
-  return NativeProfile.callbackCode(Uri.parse(result), state);
+  return profile.callbackCode(Uri.parse(result), state);
 }
 
-String? resumeSignIn() => null;
+String? resumeSignIn(NativeProfile profile) => null;

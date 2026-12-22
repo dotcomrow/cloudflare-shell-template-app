@@ -71,7 +71,7 @@ jobs:
       - name: Build and validate the unsigned Flutter pilot APK
         id: flutter
         if: inputs.client == 'flutter-pilot'
-        working-directory: native/flutter
+        working-directory: native/apps/internal
         env:
           SUNCOAST_FLUTTER_SIDELOAD: "yes"
         run: |

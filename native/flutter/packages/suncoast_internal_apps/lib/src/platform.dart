@@ -49,6 +49,52 @@ final class InternalPlatform {
     ];
   }
 
+  Future<AppOrganization?> findOrganization(String id) async {
+    final rows = await _readInventory(
+      'gravitee_directus_api_readitemsplatformorganizations',
+      {'fields': AppOrganization.fields, 'filter[id][_eq]': id, 'limit': 1},
+    );
+    final row = rows.where((row) => row['id'] == id).firstOrNull;
+    return row == null ? null : AppOrganization(row);
+  }
+
+  Future<void> saveOrganization({
+    required String id,
+    required AppOrganization? existing,
+    required Map<String, dynamic> changes,
+  }) async {
+    final latest = await findOrganization(id);
+    if (latest != null &&
+        changes.entries.every(
+          (entry) => latest.matches(entry.key, entry.value),
+        )) {
+      return;
+    }
+    if (existing == null && latest != null ||
+        existing != null &&
+            (latest == null ||
+                changes.keys.any(
+                  (field) =>
+                      !existing.matches(field, latest.row[field]) &&
+                      !latest.matches(field, changes[field]),
+                ))) {
+      throw const AppEditorFailure(
+        'These settings changed. Reopen the organization before saving.',
+      );
+    }
+
+    final result = await _action(
+      existing == null
+          ? 'gravitee_directus_api_createitemsplatformorganizations'
+          : 'gravitee_directus_api_updatesingleitemsplatformorganizations',
+      {
+        if (existing != null) 'path': {'id': id},
+        'body': {if (existing == null) 'id': id, ...changes},
+      },
+    );
+    if (_recordItem(result)?['id'] != id) throw const GraphqlFailure();
+  }
+
   Future<AppConfiguration> loadAppConfiguration(String id) async =>
       await _findAppConfiguration(id) ?? (throw const GraphqlFailure());
 

@@ -50,6 +50,28 @@ refresh every 30 seconds for up to 30 minutes while the release screen stays
 open. The user can refresh history manually at any time. Use a signed
 test build to verify the live controls and permissions before broader rollout.
 
+## Internal browser cutover
+
+The legacy Internal app is the reference for feature coverage. Keep its root
+route during the migration and exercise the Flutter client at `/flutter/`.
+
+| Area | Flutter migration |
+| --- | --- |
+| Apps | Inventory, draft editing, deployment controls, history, and Internal Preview Android releases are implemented. Compare app retirement, authentication registration, release scopes, and remaining store workflows against the web controls. |
+| Organization | Register `internal.organizations` in the Directus module list for each environment that enables organization creation and editing. Check that Apps uses the saved defaults. |
+| Overview, Systems, Runtime | Port the dashboards, monitoring configuration, drilldowns, and health history. |
+| Billing, Billing pages | Port cloud spending, application offers, processor configuration, and billing rules. |
+| Auth, MFEs | Port account and app management, registry version selection, publication, and environment promotion. |
+| Notifications, Communications | Port delivery tests, templates, previews, senders, and campaigns. Check actionable notifications on installed clients. |
+| Preferences and PWA tools | Port user preferences and the sync, operations, and realtime diagnostics that administrators use. |
+
+Before changing the default browser route, verify these workflows with the
+same roles in Internal Preview on phone and desktop layouts. Verify bookmarks,
+Google sign-in return paths, shared GraphQL operations, and unfinished work
+after reconnecting. Keep the previous release available for rollback during
+the preview cutover. Remove the legacy frontend after the default Flutter
+route and the production deployment are verified.
+
 ## Versioned Directus configuration
 
 In Directus Content Items, publish `native-modules-v1` for the site's existing

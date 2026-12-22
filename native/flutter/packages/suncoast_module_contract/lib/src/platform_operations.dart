@@ -1,7 +1,4 @@
-import 'dart:async';
-import 'dart:math';
-
-import 'package:suncoast_module_contract/suncoast_module_contract.dart';
+part of '../suncoast_module_contract.dart';
 
 const _submitDocument = r'''
 mutation SubmitPlatformOperation($input: json!) {
@@ -32,6 +29,14 @@ enum PlatformCommand {
     'internal.platform.app-android-release',
     attempts: 1,
     queueTimeout: Duration(minutes: 5),
+  ),
+  runtimeCanary(
+    'platform.runtime-canary.run',
+    'internal.platform.runtime-canary.run',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 5),
+    moduleKey: 'internal.runtime',
+    resourceKind: 'platform.runtime-canary',
   );
 
   const PlatformCommand(
@@ -39,12 +44,16 @@ enum PlatformCommand {
     this.type, {
     required this.attempts,
     required this.queueTimeout,
+    this.moduleKey = 'internal.apps',
+    this.resourceKind = 'platform.app',
   });
 
   final String operation;
   final String type;
   final int attempts;
   final Duration queueTimeout;
+  final String moduleKey;
+  final String resourceKind;
 }
 
 final class OperationPending implements Exception {
@@ -77,8 +86,8 @@ final class PlatformOperations {
 
   Future<Map<String, dynamic>> submit({
     required PlatformCommand command,
-    required String appId,
-    required String appName,
+    required String resourceId,
+    required String resourceName,
     required Map<String, dynamic> payload,
     required OperationTracking tracking,
   }) async {
@@ -99,15 +108,15 @@ final class PlatformOperations {
           'metadata': {
             'operation_type': command.type,
             'operation_version': '1.0.0',
-            'module_key': 'internal.apps',
+            'module_key': command.moduleKey,
             'max_attempts': command.attempts,
             'cancelable': false,
             'correlation_id': requestId,
             'result_retention_seconds': 604800,
             'resource': {
-              'kind': 'platform.app',
-              'id': appId,
-              'displayName': appName,
+              'kind': command.resourceKind,
+              'id': resourceId,
+              'displayName': resourceName,
             },
           },
         },

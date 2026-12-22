@@ -1,0 +1,14 @@
+name: suncoast_internal_runtime
+description: Flutter module for Internal runtime status and canary checks.
+publish_to: none
+version: 1.0.0
+environment:
+  sdk: ^3.14.3
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  suncoast_module_contract:
+    path: ../suncoast_module_contract
+  suncoast_ui:
+    path: ../suncoast_ui

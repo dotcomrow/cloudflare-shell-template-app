@@ -23,6 +23,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Check out the reviewed app source
+        env:
+          APP: ${{ inputs.app }}
+          SUNCOAST_NATIVE_APP_SOURCES: ${{ vars.SUNCOAST_NATIVE_APP_SOURCES }}
+          SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
+        run: node scripts/prepare-native-app.mjs $env:APP
       - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce
       - name: Build the Microsoft Store package
         id: release

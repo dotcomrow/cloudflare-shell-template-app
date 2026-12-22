@@ -95,12 +95,16 @@ module service contract and may depend on reusable UI and integration packages.
 The shared package must never import an application's feature packages, page
 registry, app defaults, or platform project.
 
-Give each Flutter app its own entry point and platform project under
-`native/apps/<app>` or in that app's repository. The app owns its feature
+Keep each Flutter app's entry point and platform project under
+`native/apps/<app>` in that app's repository. The app owns its feature
 packages, stable module IDs, and app-only operation definitions. Its entry point
 passes its profile and module registry to the shared shell package. Features use
 the module service contract for GraphQL. Compile the same app features for web
 and the native stores.
+
+Keep app projects, app-specific screens, and app launchers out of the shared
+shell repository. Build consumers from separately reviewed app source and use
+a generic consumer for the shell's cross-platform compatibility check.
 
 Use Directus to configure compiled Flutter modules through versioned data.
 Keep module IDs and the GraphQL contracts used by installed releases stable.

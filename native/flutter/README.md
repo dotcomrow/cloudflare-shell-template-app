@@ -9,10 +9,10 @@ An application passes its own profile and feature registry to
 provide their own layouts and theme. The shell library has no application
 entry point or platform launcher.
 
-[Suncoast Internal](../apps/internal/README.md) owns its Flutter application,
-platform projects, and features in `native/apps/internal`. Its store and web
-builds consume this package from the shared checkout. App-specific code belongs
-in the app project. The shared package is tested independently.
+Each managed app owns its Flutter application, profiles, and platform projects
+in its app repository. At build time, the reviewed app project is staged
+alongside `native/flutter` so both use the same shared package. The shared
+compatibility workflow builds a generic consumer on all supported platforms.
 
 Run `flutter pub get --enforce-lockfile`, `flutter analyze`, and `flutter test`
 from this directory using Flutter 3.50.3.

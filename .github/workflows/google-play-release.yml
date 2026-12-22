@@ -19,7 +19,7 @@ on:
         options: [build, sign, verify, upload]
         default: build
       client:
-        description: Managed uses the app profile. Flutter pilot builds the Internal Preview sideload APK.
+        description: Managed uses the app profile. Flutter pilot builds its configured Preview sideload APK.
         type: choice
         options: [managed, flutter-pilot, web-wrapper]
         default: managed
@@ -43,10 +43,18 @@ jobs:
     outputs:
       unsigned_artifact_id: ${{ steps.bundle.outputs.artifact-id }}
       signing_manifest_sha256: ${{ steps.checksum.outputs.sha256 }}
+      app_commit: ${{ steps.app-source.outputs.commit }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
+      - name: Check out the reviewed app source
+        id: app-source
+        env:
+          APP: ${{ inputs.app }}
+          SUNCOAST_NATIVE_APP_SOURCES: ${{ vars.SUNCOAST_NATIVE_APP_SOURCES }}
+          SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
+        run: node scripts/prepare-native-app.mjs "$APP"
       - name: Select the Android client from the reviewed profile
         id: profile
         env:
@@ -54,13 +62,12 @@ jobs:
           CHANNEL: ${{ inputs.release_channel }}
           CLIENT: ${{ inputs.client }}
         run: python3 native/store/flutter_android.py plan "$APP" "$CHANNEL" "$CLIENT"
-      - name: Limit the Flutter pilot to Internal Preview sign mode
+      - name: Limit the Flutter pilot to Preview sign mode
         if: inputs.client == 'flutter-pilot'
         env:
-          APP: ${{ inputs.app }}
           CHANNEL: ${{ inputs.release_channel }}
           MODE: ${{ inputs.mode }}
-        run: test "$APP/$CHANNEL/$MODE" = internal/preview/sign
+        run: test "$CHANNEL/$MODE" = preview/sign
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         if: steps.profile.outputs.client == 'flutter-pilot' || steps.profile.outputs.client == 'flutter'
         with:
@@ -71,17 +78,18 @@ jobs:
       - name: Build and validate the unsigned Flutter pilot APK
         id: flutter
         if: inputs.client == 'flutter-pilot'
-        working-directory: native/apps/internal
+        working-directory: native/apps/${{ inputs.app }}
         env:
           SUNCOAST_FLUTTER_SIDELOAD: "yes"
+          PILOT_PACKAGE: ${{ steps.profile.outputs.pilot_package_id }}
         run: |
           flutter pub get --enforce-lockfile
           flutter build apk --no-pub
           sdk_tools="$ANDROID_HOME/build-tools/36.0.0"
           apk=build/app/outputs/flutter-apk/app-release.apk
-          "$sdk_tools/aapt2" dump badging "$apk" | grep -F "name='systems.suncoast.internal.preview.flutterpilot'"
+          "$sdk_tools/aapt2" dump badging "$apk" | grep -F "name='$PILOT_PACKAGE'"
           unsigned_dir=$(mktemp -d "$RUNNER_TEMP/flutter-apk.XXXXXX")
-          "$sdk_tools/zipalign" -P 16 4 "$apk" "$unsigned_dir/internal-preview-flutter-unsigned.apk"
+          "$sdk_tools/zipalign" -P 16 4 "$apk" "$unsigned_dir/flutter-pilot-unsigned.apk"
           cp "$sdk_tools/lib/apksigner.jar" "$unsigned_dir/apksigner.jar"
           printf 'artifacts=%s\n' "$unsigned_dir" >> "$GITHUB_OUTPUT"
       - name: Compile the Flutter bundle for the selected Play listing
@@ -128,7 +136,7 @@ jobs:
   play:
     needs: build
     if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/prod' && inputs.mode != 'build' && (inputs.client != 'flutter-pilot' || (inputs.mode == 'sign' && inputs.app == 'internal' && inputs.release_channel == 'preview')) &&
+      ${{ !cancelled() && github.ref == 'refs/heads/prod' && inputs.mode != 'build' && (inputs.client != 'flutter-pilot' || (inputs.mode == 'sign' && inputs.release_channel == 'preview')) &&
           (needs.build.result == 'success' || (inputs.mode == 'verify' && needs.build.result == 'skipped')) }}
     runs-on: ${{ fromJSON(format('["self-hosted","Linux","{0}"]', vars.SUNCOAST_PLAY_RUNNER_LABEL || 'pve')) }}
     timeout-minutes: 15
@@ -140,6 +148,14 @@ jobs:
       PLAY_VAULT_ROLE: ${{ format('google-play-{0}-{1}', inputs.release_channel, inputs.mode == 'sign' && 'sign' || 'upload') }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Verify the app source matches the unsigned build
+        if: inputs.mode != 'verify'
+        env:
+          APP: ${{ inputs.app }}
+          SUNCOAST_NATIVE_APP_SOURCES: ${{ vars.SUNCOAST_NATIVE_APP_SOURCES }}
+          SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
+          SUNCOAST_NATIVE_APP_EXPECTED_COMMIT: ${{ needs.build.outputs.app_commit }}
+        run: node scripts/prepare-native-app.mjs "$APP"
       - name: Download this run's unsigned bundle
         if: inputs.mode != 'verify'
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0

@@ -38,6 +38,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Check out the reviewed app source
+        env:
+          APP: ${{ inputs.app }}
+          SUNCOAST_NATIVE_APP_SOURCES: ${{ vars.SUNCOAST_NATIVE_APP_SOURCES }}
+          SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
+        run: node scripts/prepare-native-app.mjs "$APP"
       - name: Check upload runner tools
         if: inputs.mode == 'upload'
         run: |

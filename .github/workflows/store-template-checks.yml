@@ -31,23 +31,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Build and test the Internal Preview Android app
-        run: ./gradlew --no-daemon :reply:check :app:check :app:bundleRelease
-      - name: Retain the unsigned Android bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: internal-preview-unsigned-aab
-          path: native/android/app/build/outputs/bundle/release/app-release.aab
-          if-no-files-found: error
-          retention-days: 7
+      - name: Test the shared Android reply library
+        run: ./gradlew --no-daemon :reply:check
 
   android-container:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
-      - name: Build the Internal Preview bundle with the shared Docker image
-        run: python3 native/store/release.py android internal preview build --android-container
+      - name: Build the shared Android Docker image
+        run: docker build --platform linux/amd64 native/store/android-image
 
   release-tools:
     runs-on: ubuntu-latest
@@ -64,12 +57,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [internal, www, research]
+        app: [www, research]
         channel: [preview, production]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
       - name: Test native sign-in URL validation
-        if: matrix.app == 'internal' && matrix.channel == 'preview'
+        if: matrix.app == 'www' && matrix.channel == 'preview'
         run: |
           swiftc native/apple/ios/Sources/NativeNavigation.swift native/apple/ios/Tests/main.swift -o "$RUNNER_TEMP/ios-navigation-tests"
           "$RUNNER_TEMP/ios-navigation-tests"
@@ -79,11 +72,3 @@ jobs:
           CHANNEL: ${{ matrix.channel }}
         run: python3 native/store/release.py ios "$APP" "$CHANNEL" build
         id: archive
-      - name: Retain the Internal Preview archive
-        if: matrix.app == 'internal' && matrix.channel == 'preview'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: internal-preview-unsigned-ios
-          path: ${{ steps.archive.outputs.artifacts }}
-          if-no-files-found: error
-          retention-days: 7

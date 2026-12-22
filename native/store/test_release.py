@@ -16,17 +16,34 @@ import release
 
 class ReleaseTests(unittest.TestCase):
     def test_managed_flutter_uses_the_selected_profile_and_preserves_other_clients(self):
-        profile = flutter_android.plan("internal", "preview", "managed")
-        self.assertEqual(profile["client"], "flutter")
-        self.assertEqual(profile["project"], release.ROOT / "native/apps/internal")
-        self.assertEqual(profile["package_id"], "systems.suncoast.internal.preview")
-        self.assertEqual(profile["app_host"], "internal-preview.suncoast.systems")
-        self.assertEqual(profile["app_slug"], "internal-preview")
-        self.assertEqual(flutter_android.plan("internal", "preview", "web-wrapper"), {"client": "web-wrapper"})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            project = root / "native/apps/example"
+            (project / "android").mkdir(parents=True)
+            (project / "store").mkdir()
+            (project / "pubspec.yaml").touch()
+            profile_file = project / "store/preview.json"
+            profile_file.write_text(json.dumps({
+                "app": "example", "release_channel": "preview",
+                "android": {"client": "flutter", "package_id": "systems.suncoast.example.preview",
+                            "pilot_package_id": "systems.suncoast.example.preview.pilot"},
+                "flutter": {"display_name": "Example Preview", "app_host": "example-preview.example.test",
+                            "gateway_host": "login.example.test", "gateway_app_slug": "example-preview"}
+            }))
+            with patch.object(release, "ROOT", root), patch.object(flutter_android, "ROOT", root):
+                profile = flutter_android.plan("example", "preview", "managed")
+                self.assertEqual(profile["client"], "flutter")
+                self.assertEqual(profile["project"], project)
+                self.assertEqual(profile["package_id"], "systems.suncoast.example.preview")
+                self.assertEqual(profile["app_host"], "example-preview.example.test")
+                self.assertEqual(profile["app_slug"], "example-preview")
+                self.assertEqual(flutter_android.plan("example", "preview", "flutter-pilot")["package_id"],
+                                 "systems.suncoast.example.preview.pilot")
+                self.assertEqual(flutter_android.plan("example", "preview", "web-wrapper"), {"client": "web-wrapper"})
         with patch.object(flutter_android, "load_profile", return_value={"package_id": "systems.suncoast.other"}):
             self.assertEqual(flutter_android.plan("other", "production", "managed"), {"client": "web-wrapper"})
         with self.assertRaisesRegex(ValueError, "No android target"):
-            flutter_android.plan("internal", "production", "managed")
+            flutter_android.plan("research", "production", "managed")
 
     def test_flutter_opt_in_requires_an_app_owned_android_project(self):
         android = {"client": "flutter", "package_id": "systems.suncoast.research.preview"}
@@ -167,7 +184,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_ios_profiles_use_separate_app_identities(self):
         ids = set()
-        for app in ("internal", "www", "research"):
+        for app in ("www", "research"):
             preview = release.load_profile(app, "preview", "ios")
             production = release.load_profile(app, "production", "ios")
             for key in ("bundle_id", "app_host", "gateway_app_slug"):
@@ -178,7 +195,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertTrue((release.ROOT / profile["project"]).is_dir())
 
     def test_ios_archive_validates_the_host_and_does_not_read_vault_for_unsigned_builds(self):
-        target = release.load_profile("internal", "preview", "ios")
+        target = release.load_profile("research", "preview", "ios")
         with tempfile.TemporaryDirectory() as folder:
             scratch = Path(folder)
 

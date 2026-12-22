@@ -3,6 +3,9 @@
 # dependencies
 /node_modules
 /.pnp
+/.flutter-shell-smoke/
+/.suncoast-native-stage-*/
+/native/apps/
 .pnp.js
 
 # testing

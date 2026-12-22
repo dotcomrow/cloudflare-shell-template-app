@@ -8,10 +8,17 @@ first and verify sign-in and notification actions on devices before releasing.
 ## App profiles
 
 For Flutter apps, create `native/apps/<app>/store/<preview|production>.json`
-next to the app project. Existing wrapper apps use
+next to the app project in its repository. Existing wrapper apps use
 `native/store/profiles/<app>/<preview|production>.json`. Each profile selects the native projects and
 store identities for that app. Use separate store identities for preview and
 production whenever testers connect to a different app origin.
+
+Set the `SUNCOAST_NATIVE_APP_SOURCES` repository variable to a JSON map such as
+`{"example":"dotcomrow/example-app"}`. Use a separate Contents-read credential
+for those repositories in `SUNCOAST_NATIVE_APP_SOURCE_TOKEN`. Each workflow
+checks out the app's reviewed `prod` source before reading its profile.
+Android signing checks the app commit against the unsigned build before
+loading Vault credentials and preserves the package ID and version sequence.
 
 The checked-in template supplies the shared iOS app, notification reply libraries,
 and release tooling. The profile points to a Gradle application, Xcode target,

@@ -15,13 +15,13 @@ CHANNELS = ("preview", "production")
 
 def plan(app, channel, client):
     android = load_profile(app, channel, "android")
-    if client != "managed":
-        return {"client": client}
-    implementation = android.get("client", "web-wrapper")
+    implementation = android.get("client", "web-wrapper") if client == "managed" else client
     if implementation == "web-wrapper":
         return {"client": implementation}
-    if implementation != "flutter":
+    if implementation not in ("flutter", "flutter-pilot"):
         raise ValueError("Unknown Android client in store profile")
+    if implementation == "flutter-pilot" and channel != "preview":
+        raise ValueError("Flutter pilot builds require a Preview profile")
 
     project = root_path(ROOT, f"native/apps/{configured(app, SLUG, 'app')}")
     if not (project / "pubspec.yaml").is_file() or not (project / "android").is_dir():
@@ -30,7 +30,9 @@ def plan(app, channel, client):
     return {
         "client": implementation,
         "project": project,
-        "package_id": configured(android["package_id"], PRODUCT_ID, "Android package ID"),
+        "package_id": configured(
+            android.get("pilot_package_id") if implementation == "flutter-pilot" else android["package_id"],
+            PRODUCT_ID, "Android package ID"),
         "display_name": configured(flutter["display_name"], re.compile(r"[A-Za-z0-9 ._-]{1,80}"), "app name"),
         "app_host": configured(flutter["app_host"], APPLE_HOST, "app hostname"),
         "gateway_host": configured(flutter["gateway_host"], APPLE_HOST, "gateway hostname"),
@@ -83,6 +85,8 @@ def main():
     args = parser.parse_args()
     settings = plan(args.app, args.release_channel, args.client)
     outputs = {"client": settings["client"]}
+    if settings["client"] == "flutter-pilot":
+        outputs["pilot_package_id"] = settings["package_id"]
     if args.mode == "build":
         outputs["artifacts"] = compile_bundle(settings)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:

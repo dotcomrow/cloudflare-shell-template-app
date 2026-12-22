@@ -101,8 +101,9 @@ def prepare_android_signing(prefix, scratch):
 def sign_flutter_preview_apk(target, prefix, unsigned_dir, output, scratch):
     require_reviewed_revision()
     signer = root_path(unsigned_dir.resolve(), "apksigner.jar")
-    apk = root_path(unsigned_dir.resolve(), "internal-preview-flutter-unsigned.apk")
-    signed = output / "internal-preview-flutter.apk"
+    package = configured(target.get("pilot_package_id"), PRODUCT_ID, "Flutter pilot package ID")
+    apk = root_path(unsigned_dir.resolve(), "flutter-pilot-unsigned.apk")
+    signed = output / f"{package}.apk"
     signing = prepare_android_signing(prefix, scratch)
     alias = configured(target["key_alias"], re.compile(r"[A-Za-z0-9._-]{1,80}"), "upload key alias")
     environment = {"PATH": os.environ["PATH"], "HOME": str(scratch)}
@@ -382,13 +383,13 @@ def main():
     parser.add_argument("mode", choices=("build", "sign", "upload"))
     parser.add_argument("--android-container", action="store_true", help="Build unsigned Android bundles in Docker")
     parser.add_argument("--unsigned-bundle-dir", type=Path, help="Directory containing the Android build artifact")
-    parser.add_argument("--flutter-preview-apk", action="store_true", help="Sign the Internal Preview Flutter test APK")
+    parser.add_argument("--flutter-preview-apk", action="store_true", help="Sign a configured Preview Flutter pilot APK")
     args = parser.parse_args()
     if args.flutter_preview_apk and (
-        (args.platform, args.app, args.release_channel, args.mode)
-        != ("android", "internal", "preview", "sign") or args.unsigned_bundle_dir is None
+        (args.platform, args.release_channel, args.mode)
+        != ("android", "preview", "sign") or args.unsigned_bundle_dir is None
     ):
-        parser.error("Flutter APK signing is available only in Internal Preview sign mode")
+        parser.error("Flutter pilot APK signing requires Preview sign mode")
 
     if args.mode == "sign" and args.platform != "android":
         parser.error("The sign mode is available for Android bundles")

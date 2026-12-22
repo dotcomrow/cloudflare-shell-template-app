@@ -50,5 +50,9 @@ node --check "$scratch/web/flutter_bootstrap.js"
 test -d .open-next/assets
 mkdir .open-next/assets/flutter
 cp -R "$scratch/web/." .open-next/assets/flutter/
+source_revision="native/apps/${SUNCOAST_WEB_APP}/.suncoast-source.json"
+if [[ -f "$source_revision" ]]; then
+  cp "$source_revision" .open-next/assets/flutter/source-revision.json
+fi
 # The pinned Flutter SDK emits an empty compatibility service worker with --pwa-strategy=none.
 rm -f .open-next/assets/flutter/flutter_service_worker.js .open-next/assets/flutter/flutter.js.map

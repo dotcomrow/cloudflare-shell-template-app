@@ -49,7 +49,9 @@ jobs:
             artifact: native/flutter/build/macos/Build/Products/Debug/*.app
           - platform: web
             runner: ubuntu-latest
-            command: flutter build web --base-href /flutter/ --no-pub
+            command: |
+              flutter build web --base-href /flutter/ --no-pub --no-web-resources-cdn --pwa-strategy=none
+              node --check build/web/flutter_bootstrap.js
             artifact: native/flutter/build/web
           - platform: windows
             runner: windows-2025

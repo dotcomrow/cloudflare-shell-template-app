@@ -1,0 +1,18 @@
+name: suncoast_internal_monitoring
+description: Flutter modules for the Internal overview and monitored systems.
+publish_to: none
+version: 1.0.0
+environment:
+  sdk: ^3.14.3
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  suncoast_internal_apps:
+    path: ../suncoast_internal_apps
+  suncoast_internal_runtime:
+    path: ../suncoast_internal_runtime
+  suncoast_module_contract:
+    path: ../../../../flutter/packages/suncoast_module_contract
+  suncoast_ui:
+    path: ../../../../flutter/packages/suncoast_ui

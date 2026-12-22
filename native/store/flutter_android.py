@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from release import APPLE_HOST, PRODUCT_ID, ROOT, SLUG, configured, load_profile, run
+from release import APPLE_HOST, PRODUCT_ID, ROOT, SLUG, configured, load_profile, root_path, run
 
 CLIENTS = ("managed", "web-wrapper", "flutter-pilot")
 CHANNELS = ("preview", "production")
@@ -23,12 +23,13 @@ def plan(app, channel, client):
     if implementation != "flutter":
         raise ValueError("Unknown Android client in store profile")
 
+    project = root_path(ROOT, f"native/apps/{configured(app, SLUG, 'app')}")
+    if not (project / "pubspec.yaml").is_file() or not (project / "android").is_dir():
+        raise ValueError("The app needs an Android Flutter project")
     flutter = load_profile(app, channel, "flutter")
-    if flutter.get("module_family") != "internal" or app != "internal":
-        raise ValueError("The app needs a compiled Flutter module family")
     return {
         "client": implementation,
-        "module_family": flutter["module_family"],
+        "project": project,
         "package_id": configured(android["package_id"], PRODUCT_ID, "Android package ID"),
         "display_name": configured(flutter["display_name"], re.compile(r"[A-Za-z0-9 ._-]{1,80}"), "app name"),
         "app_host": configured(flutter["app_host"], APPLE_HOST, "app hostname"),
@@ -46,9 +47,8 @@ def compile_bundle(settings):
     if run_number > 20_000_000:
         raise ValueError("The Android version code is outside the allowed range")
     version = run_number * 100 + run_attempt
-    project = ROOT / "native/flutter"
+    project = settings["project"]
     settings_env = {
-        "SUNCOAST_MODULE_FAMILY": settings["module_family"],
         "SUNCOAST_APP_HOST": settings["app_host"],
         "SUNCOAST_APP_SLUG": settings["app_slug"],
         "SUNCOAST_GATEWAY_HOST": settings["gateway_host"],

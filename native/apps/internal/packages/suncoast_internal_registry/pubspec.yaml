@@ -1,0 +1,14 @@
+name: suncoast_internal_registry
+description: Auth app and MFE inventories for the Internal client.
+publish_to: none
+version: 1.0.0
+environment:
+  sdk: ^3.14.3
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  suncoast_module_contract:
+    path: ../../../../flutter/packages/suncoast_module_contract
+  suncoast_internal_operations:
+    path: ../suncoast_internal_operations

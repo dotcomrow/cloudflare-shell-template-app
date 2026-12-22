@@ -7,8 +7,9 @@ first and verify sign-in and notification actions on devices before releasing.
 
 ## App profiles
 
-Create `native/store/profiles/<app>/<preview|production>.json` for each
-managed app and release channel. Each profile selects the native projects and
+For Flutter apps, create `native/apps/<app>/store/<preview|production>.json`
+next to the app project. Existing wrapper apps use
+`native/store/profiles/<app>/<preview|production>.json`. Each profile selects the native projects and
 store identities for that app. Use separate store identities for preview and
 production whenever testers connect to a different app origin.
 

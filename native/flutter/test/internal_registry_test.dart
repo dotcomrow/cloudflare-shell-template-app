@@ -8,6 +8,8 @@ class _RegistryShell implements ShellServices {
   final requests = <Map<String, dynamic>>[];
   final _receipts = <String, Map<String, dynamic>>{};
   bool accessDenied = false;
+  bool writeAllowed = false;
+  final writes = <Map<String, dynamic>>[];
 
   @override
   bool get supportsSignIn => true;
@@ -34,9 +36,19 @@ class _RegistryShell implements ShellServices {
     requests.add(payload);
     final requestId = input['request_id'] as String;
     final modules = payload['collection'] == 'modules';
+    if (input['operation'] == 'platform.registry.auth-app.update' ||
+        input['operation'] == 'platform.registry.mfe.promote') {
+      expect(writeAllowed, isTrue);
+      writes.add(payload);
+      _receipts[requestId] = {'ok': true};
+      return {
+        'publish_async_request': {'request_id': requestId},
+      };
+    }
     if (input['operation'] == 'platform.registry.detail.read') {
       _receipts[requestId] = modules
           ? {
+              if (writeAllowed) 'allowed_actions': ['mfe.promote'],
               'versions': [
                 {
                   'module_version': 'older-release',
@@ -48,10 +60,12 @@ class _RegistryShell implements ShellServices {
               'has_more': payload['offset'] == 0,
             }
           : {
+              if (writeAllowed) 'allowed_actions': ['auth-app.update'],
               'item': {
                 'slug': 'example',
                 'display_name': 'Example app',
                 'enabled': true,
+                'updated_at': '2026-12-20T09:11:00.001Z',
                 'base_url': 'https://example.test',
                 'base_urls': [
                   'https://example.test',
@@ -169,6 +183,7 @@ void main() {
     expect(shell.requests.last, {'collection': 'auth-apps', 'key': 'example'});
     expect(find.text('https://example.test'), findsOneWidget);
     expect(find.text('https://preview.example.test'), findsOneWidget);
+    expect(find.text('Edit registration'), findsNothing);
   });
 
   testWidgets('MFEs opens release history and paginates independently', (
@@ -179,6 +194,7 @@ void main() {
     await tester.tap(find.text('signal.research'));
     await tester.pumpAndSettle();
     expect(find.text('older-release'), findsOneWidget);
+    expect(find.byTooltip('Promote older-release'), findsNothing);
     expect(find.textContaining('Production'), findsOneWidget);
     await tester.tap(find.text('More releases'));
     await tester.pumpAndSettle();
@@ -186,6 +202,59 @@ void main() {
       'collection': 'modules',
       'key': 'signal.research',
       'offset': 10,
+    });
+  });
+
+  testWidgets('Auth verifies URLs and sends the saved version on edit', (
+    tester,
+  ) async {
+    final shell = _RegistryShell()..writeAllowed = true;
+    await _open(tester, shell, 'auth');
+    await tester.tap(find.text('Example app'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit registration'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Edited app');
+    await tester.enterText(fields.at(1), 'http://example.test');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter an HTTPS URL.'), findsOneWidget);
+    expect(shell.writes, isEmpty);
+    await tester.enterText(fields.at(1), 'https://edited.example.test');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(shell.writes.single, {
+      'slug': 'example',
+      'expected_updated_at': '2026-12-20T09:11:00.001Z',
+      'display_name': 'Edited app',
+      'base_url': 'https://edited.example.test',
+      'base_urls': [
+        'https://edited.example.test',
+        'https://preview.example.test',
+      ],
+      'enabled': true,
+    });
+  });
+
+  testWidgets('Release promotion requires the exact destination confirmation', (
+    tester,
+  ) async {
+    final shell = _RegistryShell()..writeAllowed = true;
+    await _open(tester, shell, 'mfes');
+    await tester.tap(find.text('signal.research'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Promote older-release'));
+    await tester.pumpAndSettle();
+    expect(find.text('Promote to Preview?'), findsOneWidget);
+    expect(shell.writes, isEmpty);
+    await tester.tap(find.text('Promote'));
+    await tester.pumpAndSettle();
+    expect(shell.writes.single, {
+      'module_key': 'signal.research',
+      'module_version': 'older-release',
+      'source_channel': 'prod',
+      'target_channel': 'preview',
     });
   });
 

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
+part 'src/auth_registration_editor.dart';
 part 'src/registry_detail.dart';
 
 enum RegistryCollection {

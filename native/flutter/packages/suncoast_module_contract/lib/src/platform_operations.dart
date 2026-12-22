@@ -37,6 +37,14 @@ enum PlatformCommand {
     queueTimeout: Duration(minutes: 5),
     moduleKey: 'internal.runtime',
     resourceKind: 'platform.runtime-canary',
+  ),
+  registryInventory(
+    'platform.registry.inventory.read',
+    'internal.platform.registry.inventory.read',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 1),
+    moduleKey: 'internal.registry',
+    resourceKind: 'platform.registry',
   );
 
   const PlatformCommand(

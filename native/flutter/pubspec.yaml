@@ -18,6 +18,8 @@ dependencies:
     path: packages/suncoast_internal_apps
   suncoast_internal_monitoring:
     path: packages/suncoast_internal_monitoring
+  suncoast_internal_registry:
+    path: packages/suncoast_internal_registry
   suncoast_internal_runtime:
     path: packages/suncoast_internal_runtime
   suncoast_ui:

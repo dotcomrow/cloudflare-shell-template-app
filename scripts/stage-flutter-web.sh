@@ -39,15 +39,16 @@ fi
 (
   cd native/flutter
   "$flutter_bin" pub get --enforce-lockfile
-  "$flutter_bin" build web --no-pub --no-web-resources-cdn --base-href /flutter/ \
+  "$flutter_bin" build web --no-pub --no-web-resources-cdn --pwa-strategy=none --base-href /flutter/ \
     --output "$scratch/web" "${defines[@]}"
 )
 
 test -s "$scratch/web/index.html"
 test -s "$scratch/web/flutter_bootstrap.js"
 test -s "$scratch/web/main.dart.js"
+node --check "$scratch/web/flutter_bootstrap.js"
 test -d .open-next/assets
 mkdir .open-next/assets/flutter
 cp -R "$scratch/web/." .open-next/assets/flutter/
-# The preview uses the shell's existing navigation and no Flutter service worker.
+# The pinned Flutter SDK emits an empty compatibility service worker with --pwa-strategy=none.
 rm -f .open-next/assets/flutter/flutter_service_worker.js .open-next/assets/flutter/flutter.js.map

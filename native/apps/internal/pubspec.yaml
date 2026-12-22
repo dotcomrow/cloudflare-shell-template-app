@@ -1,0 +1,40 @@
+name: suncoast_internal
+description: Internal operations app for web and native platforms.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: ^3.14.3
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  suncoast_flutter_shell:
+    path: ../../flutter
+  suncoast_internal_apps:
+    path: packages/suncoast_internal_apps
+  suncoast_internal_monitoring:
+    path: packages/suncoast_internal_monitoring
+  suncoast_internal_registry:
+    path: packages/suncoast_internal_registry
+  suncoast_internal_runtime:
+    path: packages/suncoast_internal_runtime
+  suncoast_ui:
+    path: ../../flutter/packages/suncoast_ui
+  suncoast_module_contract:
+    path: ../../flutter/packages/suncoast_module_contract
+
+# The native client uses the OS authentication surface exclusively.
+dependency_overrides:
+  flutter_web_auth_2_desktop_webview:
+    git:
+      url: https://github.com/ThexXTURBOXx/flutter_web_auth_2
+      ref: 803e2a5fd6e9cea3f8e73f8b85be7d96dbded588
+      path: flutter_web_auth_2_desktop_webview_stub
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,9 @@
+name: suncoast_internal_operations
+description: Queued operation definitions for the Internal Flutter app.
+publish_to: none
+version: 1.0.0
+environment:
+  sdk: ^3.14.3
+dependencies:
+  suncoast_module_contract:
+    path: ../../../../flutter/packages/suncoast_module_contract

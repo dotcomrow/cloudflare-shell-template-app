@@ -1,11 +1,9 @@
-name: preview
-description: Suncoast shared native shell pilot for Internal Preview.
+name: suncoast_flutter_shell
+description: Shared application runtime and host for Suncoast Flutter apps.
 publish_to: none
-version: 0.1.0+1
-
+version: 1.0.0
 environment:
   sdk: ^3.14.3
-
 dependencies:
   flutter:
     sdk: flutter
@@ -14,14 +12,6 @@ dependencies:
   web: ^1.1.1
   web_socket_channel: ^3.0.3
   material_ui: ^1.1.0
-  suncoast_internal_apps:
-    path: packages/suncoast_internal_apps
-  suncoast_internal_monitoring:
-    path: packages/suncoast_internal_monitoring
-  suncoast_internal_registry:
-    path: packages/suncoast_internal_registry
-  suncoast_internal_runtime:
-    path: packages/suncoast_internal_runtime
   suncoast_ui:
     path: packages/suncoast_ui
   suncoast_module_contract:

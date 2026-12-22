@@ -14,23 +14,26 @@ abstract interface class ShellServices implements ModuleServices {
 }
 
 final class NativeShell implements ShellServices {
+  NativeShell(this.profile);
+
+  final NativeProfile profile;
   GraphqlChannel? _graphql;
   var _generation = 0;
 
   @override
-  bool get supportsSignIn => platform.supportsSignIn;
+  bool get supportsSignIn => platform.supportsSignIn(profile);
 
   @override
   Future<void> signIn() async {
     if (!supportsSignIn) throw StateError('Sign-in is unavailable.');
     signOut();
     final generation = _generation;
-    final code = await platform.signIn();
+    final code = await platform.signIn(profile);
     await _connect(code, generation);
   }
 
   Future<bool> resumeSignIn() async {
-    final code = platform.resumeSignIn();
+    final code = platform.resumeSignIn(profile);
     if (code == null) return false;
     await _connect(code, _generation);
     return _graphql != null;
@@ -39,10 +42,10 @@ final class NativeShell implements ShellServices {
   Future<void> _connect(String code, int generation) async {
     if (generation != _generation) return;
     final data = await readShellJson(
-      NativeProfile.exchange,
+      profile.exchange,
       body: {
         'code': code,
-        'app_slug': NativeProfile.appSlug,
+        'app_slug': profile.appSlug,
         'request_hasura_claims': true,
       },
     );
@@ -51,7 +54,7 @@ final class NativeShell implements ShellServices {
       throw StateError('Sign-in exchange returned no credential.');
     }
     if (generation == _generation) {
-      _graphql = GraphqlChannel(NativeProfile.graphql, token);
+      _graphql = GraphqlChannel(profile.graphql, token);
     }
   }
 

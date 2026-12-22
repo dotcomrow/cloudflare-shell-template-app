@@ -29,10 +29,12 @@ class InternalRegistry extends StatefulWidget {
     super.key,
     required this.services,
     required this.collection,
+    this.showPreviewRegistry = false,
   });
 
   final ModuleServices services;
   final RegistryCollection collection;
+  final bool showPreviewRegistry;
 
   @override
   State<InternalRegistry> createState() => _InternalRegistryState();
@@ -43,6 +45,7 @@ class _InternalRegistryState extends State<InternalRegistry> {
   final _search = TextEditingController();
   OperationTracking? _tracking;
   late Future<Map<String, dynamic>> _page = _load();
+  bool _previewRegistry = false;
   String _filter = 'all';
   String _query = '';
   int _offset = 0;
@@ -54,7 +57,9 @@ class _InternalRegistryState extends State<InternalRegistry> {
     final tracking = OperationTracking();
     _tracking = tracking;
     return PlatformOperations(widget.services).submit(
-      command: InternalCommands.registryInventory,
+      command: _previewRegistry
+          ? InternalCommands.registryPreviewInventory
+          : InternalCommands.registryInventory,
       resourceId: widget.collection.key,
       resourceName: widget.collection.label,
       payload: {
@@ -116,6 +121,19 @@ class _InternalRegistryState extends State<InternalRegistry> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (widget.showPreviewRegistry)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FilterChip(
+                    label: const Text('Preview registry'),
+                    selected: _previewRegistry,
+                    onSelected: (selected) {
+                      _previewRegistry = selected;
+                      _filter = 'all';
+                      _showPage(0);
+                    },
+                  ),
+                ),
               if (_isModules)
                 TextField(
                   controller: _search,
@@ -205,6 +223,7 @@ class _InternalRegistryState extends State<InternalRegistry> {
           services: widget.services,
           collection: widget.collection,
           registryKey: key,
+          previewRegistry: _previewRegistry,
         ),
       ),
     );

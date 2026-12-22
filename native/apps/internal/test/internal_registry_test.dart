@@ -7,6 +7,7 @@ import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 class _RegistryShell implements ShellServices {
   final requests = <Map<String, dynamic>>[];
+  final operations = <String>[];
   final _receipts = <String, Map<String, dynamic>>{};
   bool accessDenied = false;
   bool writeAllowed = false;
@@ -35,6 +36,8 @@ class _RegistryShell implements ShellServices {
     if (accessDenied) throw const GraphqlFailure(GraphqlError.denied);
     final payload = input['payload'] as Map<String, dynamic>;
     requests.add(payload);
+    final operation = input['operation'] as String;
+    operations.add(operation);
     final requestId = input['request_id'] as String;
     final modules = payload['collection'] == 'modules';
     if (input['operation'] == 'platform.registry.auth-app.update' ||
@@ -46,7 +49,8 @@ class _RegistryShell implements ShellServices {
         'publish_async_request': {'request_id': requestId},
       };
     }
-    if (input['operation'] == 'platform.registry.detail.read') {
+    if (operation == 'platform.registry.detail.read' ||
+        operation == 'platform.registry.preview.detail.read') {
       _receipts[requestId] = modules
           ? {
               if (writeAllowed) 'allowed_actions': ['mfe.promote'],
@@ -56,6 +60,11 @@ class _RegistryShell implements ShellServices {
                   'channel': 'prod',
                   'published_at': '2026-12-20T14:00:00Z',
                 },
+                if (writeAllowed)
+                  {
+                    'module_version': 'preview-only-release',
+                    'channel': 'preview',
+                  },
               ],
               'total': 11,
               'has_more': payload['offset'] == 0,
@@ -78,7 +87,13 @@ class _RegistryShell implements ShellServices {
         'publish_async_request': {'request_id': requestId},
       };
     }
-    expect(input['operation'], 'platform.registry.inventory.read');
+    expect(
+      operation,
+      isIn([
+        'platform.registry.inventory.read',
+        'platform.registry.preview.inventory.read',
+      ]),
+    );
     _receipts[requestId] = {
       'items': [
         if (modules)
@@ -214,6 +229,15 @@ void main() {
     await _open(tester, shell, 'auth');
     await tester.tap(find.text('Example app'));
     await tester.pumpAndSettle();
+    expect(find.text('Edit registration'), findsNothing);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Preview registry'));
+    await tester.pumpAndSettle();
+    expect(shell.operations.last, 'platform.registry.preview.inventory.read');
+    await tester.tap(find.text('Example app'));
+    await tester.pumpAndSettle();
+    expect(shell.operations.last, 'platform.registry.preview.detail.read');
     await tester.tap(find.text('Edit registration'));
     await tester.pumpAndSettle();
     final fields = find.byType(TextFormField);
@@ -244,8 +268,11 @@ void main() {
   ) async {
     final shell = _RegistryShell()..writeAllowed = true;
     await _open(tester, shell, 'mfes');
+    await tester.tap(find.text('Preview registry'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('signal.research'));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Promote preview-only-release'), findsNothing);
     await tester.tap(find.byTooltip('Promote older-release'));
     await tester.pumpAndSettle();
     expect(find.text('Promote to Preview?'), findsOneWidget);

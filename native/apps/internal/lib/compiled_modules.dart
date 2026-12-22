@@ -6,6 +6,13 @@ import 'package:suncoast_internal_registry/suncoast_internal_registry.dart';
 import 'package:suncoast_internal_runtime/suncoast_internal_runtime.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
+const _internalPreview =
+    String.fromEnvironment(
+      'SUNCOAST_APP_SLUG',
+      defaultValue: 'internal-preview',
+    ) ==
+    'internal-preview';
+
 Widget _internalApps(ModuleServices services) =>
     InternalApps(services: services);
 
@@ -24,11 +31,13 @@ Widget _internalSystems(ModuleServices services) =>
 Widget _internalAuth(ModuleServices services) => InternalRegistry(
   services: services,
   collection: RegistryCollection.authApps,
+  showPreviewRegistry: _internalPreview,
 );
 
 Widget _internalMfes(ModuleServices services) => InternalRegistry(
   services: services,
   collection: RegistryCollection.modules,
+  showPreviewRegistry: _internalPreview,
 );
 
 const internalModules = <String, CompiledModule>{

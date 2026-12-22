@@ -5,11 +5,13 @@ class _RegistryDetail extends StatefulWidget {
     required this.services,
     required this.collection,
     required this.registryKey,
+    required this.previewRegistry,
   });
 
   final ModuleServices services;
   final RegistryCollection collection;
   final String registryKey;
+  final bool previewRegistry;
 
   @override
   State<_RegistryDetail> createState() => _RegistryDetailState();
@@ -30,7 +32,9 @@ class _RegistryDetailState extends State<_RegistryDetail> {
     final tracking = OperationTracking();
     _tracking = tracking;
     return PlatformOperations(widget.services).submit(
-      command: InternalCommands.registryDetail,
+      command: widget.previewRegistry
+          ? InternalCommands.registryPreviewDetail
+          : InternalCommands.registryDetail,
       resourceId: widget.registryKey,
       resourceName: widget.registryKey,
       payload: {
@@ -95,15 +99,13 @@ class _RegistryDetailState extends State<_RegistryDetail> {
     );
   }
 
-  Future<void> _promote(String version, String source) async {
-    final destination = source == 'preview' ? 'prod' : 'preview';
-    final label = destination == 'prod' ? 'Production' : 'Preview';
+  Future<void> _promote(String version) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('Promote to $label?'),
+        title: const Text('Promote to Preview?'),
         content: Text(
-          'Promote ${widget.registryKey} version $version to $label.',
+          'Promote ${widget.registryKey} version $version to Preview.',
         ),
         actions: [
           TextButton(
@@ -121,14 +123,16 @@ class _RegistryDetailState extends State<_RegistryDetail> {
     await _write(InternalCommands.registryMfePromotion, {
       'module_key': widget.registryKey,
       'module_version': version,
-      'source_channel': source,
-      'target_channel': destination,
-    }, 'Release promoted to $label.');
+      'source_channel': 'prod',
+      'target_channel': 'preview',
+    }, 'Release promoted to Preview.');
   }
 
   bool _can(Map<String, dynamic> data, String action) {
     final capabilities = data['allowed_actions'];
-    return capabilities is List && capabilities.contains(action);
+    return widget.previewRegistry &&
+        capabilities is List &&
+        capabilities.contains(action);
   }
 
   @override
@@ -249,8 +253,7 @@ class _RegistryDetailState extends State<_RegistryDetail> {
     bool allowPromotion,
   ) {
     final channel = row['channel'];
-    final promotable =
-        allowPromotion && (channel == 'preview' || channel == 'prod');
+    final promotable = allowPromotion && channel == 'prod';
     return Card(
       child: ListTile(
         title: Text(version),
@@ -267,7 +270,7 @@ class _RegistryDetailState extends State<_RegistryDetail> {
         trailing: promotable
             ? IconButton(
                 tooltip: 'Promote $version',
-                onPressed: () => _promote(version, channel as String),
+                onPressed: () => _promote(version),
                 icon: const Icon(Icons.swap_horiz),
               )
             : null,

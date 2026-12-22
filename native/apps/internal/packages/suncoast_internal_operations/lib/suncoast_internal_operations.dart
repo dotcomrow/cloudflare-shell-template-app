@@ -46,6 +46,24 @@ abstract final class InternalCommands {
     resourceKind: 'platform.registry',
   );
 
+  static const registryPreviewInventory = PlatformCommand(
+    'platform.registry.preview.inventory.read',
+    'internal.platform.registry.preview.inventory.read',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 1),
+    moduleKey: 'internal.registry',
+    resourceKind: 'platform.registry',
+  );
+
+  static const registryPreviewDetail = PlatformCommand(
+    'platform.registry.preview.detail.read',
+    'internal.platform.registry.preview.detail.read',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 1),
+    moduleKey: 'internal.registry',
+    resourceKind: 'platform.registry',
+  );
+
   static const registryAuthEdit = PlatformCommand(
     'platform.registry.auth-app.update',
     'internal.platform.registry.auth-app.update',

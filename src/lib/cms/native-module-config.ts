@@ -42,10 +42,22 @@ export async function nativeModuleResponse(
           typeof image.alt !== "string" || image.alt.length > 160) return [];
       return [[slot, { file_id: image.file_id.toLowerCase(), alt: image.alt.trim() }]];
     }));
+    const rum = object(config.rum);
+    const sampleRate = rum?.sample_rate;
+    const applicationId = rum?.application_id;
+    const environment = rum?.environment;
+    const rumConfig = typeof applicationId === "string" &&
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(applicationId) &&
+      (environment === "preview" || environment === "production") &&
+      typeof sampleRate === "number" && Number.isInteger(sampleRate) &&
+      sampleRate >= 0 && sampleRate <= 100
+      ? { application_id: applicationId, environment, sample_rate: sampleRate }
+      : undefined;
     return Response.json({
       version: 1,
       modules,
       ...(Object.keys(images).length ? { images } : {}),
+      ...(rumConfig ? { rum: rumConfig } : {}),
     }, { headers });
   } catch {
     return Response.json({}, { status: 503, headers });

@@ -37,3 +37,24 @@ test("publishes scoped Directus image references without exposing arbitrary URLs
     "sign-in-logo": {file_id: fileId, alt: "Company logo"},
   }});
 });
+
+test("publishes only approved RUM settings and ignores invalid settings", async () => {
+  const rum = {
+    application_id: "internal-preview",
+    environment: "preview",
+    sample_rate: 25,
+    endpoint: "https://untrusted.example/",
+    token: "ignore-this-field",
+  };
+  const load = (settings: Record<string, unknown>) => async () => ({
+    contentJson: { version: 1, modules: [], rum: settings },
+  });
+  assert.deepEqual(await (await nativeModuleResponse(load(rum))).json(), {
+    version: 1, modules: [], rum: {
+      application_id: "internal-preview", environment: "preview", sample_rate: 25,
+    },
+  });
+  assert.deepEqual(await (await nativeModuleResponse(load({ ...rum, sample_rate: 101 }))).json(), {
+    version: 1, modules: [],
+  });
+});

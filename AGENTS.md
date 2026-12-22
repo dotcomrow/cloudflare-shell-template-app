@@ -106,6 +106,10 @@ Keep app projects, app-specific screens, and app launchers out of the shared
 shell repository. Build consumers from separately reviewed app source and use
 a generic consumer for the shell's cross-platform compatibility check.
 
+When changing a shared shell capability, check its web and Flutter behavior.
+Use the [Flutter shell parity inventory](docs/flutter-shell-parity.md) to
+track capability gaps and the tests that demonstrate equivalent behavior.
+
 Use Directus to configure compiled Flutter modules through versioned data.
 Keep module IDs and the GraphQL contracts used by installed releases stable.
 Make compatible additions within a version and support older versions during

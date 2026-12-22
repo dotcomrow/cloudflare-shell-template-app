@@ -55,6 +55,7 @@ def compile_bundle(settings):
         "SUNCOAST_APP_SLUG": settings["app_slug"],
         "SUNCOAST_GATEWAY_HOST": settings["gateway_host"],
         "SUNCOAST_DISPLAY_NAME": settings["display_name"],
+        "SUNCOAST_BUILD_VERSION": str(version),
     }
     environment = {
         **os.environ,

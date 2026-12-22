@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
+import 'app_configuration.dart';
 import 'operations.dart';
 
 final class InternalPlatform {
@@ -31,6 +32,125 @@ final class InternalPlatform {
         .firstOrNull;
     if (app == null) throw const GraphqlFailure();
     return app;
+  }
+
+  Future<List<AppOrganization>> loadAppOrganizations() async {
+    final rows = await _readInventory(
+      'gravitee_directus_api_readitemsplatformorganizations',
+      {
+        'fields': AppOrganization.fields,
+        'sort': 'organization_key',
+        'limit': 100,
+      },
+    );
+    return [
+      for (final row in rows)
+        if (AppOrganization(row).id.isNotEmpty) AppOrganization(row),
+    ];
+  }
+
+  Future<AppConfiguration> loadAppConfiguration(String id) async =>
+      await _findAppConfiguration(id) ?? (throw const GraphqlFailure());
+
+  Future<AppConfiguration?> _findAppConfiguration(String id) async {
+    final rows = await _readInventory(
+      'gravitee_directus_api_readitemsplatformapps',
+      {
+        'fields':
+            '${AppConfiguration.fields},deployed_source_version,last_deployed_at',
+        'filter[id][_eq]': id,
+        'limit': 1,
+      },
+    );
+    final row = rows.where((row) => row['id'] == id).firstOrNull;
+    return row == null ? null : AppConfiguration(row);
+  }
+
+  Future<AppRecord> saveApp({
+    required String id,
+    required AppConfiguration? existing,
+    required Map<String, dynamic> changes,
+  }) async {
+    AppConfiguration? latest;
+    Object? cmsLink;
+
+    if (existing == null) {
+      // The editor keeps its ID across retries. Confirm an earlier write if
+      // its response was lost instead of creating a duplicate application.
+      latest = await _findAppConfiguration(id);
+      if (latest != null) {
+        if (changes.entries.every(
+          (entry) => latest!.matches(entry.key, entry.value),
+        )) {
+          return AppRecord.parseList([latest.row]).single;
+        }
+        throw const AppEditorFailure(
+          'This app was already saved. Reopen it in Apps to make more changes.',
+        );
+      }
+
+      final cmsApps = await _readInventory(
+        'gravitee_directus_api_readitemscmsapps',
+        {
+          'fields': 'id,app_key',
+          'filter[app_key][_eq]': changes['app_key'],
+          'limit': 1,
+        },
+      );
+      // A nested Directus create commits the logical CMS and deployment
+      // records together. An existing CMS record is linked by ID.
+      cmsLink = cmsApps.isEmpty
+          ? {
+              'app_key': changes['app_key'],
+              'display_name': changes['display_name'],
+              'status': 'active',
+            }
+          : cmsApps.single['id'];
+    } else {
+      latest = await loadAppConfiguration(existing.id);
+      final app = AppRecord.parseList([latest.row]).single;
+      if (app.busy ||
+          (await loadDeployments(id)).any((operation) => operation.active)) {
+        throw const AppEditorFailure(
+          'Wait for the current deployment to finish before editing this app.',
+        );
+      }
+      if (latest.provisioned &&
+          !existing.provisioned &&
+          changes.keys.any(appRoutingFields.contains)) {
+        throw const AppEditorFailure(
+          'This app was deployed while you were editing. Reopen it before changing routing.',
+        );
+      }
+      if (changes.keys.any(
+        (key) =>
+            !existing.matches(key, latest!.row[key]) &&
+            !latest.matches(key, changes[key]),
+      )) {
+        throw const AppEditorFailure(
+          'These settings changed while you were editing. Reopen the app before saving.',
+        );
+      }
+      if (changes.isEmpty) return app;
+    }
+
+    final result = await _action(
+      existing == null
+          ? 'gravitee_directus_api_createitemsplatformapps'
+          : 'gravitee_directus_api_updatesingleitemsplatformapps',
+      {
+        if (existing != null) 'path': {'id': id},
+        'body': {
+          if (existing == null) ...{'id': id, 'cms_app_id': cmsLink},
+          ...changes,
+        },
+      },
+    );
+    final saved = _recordItem(result);
+    if (saved?['id'] != id) throw const GraphqlFailure();
+    return AppRecord.parseList([
+      {...?latest?.row, ...changes, ...saved!},
+    ]).single;
   }
 
   Future<Map<String, dynamic>> deploy(
@@ -273,6 +393,33 @@ Map? _unwrapResult(Object? value) {
     if (value.containsKey('ok')) return value;
     value =
         value['body'] ?? value['response'] ?? value['result'] ?? value['data'];
+  }
+  return null;
+}
+
+Map<String, dynamic>? _recordItem(Object? value) {
+  for (var depth = 0; depth < 6; depth++) {
+    if (value is String) {
+      try {
+        value = jsonDecode(value);
+      } on FormatException {
+        return null;
+      }
+      continue;
+    }
+    if (value is List && value.length == 1) {
+      value = value.single;
+      continue;
+    }
+    if (value is! Map<String, dynamic>) return null;
+    if (value['id'] is String) return value;
+    value =
+        value['data'] ??
+        value['item'] ??
+        value['body'] ??
+        value['result'] ??
+        value['payload'] ??
+        value['response'];
   }
   return null;
 }

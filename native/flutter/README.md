@@ -60,7 +60,8 @@ route during the migration and exercise the Flutter client at `/flutter/`.
 | Apps | Inventory, draft editing, deployment controls, history, and Internal Preview Android releases are implemented. Compare app retirement, authentication registration, release scopes, and remaining store workflows against the web controls. |
 | Organization | Register `internal.organizations` in the Directus module list for each environment that enables organization creation and editing. Check that Apps uses the saved defaults. |
 | Runtime | Register `internal.runtime` in Directus to enable canary summaries, latest run details, and manual canary runs. Verify the summary and run receipt against the existing Runtime page. |
-| Overview, Systems | Port the dashboards, monitoring configuration, drilldowns, and health history. |
+| Overview | Register `internal.overview` for live Apps, Runtime, and Systems totals and recent deployments. Legacy account and registry activity remains with the Auth and MFEs migration. |
+| Systems | Register `internal.systems` for monitored hosts, health, storage, hardware, services, ports, and file and service logs. Compare collector results with the legacy view. Its diagnostic history and advanced filters remain to be ported. |
 | Billing, Billing pages | Port cloud spending, application offers, processor configuration, and billing rules. |
 | Auth, MFEs | Port account and app management, registry version selection, publication, and environment promotion. |
 | Notifications, Communications | Port delivery tests, templates, previews, senders, and campaigns. Check actionable notifications on installed clients. |

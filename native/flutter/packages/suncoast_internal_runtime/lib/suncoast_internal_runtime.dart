@@ -5,6 +5,7 @@ import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
 import 'src/runtime_status.dart';
+export 'src/runtime_status.dart' show RuntimeSnapshot, RuntimeStatus;
 
 class InternalRuntime extends StatefulWidget {
   const InternalRuntime({super.key, required this.services});

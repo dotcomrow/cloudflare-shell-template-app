@@ -37,7 +37,7 @@ else
 fi
 
 (
-  cd native/flutter
+  cd "native/apps/${SUNCOAST_WEB_APP}"
   "$flutter_bin" pub get --enforce-lockfile
   "$flutter_bin" build web --no-pub --no-web-resources-cdn --pwa-strategy=none --base-href /flutter/ \
     --output "$scratch/web" "${defines[@]}"

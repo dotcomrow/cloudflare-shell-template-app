@@ -17,51 +17,14 @@ const _watchDocument =
 const _getDocument =
     'query GetPlatformOperation(\$operationId: String!) { $_receiptFields }';
 
-enum PlatformCommand {
-  deploy(
-    'platform.app.deploy',
-    'internal.platform.app-deployment.queue',
-    attempts: 3,
-    queueTimeout: Duration(minutes: 10),
-  ),
-  androidRelease(
-    'platform.app.android-release',
-    'internal.platform.app-android-release',
-    attempts: 1,
-    queueTimeout: Duration(minutes: 5),
-  ),
-  runtimeCanary(
-    'platform.runtime-canary.run',
-    'internal.platform.runtime-canary.run',
-    attempts: 1,
-    queueTimeout: Duration(minutes: 5),
-    moduleKey: 'internal.runtime',
-    resourceKind: 'platform.runtime-canary',
-  ),
-  registryInventory(
-    'platform.registry.inventory.read',
-    'internal.platform.registry.inventory.read',
-    attempts: 1,
-    queueTimeout: Duration(minutes: 1),
-    moduleKey: 'internal.registry',
-    resourceKind: 'platform.registry',
-  ),
-  registryDetail(
-    'platform.registry.detail.read',
-    'internal.platform.registry.detail.read',
-    attempts: 1,
-    queueTimeout: Duration(minutes: 1),
-    moduleKey: 'internal.registry',
-    resourceKind: 'platform.registry',
-  );
-
+final class PlatformCommand {
   const PlatformCommand(
     this.operation,
     this.type, {
     required this.attempts,
     required this.queueTimeout,
-    this.moduleKey = 'internal.apps',
-    this.resourceKind = 'platform.app',
+    required this.moduleKey,
+    required this.resourceKind,
   });
 
   final String operation;

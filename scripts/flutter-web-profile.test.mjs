@@ -9,14 +9,14 @@ const sampleProfile = {
   app: "catalog-studio",
   release_channel: "production",
   web: { client: "flutter" },
-  flutter: { module_family: "internal", display_name: "Catalog Studio" },
+  flutter: { display_name: "Catalog Studio" },
 };
 
 function buildProfile(t, { profile, channel = "production", origin = "https://studio.example.org" } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "flutter-web-profile-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const script = join(directory, "scripts", "flutter-web-profile.mjs");
-  const profiles = join(directory, "native", "store", "profiles", sampleProfile.app);
+  const profiles = join(directory, "native", "apps", sampleProfile.app, "store");
   mkdirSync(join(directory, "scripts"), { recursive: true });
   mkdirSync(profiles, { recursive: true });
   copyFileSync(new URL("./flutter-web-profile.mjs", import.meta.url), script);
@@ -37,7 +37,6 @@ test("an opted-in app uses the managed origins and sign-in slug in production", 
   const result = buildProfile(t, { profile: sampleProfile });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.stdout.trimEnd().split("\n"), [
-    "SUNCOAST_MODULE_FAMILY=internal",
     "SUNCOAST_DISPLAY_NAME=Catalog Studio",
     "SUNCOAST_APP_HOST=studio.example.org",
     "SUNCOAST_GATEWAY_HOST=identity.example.org",

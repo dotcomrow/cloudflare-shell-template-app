@@ -12,6 +12,7 @@ final class GraphqlChannel {
   GraphqlChannel(
     this.endpoint,
     this._accessToken, {
+    this.rumSessionId,
     this.heartbeatInterval = const Duration(seconds: 25),
     this.heartbeatTimeout = const Duration(seconds: 10),
     this.reconnectDelay = const Duration(milliseconds: 500),
@@ -19,6 +20,11 @@ final class GraphqlChannel {
 
   final Uri endpoint;
   final String _accessToken;
+  final String? Function()? rumSessionId;
+  static final _sessionIdPattern = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
   static const _timeout = Duration(seconds: 15);
   final Duration heartbeatInterval;
   final Duration heartbeatTimeout;
@@ -64,10 +70,17 @@ final class GraphqlChannel {
         ),
         onError: (Object _) => _disconnect(socket),
       );
+      final sessionId = rumSessionId?.call();
       _send(socket, {
         'type': 'connection_init',
         'payload': {
-          'headers': {'Authorization': 'Bearer $_accessToken'},
+          'headers': {
+            'Authorization': 'Bearer $_accessToken',
+            if (sessionId != null &&
+                sessionId.length == 36 &&
+                _sessionIdPattern.hasMatch(sessionId))
+              'baggage': 'suncoast.rum_session_id=${sessionId.toLowerCase()}',
+          },
         },
       });
       return await ack.future.timeout(_timeout);

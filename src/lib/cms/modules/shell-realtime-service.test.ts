@@ -142,6 +142,10 @@ test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket
     WebSocket: FakeWebSocket,
     window: {
       WebSocket: FakeWebSocket,
+      location: { origin: "https://example.test" },
+      openobserveRum: {
+        getInternalContext: () => ({ session_id: "55883388-b582-4800-8448-dead08001111" }),
+      },
       EventSource: undefined,
       setTimeout,
       clearTimeout,
@@ -185,7 +189,12 @@ test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket
     socket.open();
     assert.deepEqual(JSON.parse(socket.sent[0] ?? "{}"), {
       type: "connection_init",
-      payload: { headers: { Authorization: "Bearer shell-owned-token" } },
+      payload: {
+        headers: {
+          Authorization: "Bearer shell-owned-token",
+          baggage: "suncoast.rum_session_id=55883388-b582-4800-8448-dead08001111",
+        },
+      },
     });
 
     socket.message({ type: "connection_ack" });

@@ -103,6 +103,10 @@ void main() {
                 message['payload']['headers']['Authorization'],
                 'Bearer test',
               );
+              expect(
+                message['payload']['headers']['baggage'],
+                'suncoast.rum_session_id=55883388-b582-4800-8448-dead08001111',
+              );
               socket.add(jsonEncode({'type': 'connection_ack'}));
             case 'subscribe':
               if (message['payload']['variables']['result'] == 'hold') return;
@@ -131,6 +135,7 @@ void main() {
       final channel = GraphqlChannel(
         Uri(scheme: 'ws', host: server.address.address, port: server.port),
         'test',
+        rumSessionId: () => '55883388-b582-4800-8448-dead08001111',
       );
       addTearDown(channel.close);
       final results = await Future.wait([

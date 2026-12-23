@@ -12,6 +12,8 @@ import type {
   RealtimeSubscription,
 } from "@dotcomrow/shell-contract";
 
+import { graphqlRumBaggage } from "../../telemetry/rum-session";
+
 type CreateShellGraphqlTransportInput = {
   signal: AbortSignal;
   http: HttpService;
@@ -391,9 +393,15 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       const generation = connection.generation;
       socket.onopen = () => {
         if (connection.socket !== socket || generation !== connection.generation) return;
+        const baggage = graphqlRumBaggage(connection.endpoint, connection.target);
         socket.send(JSON.stringify({
           type: "connection_init",
-          payload: { headers: { Authorization: `Bearer ${accessToken}` } },
+          payload: {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              ...(baggage ? { baggage } : {}),
+            },
+          },
         }));
         connection.acknowledgementTimer = setTimeout(() => {
           if (connection.socket === socket && !connection.acknowledged) {

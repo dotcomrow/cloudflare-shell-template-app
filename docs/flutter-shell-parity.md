@@ -64,3 +64,9 @@ After a reviewed shell build and configuration update, launch the installed
 app, switch screens, and run a GraphQL operation. Check the matching service
 and environment in OpenObserve Experience → RUM and confirm the expected
 platform and build before enabling collection in production.
+
+The web and Flutter runtimes attach the sampled RUM session ID to the
+first-party GraphQL connection as `suncoast.rum_session_id` baggage. It is an
+opaque telemetry label. The GraphQL async publisher can carry it in the Kafka
+envelope and log it with the accepted request ID. The RUM Traces tab separately
+requires per-operation trace IDs and exported OpenTelemetry spans.

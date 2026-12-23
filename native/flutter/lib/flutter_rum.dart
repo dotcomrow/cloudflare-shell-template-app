@@ -44,7 +44,7 @@ final class FlutterRum {
   final String _environment;
   final Future<void> Function(Uri, String) _send;
   final _pending = Queue<String>();
-  final _sessionId = _identifier();
+  final sessionId = _identifier();
   final _minute = Stopwatch()..start();
   var _count = 0;
   var _sending = false;
@@ -141,7 +141,7 @@ final class FlutterRum {
         'source': source,
         if (_build.isNotEmpty) 'version': _build,
         'application': {'id': _appId},
-        'session': {'id': _sessionId, 'type': 'user', 'has_replay': false},
+        'session': {'id': sessionId, 'type': 'user', 'has_replay': false},
         'view': _view,
         'context': {
           'client': 'flutter',

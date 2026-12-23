@@ -98,6 +98,7 @@ test("removes client-supplied proof from connection_init", () => {
     payload: {
       headers: {
         Authorization: "Bearer token",
+        baggage: "suncoast.rum_session_id=55883388-b582-4800-8448-dead08001111",
         "x-suncoast-browser-subscription-proof": "client-spoof",
       },
     },
@@ -105,6 +106,7 @@ test("removes client-supplied proof from connection_init", () => {
   const parsed = JSON.parse(String(result));
 
   assert.equal(parsed.payload.headers.Authorization, "Bearer token");
+  assert.equal(parsed.payload.headers.baggage, "suncoast.rum_session_id=55883388-b582-4800-8448-dead08001111");
   assert.equal(parsed.payload.headers["X-Suncoast-Browser-Subscription-Proof"], undefined);
   assert.equal(parsed.payload.headers["x-suncoast-browser-subscription-proof"], undefined);
 });

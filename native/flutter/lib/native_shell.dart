@@ -56,7 +56,16 @@ final class NativeShell implements ShellServices {
       throw StateError('Sign-in exchange returned no credential.');
     }
     if (generation == _generation) {
-      _graphql = GraphqlChannel(profile.graphql, token);
+      _graphql = GraphqlChannel(
+        profile.graphql,
+        token,
+        rumSessionId:
+            profile.graphql.scheme == 'wss' &&
+                profile.graphql.host == profile.host &&
+                profile.graphql.path == '/graphql'
+            ? () => rum?.sessionId
+            : null,
+      );
     }
   }
 

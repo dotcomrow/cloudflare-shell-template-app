@@ -1,5 +1,6 @@
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
+import 'flutter_rum.dart';
 import 'graphql_channel.dart';
 import 'native_profile.dart';
 import 'shell_http.dart';
@@ -17,6 +18,7 @@ final class NativeShell implements ShellServices {
   NativeShell(this.profile);
 
   final NativeProfile profile;
+  FlutterRum? rum;
   GraphqlChannel? _graphql;
   var _generation = 0;
 
@@ -64,17 +66,29 @@ final class NativeShell implements ShellServices {
     Map<String, dynamic> variables, {
     String? operationName,
     Duration? operationTimeout,
-  }) {
+  }) async {
     final graphql = _graphql;
     if (graphql == null) {
-      return Future.error(const GraphqlFailure(GraphqlError.session));
+      throw const GraphqlFailure(GraphqlError.session);
     }
-    return graphql.execute(
-      document,
-      variables,
-      operationName: operationName,
-      operationTimeout: operationTimeout,
-    );
+    final tracker = rum;
+    final timing = tracker == null ? null : (Stopwatch()..start());
+    var succeeded = false;
+    try {
+      final result = await graphql.execute(
+        document,
+        variables,
+        operationName: operationName,
+        operationTimeout: operationTimeout,
+      );
+      succeeded = true;
+      return result;
+    } finally {
+      if (timing != null) {
+        timing.stop();
+        tracker?.graphqlTiming(timing.elapsed, succeeded: succeeded);
+      }
+    }
   }
 
   @override

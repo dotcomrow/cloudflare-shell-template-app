@@ -1,7 +1,10 @@
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
+import 'flutter_rum.dart';
 import 'module_config.dart';
 import 'native_profile.dart';
 import 'native_shell.dart';
@@ -18,6 +21,7 @@ Future<void> runSuncoastApp({
   ThemeData? theme,
   ThemeData? darkTheme,
 }) async {
+  final startup = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
   final shell = NativeShell(profile);
   final auth = shell.resumeSignIn().catchError((Object _) => false);
@@ -25,6 +29,25 @@ Future<void> runSuncoastApp({
     profile.moduleConfiguration,
     timeout: const Duration(seconds: 2),
   ).catchError((Object _) => null);
+  final rum = FlutterRum.fromConfiguration(profile, configuration);
+  if (rum != null) {
+    shell.rum = rum;
+    final frameworkError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      rum.reportError(framework: true);
+      frameworkError?.call(details);
+    };
+    final dispatcher = PlatformDispatcher.instance;
+    final runtimeError = dispatcher.onError;
+    dispatcher.onError = (error, stack) {
+      rum.reportError(framework: false);
+      return runtimeError?.call(error, stack) ?? false;
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      startup.stop();
+      rum.startup(startup.elapsed);
+    });
+  }
   runApp(
     SuncoastApp(
       shell: shell,
@@ -33,6 +56,7 @@ Future<void> runSuncoastApp({
       theme: theme,
       darkTheme: darkTheme,
       configuration: configuration,
+      rum: rum,
       signInLogo: resolveImages(configuration, profile.host)['sign-in-logo'],
       initiallySignedIn: await auth,
     ),
@@ -50,6 +74,7 @@ class SuncoastApp extends StatelessWidget {
     this.signInLogo,
     this.theme,
     this.darkTheme,
+    this.rum,
   });
 
   final ShellServices shell;
@@ -60,6 +85,7 @@ class SuncoastApp extends StatelessWidget {
   final Map<String, CompiledModule> registeredModules;
   final ThemeData? theme;
   final ThemeData? darkTheme;
+  final FlutterRum? rum;
 
   @override
   Widget build(BuildContext context) {
@@ -78,6 +104,7 @@ class SuncoastApp extends StatelessWidget {
         compiled: compiled,
         initiallySignedIn: initiallySignedIn,
         signInLogo: signInLogo,
+        rum: rum,
       ),
     );
   }
@@ -91,6 +118,7 @@ class _Home extends StatefulWidget {
     required this.compiled,
     required this.initiallySignedIn,
     required this.signInLogo,
+    required this.rum,
   });
 
   final ShellServices shell;
@@ -99,6 +127,7 @@ class _Home extends StatefulWidget {
   final String title;
   final List<ModuleConfig> modules;
   final Map<String, CompiledModule> compiled;
+  final FlutterRum? rum;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -111,6 +140,18 @@ class _HomeState extends State<_Home> {
   int _selected = 0;
   final _scaffold = GlobalKey<ScaffoldState>();
 
+  @override
+  void initState() {
+    super.initState();
+    _reportScreen();
+  }
+
+  void _reportScreen() => widget.rum?.showScreen(
+    _signedIn
+        ? widget.modules.elementAtOrNull(_selected)?.id ?? 'home'
+        : 'sign-in',
+  );
+
   Future<void> _signIn() async {
     setState(() {
       _working = true;
@@ -118,7 +159,10 @@ class _HomeState extends State<_Home> {
     });
     try {
       await widget.shell.signIn();
-      if (mounted) setState(() => _signedIn = true);
+      if (mounted) {
+        setState(() => _signedIn = true);
+        _reportScreen();
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _signInError = 'Sign-in did not complete. Try again.');
@@ -134,6 +178,7 @@ class _HomeState extends State<_Home> {
       _selected = 0;
       _signedIn = false;
     });
+    _reportScreen();
   }
 
   @override
@@ -165,6 +210,7 @@ class _HomeState extends State<_Home> {
               selectedIndex: _selected,
               onDestinationSelected: (index) {
                 setState(() => _selected = index);
+                _reportScreen();
                 _scaffold.currentState?.closeDrawer();
               },
               children: [

@@ -27,6 +27,11 @@ final class NativeShell implements ShellServices {
     _rum?.setUser(_rumUser);
   }
 
+  bool get _isShellGraphql =>
+      profile.graphql.scheme == 'wss' &&
+      profile.graphql.host == profile.host &&
+      profile.graphql.path == '/graphql';
+
   GraphqlChannel? _graphql;
   var _generation = 0;
 
@@ -69,11 +74,10 @@ final class NativeShell implements ShellServices {
       _graphql = GraphqlChannel(
         profile.graphql,
         token,
-        rumSessionId:
-            profile.graphql.scheme == 'wss' &&
-                profile.graphql.host == profile.host &&
-                profile.graphql.path == '/graphql'
-            ? () => rum?.sessionId
+        rumSessionId: _isShellGraphql ? () => rum?.sessionId : null,
+        onTrace: _isShellGraphql
+            ? (duration, correlation) =>
+                  rum?.graphqlTrace(duration, correlation)
             : null,
       );
     }
@@ -102,11 +106,7 @@ final class NativeShell implements ShellServices {
         operationTimeout: operationTimeout,
       );
       succeeded = true;
-      if (profile.graphql.scheme == 'wss' &&
-          profile.graphql.host == profile.host &&
-          profile.graphql.path == '/graphql') {
-        receipt = result['publish_async_request'];
-      }
+      if (_isShellGraphql) receipt = result['publish_async_request'];
       return result;
     } finally {
       if (timing != null && identical(_graphql, graphql)) {

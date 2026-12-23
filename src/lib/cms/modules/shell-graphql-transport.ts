@@ -61,6 +61,7 @@ type TransportOperation = {
   reconnectAttempts: number;
   authenticationRetryAttempts: number;
   sentGeneration: number;
+  sentAt: number | null;
   state: SocketState;
   onData(payload: JsonValue): void;
   onError(error: { message: string; retryable: boolean; details?: JsonValue }): void;
@@ -284,6 +285,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       return;
     }
     operation.sentGeneration = connection.generation;
+    operation.sentAt = performance.now();
     operation.reconnectAttempts = 0;
     updateState(operation, "open");
   };
@@ -452,6 +454,18 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
         }
         if (type === "next") {
           operation.authenticationRetryAttempts = 0;
+          if (operation.sentAt !== null) {
+            const elapsed = performance.now() - operation.sentAt;
+            operation.sentAt = null;
+            const payload = asRecord(message.payload);
+            const receipt = asRecord(asRecord(payload.data).publish_async_request);
+            const trace = receipt.status === "accepted" && receipt.trace_id
+              ? receipt
+              : asRecord(asRecord(payload.extensions).suncoast_trace);
+            recordGraphqlRumTrace(
+              connection.endpoint, connection.target, trace.trace_id, trace.rum_session_id, elapsed,
+            );
+          }
           safeCallback(() => operation.onData(message.payload as JsonValue));
         } else if (type === "error") {
           if (isUpstreamAuthenticationFailure(message.payload)) {
@@ -559,6 +573,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       reconnectAttempts: 0,
       authenticationRetryAttempts: 0,
       sentGeneration: 0,
+      sentAt: null,
       state: "connecting",
       onData,
       onError,
@@ -628,7 +643,6 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       if (requestSignal.aborted) {
         return contractFailure({ code: "ABORTED", message: "GraphQL WebSocket request was aborted.", retryable: false });
       }
-      const startedAt = performance.now();
       return await new Promise<ContractResult<GraphqlResponse<TData>>>((resolve) => {
         let settled = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -657,20 +671,10 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
           false,
           DEFAULT_REQUEST_MAX_PAYLOAD_BYTES,
           DEFAULT_RECONNECT,
-          (payload) => {
-            const body = asRecord(payload);
-            const receipt = asRecord(asRecord(body.data).publish_async_request);
-            if (receipt.status === "accepted" && registered) {
-              recordGraphqlRumTrace(
-                registered.connection.endpoint, request.target,
-                receipt.trace_id, receipt.rum_session_id, performance.now() - startedAt,
-              );
-            }
-            settle(contractSuccess({
-              ...(body as unknown as GraphqlResponse<TData>),
-              fromCache: false,
-            }, request.correlationId));
-          },
+          (payload) => settle(contractSuccess({
+            ...(asRecord(payload) as unknown as GraphqlResponse<TData>),
+            fromCache: false,
+          }, request.correlationId)),
           (error) => settle(contractFailure({
             code: error.retryable ? "NETWORK_UNAVAILABLE" : "SERVICE_UNAVAILABLE",
             message: error.message,

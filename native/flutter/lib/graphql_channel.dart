@@ -13,6 +13,7 @@ final class GraphqlChannel {
     this.endpoint,
     this._accessToken, {
     this.rumSessionId,
+    this.onTrace,
     this.heartbeatInterval = const Duration(seconds: 25),
     this.heartbeatTimeout = const Duration(seconds: 10),
     this.reconnectDelay = const Duration(milliseconds: 500),
@@ -21,6 +22,7 @@ final class GraphqlChannel {
   final Uri endpoint;
   final String _accessToken;
   final String? Function()? rumSessionId;
+  final void Function(Duration, Object)? onTrace;
   static final _sessionIdPattern = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
     caseSensitive: false,
@@ -36,6 +38,7 @@ final class GraphqlChannel {
   Completer<WebSocketChannel>? _ack;
   Timer? _heartbeat;
   final _pending = <String, StreamController<Map<String, dynamic>>>{};
+  final _traceStarts = <String, Duration>{};
   var _sequence = 0;
   var _backoffStep = 0;
   var _retryAt = Duration.zero;
@@ -126,6 +129,17 @@ final class GraphqlChannel {
           if (stream == null) return;
           final payload = message['payload'];
           final data = payload is Map ? payload['data'] : null;
+          final started = _traceStarts.remove(id);
+          final extensions = payload is Map ? payload['extensions'] : null;
+          final receipt = data is Map ? data['publish_async_request'] : null;
+          final hasReceipt =
+              receipt is Map &&
+              receipt['status'] == 'accepted' &&
+              receipt['trace_id'] is String;
+          final trace = extensions is Map ? extensions['suncoast_trace'] : null;
+          if (started != null && trace != null && !hasReceipt) {
+            onTrace?.call(_clock.elapsed - started, trace);
+          }
           if (data is Map<String, dynamic> && payload['errors'] == null) {
             stream.add(data);
           } else {
@@ -209,6 +223,7 @@ final class GraphqlChannel {
         final operationId = (++_sequence).toString();
         id = operationId;
         _pending[operationId] = controller;
+        if (onTrace != null) _traceStarts[operationId] = _clock.elapsed;
         _send(socket, {
           'id': operationId,
           'type': 'subscribe',
@@ -221,6 +236,7 @@ final class GraphqlChannel {
       } catch (error) {
         if (canceled || controller.isClosed) return;
         _pending.remove(id);
+        _traceStarts.remove(id);
         controller.addError(
           error is GraphqlFailure
               ? error
@@ -234,6 +250,7 @@ final class GraphqlChannel {
       onListen: () => unawaited(start()),
       onCancel: () {
         canceled = true;
+        _traceStarts.remove(id);
         final socket = attached;
         if (id != null &&
             _pending.remove(id) != null &&
@@ -252,6 +269,7 @@ final class GraphqlChannel {
 
   void _finish(Object? id, [GraphqlFailure? failure]) {
     final stream = _pending.remove(id);
+    _traceStarts.remove(id);
     if (stream == null) return;
     if (failure != null) stream.addError(failure);
     unawaited(stream.close());

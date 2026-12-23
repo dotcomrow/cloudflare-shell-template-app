@@ -153,11 +153,16 @@ final class FlutterRum {
     required bool succeeded,
     Object? receipt,
   }) {
-    final traceId = receipt is Map ? receipt['trace_id'] : null;
-    if (succeeded &&
-        receipt is Map &&
-        receipt['status'] == 'accepted' &&
-        receipt['rum_session_id'] == sessionId &&
+    if (succeeded && receipt is Map && receipt['status'] == 'accepted') {
+      graphqlTrace(elapsed, receipt);
+    }
+    _action('graphql_request', elapsed, succeeded);
+  }
+
+  void graphqlTrace(Duration elapsed, Object? correlation) {
+    final traceId = correlation is Map ? correlation['trace_id'] : null;
+    if (correlation is Map &&
+        correlation['rum_session_id'] == sessionId &&
         traceId is String &&
         RegExp(r'^(?!0{32}$)[0-9a-f]{32}$').hasMatch(traceId)) {
       _record('resource', {
@@ -170,7 +175,6 @@ final class FlutterRum {
         },
       });
     }
-    _action('graphql_request', elapsed, succeeded);
   }
 
   void reportError({required bool framework}) => _record('error', {

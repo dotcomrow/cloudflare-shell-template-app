@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,7 +14,11 @@ const _profile = NativeProfile(
   webCallbackPath: '/flutter/',
 );
 
-Widget _app(Widget Function(BuildContext) build) => SuncoastApp(
+Widget _app(
+  Widget Function(BuildContext) build, {
+  DeviceIntegrations integrations = const DeviceIntegrations(),
+}) => SuncoastApp(
+  deviceIntegrations: integrations,
   shell: _SignedInShell(),
   profile: _profile,
   initiallySignedIn: true,
@@ -155,6 +161,144 @@ void main() {
     expect(await devices.selectionFeedback(), DeviceActionStatus.completed);
     expect(haptics, ['HapticFeedbackType.selectionClick']);
   });
+
+  testWidgets('observes network changes and refreshes after foregrounding', (
+    tester,
+  ) async {
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final source = _TestNetwork();
+    addTearDown(source.events.close);
+    final initial = Completer<DeviceNetworkSnapshot>();
+    source.currentValue = initial.future;
+    await tester.pumpWidget(
+      _app(
+        (context) => Text(DeviceServices.of(context).network.state.name),
+        integrations: DeviceIntegrations(network: source),
+      ),
+    );
+
+    expect(find.text('unknown'), findsOneWidget);
+    source.events.add((
+      state: DeviceNetworkState.connected,
+      transports: {DeviceNetworkTransport.wifi},
+    ));
+    initial.complete(_disconnected);
+    await tester.pump();
+    expect(find.text('connected'), findsOneWidget);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    source.currentValue = Future.value(_disconnected);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('disconnected'), findsOneWidget);
+    expect(source.reads, 2);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(source.events.hasListener, isFalse);
+  });
+
+  testWidgets(
+    'selects a read-only file, handles cancellation and blocks overlap',
+    (tester) async {
+      final binding = tester.binding;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      var pending = Completer<DeviceFile?>();
+      var picks = 0;
+      late DeviceServices device;
+      await tester.pumpWidget(
+        _app(
+          (context) {
+            device = DeviceServices.of(context);
+            return const Text('File controls');
+          },
+          integrations: DeviceIntegrations(
+            pickFile: () {
+              picks++;
+              return pending.future;
+            },
+          ),
+        ),
+      );
+      expect(device.supportsFileSelection, isTrue);
+      expect(picks, 0);
+      final pick = device.selectFile();
+      expect(await device.selectFile(), (
+        status: DeviceFileStatus.unavailable,
+        file: null,
+      ));
+      pending.complete(null);
+      expect(await pick, (status: DeviceFileStatus.canceled, file: null));
+
+      pending = Completer<DeviceFile?>();
+      final select = device.selectFile();
+      final file = _TestFile();
+      pending.complete(file);
+      final result = await select;
+      expect(result.status, DeviceFileStatus.selected);
+      expect(result.file?.name, 'test.txt');
+      expect(await result.file!.openRead().expand((chunk) => chunk).toList(), [
+        97,
+      ]);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect((await device.selectFile()).status, DeviceFileStatus.unavailable);
+      expect(picks, 2);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    },
+  );
+
+  testWidgets('reports unconfigured device integrations as unavailable', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    late DeviceServices device;
+    await tester.pumpWidget(
+      _app((context) {
+        device = DeviceServices.of(context);
+        return const Text('Controls');
+      }),
+    );
+    expect(device.network.state, DeviceNetworkState.unknown);
+    expect(device.supportsFileSelection, isFalse);
+    expect((await device.selectFile()).status, DeviceFileStatus.unavailable);
+  });
+}
+
+const DeviceNetworkSnapshot _disconnected = (
+  state: DeviceNetworkState.disconnected,
+  transports: {},
+);
+
+class _TestNetwork implements DeviceNetworkSource {
+  final events = StreamController<DeviceNetworkSnapshot>.broadcast(sync: true);
+  late Future<DeviceNetworkSnapshot> currentValue;
+  int reads = 0;
+
+  @override
+  Stream<DeviceNetworkSnapshot> get changes => events.stream;
+
+  @override
+  Future<DeviceNetworkSnapshot> current() {
+    reads++;
+    return currentValue;
+  }
+}
+
+class _TestFile implements DeviceFile {
+  @override
+  String get name => 'test.txt';
+
+  @override
+  String? get mimeType => 'text/plain';
+
+  @override
+  Future<int> length() async => 1;
+
+  @override
+  Stream<Uint8List> openRead() => Stream.value(Uint8List.fromList([97]));
 }
 
 class _SignedInShell implements ShellServices {

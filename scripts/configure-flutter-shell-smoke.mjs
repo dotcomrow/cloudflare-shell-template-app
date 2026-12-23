@@ -16,11 +16,14 @@ dependencies:
     sdk: flutter
   suncoast_flutter_shell:
     path: ../native/flutter
+  suncoast_device_io:
+    path: ../native/flutter/packages/suncoast_device_io
 ${overrides}
 flutter:
   uses-material-design: true
 `);
-writeFileSync(join(fixture, "lib", "main.dart"), `import 'package:suncoast_flutter_shell/suncoast_flutter_shell.dart';
+writeFileSync(join(fixture, "lib", "main.dart"), `import 'package:suncoast_device_io/suncoast_device_io.dart';
+import 'package:suncoast_flutter_shell/suncoast_flutter_shell.dart';
 
 void main() {
   runSuncoastApp(
@@ -32,6 +35,7 @@ void main() {
       webCallbackPath: '/flutter/',
     ),
     modules: const {},
+    deviceIntegrations: platformDeviceIntegrations(),
   );
 }
 `);

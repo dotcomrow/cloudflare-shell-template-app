@@ -1,6 +1,7 @@
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:suncoast_module_contract/device_io.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
@@ -22,6 +23,7 @@ Future<void> runSuncoastApp({
   required Map<String, CompiledModule> modules,
   ThemeData? theme,
   ThemeData? darkTheme,
+  DeviceIntegrations deviceIntegrations = const DeviceIntegrations(),
 }) async {
   final startup = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +40,7 @@ Future<void> runSuncoastApp({
       registeredModules: modules,
       theme: theme,
       darkTheme: darkTheme,
+      deviceIntegrations: deviceIntegrations,
       preparation: preparation,
       startupImage: configuration.then((cms) {
         final images = resolveImages(cms, profile.host);
@@ -109,6 +112,7 @@ class SuncoastApp extends StatelessWidget {
     this.signInLogo,
     this.theme,
     this.darkTheme,
+    this.deviceIntegrations = const DeviceIntegrations(),
     this.rum,
     this.preparation,
     this.startupImage,
@@ -122,6 +126,7 @@ class SuncoastApp extends StatelessWidget {
   final Map<String, CompiledModule> registeredModules;
   final ThemeData? theme;
   final ThemeData? darkTheme;
+  final DeviceIntegrations deviceIntegrations;
   final FlutterRum? rum;
   final Future<ShellStartupData>? preparation;
   final Future<ImageProvider>? startupImage;
@@ -129,6 +134,8 @@ class SuncoastApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DeviceServicesHost(
+      key: ObjectKey(deviceIntegrations),
+      integrations: deviceIntegrations,
       child: MaterialApp(
         title: profile.displayName,
         theme: theme ?? suncoastTheme(brightness: Brightness.light),

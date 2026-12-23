@@ -24,12 +24,34 @@ result for user feedback. Browser clipboard access depends on the browser's
 rules. [Flutter clipboard](https://api.flutter.dev/flutter/services/Clipboard-class.html)
 and [Flutter haptics](https://api.flutter.dev/flutter/services/HapticFeedback-class.html)
 
+## Network status and file selection
+
+Apps can include the optional `suncoast_device_io` package at
+`native/flutter/packages/suncoast_device_io` from the shared shell checkout. Pass
+`deviceIntegrations: platformDeviceIntegrations()` to `runSuncoastApp`
+or `SuncoastApp`. This enables the connectivity observer and file picker.
+Regenerate the consuming app's lockfile when adding the package. For sandboxed
+macOS apps, declare the user-selected file read-only entitlement in the app
+runner. [Flutter file selector setup](https://pub.dev/packages/file_selector#setup)
+
+Read `DeviceServices.of(context).network` for link state and the transports
+the platform reports. The shell refreshes the snapshot on foreground resume.
+A connected link can still have an unavailable GraphQL service. Test requests
+through the existing shell transport and handle its results as usual.
+[Connectivity plugin behavior](https://pub.dev/packages/connectivity_plus)
+
+Use `selectFile()` in a user action and handle cancellation separately from
+failure. A selected file exposes its display name, optional MIME type, length,
+and a stream of bytes. Web reads use bounded chunks. Features validate file
+type and size before processing or uploading it. App-private storage and
+system export are separate integrations.
+
 ## Implementation and verification
 
 | Capability | Shared implementation | First verification |
 | --- | --- | --- |
 | App lifecycle and network | Report foreground, background, reachability, and transport information where available. Keep GraphQL connection state separate from device connectivity. Reconcile after foreground and reconnect. | Switch Wi-Fi and cellular, disconnect during an operation, then resume or reopen the app and restore its receipt. |
-| Files and local storage | Use system file pickers and export/share dialogs. Scope app-private storage by app, environment, and account. Keep credentials in platform secure storage. | Import and export on all five targets. Check cancellation, large files, browser download behavior, and account isolation. |
+| Files and local storage | Opt-in system picker returns user-selected, read-only files and streams their contents. App-private storage, secure storage, and platform export are separate follow-up integrations. | Exercise selection, cancellation, and large files on all five targets. Verify the app processes files only after user selection. |
 | Camera and microphone | Share capture and permission interfaces. Add live preview, recording, or scanning through optional integrations when a feature needs them. | Capture on a phone, cancel or deny access, and verify that closing the screen releases the camera and microphone. Check desktop and browser fallbacks. |
 | Location | Start with on-demand location with accuracy and age. Enable background updates only for apps with an approved need and appropriate platform configuration. | Exercise precise and approximate location, denied access, missing hardware, and return from system settings. |
 | Biometrics | Use operating-system user verification for local unlock or confirmation of a sensitive action. Keep account sign-in and identity with the existing Google and Keycloak flow. | Try enrolled, unenrolled, and canceled verification. Verify the result on each platform, including Windows Hello and browser WebAuthn where applicable. |

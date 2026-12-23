@@ -9,6 +9,7 @@ type OpenObserveForwardTarget = {
   pathname: string;
   search: string;
   trackType: OpenObserveForwardTrackType;
+  usesServerReplayToken?: boolean;
 };
 type ProxyBody = string | Uint8Array;
 type CloudflareGeoMetadata = {
@@ -978,15 +979,21 @@ function mergeOpenObserveForwardQueryParams(
     changed = true;
   }
 
-  if (!changed) {
-    return forwardTarget;
+  const usesServerReplayToken =
+    forwardTarget.pathname === `/rum/v1/${DEFAULT_OPENOBSERVE_ORGANIZATION}/replay` &&
+    params.get("o2-evp-origin") === "suncoast-flutter" &&
+    !params.has("o2-api-key") &&
+    Boolean(OPENOBSERVE_REPLAY_CLIENT_TOKEN);
+  if (usesServerReplayToken) {
+    params.set("o2-api-key", OPENOBSERVE_REPLAY_CLIENT_TOKEN);
+    return {
+      ...forwardTarget,
+      pathname: `/rum/v1/${OPENOBSERVE_REPLAY_ORGANIZATION}/replay`,
+      search: `?${params.toString()}`,
+      usesServerReplayToken,
+    };
   }
-
-  const serialized = params.toString();
-  return {
-    ...forwardTarget,
-    search: serialized ? `?${serialized}` : "",
-  };
+  return changed ? { ...forwardTarget, search: `?${params.toString()}` } : forwardTarget;
 }
 
 function isLegacyPathMatch(
@@ -1189,6 +1196,15 @@ const OPENOBSERVE_PROXY_LOG_PATH = readOpenObservePath(
   process.env.APP_LOG_OPENOBSERVE_PROXY_LOG_PATH,
   DEFAULT_OPENOBSERVE_PROXY_LOG_PATH,
 );
+const configuredOpenObserveOrganization = asNonEmptyString(
+  process.env.APP_LOG_OPENOBSERVE_ORGANIZATION_IDENTIFIER,
+);
+const OPENOBSERVE_REPLAY_ORGANIZATION = /^[A-Za-z0-9_-]+$/.test(configuredOpenObserveOrganization)
+  ? configuredOpenObserveOrganization
+  : DEFAULT_OPENOBSERVE_ORGANIZATION;
+const OPENOBSERVE_REPLAY_CLIENT_TOKEN = asNonEmptyString(
+  process.env.APP_LOG_OPENOBSERVE_CLIENT_TOKEN,
+);
 const OPENOBSERVE_PROXY_HMAC_SECRET = asNonEmptyString(
   process.env.APP_LOG_OPENOBSERVE_PROXY_HMAC_SECRET,
 );
@@ -1279,7 +1295,10 @@ function isRequestHost(url: URL, request: NextRequest): boolean {
     request.nextUrl.hostname.toLowerCase().replace(/\.+$/, "");
 }
 
-function resolveOpenObserveDirectIntakeSite(request: NextRequest): OpenObserveDirectSiteResolution {
+function resolveOpenObserveDirectIntakeSite(
+  request: NextRequest,
+  usesServerReplayToken: boolean,
+): OpenObserveDirectSiteResolution {
   const configuredSite = parseOpenObserveDirectIntakeSite(OPENOBSERVE_DIRECT_INTAKE_SITE, true);
   if (configuredSite) {
     if (isRequestHost(configuredSite, request)) {
@@ -1300,6 +1319,9 @@ function resolveOpenObserveDirectIntakeSite(request: NextRequest): OpenObserveDi
     };
   }
 
+  if (usesServerReplayToken) {
+    return { url: null, reason: "direct_no_configured_site" };
+  }
   const forwardedSite = asNonEmptyString(
     request.nextUrl.searchParams.get(OPENOBSERVE_DIRECT_SITE_QUERY_PARAM),
   );
@@ -1451,7 +1473,10 @@ function buildOpenObserveDirectIntakeUrl(
     };
   }
 
-  const siteResolution = resolveOpenObserveDirectIntakeSite(request);
+  const siteResolution = resolveOpenObserveDirectIntakeSite(
+    request,
+    forwardTarget.usesServerReplayToken === true,
+  );
   if (!siteResolution.url) {
     return {
       url: "",
@@ -1544,6 +1569,7 @@ async function forwardToOpenObserveDirectIntake(
   try {
     const response = await fetch(directTarget.url, {
       method: "POST",
+      redirect: forwardTarget?.usesServerReplayToken ? "error" : undefined,
       headers,
       body: toFetchBody(body),
       keepalive: true,
@@ -1564,7 +1590,9 @@ async function forwardToOpenObserveDirectIntake(
   } catch (error) {
     return {
       sent: false,
-      reason: `direct_${summarizeForwardError(error)}`,
+      reason: forwardTarget?.usesServerReplayToken
+        ? "direct_forward_failed"
+        : `direct_${summarizeForwardError(error)}`,
     };
   }
 }
@@ -1693,9 +1721,11 @@ async function forwardToOpenObserveProxy(
     const attemptedPaths: string[] = [];
 
     for (const [index, proxyUrl] of proxyUrls.entries()) {
-      attemptedPaths.push(proxyUrl);
+      const target = new URL(proxyUrl);
+      attemptedPaths.push(target.origin + target.pathname);
       const response = await fetch(proxyUrl, {
         method: "POST",
+        redirect: forwardTarget?.usesServerReplayToken ? "error" : undefined,
         headers,
         body: toFetchBody(body),
         keepalive: true,
@@ -1714,7 +1744,7 @@ async function forwardToOpenObserveProxy(
         reason: `upstream_${response.status}`,
       };
 
-      if (OPENOBSERVE_PROXY_DEBUG && response.status !== 404) {
+      if (OPENOBSERVE_PROXY_DEBUG && !forwardTarget?.usesServerReplayToken && response.status !== 404) {
         try {
           const detail = truncateString(await response.text(), 300);
           return {
@@ -1736,8 +1766,8 @@ async function forwardToOpenObserveProxy(
       log.warn("openobserve_forward_retry_candidate_failed", {
         path: request.nextUrl.pathname,
         status: response.status,
-        attemptedPath: proxyUrl,
-        nextPath: proxyUrls[index + 1] ?? null,
+        attemptedPath: target.pathname,
+        nextPath: new URL(proxyUrls[index + 1]).pathname,
         attemptsTried: attemptedPaths.length,
       });
     }
@@ -1754,7 +1784,9 @@ async function forwardToOpenObserveProxy(
   } catch (error) {
     const proxyFailure = {
       sent: false,
-      reason: summarizeForwardError(error),
+      reason: forwardTarget?.usesServerReplayToken
+        ? "upstream_forward_failed"
+        : summarizeForwardError(error),
     };
     return tryDirectIntake(proxyFailure);
   }

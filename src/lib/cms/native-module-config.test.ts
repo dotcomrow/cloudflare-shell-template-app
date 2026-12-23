@@ -45,6 +45,7 @@ test("publishes only approved RUM settings and ignores invalid settings", async 
     sample_rate: 25,
     endpoint: "https://untrusted.example/",
     token: "ignore-this-field",
+    session_replay: "true",
   };
   const load = (settings: Record<string, unknown>) => async () => ({
     contentJson: { version: 1, modules: [], rum: settings },
@@ -57,4 +58,21 @@ test("publishes only approved RUM settings and ignores invalid settings", async 
   assert.deepEqual(await (await nativeModuleResponse(load({ ...rum, sample_rate: 101 }))).json(), {
     version: 1, modules: [],
   });
+});
+
+test("enables session replay only with an explicit boolean setting", async () => {
+  const response = await nativeModuleResponse(async () => ({
+    contentJson: {
+      version: 1,
+      modules: [],
+      rum: {
+        application_id: "app-preview",
+        environment: "preview",
+        sample_rate: 100,
+        session_replay: true,
+      },
+    },
+  }));
+  const { rum } = await response.json() as { rum: { session_replay?: boolean } };
+  assert.equal(rum.session_replay, true);
 });

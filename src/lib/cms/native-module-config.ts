@@ -51,7 +51,12 @@ export async function nativeModuleResponse(
       (environment === "preview" || environment === "production") &&
       typeof sampleRate === "number" && Number.isInteger(sampleRate) &&
       sampleRate >= 0 && sampleRate <= 100
-      ? { application_id: applicationId, environment, sample_rate: sampleRate }
+      ? {
+          application_id: applicationId,
+          environment,
+          sample_rate: sampleRate,
+          ...(rum?.session_replay === true ? { session_replay: true } : {}),
+        }
       : undefined;
     return Response.json({
       version: 1,

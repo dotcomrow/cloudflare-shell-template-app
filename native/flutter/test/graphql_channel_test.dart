@@ -89,6 +89,8 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       var connections = 0;
+      final traces = <Object>[];
+      const correlation = {'trace_id': '1234567890abcdef1234567890abcdef'};
       server.listen((request) async {
         connections++;
         final socket = await WebSocketTransformer.upgrade(
@@ -114,7 +116,10 @@ void main() {
                 jsonEncode({
                   'type': 'next',
                   'id': message['id'],
-                  'payload': {'data': message['payload']['variables']},
+                  'payload': {
+                    'data': message['payload']['variables'],
+                    'extensions': {'suncoast_trace': correlation},
+                  },
                 }),
               );
               if (message['payload']['operationName'] == 'WatchOperation') {
@@ -124,6 +129,7 @@ void main() {
                     'id': message['id'],
                     'payload': {
                       'data': {'result': 'finished'},
+                      'extensions': {'suncoast_trace': correlation},
                     },
                   }),
                 );
@@ -136,6 +142,7 @@ void main() {
         Uri(scheme: 'ws', host: server.address.address, port: server.port),
         'test',
         rumSessionId: () => '55883388-b582-4800-8448-dead08001111',
+        onTrace: (_, trace) => traces.add(trace),
       );
       addTearDown(channel.close);
       final results = await Future.wait([
@@ -151,6 +158,7 @@ void main() {
           }, operationName: 'WatchOperation')
           .take(2)
           .toList();
+      expect(traces, [correlation, correlation, correlation]);
       expect(progress.map((message) => message['result']), [
         'running',
         'finished',

@@ -221,7 +221,7 @@ test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket
   }
 });
 
-test("links an accepted WebSocket trace only to the matching RUM session", async () => {
+test("links action receipts and query traces only to the matching RUM session", async () => {
   FakeWebSocket.instances = [];
   const originalWindow = globalThis.window;
   const originalWebSocket = globalThis.WebSocket;
@@ -273,6 +273,15 @@ test("links an accepted WebSocket trace only to the matching RUM session", async
     } });
     assert.equal((await second).ok, true);
     assert.equal(events.length, 1);
+    const read = transport.execute({ ...request, document: "query Read { items { id } }", variables: {} });
+    const [, , readOperation] = await waitForMessages(socket, "subscribe", 3);
+    socket.message({ type: "next", id: readOperation.id, payload: {
+      data: { items: [{ id: "123" }] },
+      extensions: { suncoast_trace: { trace_id: traceId, rum_session_id: session } },
+    } });
+    assert.equal((await read).ok, true);
+    assert.equal(events.length, 2);
+    assert.deepEqual(events[1].body._o2, { trace_id: traceId });
   } finally {
     controller.abort();
     Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });

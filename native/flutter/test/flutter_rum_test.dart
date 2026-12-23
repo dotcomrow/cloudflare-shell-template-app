@@ -113,6 +113,53 @@ void main() {
     expect(events.first['resource']['duration'], 12000000);
   });
 
+  test('labels sampled sessions and separates different login identities', () async {
+    String jwt(Map<String, Object?> claims) =>
+        'header.${base64Url.encode(utf8.encode(jsonEncode(claims)))}.signature';
+    final first = FlutterRumUser.fromExchange({
+      'id_token': jwt({'sub': 'keycloak-id', 'name': 'Preview Tester'}),
+      'access_token': jwt({
+        'suncoast_identity_id': 'stable-test-id',
+        'email': 'test@example.test',
+        'groups': ['private-group'],
+      }),
+    });
+    expect(first?.fields, {
+      'id': 'stable-test-id',
+      'name': 'Preview Tester',
+      'email': 'test@example.test',
+    });
+    expect(
+      FlutterRumUser.fromExchange({'id_token': 'bad.token.value'}),
+      isNull,
+    );
+    final second = FlutterRumUser.fromExchange({'subject': 'another-account'});
+    final events = <Map<String, dynamic>>[];
+    final delivered = Completer<void>();
+    final rum = FlutterRum.fromConfiguration(
+      profile,
+      configuration(),
+      send: (_, body) async {
+        events.add(jsonDecode(body) as Map<String, dynamic>);
+        if (events.length == 4) delivered.complete();
+      },
+    )!;
+    rum.setUser(first);
+    rum.showScreen('internal.apps');
+    rum.reportError(framework: false);
+    rum.setUser(null);
+    rum.showScreen('sign-in');
+    rum.setUser(second);
+    rum.showScreen('internal.apps');
+    await delivered.future;
+    expect(events[0]['usr'], first?.fields);
+    expect(events[1]['usr'], first?.fields);
+    expect(events[2]['usr'], isNull);
+    expect(events[3]['usr'], {'id': 'another-account'});
+    expect(events[0]['session']['id'], isNot(events[3]['session']['id']));
+    expect(jsonEncode(events), isNot(contains('private-group')));
+  });
+
   test('requires valid Directus configuration and positive sampling', () {
     expect(FlutterRum.fromConfiguration(profile, null), isNull);
     expect(

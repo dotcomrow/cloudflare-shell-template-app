@@ -18,7 +18,15 @@ final class NativeShell implements ShellServices {
   NativeShell(this.profile);
 
   final NativeProfile profile;
-  FlutterRum? rum;
+  FlutterRum? _rum;
+  FlutterRumUser? _rumUser;
+
+  FlutterRum? get rum => _rum;
+  set rum(FlutterRum? value) {
+    _rum = value;
+    _rum?.setUser(_rumUser);
+  }
+
   GraphqlChannel? _graphql;
   var _generation = 0;
 
@@ -56,6 +64,8 @@ final class NativeShell implements ShellServices {
       throw StateError('Sign-in exchange returned no credential.');
     }
     if (generation == _generation) {
+      _rumUser = FlutterRumUser.fromExchange(data as Map<Object?, Object?>);
+      _rum?.setUser(_rumUser);
       _graphql = GraphqlChannel(
         profile.graphql,
         token,
@@ -99,7 +109,7 @@ final class NativeShell implements ShellServices {
       }
       return result;
     } finally {
-      if (timing != null) {
+      if (timing != null && identical(_graphql, graphql)) {
         timing.stop();
         tracker?.graphqlTiming(
           timing.elapsed,
@@ -129,5 +139,7 @@ final class NativeShell implements ShellServices {
     _generation++;
     _graphql?.close();
     _graphql = null;
+    _rumUser = null;
+    _rum?.setUser(null);
   }
 }

@@ -8,6 +8,55 @@ import 'package:http/http.dart' as http;
 
 import 'native_profile.dart';
 
+/// The same identity fields used by the web RUM SDK.
+final class FlutterRumUser {
+  const FlutterRumUser._(this.id, this.name, this.email);
+
+  // The exchange is already authenticated. Read presentation claims here only
+  // to label telemetry. They never grant access or affect GraphQL credentials.
+  static FlutterRumUser? fromExchange(Map<Object?, Object?> exchange) {
+    final access = _claims(exchange['access_token']);
+    final identity = _claims(exchange['id_token']);
+    String? claim(String key) => _text(identity[key]) ?? _text(access[key]);
+    final email = claim('email');
+    final username = claim('preferred_username');
+    final id =
+        claim('suncoast_identity_id') ??
+        _text(exchange['subject']) ??
+        claim('sub') ??
+        email ??
+        username;
+    if (id == null) return null;
+    return FlutterRumUser._(id, claim('name') ?? username, email);
+  }
+
+  static String? _text(Object? value) {
+    if (value is! String) return null;
+    final text = value.trim();
+    return text.isEmpty || text.length > 512 ? null : text;
+  }
+
+  static Map<String, dynamic> _claims(Object? token) {
+    if (token is! String || token.length > 128 * 1024) return const {};
+    final parts = token.split('.');
+    if (parts.length != 3) return const {};
+    try {
+      final value = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      return value is Map<String, dynamic> ? value : const {};
+    } on FormatException {
+      return const {};
+    }
+  }
+
+  final String id;
+  final String? name;
+  final String? email;
+
+  Map<String, String> get fields => {'id': id, 'name': ?name, 'email': ?email};
+}
+
 /// Sends privacy-bounded Flutter events through the app's existing RUM intake.
 final class FlutterRum {
   FlutterRum._(this._profile, this._appId, this._environment, this._send);
@@ -44,7 +93,9 @@ final class FlutterRum {
   final String _environment;
   final Future<void> Function(Uri, String) _send;
   final _pending = Queue<String>();
-  final sessionId = _identifier();
+  var _sessionId = _identifier();
+  String get sessionId => _sessionId;
+  FlutterRumUser? _user;
   final _minute = Stopwatch()..start();
   var _count = 0;
   var _sending = false;
@@ -68,6 +119,15 @@ final class FlutterRum {
     'name': _screen ?? 'startup',
     'url': Uri.https(_profile.host, _profile.webCallbackPath).toString(),
   };
+
+  void setUser(FlutterRumUser? user) {
+    if (_user != null && _user?.id != user?.id) {
+      _sessionId = _identifier();
+      _viewId = _identifier();
+      _screen = null;
+    }
+    _user = user;
+  }
 
   void showScreen(String screen) {
     if (!_screenPattern.hasMatch(screen) || screen == _screen) return;
@@ -163,6 +223,7 @@ final class FlutterRum {
         'source': source,
         if (_build.isNotEmpty) 'version': _build,
         'application': {'id': _appId},
+        if (_user case final user?) 'usr': user.fields,
         'session': {'id': sessionId, 'type': 'user', 'has_replay': false},
         'view': _view,
         'context': {

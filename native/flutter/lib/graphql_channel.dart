@@ -9,28 +9,48 @@ import 'graphql_socket_native.dart'
 
 /// One connection per signed-in native shell, shared by all compiled modules.
 final class GraphqlChannel {
-  GraphqlChannel(this.endpoint, this._accessToken);
+  GraphqlChannel(
+    this.endpoint,
+    this._accessToken, {
+    this.heartbeatInterval = const Duration(seconds: 25),
+    this.heartbeatTimeout = const Duration(seconds: 10),
+    this.reconnectDelay = const Duration(milliseconds: 500),
+  });
 
   final Uri endpoint;
   final String _accessToken;
   static const _timeout = Duration(seconds: 15);
+  final Duration heartbeatInterval;
+  final Duration heartbeatTimeout;
+  final Duration reconnectDelay;
+  final _clock = Stopwatch()..start();
 
   WebSocketChannel? _socket;
   Future<WebSocketChannel>? _connecting;
   Completer<WebSocketChannel>? _ack;
+  Timer? _heartbeat;
   final _pending = <String, StreamController<Map<String, dynamic>>>{};
   var _sequence = 0;
+  var _backoffStep = 0;
+  var _retryAt = Duration.zero;
   var _closed = false;
+  var _sessionRejected = false;
 
   Future<WebSocketChannel> _connect() async {
     WebSocketChannel? opened;
     try {
+      final delay = _retryAt - _clock.elapsed;
+      if (delay > Duration.zero) await Future<void>.delayed(delay);
+      if (_closed || _sessionRejected) {
+        throw const GraphqlFailure(GraphqlError.session);
+      }
       final socket = await connectGraphqlSocket(endpoint, _timeout);
       opened = socket;
-      if (_closed || socket.protocol != 'graphql-transport-ws') {
+      if (_closed) throw const GraphqlFailure(GraphqlError.session);
+      _socket = socket;
+      if (socket.protocol != 'graphql-transport-ws') {
         throw const GraphqlFailure(GraphqlError.connection);
       }
-      _socket = socket;
       final ack = Completer<WebSocketChannel>();
       _ack = ack;
       socket.stream.listen(
@@ -52,7 +72,11 @@ final class GraphqlChannel {
       });
       return await ack.future.timeout(_timeout);
     } catch (error) {
-      if (opened != null) _disconnect(opened);
+      if (opened != null) {
+        _disconnect(opened);
+      } else if (!_closed && !_sessionRejected) {
+        _scheduleRetry();
+      }
       if (error is GraphqlFailure) rethrow;
       throw const GraphqlFailure(GraphqlError.connection);
     } finally {
@@ -69,11 +93,16 @@ final class GraphqlChannel {
       }
       final message = jsonDecode(raw) as Map<String, dynamic>;
       final id = message['id'];
+      if (_ack == null) _scheduleHeartbeat(socket);
       switch (message['type']) {
         case 'connection_ack':
           final ack = _ack;
-          _ack = null;
-          ack?.complete(socket);
+          if (ack != null) {
+            _ack = null;
+            _backoffStep = 0;
+            _scheduleHeartbeat(socket);
+            ack.complete(socket);
+          }
         case 'ping':
           _send(socket, {
             'type': 'pong',
@@ -101,6 +130,23 @@ final class GraphqlChannel {
     } catch (_) {
       _disconnect(socket);
     }
+  }
+
+  void _scheduleHeartbeat(WebSocketChannel socket) {
+    _heartbeat?.cancel();
+    _heartbeat = Timer(heartbeatInterval, () {
+      try {
+        _send(socket, {'type': 'ping'});
+        _heartbeat = Timer(heartbeatTimeout, () => _disconnect(socket));
+      } catch (_) {
+        _disconnect(socket);
+      }
+    });
+  }
+
+  void _scheduleRetry() {
+    _retryAt = _clock.elapsed + reconnectDelay * (1 << _backoffStep);
+    if (_backoffStep < 4) _backoffStep++;
   }
 
   Future<Map<String, dynamic>> execute(
@@ -134,7 +180,9 @@ final class GraphqlChannel {
 
     Future<void> start() async {
       try {
-        if (_closed) throw const GraphqlFailure(GraphqlError.session);
+        if (_closed || _sessionRejected) {
+          throw const GraphqlFailure(GraphqlError.session);
+        }
         final socket =
             await (_connecting ??
                 (_socket != null
@@ -206,6 +254,13 @@ final class GraphqlChannel {
     unawaited(socket.sink.close().then<void>((_) {}, onError: (Object _) {}));
     if (!identical(socket, _socket)) return;
     _socket = null;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    if (failure.kind == GraphqlError.session) {
+      _sessionRejected = true;
+    } else {
+      _scheduleRetry();
+    }
     final ack = _ack;
     _ack = null;
     ack?.completeError(failure);

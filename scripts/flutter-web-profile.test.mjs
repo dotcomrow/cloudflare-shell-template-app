@@ -12,7 +12,7 @@ const sampleProfile = {
   flutter: { display_name: "Catalog Studio" },
 };
 
-function buildProfile(t, { profile, channel = "production", origin = "https://studio.example.org" } = {}) {
+function buildProfile(t, { profile, channel = "production", origin = "https://studio.example.org", metadata } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "flutter-web-profile-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const script = join(directory, "scripts", "flutter-web-profile.mjs");
@@ -21,6 +21,10 @@ function buildProfile(t, { profile, channel = "production", origin = "https://st
   mkdirSync(profiles, { recursive: true });
   copyFileSync(new URL("./flutter-web-profile.mjs", import.meta.url), script);
   if (profile) writeFileSync(join(profiles, "production.json"), JSON.stringify(profile));
+  if (metadata) {
+    mkdirSync(join(directory, "public"));
+    writeFileSync(join(directory, "public", "release-metadata.json"), JSON.stringify(metadata));
+  }
   return spawnSync(process.execPath, [script], {
     encoding: "utf8",
     env: {
@@ -42,6 +46,21 @@ test("an opted-in app uses the managed origins and sign-in slug in production", 
     "SUNCOAST_GATEWAY_HOST=identity.example.org",
     "SUNCOAST_APP_SLUG=catalog",
   ]);
+});
+
+test("Flutter web uses only the current channel's reviewed build version", (t) => {
+  const version = "prod-20261222001500-b869ec1ecc";
+  const production = buildProfile(t, { profile: sampleProfile, metadata: { version, environment: "production" } });
+  assert.equal(production.status, 0, production.stderr);
+  assert.ok(production.stdout.split("\n").includes(`SUNCOAST_BUILD_VERSION=${version}`));
+
+  const preview = buildProfile(t, { profile: sampleProfile, metadata: { version, environment: "preview" } });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.doesNotMatch(preview.stdout, /SUNCOAST_BUILD_VERSION=/);
+
+  const invalid = buildProfile(t, { profile: sampleProfile, metadata: { version: "bad\nSUNCOAST_APP_HOST=example.org", environment: "production" } });
+  assert.equal(invalid.status, 0, invalid.stderr);
+  assert.doesNotMatch(invalid.stdout, /SUNCOAST_BUILD_VERSION=|SUNCOAST_APP_HOST=example\.org/);
 });
 
 test("preview staging skips an app whose production profile alone opts in", (t) => {

@@ -88,8 +88,30 @@ final class FlutterRum {
 
   void startup(Duration elapsed) => _action('app_start', elapsed, true);
 
-  void graphqlTiming(Duration elapsed, {required bool succeeded}) =>
-      _action('graphql_request', elapsed, succeeded);
+  void graphqlTiming(
+    Duration elapsed, {
+    required bool succeeded,
+    Object? receipt,
+  }) {
+    final traceId = receipt is Map ? receipt['trace_id'] : null;
+    if (succeeded &&
+        receipt is Map &&
+        receipt['status'] == 'accepted' &&
+        receipt['rum_session_id'] == sessionId &&
+        traceId is String &&
+        RegExp(r'^(?!0{32}$)[0-9a-f]{32}$').hasMatch(traceId)) {
+      _record('resource', {
+        '_o2': {'trace_id': traceId},
+        'resource': {
+          'id': traceId,
+          'type': 'other',
+          'url': Uri.https(_profile.host, '/graphql').toString(),
+          'duration': elapsed.inMicroseconds * 1000,
+        },
+      });
+    }
+    _action('graphql_request', elapsed, succeeded);
+  }
 
   void reportError({required bool framework}) => _record('error', {
     'error': {

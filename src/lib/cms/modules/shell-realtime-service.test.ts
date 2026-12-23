@@ -221,6 +221,64 @@ test("runs an allowlisted GraphQL subscription through the shell-owned WebSocket
   }
 });
 
+test("links an accepted WebSocket trace only to the matching RUM session", async () => {
+  FakeWebSocket.instances = [];
+  const originalWindow = globalThis.window;
+  const originalWebSocket = globalThis.WebSocket;
+  const session = "55883388-b582-4800-8448-dead08001111";
+  const traceId = "1234567890abcdef1234567890abcdef";
+  const events: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const controller = new AbortController();
+  Object.assign(globalThis, {
+    WebSocket: FakeWebSocket,
+    window: {
+      WebSocket: FakeWebSocket,
+      location: { origin: "https://example.test" },
+      openobserveRum: {
+        getInternalContext: () => ({ application_id: "app", session_id: session, view: { id: "view" } }),
+        getInitConfiguration: () => ({ service: "internal", env: "preview" }),
+      },
+      fetch: async (path: string, init: { body: string }) => {
+        events.push({ path, body: JSON.parse(init.body) });
+        throw new Error("A telemetry failure must not affect the mutation.");
+      },
+    },
+  });
+  try {
+    const transport = createTestGraphqlTransport(controller.signal);
+    const request = {
+      target: "platform-graphql",
+      document: "mutation Echo($input: json!) { publish_async_request(input: $input) }",
+      variables: { input: { privateInput: "exclude from telemetry" } },
+      signal: controller.signal,
+    } as const;
+    const first = transport.execute(request);
+    const [socket] = await waitForSocketCount(1);
+    socket.open();
+    socket.message({ type: "connection_ack" });
+    const [firstOperation] = await waitForMessages(socket, "subscribe", 1);
+    const receipt = { status: "accepted", trace_id: traceId, rum_session_id: session };
+    socket.message({ type: "next", id: firstOperation.id, payload: { data: { publish_async_request: receipt } } });
+    assert.equal((await first).ok, true);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].path, "/api/log/events/v1/rum");
+    assert.deepEqual(events[0].body._o2, { trace_id: traceId });
+    assert.deepEqual(events[0].body.session, { id: session, type: "user" });
+    assert.ok(!JSON.stringify(events[0]).includes("exclude from telemetry"));
+
+    const second = transport.execute(request);
+    const [, secondOperation] = await waitForMessages(socket, "subscribe", 2);
+    socket.message({ type: "next", id: secondOperation.id, payload: {
+      data: { publish_async_request: { ...receipt, rum_session_id: "different-session" } },
+    } });
+    assert.equal((await second).ok, true);
+    assert.equal(events.length, 1);
+  } finally {
+    controller.abort();
+    Object.assign(globalThis, { window: originalWindow, WebSocket: originalWebSocket });
+  }
+});
+
 test("rejects a GraphQL operation that is not the manifest channel", async () => {
   const policy = parseShellRealtimeCapabilityPolicy({
     subscriptions: [{

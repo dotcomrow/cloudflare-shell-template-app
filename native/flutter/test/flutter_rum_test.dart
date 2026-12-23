@@ -72,6 +72,47 @@ void main() {
     },
   );
 
+  test('emits a trace resource only for the sampled session', () async {
+    final events = <Map<String, dynamic>>[];
+    final delivered = Completer<void>();
+    final rum = FlutterRum.fromConfiguration(
+      profile,
+      configuration(),
+      send: (_, body) async {
+        events.add(jsonDecode(body) as Map<String, dynamic>);
+        if (events.length == 3) delivered.complete();
+      },
+    )!;
+    const traceId = '1234567890abcdef1234567890abcdef';
+    rum.graphqlTiming(
+      const Duration(milliseconds: 12),
+      succeeded: true,
+      receipt: {
+        'status': 'accepted',
+        'trace_id': traceId,
+        'rum_session_id': rum.sessionId,
+      },
+    );
+    rum.graphqlTiming(
+      Duration.zero,
+      succeeded: true,
+      receipt: {
+        'status': 'accepted',
+        'trace_id': traceId,
+        'rum_session_id': 'different-session',
+      },
+    );
+    await delivered.future;
+    expect(events.map((event) => event['type']), [
+      'resource',
+      'action',
+      'action',
+    ]);
+    expect(events.first['_o2'], {'trace_id': traceId});
+    expect(events.first['session']['id'], rum.sessionId);
+    expect(events.first['resource']['duration'], 12000000);
+  });
+
   test('requires valid Directus configuration and positive sampling', () {
     expect(FlutterRum.fromConfiguration(profile, null), isNull);
     expect(

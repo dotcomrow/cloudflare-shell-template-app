@@ -4,6 +4,9 @@ The shared Flutter host owns platform integrations for all apps. App screens
 and their business operations belong in their app repositories. Review changes
 to the web and Flutter hosts together when they affect a shared capability.
 
+The [device capability plan](flutter-device-capabilities.md) tracks new reusable
+native and browser integrations, including graphics and on-device AI.
+
 | Web shell capability | Current Flutter coverage | Gap and verification needed |
 | --- | --- | --- |
 | `auth` | Google sign-in, verified app callback, shell-held credentials and sign-out | Windows callback, token-free identity snapshot and seamless session renewal. Test session expiry and sign-out on every target. |

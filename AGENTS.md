@@ -110,6 +110,13 @@ When changing a shared shell capability, check its web and Flutter behavior.
 Use the [Flutter shell parity inventory](docs/flutter-shell-parity.md) to
 track capability gaps and the tests that demonstrate equivalent behavior.
 
+Use the [shared device capability plan](docs/flutter-device-capabilities.md)
+when an app needs device access, accelerated graphics, or local inference.
+Share typed capability interfaces and reusable integrations. Keep permission
+declarations, feature behavior, and required hardware or model assets scoped
+to the consuming app. Verify actual capability availability, denied access,
+and lifecycle behavior on the release targets.
+
 Use Directus to configure compiled Flutter modules through versioned data.
 Keep module IDs and the GraphQL contracts used by installed releases stable.
 Make compatible additions within a version and support older versions during

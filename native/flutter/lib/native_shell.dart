@@ -83,6 +83,7 @@ final class NativeShell implements ShellServices {
     final tracker = rum;
     final timing = tracker == null ? null : (Stopwatch()..start());
     var succeeded = false;
+    Object? receipt;
     try {
       final result = await graphql.execute(
         document,
@@ -91,11 +92,20 @@ final class NativeShell implements ShellServices {
         operationTimeout: operationTimeout,
       );
       succeeded = true;
+      if (profile.graphql.scheme == 'wss' &&
+          profile.graphql.host == profile.host &&
+          profile.graphql.path == '/graphql') {
+        receipt = result['publish_async_request'];
+      }
       return result;
     } finally {
       if (timing != null) {
         timing.stop();
-        tracker?.graphqlTiming(timing.elapsed, succeeded: succeeded);
+        tracker?.graphqlTiming(
+          timing.elapsed,
+          succeeded: succeeded,
+          receipt: receipt,
+        );
       }
     }
   }

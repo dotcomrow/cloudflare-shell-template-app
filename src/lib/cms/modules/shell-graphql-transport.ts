@@ -12,7 +12,7 @@ import type {
   RealtimeSubscription,
 } from "@dotcomrow/shell-contract";
 
-import { graphqlRumBaggage } from "../../telemetry/rum-session";
+import { graphqlRumBaggage, recordGraphqlRumTrace } from "../../telemetry/rum-session";
 
 type CreateShellGraphqlTransportInput = {
   signal: AbortSignal;
@@ -628,6 +628,7 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
       if (requestSignal.aborted) {
         return contractFailure({ code: "ABORTED", message: "GraphQL WebSocket request was aborted.", retryable: false });
       }
+      const startedAt = performance.now();
       return await new Promise<ContractResult<GraphqlResponse<TData>>>((resolve) => {
         let settled = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -656,10 +657,20 @@ export function createShellGraphqlTransport(input: CreateShellGraphqlTransportIn
           false,
           DEFAULT_REQUEST_MAX_PAYLOAD_BYTES,
           DEFAULT_RECONNECT,
-          (payload) => settle(contractSuccess({
-            ...(asRecord(payload) as unknown as GraphqlResponse<TData>),
-            fromCache: false,
-          }, request.correlationId)),
+          (payload) => {
+            const body = asRecord(payload);
+            const receipt = asRecord(asRecord(body.data).publish_async_request);
+            if (receipt.status === "accepted" && registered) {
+              recordGraphqlRumTrace(
+                registered.connection.endpoint, request.target,
+                receipt.trace_id, receipt.rum_session_id, performance.now() - startedAt,
+              );
+            }
+            settle(contractSuccess({
+              ...(body as unknown as GraphqlResponse<TData>),
+              fromCache: false,
+            }, request.correlationId));
+          },
           (error) => settle(contractFailure({
             code: error.retryable ? "NETWORK_UNAVAILABLE" : "SERVICE_UNAVAILABLE",
             message: error.message,

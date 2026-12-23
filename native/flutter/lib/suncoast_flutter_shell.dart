@@ -1,7 +1,11 @@
+export 'package:suncoast_module_contract/device_io.dart';
+
 export 'device_services.dart'
     show
         ClipboardText,
         DeviceActionStatus,
+        DeviceFileSelection,
+        DeviceFileStatus,
         DevicePlatform,
         DeviceServices,
         DeviceSnapshot;

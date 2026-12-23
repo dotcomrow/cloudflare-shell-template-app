@@ -133,14 +133,12 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
     final markers = List<Offset>.of(_markers);
     _markers.clear();
     ReplayFrame? frame;
-    final boundary = _captureBoundary.currentContext?.findRenderObject();
-    if (_visualReplay &&
-        boundary is RenderRepaintBoundary &&
-        boundary.hasSize) {
+    final boundaryContext = _captureBoundary.currentContext;
+    if (_visualReplay && boundaryContext != null) {
       final generation = _configurationGeneration;
       _capturing = true;
       try {
-        frame = await captureVisualReplay(boundary, timestamp, markers);
+        frame = await captureVisualReplay(boundaryContext, timestamp, markers);
       } finally {
         _capturing = false;
       }

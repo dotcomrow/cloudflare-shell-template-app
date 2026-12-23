@@ -89,12 +89,13 @@ Keep the mask around the protected value or content area so nearby labels and
 controls stay visible. Apply the mask to private content rendered in an overlay
 as well as to content in the main widget tree.
 
-The shell masks editable values, obscured fields, recognizable credentials and
-personal identifiers, and explicitly marked content before encoding a frame.
-Ordinary read-only and selectable text remains visible. The screenshot stays in
+The shell masks standard sensitive fields, including passwords, card numbers,
+card security codes, one-time codes, recognizable credentials, and explicitly
+marked content before encoding a frame. Ordinary text, including selectable
+text, normal inputs, and email addresses, remains visible. The screenshot stays in
 memory while solid masks are applied. Only the masked image is sent to OpenObserve.
-The recorder falls back to geometry when it cannot safely capture the image or
-when the frame exceeds its size limit. It captures one frame per second and
+The recorder reduces the image resolution before falling back to geometry for
+oversized frames. It uses geometry when it cannot safely redact the image. It captures one frame per second and
 pauses outside the foreground.
 
 External OAuth windows, other apps, OS dialogs, and content rendered by a

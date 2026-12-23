@@ -201,15 +201,22 @@ void main() {
     }
   });
   testWidgets(
-    'visual replay uploads readable UI pixels with private content removed',
+    'visual replay keeps ordinary values and removes standard sensitive fields',
     (tester) async {
       final key = GlobalKey();
       final value = TextEditingController(text: 'editable value');
+      final password = TextEditingController(text: 'dummy password');
+      final securityCode = TextEditingController(text: '123');
       addTearDown(value.dispose);
+      addTearDown(password.dispose);
+      addTearDown(securityCode.dispose);
       const publicText = Color(0xff0e91a4);
       const selectableText = Color(0xff3f894a);
       const enteredText = Color(0xffe86714);
-      const privateEmail = Color(0xffb8275d);
+      const displayedEmail = Color(0xffb8275d);
+      const passwordColor = Color(0xff0369a1);
+      const cardCodeColor = Color(0xffa11149);
+      const cardNumberColor = Color(0xff9b5b29);
       const annotatedContent = Color(0xff741fba);
       const maskColor = Color(0xff273348);
 
@@ -223,7 +230,7 @@ void main() {
                 color: Colors.white,
                 child: SizedBox(
                   width: 350,
-                  height: 360,
+                  height: 510,
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Column(
@@ -245,8 +252,24 @@ void main() {
                         const ExcludeSemantics(
                           child: Text(
                             'test@example.test',
-                            style: TextStyle(color: privateEmail),
+                            style: TextStyle(color: displayedEmail),
                           ),
+                        ),
+                        TextField(
+                          controller: password,
+                          obscureText: true,
+                          style: const TextStyle(color: passwordColor),
+                        ),
+                        TextField(
+                          controller: securityCode,
+                          autofillHints: const [
+                            AutofillHints.creditCardSecurityCode,
+                          ],
+                          style: const TextStyle(color: cardCodeColor),
+                        ),
+                        const Text(
+                          '4242 4242 4242 4242',
+                          style: TextStyle(color: cardNumberColor),
                         ),
                         Transform.rotate(
                           angle: 0.13,
@@ -273,16 +296,21 @@ void main() {
           publicText,
           selectableText,
           enteredText,
-          privateEmail,
+          displayedEmail,
+          passwordColor,
+          cardCodeColor,
+          cardNumberColor,
           annotatedContent,
           maskColor,
         ];
-        final original = await boundary.toImage(pixelRatio: 2);
+        final original = await boundary.toImage(
+          pixelRatio: 960 / boundary.size.height,
+        );
         final originalPixels = await _colorCounts(original, colors);
         original.dispose();
 
-        final frame = await captureVisualReplay(boundary, 1000, [
-          const Offset(300, 340),
+        final frame = await captureVisualReplay(key.currentContext!, 1000, [
+          const Offset(300, 490),
         ]);
         expect(frame, isNotNull);
         expect(frame!.wireframes.map((entry) => entry['type']), [
@@ -309,11 +337,21 @@ void main() {
 
       expect(pixels, isNotNull);
       final (original, replay) = pixels!;
-      for (final color in [publicText, selectableText]) {
+      for (final color in [
+        publicText,
+        selectableText,
+        enteredText,
+        displayedEmail,
+      ]) {
         expect(original[color], greaterThan(0));
         expect(replay[color], original[color]);
       }
-      for (final color in [enteredText, privateEmail, annotatedContent]) {
+      for (final color in [
+        passwordColor,
+        cardCodeColor,
+        cardNumberColor,
+        annotatedContent,
+      ]) {
         expect(original[color], greaterThan(0));
         expect(replay[color], 0);
       }
@@ -321,26 +359,29 @@ void main() {
     },
   );
 
-  testWidgets('a backdrop effect makes visual replay fall back to geometry', (
-    tester,
-  ) async {
-    final key = GlobalKey();
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: key,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
-          child: const ColoredBox(color: Colors.white),
+  testWidgets(
+    'a backdrop effect falls back to geometry when it could reveal a private region',
+    (tester) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+            child: const SuncoastReplayMask(
+              child: ColoredBox(color: Colors.white),
+            ),
+          ),
         ),
-      ),
-    );
-    final boundary =
-        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    expect(
-      await tester.runAsync(() => captureVisualReplay(boundary, 1000, [])),
-      isNull,
-    );
-  });
+      );
+      expect(
+        await tester.runAsync(
+          () => captureVisualReplay(key.currentContext!, 1000, []),
+        ),
+        isNull,
+      );
+    },
+  );
 }
 
 Future<Map<Color, int>> _colorCounts(ui.Image image, List<Color> colors) async {

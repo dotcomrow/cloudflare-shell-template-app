@@ -14,6 +14,16 @@ Request access when the user invokes the related feature. Release active
 resources when the feature closes or the app lifecycle requires it. Keep
 device data and permission decisions out of routine telemetry.
 
+## Available from the shell
+
+Flutter features can use `DeviceServices.of(context)` inside `SuncoastApp` to
+observe the current target and foreground state, copy or paste plain text from
+a user action, and request selection feedback on installed Android and iOS
+apps. The scope is shared by the app's screens and routes. Use the action's
+result for user feedback. Browser clipboard access depends on the browser's
+rules. [Flutter clipboard](https://api.flutter.dev/flutter/services/Clipboard-class.html)
+and [Flutter haptics](https://api.flutter.dev/flutter/services/HapticFeedback-class.html)
+
 ## Implementation and verification
 
 | Capability | Shared implementation | First verification |

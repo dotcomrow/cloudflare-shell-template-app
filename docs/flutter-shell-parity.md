@@ -11,7 +11,7 @@ native and browser integrations, including graphics and on-device AI.
 | --- | --- | --- |
 | `auth` | Google sign-in, verified app callback, shell-held credentials and sign-out | Windows callback, token-free identity snapshot and seamless session renewal. Test session expiry and sign-out on every target. |
 | `cache` | Directus module configuration and images are loaded by the shared host | Shared public and account-scoped caches, TTL, size limits and invalidation. Test tenant isolation and cache invalidation. |
-| `device` | Flutter handles responsive layout and basic platform detection | Shared device capability snapshots and lifecycle events. Check phone dimensions, input, text scaling and reduced motion on web and all native targets. |
+| `device` | Shared platform and lifecycle snapshots, explicit clipboard actions, and Android/iOS selection haptics | Add opt-in network and hardware integrations as apps need them. Verify actual lifecycle transitions, browser clipboard policy, and mobile haptics on installed builds. |
 | `events` | No general module event service | Shared typed events with scoped ownership, listener cleanup and stable delivery. Test module removal and account changes. |
 | `graphql` | One authenticated socket for every module, with bounded messages, an acknowledgement deadline, idle heartbeat and reconnect backoff | Credential rotation, target declarations and limits confirmed across modules. Test concurrent requests, a dead socket and expired credentials. |
 | `http` | Bounded, shell-owned JSON reads for bootstrapping | Manifest-declared non-GraphQL targets and scoped credentials where required. Verify origin and redirect restrictions. |

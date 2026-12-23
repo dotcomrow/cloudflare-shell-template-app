@@ -70,9 +70,13 @@ test("enables session replay only with an explicit boolean setting", async () =>
         environment: "preview",
         sample_rate: 100,
         session_replay: true,
+        session_replay_mode: "visual",
       },
     },
   }));
-  const { rum } = await response.json() as { rum: { session_replay?: boolean } };
+  const { rum } = await response.json() as {
+    rum: { session_replay?: boolean; session_replay_mode?: string };
+  };
   assert.equal(rum.session_replay, true);
+  assert.equal(rum.session_replay_mode, "visual");
 });

@@ -25,6 +25,7 @@ Future<void> runSuncoastApp({
   ThemeData? theme,
   ThemeData? darkTheme,
   DeviceIntegrations deviceIntegrations = const DeviceIntegrations(),
+  bool visualReplayReviewed = false,
 }) async {
   final startup = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,6 +43,7 @@ Future<void> runSuncoastApp({
       theme: theme,
       darkTheme: darkTheme,
       deviceIntegrations: deviceIntegrations,
+      visualReplayReviewed: visualReplayReviewed,
       preparation: preparation,
       startupImage: configuration.then((cms) {
         final images = resolveImages(cms, profile.host);
@@ -115,6 +117,7 @@ class SuncoastApp extends StatelessWidget {
     this.darkTheme,
     this.deviceIntegrations = const DeviceIntegrations(),
     this.rum,
+    this.visualReplayReviewed = false,
     this.preparation,
     this.startupImage,
   });
@@ -129,6 +132,7 @@ class SuncoastApp extends StatelessWidget {
   final ThemeData? darkTheme;
   final DeviceIntegrations deviceIntegrations;
   final FlutterRum? rum;
+  final bool visualReplayReviewed;
   final Future<ShellStartupData>? preparation;
   final Future<ImageProvider>? startupImage;
 
@@ -147,6 +151,7 @@ class SuncoastApp extends StatelessWidget {
             future: preparation,
             builder: (context, snapshot) => FlutterReplayRecorder(
               rum: snapshot.data?.rum ?? rum,
+              visualReplayReviewed: visualReplayReviewed,
               child: app,
             ),
           );

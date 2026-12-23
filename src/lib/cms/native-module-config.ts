@@ -55,7 +55,10 @@ export async function nativeModuleResponse(
           application_id: applicationId,
           environment,
           sample_rate: sampleRate,
-          ...(rum?.session_replay === true ? { session_replay: true } : {}),
+          ...(rum?.session_replay === true ? {
+            session_replay: true,
+            ...(rum.session_replay_mode === "visual" ? { session_replay_mode: "visual" } : {}),
+          } : {}),
         }
       : undefined;
     return Response.json({

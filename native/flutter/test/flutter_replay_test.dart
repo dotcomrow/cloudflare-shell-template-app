@@ -1,14 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_flutter_shell/flutter_replay_recorder.dart';
+import 'package:suncoast_flutter_shell/flutter_replay_visual.dart';
 import 'package:suncoast_flutter_shell/flutter_rum.dart';
 import 'package:suncoast_flutter_shell/native_profile.dart';
+import 'package:suncoast_ui/replay_mask.dart';
 
 const _profile = NativeProfile(
   appSlug: 'example-preview',
@@ -196,4 +200,161 @@ void main() {
       expect(serialized, contains('"type":10'));
     }
   });
+  testWidgets(
+    'visual replay uploads readable UI pixels with private content removed',
+    (tester) async {
+      final key = GlobalKey();
+      final value = TextEditingController(text: 'editable value');
+      addTearDown(value.dispose);
+      const publicText = Color(0xff0e91a4);
+      const selectableText = Color(0xff3f894a);
+      const enteredText = Color(0xffe86714);
+      const privateEmail = Color(0xffb8275d);
+      const annotatedContent = Color(0xff741fba);
+      const maskColor = Color(0xff273348);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: RepaintBoundary(
+              key: key,
+              child: Material(
+                color: Colors.white,
+                child: SizedBox(
+                  width: 350,
+                  height: 360,
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      spacing: 18,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Apps',
+                          style: TextStyle(color: publicText, fontSize: 18),
+                        ),
+                        const SelectableText(
+                          'Deployment history',
+                          style: TextStyle(color: selectableText),
+                        ),
+                        TextField(
+                          controller: value,
+                          style: const TextStyle(color: enteredText),
+                        ),
+                        const ExcludeSemantics(
+                          child: Text(
+                            'test@example.test',
+                            style: TextStyle(color: privateEmail),
+                          ),
+                        ),
+                        Transform.rotate(
+                          angle: 0.13,
+                          child: SuncoastReplayMask(
+                            child: ColoredBox(
+                              color: annotatedContent,
+                              child: SizedBox(width: 160, height: 32),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final boundary =
+          key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final pixels = await tester.runAsync(() async {
+        final colors = [
+          publicText,
+          selectableText,
+          enteredText,
+          privateEmail,
+          annotatedContent,
+          maskColor,
+        ];
+        final original = await boundary.toImage(pixelRatio: 2);
+        final originalPixels = await _colorCounts(original, colors);
+        original.dispose();
+
+        final frame = await captureVisualReplay(boundary, 1000, [
+          const Offset(300, 340),
+        ]);
+        expect(frame, isNotNull);
+        expect(frame!.wireframes.map((entry) => entry['type']), [
+          'image',
+          'shape',
+        ]);
+
+        final uploads = <http.MultipartRequest>[];
+        final rum = _rum(uploads);
+        expect(await rum.sendReplay(rum.replayContext, 0, [frame]), true);
+        final received = await _decode(uploads.single);
+        final records = received['records'] as List;
+        final uploaded =
+            records.last['data']['wireframes'][0]['base64'] as String;
+        final codec = await ui.instantiateImageCodec(base64Decode(uploaded));
+        final image = (await codec.getNextFrame()).image;
+        try {
+          return (originalPixels, await _colorCounts(image, colors));
+        } finally {
+          image.dispose();
+          codec.dispose();
+        }
+      });
+
+      expect(pixels, isNotNull);
+      final (original, replay) = pixels!;
+      for (final color in [publicText, selectableText]) {
+        expect(original[color], greaterThan(0));
+        expect(replay[color], original[color]);
+      }
+      for (final color in [enteredText, privateEmail, annotatedContent]) {
+        expect(original[color], greaterThan(0));
+        expect(replay[color], 0);
+      }
+      expect(replay[maskColor], greaterThan(0));
+    },
+  );
+
+  testWidgets('a backdrop effect makes visual replay fall back to geometry', (
+    tester,
+  ) async {
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+          child: const ColoredBox(color: Colors.white),
+        ),
+      ),
+    );
+    final boundary =
+        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    expect(
+      await tester.runAsync(() => captureVisualReplay(boundary, 1000, [])),
+      isNull,
+    );
+  });
+}
+
+Future<Map<Color, int>> _colorCounts(ui.Image image, List<Color> colors) async {
+  final data = (await image.toByteData())!;
+  // Raw image bytes are RGBA, in big-endian byte order.
+  final rgbaToColor = {
+    for (final color in colors)
+      (color.toARGB32() << 8) & 0xffffffff | 0xff: color,
+  };
+  final counts = {for (final color in colors) color: 0};
+  for (var offset = 0; offset < data.lengthInBytes; offset += 4) {
+    if (rgbaToColor[data.getUint32(offset)] case final color?) {
+      counts[color] = counts[color]! + 1;
+    }
+  }
+  return counts;
 }

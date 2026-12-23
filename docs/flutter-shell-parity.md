@@ -79,12 +79,27 @@ The setting applies across modules, navigation, and dialogs on Android, iOS,
 macOS, and Windows. Use the same Directus setting for each app that should
 record. No native app feature package needs to add recording code.
 
-The player reconstructs a masked layout with pointer markers from one snapshot
-per second. The recorder reads geometry and never collects pixels, displayed
-text, images, keystrokes, or form values. It pauses when the app leaves the
-foreground. External OAuth windows, other apps, OS dialogs, and content rendered
-by a platform view are outside the Flutter surface. Flutter Web continues to
-send RUM events and traces. Existing browser replay uses its own SDK.
+The default player reconstructs a layout from geometry and pointer markers.
+To include the actual Flutter UI and readable text, set
+`rum.session_replay_mode` to `"visual"` for an app release that opts in via
+`runSuncoastApp(visualReplayReviewed: true)`. Before opting in, mark credentials
+and app-owned sensitive output, such as user records, logs, message bodies, or
+private images, with `SuncoastReplayMask` from `package:suncoast_ui/replay_mask.dart`.
+Keep the mask around the protected value or content area so nearby labels and
+controls stay visible. Apply the mask to private content rendered in an overlay
+as well as to content in the main widget tree.
+
+The shell masks editable values, obscured fields, recognizable credentials and
+personal identifiers, and explicitly marked content before encoding a frame.
+Ordinary read-only and selectable text remains visible. The screenshot stays in
+memory while solid masks are applied. Only the masked image is sent to OpenObserve.
+The recorder falls back to geometry when it cannot safely capture the image or
+when the frame exceeds its size limit. It captures one frame per second and
+pauses outside the foreground.
+
+External OAuth windows, other apps, OS dialogs, and content rendered by a
+platform view are outside the replay surface. Flutter Web continues to send
+RUM events and traces, and existing browser replay uses its own SDK.
 
 Replay segments go through the shell's existing RUM intake. Open a sampled
 session in OpenObserve and use **Replay** for the visual timeline and

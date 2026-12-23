@@ -36,6 +36,13 @@ if (existsSync(profilePath)) {
       SUNCOAST_GATEWAY_HOST: httpsHostname(gatewayOrigin),
       SUNCOAST_APP_SLUG: appSlug,
     };
+    const metadataPath = new URL("../public/release-metadata.json", import.meta.url);
+    if (existsSync(metadataPath)) {
+      const { version, environment } = JSON.parse(readFileSync(metadataPath, "utf8"));
+      if (environment === channel && typeof version === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(version)) {
+        values.SUNCOAST_BUILD_VERSION = version;
+      }
+    }
     for (const [key, value] of Object.entries(values)) process.stdout.write(`${key}=${value}\n`);
   }
 }

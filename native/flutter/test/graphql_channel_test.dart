@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,82 @@ import 'package:suncoast_flutter_shell/graphql_channel.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 void main() {
+  test(
+    'reconnects after a missing heartbeat without replaying writes',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var connections = 0;
+      var pings = 0;
+      var writes = 0;
+      final wrote = Completer<void>();
+      server.listen((request) async {
+        final connection = ++connections;
+        final socket = await WebSocketTransformer.upgrade(
+          request,
+          protocolSelector: (protocols) => protocols.single,
+        );
+        socket.listen((raw) {
+          final message = jsonDecode(raw as String) as Map;
+          switch (message['type']) {
+            case 'connection_init':
+              socket.add(jsonEncode({'type': 'connection_ack'}));
+            case 'ping':
+              pings++;
+              if (connection > 1) socket.add(jsonEncode({'type': 'pong'}));
+            case 'subscribe':
+              if (message['payload']['query'].toString().startsWith(
+                'mutation',
+              )) {
+                writes++;
+                if (!wrote.isCompleted) wrote.complete();
+                return;
+              }
+              socket.add(
+                jsonEncode({
+                  'type': 'next',
+                  'id': message['id'],
+                  'payload': {
+                    'data': {'connection': connection},
+                  },
+                }),
+              );
+          }
+        });
+      });
+      final channel = GraphqlChannel(
+        Uri(scheme: 'ws', host: server.address.address, port: server.port),
+        'test',
+        heartbeatInterval: const Duration(milliseconds: 70),
+        heartbeatTimeout: const Duration(milliseconds: 70),
+        reconnectDelay: const Duration(milliseconds: 15),
+      );
+      addTearDown(channel.close);
+
+      final interruptedWrite = channel.execute('mutation Save { save }', {});
+      final expectDisconnect = expectLater(
+        interruptedWrite,
+        throwsA(
+          isA<GraphqlFailure>().having(
+            (error) => error.kind,
+            'kind',
+            GraphqlError.connection,
+          ),
+        ),
+      );
+      await wrote.future;
+      await expectDisconnect;
+      expect(pings, greaterThanOrEqualTo(1));
+      final outcomes = await Future.wait([
+        channel.execute('query First { first }', {}),
+        channel.execute('query Second { second }', {}),
+      ]);
+      expect(outcomes.every((outcome) => outcome['connection'] == 2), isTrue);
+      expect(connections, 2);
+      expect(writes, 1);
+    },
+  );
+
   test(
     'parallel operations share one authenticated GraphQL websocket',
     () async {
@@ -122,4 +199,42 @@ void main() {
     );
     expect(redirected, false);
   });
+
+  test(
+    'a rejected credential does not reconnect with the same token',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var connections = 0;
+      server.listen((request) async {
+        connections++;
+        final socket = await WebSocketTransformer.upgrade(
+          request,
+          protocolSelector: (protocols) => protocols.single,
+        );
+        socket.listen((_) => unawaited(socket.close(4401)));
+      });
+      final channel = GraphqlChannel(
+        Uri(scheme: 'ws', host: server.address.address, port: server.port),
+        'test',
+      );
+      addTearDown(channel.close);
+      final sessionError = throwsA(
+        isA<GraphqlFailure>().having(
+          (error) => error.kind,
+          'kind',
+          GraphqlError.session,
+        ),
+      );
+      await expectLater(
+        channel.execute('query Test { test }', {}),
+        sessionError,
+      );
+      await expectLater(
+        channel.execute('query Test { test }', {}),
+        sessionError,
+      );
+      expect(connections, 1);
+    },
+  );
 }

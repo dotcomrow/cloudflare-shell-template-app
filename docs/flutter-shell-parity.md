@@ -4,16 +4,25 @@ The shared Flutter host owns platform integrations for all apps. App screens
 and their business operations belong in their app repositories. Review changes
 to the web and Flutter hosts together when they affect a shared capability.
 
-| Capability | Current Flutter coverage | Work remaining |
+| Web shell capability | Current Flutter coverage | Gap and verification needed |
 | --- | --- | --- |
-| Sign-in and session lifecycle | Shared Google sign-in, verified callback, credential exchange and sign-out | Finish Windows callback, session renewal and cross-platform preferences for sign-in and account management |
-| GraphQL and realtime | Shared socket, queries, mutations, subscriptions and durable operation helpers | Match web reconnect, credential refresh and reconnect reconciliation behavior where the clients differ |
-| Shell startup and navigation | Shared Material theme, mobile navigation, module configuration and Directus images | Match shared splash and transitions, link handling, device accessibility preferences and common navigation features |
-| Network, caching, storage and offline sync | Bounded shell HTTP requests | Add shared network state, namespaced storage, cache policies and offline reconciliation with native implementations |
-| Notifications | Shared backend contracts and native platform reply code | Wire Flutter installation registration, saved routing preferences, push handling and actions on every supported target |
-| Updates and release information | Managed store workflows and Flutter source revision marker on web | Add common version, release history and update cues to the Flutter host |
-| Device, preferences, toasts and events | Shared Flutter theme and basic screen controls | Expose reusable capabilities to every compiled module and implement native or browser adapters where needed |
-| OpenObserve | Configurable Flutter RUM for startup, screen views, GraphQL timing and uncaught Dart errors | Verify stream and dashboard behavior on installed builds. Native crash capture and replay need platform integration and separate verification |
+| `auth` | Google sign-in, verified app callback, shell-held credentials and sign-out | Windows callback, token-free identity snapshot and seamless session renewal. Test session expiry and sign-out on every target. |
+| `cache` | Directus module configuration and images are loaded by the shared host | Shared public and account-scoped caches, TTL, size limits and invalidation. Test tenant isolation and cache invalidation. |
+| `device` | Flutter handles responsive layout and basic platform detection | Shared device capability snapshots and lifecycle events. Check phone dimensions, input, text scaling and reduced motion on web and all native targets. |
+| `events` | No general module event service | Shared typed events with scoped ownership, listener cleanup and stable delivery. Test module removal and account changes. |
+| `graphql` | One authenticated socket for every module, with bounded messages, an acknowledgement deadline, idle heartbeat and reconnect backoff | Credential rotation, target declarations and limits confirmed across modules. Test concurrent requests, a dead socket and expired credentials. |
+| `http` | Bounded, shell-owned JSON reads for bootstrapping | Manifest-declared non-GraphQL targets and scoped credentials where required. Verify origin and redirect restrictions. |
+| `navigation` | Shared drawer, theme overrides, Directus module configuration and images | Deep-link handling, shared startup splash and transitions. Test app links and restoration of the requested screen. |
+| `network` | GraphQL detects stalls and shares a replacement socket | Publish network state through the app shell and reconcile on reconnect and foreground. Test offline, online and resume transitions. |
+| `notifications` | Shared backend contracts and platform reply code | Connect Flutter installation registration, saved device preference, foreground delivery, badge and native actions. Test Favorite and All devices on installed builds. |
+| `operations` | Shared Kafka-backed commands and durable receipts over GraphQL | Restore pending operations on restart and cover supported cancellation. Test a lost acknowledgement without duplicate command execution. |
+| `preferences` | Shared Material theme with system brightness | Shared user and device preferences, controls and persistence. Verify scope, reload and account changes. |
+| `realtime` | Shared GraphQL subscriptions and bounded receipt recovery | Explicit reconnect state, authoritative snapshots before deltas, cancellation on view close, and subscription grants. Test stale revisions and reconnect while data changes. |
+| `storage` | No general module storage adapter | Shared app, release channel, module and account scoping, expiry and logout clearing. Test isolation and interrupted writes. |
+| `sync` | Durable operation result tracking while the client is active | Persist only declared replay-safe operations and reconcile on reconnect and resume. Test ordering and idempotence across app restarts. |
+| `telemetry` | Configurable Flutter RUM for startup, screen views, GraphQL timing and uncaught Dart errors | Verify each platform and version in OpenObserve. Assess structured logs, native crash capture and replay separately. |
+| `toasts` | App-level controls and feedback | Shared, accessible in-app toasts with bounded queues, action handling and cleanup. Test rapid updates and transitions between modules. |
+| `updates` | Store build workflows and Flutter web source revision marker | Show versions and history, and add platform-appropriate update cues and dirty-work protection. Verify actual store update flows. |
 
 Keep public CMS rendering and discovery, service workers, browser cookie
 policies and Web Push in the web host. Provide equivalent app behavior through

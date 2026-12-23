@@ -12,7 +12,7 @@ to the web and Flutter hosts together when they affect a shared capability.
 | `events` | No general module event service | Shared typed events with scoped ownership, listener cleanup and stable delivery. Test module removal and account changes. |
 | `graphql` | One authenticated socket for every module, with bounded messages, an acknowledgement deadline, idle heartbeat and reconnect backoff | Credential rotation, target declarations and limits confirmed across modules. Test concurrent requests, a dead socket and expired credentials. |
 | `http` | Bounded, shell-owned JSON reads for bootstrapping | Manifest-declared non-GraphQL targets and scoped credentials where required. Verify origin and redirect restrictions. |
-| `navigation` | Shared drawer, theme overrides, Directus module configuration and images | Deep-link handling, shared startup splash and transitions. Test app links and restoration of the requested screen. |
+| `navigation` | Shared drawer, theme overrides, Directus module configuration and a startup surface using the existing CMS splash image while restoring the session | Deep-link handling, restoration of the requested screen and module-level readiness after navigation. Test app links and startup on installed builds. |
 | `network` | GraphQL detects stalls and shares a replacement socket | Publish network state through the app shell and reconcile on reconnect and foreground. Test offline, online and resume transitions. |
 | `notifications` | Shared backend contracts and platform reply code | Connect Flutter installation registration, saved device preference, foreground delivery, badge and native actions. Test Favorite and All devices on installed builds. |
 | `operations` | Shared Kafka-backed commands and durable receipts over GraphQL | Restore pending operations on restart and cover supported cancellation. Test a lost acknowledgement without duplicate command execution. |
@@ -23,6 +23,10 @@ to the web and Flutter hosts together when they affect a shared capability.
 | `telemetry` | Configurable Flutter RUM for startup, screen views, GraphQL timing and uncaught Dart errors | Verify each platform and version in OpenObserve. Assess structured logs, native crash capture and replay separately. |
 | `toasts` | App-level controls and feedback | Shared, accessible in-app toasts with bounded queues, action handling and cleanup. Test rapid updates and transitions between modules. |
 | `updates` | Store build workflows and Flutter web source revision marker | Show versions and history, and add platform-appropriate update cues and dirty-work protection. Verify actual store update flows. |
+
+Use the published Directus `images.startup-splash` slot for Flutter startup
+artwork. The host can also use the configured sign-in logo or the web shell's
+CMS splash image. A missing image does not delay sign-in or initial rendering.
 
 Keep public CMS rendering and discovery, service workers, browser cookie
 policies and Web Push in the web host. Provide equivalent app behavior through

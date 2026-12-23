@@ -6,17 +6,20 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'flutter_replay_upload.dart';
+import 'flutter_replay_visual.dart';
 import 'flutter_rum.dart';
 
-/// Records structural snapshots across the shell's Navigator and its overlays.
+/// Records the foreground Flutter view across the shell's Navigator and its overlays.
 class FlutterReplayRecorder extends StatefulWidget {
   const FlutterReplayRecorder({
     super.key,
     required this.rum,
+    this.visualReplayReviewed = false,
     required this.child,
   });
 
   final FlutterRum? rum;
+  final bool visualReplayReviewed;
   final Widget child;
 
   @override
@@ -36,6 +39,7 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
   static const _maxInteractionMarkers = 32;
 
   final _surface = GlobalKey();
+  final _captureBoundary = GlobalKey();
   final _frames = <ReplayFrame>[];
   final _markers = <Offset>[];
   final _queuedSegments = Queue<_ReplayBatch>();
@@ -45,6 +49,8 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
   int _segmentIndex = 0;
   bool _scheduled = false;
   bool _uploading = false;
+  bool _capturing = false;
+  int _configurationGeneration = 0;
   final _clock = Stopwatch()..start();
   final _epoch = DateTime.now().millisecondsSinceEpoch;
 
@@ -61,7 +67,11 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
   @override
   void didUpdateWidget(covariant FlutterReplayRecorder oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.rum == widget.rum) return;
+    if (oldWidget.rum == widget.rum &&
+        oldWidget.visualReplayReviewed == widget.visualReplayReviewed) {
+      return;
+    }
+    _configurationGeneration++;
     _frames.clear();
     _markers.clear();
     _queuedSegments.clear();
@@ -77,6 +87,7 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
       _scheduleCapture();
       return;
     }
+    _configurationGeneration++;
     _timer?.cancel();
     _timer = null;
     _markers.clear();
@@ -84,11 +95,11 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
   }
 
   void _scheduleCapture() {
-    if (_scheduled) return;
+    if (_scheduled || _capturing) return;
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (mounted && _foreground) _capture();
+      if (mounted && _foreground) unawaited(_capture());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -99,7 +110,10 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
     }
   }
 
-  void _capture() {
+  bool get _visualReplay =>
+      widget.visualReplayReviewed && widget.rum?.visualReplayConfigured == true;
+
+  Future<void> _capture() async {
     final rum = widget.rum;
     final surface = _surface.currentContext?.findRenderObject();
     if (rum?.replayEnabled != true ||
@@ -115,12 +129,28 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
       _segmentIndex = 0;
     }
 
-    final frame = _snapshot(
-      surface,
-      _epoch + _clock.elapsedMilliseconds,
-      _markers,
-    );
+    final timestamp = _epoch + _clock.elapsedMilliseconds;
+    final markers = List<Offset>.of(_markers);
     _markers.clear();
+    ReplayFrame? frame;
+    final boundaryContext = _captureBoundary.currentContext;
+    if (_visualReplay && boundaryContext != null) {
+      final generation = _configurationGeneration;
+      _capturing = true;
+      try {
+        frame = await captureVisualReplay(boundaryContext, timestamp, markers);
+      } finally {
+        _capturing = false;
+      }
+      if (!mounted ||
+          !_foreground ||
+          !surface.attached ||
+          generation != _configurationGeneration ||
+          context != rum.replayContext) {
+        return;
+      }
+    }
+    frame ??= _snapshot(surface, timestamp, markers);
     if (frame == null) return;
     _frames.add(frame);
     if (_frames.length >= _framesPerSegment) _queueFrames();
@@ -174,7 +204,9 @@ class _FlutterReplayRecorderState extends State<FlutterReplayRecorder> {
     onPointerPanZoomStart: _interaction,
     onPointerPanZoomUpdate: _interaction,
     onPointerPanZoomEnd: _interaction,
-    child: widget.child,
+    child: widget.visualReplayReviewed
+        ? RepaintBoundary(key: _captureBoundary, child: widget.child)
+        : widget.child,
   );
 }
 

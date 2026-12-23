@@ -66,6 +66,7 @@ final class FlutterRum {
     this._environment,
     this._send,
     this._replayEnabled,
+    this.visualReplayConfigured,
     this._sendReplay,
   );
 
@@ -96,6 +97,7 @@ final class FlutterRum {
       environment as String,
       send ?? _post,
       rum['session_replay'] == true,
+      rum['session_replay_mode'] == 'visual',
       sendReplay ?? sendReplayUpload,
     );
   }
@@ -109,6 +111,7 @@ final class FlutterRum {
   final String _environment;
   final Future<void> Function(Uri, String) _send;
   final bool _replayEnabled;
+  final bool visualReplayConfigured;
   final Future<bool> Function(http.MultipartRequest) _sendReplay;
   bool _hasReplay = false;
   final _pending = Queue<String>();

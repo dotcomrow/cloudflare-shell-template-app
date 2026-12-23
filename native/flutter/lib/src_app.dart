@@ -9,6 +9,7 @@ import 'module_config.dart';
 import 'native_profile.dart';
 import 'native_shell.dart';
 import 'shell_http.dart';
+import 'startup_surface.dart';
 
 typedef CompiledModule = ({
   String label,
@@ -24,11 +25,37 @@ Future<void> runSuncoastApp({
   final startup = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
   final shell = NativeShell(profile);
-  final auth = shell.resumeSignIn().catchError((Object _) => false);
-  final configuration = await readShellJson(
+  final configuration = readShellJson(
     profile.moduleConfiguration,
     timeout: const Duration(seconds: 2),
   ).catchError((Object _) => null);
+  final preparation = _prepareApp(shell, profile, configuration, startup);
+  runApp(
+    SuncoastApp(
+      shell: shell,
+      profile: profile,
+      registeredModules: modules,
+      theme: theme,
+      darkTheme: darkTheme,
+      preparation: preparation,
+      startupImage: configuration.then((cms) {
+        final images = resolveImages(cms, profile.host);
+        final branding = images['startup-splash'] ?? images['sign-in-logo'];
+        return NetworkImage((branding?.url ?? profile.startupImage).toString());
+      }),
+    ),
+  );
+  await preparation;
+}
+
+Future<ShellStartupData> _prepareApp(
+  NativeShell shell,
+  NativeProfile profile,
+  Future<Object?> publishedConfiguration,
+  Stopwatch startup,
+) async {
+  final auth = shell.resumeSignIn().catchError((Object _) => false);
+  final configuration = await publishedConfiguration;
   final rum = FlutterRum.fromConfiguration(profile, configuration);
   if (rum != null) {
     shell.rum = rum;
@@ -43,24 +70,31 @@ Future<void> runSuncoastApp({
       rum.reportError(framework: false);
       return runtimeError?.call(error, stack) ?? false;
     };
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      startup.stop();
-      rum.startup(startup.elapsed);
-    });
   }
-  runApp(
-    SuncoastApp(
-      shell: shell,
-      profile: profile,
-      registeredModules: modules,
-      theme: theme,
-      darkTheme: darkTheme,
-      configuration: configuration,
-      rum: rum,
-      signInLogo: resolveImages(configuration, profile.host)['sign-in-logo'],
-      initiallySignedIn: await auth,
-    ),
+  final signedIn = await auth;
+  return ShellStartupData(
+    configuration: configuration,
+    signedIn: signedIn,
+    rum: rum,
+    onRevealed: () {
+      startup.stop();
+      rum?.startup(startup.elapsed);
+    },
   );
+}
+
+final class ShellStartupData {
+  const ShellStartupData({
+    this.configuration,
+    this.signedIn = false,
+    this.rum,
+    this.onRevealed,
+  });
+
+  final Object? configuration;
+  final bool signedIn;
+  final FlutterRum? rum;
+  final VoidCallback? onRevealed;
 }
 
 class SuncoastApp extends StatelessWidget {
@@ -75,6 +109,8 @@ class SuncoastApp extends StatelessWidget {
     this.theme,
     this.darkTheme,
     this.rum,
+    this.preparation,
+    this.startupImage,
   });
 
   final ShellServices shell;
@@ -86,26 +122,42 @@ class SuncoastApp extends StatelessWidget {
   final ThemeData? theme;
   final ThemeData? darkTheme;
   final FlutterRum? rum;
+  final Future<ShellStartupData>? preparation;
+  final Future<ImageProvider>? startupImage;
 
   @override
   Widget build(BuildContext context) {
-    final compiled = registeredModules;
-    final modules = resolveModules(configuration, {
-      for (final entry in compiled.entries) entry.key: entry.value.label,
-    });
     return MaterialApp(
       title: profile.displayName,
       theme: theme ?? suncoastTheme(brightness: Brightness.light),
       darkTheme: darkTheme ?? suncoastTheme(brightness: Brightness.dark),
-      home: _Home(
-        shell: shell,
-        title: profile.displayName,
-        modules: modules,
-        compiled: compiled,
-        initiallySignedIn: initiallySignedIn,
-        signInLogo: signInLogo,
-        rum: rum,
-      ),
+      home: preparation == null
+          ? _home()
+          : ShellStartupSurface<ShellStartupData>(
+              preparation: preparation!,
+              displayName: profile.displayName,
+              image: startupImage,
+              buildHome: _home,
+              onRevealed: (result) => result?.onRevealed?.call(),
+            ),
+    );
+  }
+
+  Widget _home([ShellStartupData? prepared]) {
+    final cms = prepared?.configuration ?? configuration;
+    final compiled = registeredModules;
+    final modules = resolveModules(cms, {
+      for (final entry in compiled.entries) entry.key: entry.value.label,
+    });
+    return _Home(
+      shell: shell,
+      title: profile.displayName,
+      modules: modules,
+      compiled: compiled,
+      initiallySignedIn: prepared?.signedIn ?? initiallySignedIn,
+      signInLogo:
+          signInLogo ?? resolveImages(cms, profile.host)['sign-in-logo'],
+      rum: prepared?.rum ?? rum,
     );
   }
 }

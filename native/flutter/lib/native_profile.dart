@@ -20,6 +20,10 @@ final class NativeProfile {
   Uri get graphql => Uri(scheme: 'wss', host: host, path: '/graphql');
   Uri get moduleConfiguration =>
       Uri.https(host, '/.well-known/suncoast-modules.json');
+  Uri get startupImage => Uri.https(host, '/api/cms/splash-image', {
+    'width': '768',
+    'height': '768',
+  });
   Uri get exchange => Uri.https(gatewayHost, '/v1/auth/exchange');
 
   static String newState() {

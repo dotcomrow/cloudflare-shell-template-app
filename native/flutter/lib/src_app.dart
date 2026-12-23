@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
+import 'device_services.dart';
 import 'flutter_rum.dart';
 import 'module_config.dart';
 import 'native_profile.dart';
@@ -127,19 +128,21 @@ class SuncoastApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: profile.displayName,
-      theme: theme ?? suncoastTheme(brightness: Brightness.light),
-      darkTheme: darkTheme ?? suncoastTheme(brightness: Brightness.dark),
-      home: preparation == null
-          ? _home()
-          : ShellStartupSurface<ShellStartupData>(
-              preparation: preparation!,
-              displayName: profile.displayName,
-              image: startupImage,
-              buildHome: _home,
-              onRevealed: (result) => result?.onRevealed?.call(),
-            ),
+    return DeviceServicesHost(
+      child: MaterialApp(
+        title: profile.displayName,
+        theme: theme ?? suncoastTheme(brightness: Brightness.light),
+        darkTheme: darkTheme ?? suncoastTheme(brightness: Brightness.dark),
+        home: preparation == null
+            ? _home()
+            : ShellStartupSurface<ShellStartupData>(
+                preparation: preparation!,
+                displayName: profile.displayName,
+                image: startupImage,
+                buildHome: _home,
+                onRevealed: (result) => result?.onRevealed?.call(),
+              ),
+      ),
     );
   }
 

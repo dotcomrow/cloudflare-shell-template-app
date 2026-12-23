@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'flutter_replay_upload.dart';
 import 'native_profile.dart';
 
 /// The same identity fields used by the web RUM SDK.
@@ -59,12 +60,20 @@ final class FlutterRumUser {
 
 /// Sends privacy-bounded Flutter events through the app's existing RUM intake.
 final class FlutterRum {
-  FlutterRum._(this._profile, this._appId, this._environment, this._send);
+  FlutterRum._(
+    this._profile,
+    this._appId,
+    this._environment,
+    this._send,
+    this._replayEnabled,
+    this._sendReplay,
+  );
 
   static FlutterRum? fromConfiguration(
     NativeProfile profile,
     Object? configuration, {
     Future<void> Function(Uri endpoint, String body)? send,
+    Future<bool> Function(http.MultipartRequest request)? sendReplay,
   }) {
     if (configuration is! Map || configuration['version'] != 1) return null;
     final rum = configuration['rum'];
@@ -81,7 +90,14 @@ final class FlutterRum {
         Random().nextInt(100) >= rate) {
       return null;
     }
-    return FlutterRum._(profile, appId, environment as String, send ?? _post);
+    return FlutterRum._(
+      profile,
+      appId,
+      environment as String,
+      send ?? _post,
+      rum['session_replay'] == true,
+      sendReplay ?? sendReplayUpload,
+    );
   }
 
   static final _screenPattern = RegExp(r'^[a-z][a-z0-9.-]{0,63}$');
@@ -92,6 +108,9 @@ final class FlutterRum {
   final String _appId;
   final String _environment;
   final Future<void> Function(Uri, String) _send;
+  final bool _replayEnabled;
+  final Future<bool> Function(http.MultipartRequest) _sendReplay;
+  bool _hasReplay = false;
   final _pending = Queue<String>();
   var _sessionId = _identifier();
   String get sessionId => _sessionId;
@@ -122,6 +141,7 @@ final class FlutterRum {
 
   void setUser(FlutterRumUser? user) {
     if (_user != null && _user?.id != user?.id) {
+      _hasReplay = false;
       _sessionId = _identifier();
       _viewId = _identifier();
       _screen = null;
@@ -144,6 +164,63 @@ final class FlutterRum {
         'long_task': {'count': 0},
       },
     });
+  }
+
+  String get _platform => kIsWeb ? 'web' : defaultTargetPlatform.name;
+
+  String get _source => kIsWeb
+      ? 'browser'
+      : switch (defaultTargetPlatform) {
+          TargetPlatform.android => 'android',
+          TargetPlatform.iOS => 'ios',
+          _ => 'flutter',
+        };
+
+  bool get replayEnabled =>
+      _replayEnabled &&
+      !kIsWeb &&
+      const {
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }.contains(defaultTargetPlatform);
+
+  ReplayContext get replayContext => (sessionId: sessionId, viewId: _viewId);
+
+  Future<bool> sendReplay(
+    ReplayContext context,
+    int segmentIndex,
+    List<ReplayFrame> frames,
+  ) async {
+    if (!replayEnabled || context.sessionId != sessionId || frames.isEmpty) {
+      return false;
+    }
+    try {
+      final endpoint = Uri.https(_profile.host, '/api/log/events/v1/rum', {
+        'o2forward': '/rum/v1/default/replay',
+        'o2source': _source,
+        'o2-evp-origin': 'suncoast-flutter',
+      });
+      final request = await buildReplayUpload(
+        endpoint: endpoint,
+        applicationId: _appId,
+        source: _source,
+        context: context,
+        segmentIndex: segmentIndex,
+        frames: frames,
+      );
+      if (context.sessionId != sessionId || !await _sendReplay(request)) {
+        return false;
+      }
+      if (context.sessionId == sessionId && !_hasReplay) {
+        _hasReplay = true;
+        _action('session_replay_recorded', Duration.zero, true);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void startup(Duration elapsed) => _action('app_start', elapsed, true);
@@ -212,27 +289,21 @@ final class FlutterRum {
     }
     if (_count >= _eventsPerMinute || _pending.length >= _maxPending) return;
     _count++;
-    final platform = kIsWeb ? 'web' : defaultTargetPlatform.name;
-    final source = switch (platform) {
-      'android' || 'ios' => platform,
-      'web' => 'browser',
-      _ => 'flutter',
-    };
     _pending.add(
       jsonEncode({
         'date': DateTime.now().millisecondsSinceEpoch,
         'type': type,
         'service': _profile.appSlug,
         'env': _environment,
-        'source': source,
+        'source': _source,
         if (_build.isNotEmpty) 'version': _build,
         'application': {'id': _appId},
         if (_user case final user?) 'usr': user.fields,
-        'session': {'id': sessionId, 'type': 'user', 'has_replay': false},
+        'session': {'id': sessionId, 'type': 'user', 'has_replay': _hasReplay},
         'view': _view,
         'context': {
           'client': 'flutter',
-          'client_platform': platform,
+          'client_platform': _platform,
           ...context,
         },
         '_dd': {'format_version': 2, if (type == 'view') 'document_version': 1},

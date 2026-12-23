@@ -6,6 +6,7 @@ import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
 import 'device_services.dart';
+import 'flutter_replay_recorder.dart';
 import 'flutter_rum.dart';
 import 'module_config.dart';
 import 'native_profile.dart';
@@ -140,6 +141,16 @@ class SuncoastApp extends StatelessWidget {
         title: profile.displayName,
         theme: theme ?? suncoastTheme(brightness: Brightness.light),
         darkTheme: darkTheme ?? suncoastTheme(brightness: Brightness.dark),
+        builder: (context, child) {
+          final app = child ?? const SizedBox.shrink();
+          return FutureBuilder<ShellStartupData>(
+            future: preparation,
+            builder: (context, snapshot) => FlutterReplayRecorder(
+              rum: snapshot.data?.rum ?? rum,
+              child: app,
+            ),
+          );
+        },
         home: preparation == null
             ? _home()
             : ShellStartupSurface<ShellStartupData>(

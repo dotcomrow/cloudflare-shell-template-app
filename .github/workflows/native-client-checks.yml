@@ -69,6 +69,12 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: ./.github/actions/setup-native-flutter
+      - name: Exercise replay on the native desktop test engine
+        if: matrix.platform == 'macos' || matrix.platform == 'windows'
+        working-directory: native/flutter
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub test/flutter_replay_test.dart
       - name: Compile a generic shell consumer
         shell: bash
         env:

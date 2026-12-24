@@ -64,7 +64,8 @@ def resolve_profile(token, bundle, certificate, validate_profile):
     bundle_id = resource_id(bundles[0], "bundleIds")
 
     def existing_profile():
-        for item in api_list(token, f"/v1/bundleIds/{bundle_id}/profiles"):
+        fields = {"fields[profiles]": "profileType,profileState,profileContent"}
+        for item in api_list(token, f"/v1/bundleIds/{bundle_id}/profiles", fields):
             attrs = item.get("attributes", {})
             if attrs.get("profileType") != PROFILE_TYPE or attrs.get("profileState") != "ACTIVE":
                 continue
@@ -77,8 +78,12 @@ def resolve_profile(token, bundle, certificate, validate_profile):
     if existing is not None:
         return existing
 
+    distribution_filters = {
+        "filter[certificateType]": "DISTRIBUTION,IOS_DISTRIBUTION",
+        "fields[certificates]": "certificateContent",
+    }
     certificates = [
-        item for item in api_list(token, "/v1/certificates", {"filter[certificateType]": "DISTRIBUTION,IOS_DISTRIBUTION"})
+        item for item in api_list(token, "/v1/certificates", distribution_filters)
         if b64decode(item.get("attributes", {}).get("certificateContent", ""), validate=True) == certificate
     ]
     if len(certificates) != 1:

@@ -177,6 +177,11 @@ signed GitHub artifact. The upload checks the App Store Connect record and the s
 `webcredentials` association before signing. Assign the uploaded build to an
 internal group in TestFlight to make it available to testers.
 
+Both TestFlight workflows generate notes from the reviewed source and confirm
+that App Store Connect returns the saved What to Test text for the exact build.
+If a run fails after upload, use the version and build number in the error to
+find the existing build in App Store Connect.
+
 1. Sign in to [Apple Developer](https://developer.apple.com/account/) and
    [App Store Connect](https://appstoreconnect.apple.com/). Confirm the
    membership is active and accept any agreement Apple presents.

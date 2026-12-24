@@ -16,10 +16,18 @@ class AppleApiError(ValueError):
         self.status = status
         location = f" during {operation}" if operation else ""
         reason = f" ({', '.join(codes)})" if codes else ""
-        super().__init__(f"App Store Connect provisioning API returned HTTP {status}{location}{reason}.")
+        super().__init__(f"App Store Connect API returned HTTP {status}{location}{reason}.")
+
+
+class AppleConnectionError(ValueError):
+    pass
+
 
 def apple_error_operation(path, method):
-    permitted = {"bundleIds", "bundleIdCapabilities", "app", "apps", "profiles", "certificates", "builds"}
+    permitted = {
+        "bundleIds", "bundleIdCapabilities", "app", "apps", "profiles", "certificates", "builds",
+        "betaBuildLocalizations",
+    }
     resource = next((part for part in reversed(path.split("/")) if part in permitted), "resource")
     return f"{method} {resource}"
 
@@ -53,7 +61,8 @@ def api_request(token, url, data=None, *, method=None):
         operation = apple_error_operation(parsed.path, request.get_method())
         raise AppleApiError(error.code, operation, apple_error_codes(error)) from None
     except (URLError, TimeoutError):
-        raise ValueError("Could not connect to the App Store Connect provisioning API.") from None
+        operation = apple_error_operation(parsed.path, request.get_method())
+        raise AppleConnectionError(f"Could not connect to the App Store Connect API during {operation}.") from None
 
 
 def api_list(token, path, filters=None, *, limit=100):

@@ -399,6 +399,8 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
     flutter = target.get("client") == "flutter"
     if internal_testing and (not upload or not flutter):
         raise ValueError("Internal TestFlight upload requires a Flutter iOS app")
+    if internal_testing and (not isinstance(notes, str) or not notes.strip()):
+        raise ValueError("Internal TestFlight upload requires generated release notes")
     project = root_path(ROOT, target["project"])
     scheme = configured(target["scheme"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}"), "Xcode scheme")
     bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
@@ -480,7 +482,7 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
                 except subprocess.CalledProcessError as error:
                     raise ValueError(f"Xcode iOS export or upload failed with exit code {error.returncode}.") from None
                 destination = "internal TestFlight" if internal_testing else "App Store Connect"
-                print(f"Uploaded {bundle_id} for iOS to {destination}.")
+                print(f"Uploaded {bundle_id} for iOS to {destination}.", flush=True)
             else:
                 print(f"Verified signed iOS archive for {bundle_id}.")
         if upload and notes:
@@ -489,14 +491,22 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
                             str(private_key), key_id, issuer], capture_output=True, text=True).stdout.strip()
 
             versions = dict(setting.split("=", 1) for setting in settings)
+            version = versions["MARKETING_VERSION"]
+            build_number = versions["CURRENT_PROJECT_VERSION"]
             try:
                 if internal_testing:
-                    save_testflight_notes(make_token, bundle_id, versions["MARKETING_VERSION"],
-                                          versions["CURRENT_PROJECT_VERSION"], notes)
+                    save_testflight_notes(make_token, bundle_id, version, build_number, notes)
                 else:
-                    save_app_store_notes(make_token(), bundle_id, "ios", versions["MARKETING_VERSION"], notes)
-                print("Saved the generated Apple release notes.")
-            except (ValueError, OSError, KeyError, subprocess.SubprocessError):
+                    save_app_store_notes(make_token(), bundle_id, "ios", version, notes)
+                print(f"Saved the generated Apple release notes for {version} ({build_number}).")
+            except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
+                if internal_testing:
+                    # Never emit subprocess output, HTTP response bodies, or credentials.
+                    reason = str(error) if isinstance(error, ValueError) else type(error).__name__
+                    raise ValueError(
+                        f"TestFlight build {version} ({build_number}) was uploaded for {bundle_id}. "
+                        f"Saving its release notes failed. {reason}"
+                    ) from None
                 print("::warning::The Apple build uploaded, but its release notes could not be saved. Check the exact build in App Store Connect.")
     else:
         build(["CODE_SIGNING_ALLOWED=NO"])

@@ -217,6 +217,27 @@ internal group in TestFlight to make it available to testers.
    customer release are explicit steps in App Store Connect.
    [App Store Connect workflow](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-workflow/).
 
+### Apple export compliance
+
+Managed apps use only exempt encryption. Review encryption in the app and
+its dependencies before recording the declaration in each Apple store
+profile. For a Flutter iOS app, add this field to its `ios` target.
+
+```json
+{
+  "export_compliance": {
+    "info_plist": "Runner/Info.plist",
+    "uses_non_exempt_encryption": false
+  }
+}
+```
+
+For other targets, use their Info.plist path relative to the Xcode project
+or workspace folder. The shared build writes `ITSAppUsesNonExemptEncryption`
+before signing and verifies it in the archive before upload.
+App Store Connect uses that declaration for the new build.
+[Apple export compliance documentation](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
+
 ## Vault values
 
 Each Vault entry is under `secret/data/` and has a single `value` field. For Android and iOS,

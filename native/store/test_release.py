@@ -297,6 +297,7 @@ class ReleaseTests(unittest.TestCase):
                     self.assertTrue(options["capture_output"])
                     export_options = plistlib.loads((scratch / "ExportOptions.plist").read_bytes())
                     self.assertTrue(export_options["testFlightInternalTestingOnly"])
+                return None
 
             with (
                 patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ATTEMPT": "1"}),

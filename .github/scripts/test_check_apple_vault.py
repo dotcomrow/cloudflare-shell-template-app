@@ -91,5 +91,60 @@ class VaultAccessTests(unittest.TestCase):
             self.check_access(response)
 
 
+class PreviewTestFlightTests(unittest.TestCase):
+    args = [
+        "check_apple_vault.py", "--release-channel", "preview",
+        "--app", "internal", "--mode", "testflight",
+    ]
+    profile = {
+        "client": "flutter",
+        "bundle_id": "systems.suncoast.internal.preview",
+        "app_host": "internal-preview.suncoast.systems",
+        "gateway_app_slug": "internal-preview",
+    }
+
+    def test_upload_uses_preview_signing_and_internal_testing(self):
+        signing_inputs = dict.fromkeys(check.signing_paths("preview"), b"preview-signing-fixture")
+        with patch("sys.argv", self.args), patch.dict(check.os.environ, clear=True), \
+                patch.object(check, "install_tbot"), patch.object(check, "verify_proxy"), \
+                patch.object(check, "load_profile", return_value=self.profile) as profile, \
+                patch.object(check, "require_reviewed_revision"), \
+                patch.object(check, "vault_tunnel", return_value=contextlib.nullcontext()) as tunnel, \
+                patch.object(check, "verify_vault_reads", return_value=signing_inputs) as vault, \
+                patch.object(check, "generate_notes", return_value=["reviewed notes"]) as notes, \
+                patch.object(check, "ios") as release:
+            check.main()
+
+        profile.assert_called_once_with("internal", "preview", "ios")
+        self.assertEqual(tunnel.call_args.args[-1], "preview")
+        vault.assert_called_once_with("preview", self.profile["bundle_id"])
+        notes.assert_called_once_with(check.ROOT, "internal", "preview", "ios", self.profile)
+        self.assertEqual(release.call_args.args[:4], (self.profile, "native-store-preview", True, None))
+        self.assertTrue(release.call_args.kwargs["internal_testing"])
+        self.assertEqual(release.call_args.kwargs["notes"], ["reviewed notes"])
+        self.assertEqual(
+            release.call_args.kwargs["read_secret"]("native-store-preview", "apple-team-id"),
+            b"preview-signing-fixture",
+        )
+        with self.assertRaises(KeyError):
+            release.call_args.kwargs["read_secret"]("native-store-production", "apple-team-id")
+
+    def test_preview_upload_rejects_production_sign_in_target(self):
+        for overrides in (
+            {"bundle_id": "systems.suncoast.internal"},
+            {"app_host": "internal.suncoast.systems"},
+            {"gateway_app_slug": "internal"},
+        ):
+            with self.subTest(overrides=overrides):
+                with patch("sys.argv", self.args), patch.dict(check.os.environ, clear=True), \
+                        patch.object(check, "install_tbot"), patch.object(check, "verify_proxy"), \
+                        patch.object(check, "load_profile", return_value=self.profile | overrides), \
+                        patch.object(check, "require_reviewed_revision"), \
+                        patch.object(check, "vault_tunnel") as tunnel, \
+                        self.assertRaisesRegex(SystemExit, "(?:preview Flutter app|Preview hostname)"):
+                    check.main()
+                tunnel.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

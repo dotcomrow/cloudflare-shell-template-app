@@ -222,10 +222,10 @@ def main():
     parser.add_argument("--app", default="internal", help="Managed app profile to identify in the signing report.")
     parser.add_argument("--mode", choices=("check", "prepare", "sign", "testflight"), default="check")
     args = parser.parse_args()
-    if args.mode != "check" and (args.connection_only or args.release_channel != "production"):
-        parser.error("This workflow can prepare or sign apps only with production credentials.")
+    if args.mode != "check" and args.connection_only:
+        parser.error("--connection-only requires check mode.")
     if args.mode in ("sign", "testflight") and args.app != "internal":
-        parser.error("Signed builds through this workflow are limited to Internal production.")
+        parser.error("Signed builds through this workflow are limited to Internal.")
     read_token = os.environ.pop("SHELL_RELEASE_READ_TOKEN", None)
     os.umask(0o077)
     try:
@@ -238,10 +238,16 @@ def main():
                 bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
                 if args.mode != "check":
                     require_reviewed_revision(read_token)
-                if args.mode in ("sign", "testflight") and (
-                    target.get("client") != "flutter" or bundle_id != "systems.suncoast.internal"
-                ):
-                    raise VerificationError("Select the production Flutter app for Internal.")
+                if args.mode in ("sign", "testflight"):
+                    preview = args.release_channel == "preview"
+                    expected_bundle = "systems.suncoast.internal.preview" if preview else "systems.suncoast.internal"
+                    if target.get("client") != "flutter" or bundle_id != expected_bundle:
+                        raise VerificationError(f"Select the {args.release_channel} Flutter app for Internal.")
+                    if preview and (
+                        target.get("app_host") != "internal-preview.suncoast.systems"
+                        or target.get("gateway_app_slug") != "internal-preview"
+                    ):
+                        raise VerificationError("Select the Preview hostname and sign-in app for Internal.")
                 with vault_tunnel(tbot, Path(directory), args.release_channel):
                     signing_inputs = verify_vault_reads(args.release_channel, bundle_id)
                 # Only the Vault access step needs the GitHub identity endpoint.
@@ -258,7 +264,7 @@ def main():
                     scratch = Path(directory) / "signing"
                     scratch.mkdir()
                     upload = args.mode == "testflight"
-                    ios(target, "native-store-production", upload, None, scratch,
+                    ios(target, f"native-store-{args.release_channel}", upload, None, scratch,
                         sign=True, internal_testing=upload,
                         read_secret=read_secret,
                         verify_revision=lambda: require_reviewed_revision(read_token),

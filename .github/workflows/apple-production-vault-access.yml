@@ -9,9 +9,9 @@ on:
         required: true
         default: internal
       mode:
-        description: Check signing access, sign an archive, or upload to internal TestFlight
+        description: Verify access, prepare a bundle ID, sign an archive, or upload to internal TestFlight
         type: choice
-        options: [check, sign, testflight]
+        options: [check, prepare, sign, testflight]
         default: check
 
 permissions:
@@ -45,7 +45,7 @@ jobs:
           SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
         run: node scripts/prepare-native-app.mjs "$APP"
       - name: Set up the reviewed Flutter SDK
-        if: inputs.mode != 'check' && inputs.app == 'internal'
+        if: (inputs.mode == 'sign' || inputs.mode == 'testflight') && inputs.app == 'internal'
         uses: ./.github/actions/setup-native-flutter
       - name: Verify signing access or release Internal iOS
         id: release
@@ -56,7 +56,7 @@ jobs:
           FLUTTER_SUPPRESS_ANALYTICS: "true"
         run: python3 .github/scripts/check_apple_vault.py --release-channel production --app "$APP" --mode "$MODE"
       - name: Retain the signed archive
-        if: inputs.mode != 'check'
+        if: inputs.mode == 'sign' || inputs.mode == 'testflight'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: apple-ios-internal-production

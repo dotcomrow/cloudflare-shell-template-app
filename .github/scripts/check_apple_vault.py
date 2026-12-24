@@ -19,6 +19,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "native/store"))
 from release import PRODUCT_ID, configured, ios, load_profile, require_reviewed_revision
+from setup_app import prepare_apple
 
 PROXY = "teleport.app.suncoast.systems"
 TELEPORT_VERSION = "18.7.6"
@@ -218,11 +219,12 @@ def main():
     parser.add_argument("--connection-only", action="store_true", help="Check the Mac client and proxy with no identity.")
     parser.add_argument("--release-channel", choices=("preview", "production"), default="preview")
     parser.add_argument("--app", default="internal", help="Managed app profile to identify in the signing report.")
-    parser.add_argument("--mode", choices=("check", "sign", "testflight"), default="check")
+    parser.add_argument("--mode", choices=("check", "prepare", "sign", "testflight"), default="check")
     args = parser.parse_args()
-    if args.mode != "check" and (args.connection_only or args.app != "internal"
-                                 or args.release_channel != "production"):
-        parser.error("Signed builds through this runner are limited to Internal production.")
+    if args.mode != "check" and (args.connection_only or args.release_channel != "production"):
+        parser.error("This workflow can prepare or sign apps only with production credentials.")
+    if args.mode in ("sign", "testflight") and args.app != "internal":
+        parser.error("Signed builds through this workflow are limited to Internal production.")
     read_token = os.environ.pop("SHELL_RELEASE_READ_TOKEN", None)
     os.umask(0o077)
     try:
@@ -234,12 +236,20 @@ def main():
                 target = load_profile(args.app, args.release_channel, "ios")
                 bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
                 if args.mode != "check":
-                    if target.get("client") != "flutter" or bundle_id != "systems.suncoast.internal":
-                        raise VerificationError("Select the production Flutter app for Internal.")
                     require_reviewed_revision(read_token)
+                if args.mode in ("sign", "testflight") and (
+                    target.get("client") != "flutter" or bundle_id != "systems.suncoast.internal"
+                ):
+                    raise VerificationError("Select the production Flutter app for Internal.")
                 with vault_tunnel(tbot, Path(directory), args.release_channel):
                     signing_inputs = verify_vault_reads(args.release_channel, bundle_id)
-                if args.mode != "check":
+                def read_secret(prefix, suffix):
+                    return signing_inputs[f"secret/data/{prefix}-{suffix}"]
+
+                if args.mode == "prepare":
+                    settings = prepare_apple(args.app, args.release_channel, read_secret)
+                    print(json.dumps(settings, indent=2))
+                if args.mode in ("sign", "testflight"):
                     scratch = Path(directory) / "signing"
                     scratch.mkdir()
                     output = scratch / "artifacts"
@@ -247,7 +257,7 @@ def main():
                     upload = args.mode == "testflight"
                     ios(target, "native-store-production", upload, output, scratch,
                         sign=True, internal_testing=upload,
-                        read_secret=lambda prefix, suffix: signing_inputs[f"secret/data/{prefix}-{suffix}"],
+                        read_secret=read_secret,
                         verify_revision=lambda: require_reviewed_revision(read_token))
                     artifacts = Path(os.environ["RUNNER_TEMP"]) / "suncoast-ios-artifacts"
                     artifacts.mkdir(exist_ok=False)

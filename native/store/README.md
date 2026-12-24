@@ -124,12 +124,24 @@ gateway for sign-in, then resume through the shell callback.
 | `www` | `systems.suncoast.www.preview` | `systems.suncoast.www` |
 | `research` (Signal) | `systems.suncoast.signal.preview` | `systems.suncoast.signal` |
 
+Run `python3 native/store/setup_app.py APP CHANNEL ios` or
+`python3 native/store/setup_app.py APP CHANNEL android` after staging the
+managed app source to generate the console setup fields from its release
+profile. Android profiles can include `play_signing_sha256_fingerprints`
+with the public Play **app signing** fingerprints to generate the matching
+Directus Asset Links payload. Enter the first app record and register the
+first bundle in Play Console, then use the shared release workflow for updates.
+Store declarations and agreements are handled in each provider's console.
+
 Repeat these steps for each app and channel that will ship.
 
 For the Internal production Flutter app, use **Apple production signing Vault
 access** on `prod`. The default `check` verifies access to the six shared Vault
-values. Use `sign` to verify a signed archive, or `testflight` to upload it for
-internal testers. The upload checks the App Store Connect record and the site's
+values. Use `prepare` with a reviewed managed app to register its Apple bundle
+identifier and Associated Domains, and to print its App Store Connect fields
+and Directus sign-in mapping. The operator still creates the initial app
+record in App Store Connect. Use `sign` to verify a signed Internal archive, or
+`testflight` to upload it for internal testers. The upload checks the App Store Connect record and the site's
 `webcredentials` association before signing. Assign the uploaded build to an
 internal group in TestFlight to make it available to testers.
 

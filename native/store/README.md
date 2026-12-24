@@ -135,10 +135,11 @@ Internal Preview and use internal TestFlight testing for the first build.
    unique SKU such as the bundle ID. [Add a new app](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/).
 4. Use the environment's shared Apple Distribution certificate. For the
    first app in that environment, export the certificate and private key as
-   a password-protected PKCS#12 file. For every App ID, create its own
-   **App Store Connect** provisioning profile using that certificate. [Create the provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/).
+   a password-protected PKCS#12 file. The workflow retrieves the App Store Connect
+   provisioning profile from Apple and creates it when the registered App ID has
+   no valid profile for the shared certificate. [Apple profile API](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-profiles).
 5. For the first app in each environment, create a team App Store Connect
-   API key with the Developer role for binary uploads. Record its Key ID
+   API key with the Admin role for profile creation and binary uploads. Record its Key ID
    and Issuer ID and save the `.p8` file. Reuse that environment's key for
    subsequent apps. Team keys apply across apps in the team. [App Store Connect API setup](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/).
 6. Store the values in Vault using the names below. Register a Mac runner
@@ -184,14 +185,12 @@ environment. Store preview and production values separately.
 | `-apple-connect-private-key` | Contents of the App Store Connect `.p8` API key |
 | `-apple-distribution-p12` | Base64 PKCS#12 distribution certificate and private key |
 | `-apple-distribution-password` | Distribution PKCS#12 export password |
-| `-apple-provisioning-profile-<bundle-id>` | Base64 App Store Connect `.mobileprovision` file for that exact iOS bundle ID |
 
 For example, Internal Preview uses
 `secret/data/native-store-preview-play-upload-keystore` and
-`secret/data/native-store-preview-apple-distribution-p12`. The iOS profile is
-`secret/data/native-store-preview-apple-provisioning-profile-systems.suncoast.internal.preview`.
-Each App Store provisioning profile must select its own explicit App ID and
-the shared distribution certificate for that environment. App Store Connect
+`secret/data/native-store-preview-apple-distribution-p12`. App Store Connect supplies
+the profile for the exact App ID and shared distribution certificate for that environment.
+App Store Connect
 team API keys are scoped by role across the account. GitHub and Vault separate
 the preview and production credentials used by the release process.
 

@@ -12,12 +12,12 @@ class VaultAccessTests(unittest.TestCase):
 
     @property
     def paths(self):
-        return check.signing_paths(self.channel, self.bundle_id)
+        return check.signing_paths(self.channel)
 
     @property
     def denied(self):
         other_channel = "production" if self.channel == "preview" else "preview"
-        return (*check.signing_paths(other_channel, self.bundle_id), "secret/metadata")
+        return (*check.signing_paths(other_channel), "secret/metadata")
 
     def response(self, url, headers=None, data=None):
         if url.endswith("/login"):
@@ -50,13 +50,13 @@ class VaultAccessTests(unittest.TestCase):
                 self.assertNotIn("fixture-github-jwt", output.getvalue())
         return output.getvalue(), requests.call_args_list
 
-    def test_all_seven_reads_and_no_value_in_the_log(self):
+    def test_all_six_reads_and_no_value_in_the_log(self):
         output, calls = self.check_access(self.response)
-        self.assertIn("Verified all seven", output)
+        self.assertIn("Verified all six", output)
         reads = [call.args[0] for call in calls if "/secret/data/" in call.args[0]]
         self.assertEqual(reads, [f"{check.VAULT}/{path}" for path in self.paths])
 
-    def test_production_reads_seven_production_paths_and_denies_preview(self):
+    def test_production_reads_six_production_paths_and_denies_preview(self):
         self.channel = "production"
         self.bundle_id = "systems.suncoast.internal"
         output, calls = self.check_access(self.response)
@@ -66,11 +66,9 @@ class VaultAccessTests(unittest.TestCase):
         self.assertEqual(reads, [f"{check.VAULT}/{path}" for path in self.paths])
         self.assertTrue(all("native-store-production-apple-" in path for path in reads))
 
-    def test_apps_share_signing_keys_and_use_their_own_provisioning_profile(self):
-        internal = check.signing_paths("preview", self.bundle_id)
-        research = check.signing_paths("preview", "systems.suncoast.research.preview")
-        self.assertEqual(internal[:-1], research[:-1])
-        self.assertNotEqual(internal[-1], research[-1])
+    def test_signing_paths_are_shared_by_every_app_in_the_channel(self):
+        self.assertEqual(len(self.paths), 6)
+        self.assertTrue(all("provisioning-profile" not in path for path in self.paths))
 
     def test_missing_secret_reports_only_the_path_and_status(self):
         def response(url, headers=None, data=None):

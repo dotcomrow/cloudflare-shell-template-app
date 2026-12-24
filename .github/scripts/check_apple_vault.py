@@ -47,10 +47,9 @@ class NoRedirect(HTTPRedirectHandler):
 OPENER = build_opener(ProxyHandler({}), NoRedirect())
 
 
-def signing_paths(channel, bundle_id):
+def signing_paths(channel):
     prefix = f"secret/data/native-store-{channel}-apple"
-    return (*(f"{prefix}-{suffix}" for suffix in SIGNING_SUFFIXES),
-            f"{prefix}-provisioning-profile-{bundle_id}")
+    return tuple(f"{prefix}-{suffix}" for suffix in SIGNING_SUFFIXES)
 
 
 def json_request(url, headers=None, data=None):
@@ -168,9 +167,9 @@ def github_identity(audience):
 
 
 def verify_vault_reads(channel, bundle_id):
-    paths = signing_paths(channel, bundle_id)
+    paths = signing_paths(channel)
     other_channel = "production" if channel == "preview" else "preview"
-    denied = (*signing_paths(other_channel, bundle_id), "secret/metadata")
+    denied = (*signing_paths(other_channel), "secret/metadata")
     try:
         auth = json_request(f"{VAULT}/auth/jwt-github-apple-releases/login",
                             data={
@@ -189,7 +188,7 @@ def verify_vault_reads(channel, bundle_id):
                                 {"paths": [*paths, *denied]})
         access = response.get("data", response)
         if any(access.get(path) != ["read"] for path in paths):
-            raise VerificationError("The Vault role did not grant exactly read access to all seven signing paths.")
+            raise VerificationError("The Vault role did not grant exactly read access to all six signing paths.")
         if any(access.get(path) != ["deny"] for path in denied):
             raise VerificationError("The Vault role granted access outside the requested signing channel.")
 
@@ -203,7 +202,7 @@ def verify_vault_reads(channel, bundle_id):
                 failures.append(f"{path.rsplit('/', 1)[-1]} ({error})")
         if failures:
             raise VerificationError("Signing inputs could not be read: " + ", ".join(failures))
-        print(f"Verified all seven {channel} signing inputs for {bundle_id}. {other_channel.capitalize()} and metadata access denied.")
+        print(f"Verified all six {channel} signing inputs for {bundle_id}. {other_channel.capitalize()} and metadata access denied.")
     finally:
         try:
             json_request(f"{VAULT}/auth/token/revoke-self", credentials, {})
@@ -215,7 +214,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--connection-only", action="store_true", help="Check the Mac client and proxy with no identity.")
     parser.add_argument("--release-channel", choices=("preview", "production"), default="preview")
-    parser.add_argument("--app", default="internal", help="Managed app profile whose iOS provisioning profile is checked.")
+    parser.add_argument("--app", default="internal", help="Managed app profile to identify in the signing report.")
     args = parser.parse_args()
     os.umask(0o077)
     try:

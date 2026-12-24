@@ -1,0 +1,114 @@
+"""Resolve an Apple-hosted App Store profile for a pinned bundle and signing certificate."""
+
+import json
+import re
+from base64 import b64decode
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+API = "https://api.appstoreconnect.apple.com"
+PROFILE_TYPE = "IOS_APP_STORE"
+
+
+class AppleApiError(ValueError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f"App Store Connect provisioning API returned HTTP {status}.")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def api_request(token, url, data=None):
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.netloc != "api.appstoreconnect.apple.com" or not parsed.path.startswith("/v1/"):
+        raise ValueError("Unexpected App Store Connect API URL")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request(url, headers=headers, data=json.dumps(data).encode() if data is not None else None)
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=20) as response:
+            return json.load(response)
+    except HTTPError as error:
+        raise AppleApiError(error.code) from None
+    except (URLError, TimeoutError):
+        raise ValueError("Could not connect to the App Store Connect provisioning API.") from None
+
+
+def api_list(token, path, filters=None):
+    url = f"{API}{path}?{urlencode({'limit': 100, **(filters or {})})}"
+    while url:
+        result = api_request(token, url)
+        yield from result["data"]
+        url = result.get("links", {}).get("next")
+
+
+def resource_id(resource, resource_type):
+    identifier = resource.get("id", "")
+    if resource.get("type") != resource_type or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", identifier):
+        raise ValueError("Invalid App Store Connect provisioning resource")
+    return identifier
+
+
+def resolve_profile(token, bundle, certificate, validate_profile):
+    bundles = [
+        item for item in api_list(token, "/v1/bundleIds", {"filter[identifier]": bundle})
+        if item.get("attributes", {}).get("identifier") == bundle
+    ]
+    if len(bundles) != 1:
+        raise ValueError(f"Register the explicit Apple App ID {bundle} before signing.")
+    bundle_id = resource_id(bundles[0], "bundleIds")
+
+    def existing_profile():
+        fields = {"fields[profiles]": "profileType,profileState,profileContent"}
+        for item in api_list(token, f"/v1/bundleIds/{bundle_id}/profiles", fields):
+            attrs = item.get("attributes", {})
+            if attrs.get("profileType") != PROFILE_TYPE or attrs.get("profileState") != "ACTIVE":
+                continue
+            profile = b64decode(attrs.get("profileContent", ""), validate=True)
+            if profile and validate_profile(profile):
+                return profile
+        return None
+
+    existing = existing_profile()
+    if existing is not None:
+        return existing
+
+    distribution_filters = {
+        "filter[certificateType]": "DISTRIBUTION,IOS_DISTRIBUTION",
+        "fields[certificates]": "certificateContent",
+    }
+    certificates = [
+        item for item in api_list(token, "/v1/certificates", distribution_filters)
+        if b64decode(item.get("attributes", {}).get("certificateContent", ""), validate=True) == certificate
+    ]
+    if len(certificates) != 1:
+        raise ValueError("The shared Apple Distribution certificate is unavailable to this App Store Connect team.")
+    certificate_id = resource_id(certificates[0], "certificates")
+
+    try:
+        created = api_request(token, f"{API}/v1/profiles", {
+            "data": {
+                "type": "profiles",
+                "attributes": {"name": f"Suncoast {bundle} {certificate_id}", "profileType": PROFILE_TYPE},
+                "relationships": {
+                    "bundleId": {"data": {"type": "bundleIds", "id": bundle_id}},
+                    "certificates": {"data": [{"type": "certificates", "id": certificate_id}]},
+                },
+            }
+        })
+    except AppleApiError as error:
+        if error.status == 409:
+            existing = existing_profile()
+            if existing is not None:
+                return existing
+        raise
+
+    profile = b64decode(created["data"]["attributes"]["profileContent"], validate=True)
+    if not validate_profile(profile):
+        raise ValueError("Apple returned a profile that does not match the app and shared certificate.")
+    return profile

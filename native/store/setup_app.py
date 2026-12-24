@@ -11,6 +11,7 @@ from pathlib import Path
 from apple_profiles import api_list, ensure_apple_bundle
 from release import APPLE_HOST, APPLE_KEY_ID, PRODUCT_ID, ROOT, UUID, configured, load_profile
 from release import require_reviewed_revision, run, vault_value
+from store_capabilities import load_capabilities, requested_apple_capabilities
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}")
 SHA256 = re.compile(r"(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}")
@@ -77,7 +78,11 @@ def prepare_apple(app, channel, read_secret):
                     capture_output=True, text=True).stdout.strip()
 
     bundle = settings["bundle_id"]
-    ensure_apple_bundle(token, bundle, settings["name"])
+    policy = load_capabilities(app, channel)
+    if policy.get("associated_domains") is False:
+        raise ValueError("Associated Domains is required by this Apple app's sign-in callback")
+    capabilities = requested_apple_capabilities({"store_capabilities": {"associated_domains": True, **policy}})
+    ensure_apple_bundle(token, bundle, settings["name"], capabilities=capabilities)
     settings["app_store_connect_record_exists"] = any(
         item.get("attributes", {}).get("bundleId") == bundle
         for item in api_list(token, "/v1/apps", {"filter[bundleId]": bundle})

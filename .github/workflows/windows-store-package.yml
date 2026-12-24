@@ -1,8 +1,17 @@
 name: Microsoft Store package
+run-name: Windows ${{ inputs.app }}/${{ inputs.release_channel }} build ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
     inputs:
+      request_id:
+        description: Internal operation ID for linking a build to its run
+        type: string
+        required: false
+      capabilities:
+        description: Saved app and environment capability snapshot from Internal Apps
+        type: string
+        required: false
       app:
         description: Managed app profile name with a Windows target
         required: true
@@ -12,6 +21,9 @@ on:
         type: choice
         options: [preview, production]
         default: preview
+
+env:
+  SUNCOAST_STORE_CAPABILITIES: ${{ inputs.capabilities || '' }}
 
 permissions:
   contents: read

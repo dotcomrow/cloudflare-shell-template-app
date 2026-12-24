@@ -3,6 +3,10 @@ name: Apple production signing Vault access
 on:
   workflow_dispatch:
     inputs:
+      capabilities:
+        description: Saved app and environment capability snapshot from Internal Apps
+        type: string
+        required: false
       app:
         description: Managed app whose iOS provisioning profile is checked
         type: string
@@ -13,6 +17,9 @@ on:
         type: choice
         options: [check, prepare, sign, testflight]
         default: check
+
+env:
+  SUNCOAST_STORE_CAPABILITIES: ${{ inputs.capabilities || '' }}
 
 permissions:
   contents: read

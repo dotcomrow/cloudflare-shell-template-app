@@ -1,23 +1,35 @@
 name: Apple signing Vault access
+run-name: Apple ios ${{ inputs.app }}/preview ${{ inputs.mode }} ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
     inputs:
+      capabilities:
+        description: Saved app and environment capability snapshot from Internal Apps
+        type: string
+        required: false
       app:
         description: Managed app whose iOS provisioning profile is checked
         type: string
         required: true
         default: internal
+      request_id:
+        description: Internal operation ID for linking a build to its run
+        type: string
+        required: false
       mode:
         description: Verify access, prepare a bundle ID, validate a signed build, or upload to internal TestFlight
         type: choice
-        options: [check, prepare, sign, testflight]
+        options: [check, prepare, build, sign, testflight]
         default: check
   pull_request:
     paths:
       - ".github/workflows/apple-vault-access.yml"
       - ".github/scripts/check_apple_vault.py"
       - ".github/scripts/test_check_apple_vault.py"
+
+env:
+  SUNCOAST_STORE_CAPABILITIES: ${{ inputs.capabilities || '' }}
 
 permissions:
   contents: read
@@ -66,9 +78,26 @@ jobs:
           SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
         run: node scripts/prepare-native-app.mjs "$APP"
       - name: Set up the reviewed Flutter SDK
-        if: (inputs.mode == 'sign' || inputs.mode == 'testflight') && inputs.app == 'internal'
+        if: (inputs.mode == 'build' || inputs.mode == 'sign' || inputs.mode == 'testflight') && inputs.app == 'internal'
         uses: ./.github/actions/setup-native-flutter
+      - name: Build an unsigned Internal Preview archive
+        if: inputs.mode == 'build'
+        id: build
+        env:
+          APP: ${{ inputs.app }}
+        run: |
+          test "$APP" = internal
+          python3 native/store/release.py ios "$APP" preview build
+      - name: Retain the unsigned iOS archive
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-ios-internal-preview
+          path: ${{ steps.build.outputs.artifacts }}
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify signing access or release Internal Preview iOS
+        if: inputs.mode != 'build'
         env:
           APP: ${{ inputs.app }}
           MODE: ${{ inputs.mode }}

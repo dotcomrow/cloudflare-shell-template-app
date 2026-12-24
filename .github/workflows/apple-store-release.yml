@@ -1,9 +1,17 @@
 name: Apple App Store build and upload
-run-name: Apple ${{ inputs.platform }} ${{ inputs.app }}/${{ inputs.release_channel }} ${{ inputs.mode }}
+run-name: Apple ${{ inputs.platform }} ${{ inputs.app }}/${{ inputs.release_channel }} ${{ inputs.mode }} ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
     inputs:
+      request_id:
+        description: Internal operation ID for linking a build to its run
+        type: string
+        required: false
+      capabilities:
+        description: Saved app and environment capability snapshot from Internal Apps
+        type: string
+        required: false
       app:
         description: Managed app profile name
         required: true
@@ -23,6 +31,9 @@ on:
         type: choice
         options: [build, upload]
         default: build
+
+env:
+  SUNCOAST_STORE_CAPABILITIES: ${{ inputs.capabilities || '' }}
 
 permissions:
   contents: read

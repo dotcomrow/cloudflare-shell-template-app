@@ -22,14 +22,15 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def api_request(token, url, data=None):
+def api_request(token, url, data=None, *, method=None):
     parsed = urlsplit(url)
     if parsed.scheme != "https" or parsed.netloc != "api.appstoreconnect.apple.com" or not parsed.path.startswith("/v1/"):
         raise ValueError("Unexpected App Store Connect API URL")
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
-    request = Request(url, headers=headers, data=json.dumps(data).encode() if data is not None else None)
+    request = Request(url, headers=headers, data=json.dumps(data).encode() if data is not None else None,
+                      method=method)
     try:
         with build_opener(NoRedirect()).open(request, timeout=20) as response:
             return json.load(response)

@@ -372,19 +372,20 @@ class ReleaseTests(unittest.TestCase):
             bundle.write_bytes(b"fixture")
             responses = [{"id": "own-edit"}, {"releases": []}, {"versionCode": 41}, {}, {}]
             with patch.object(google_play, "request", side_effect=responses) as request:
-                version = google_play.publish_bundle("systems.suncoast.internal", "internal", bundle, "test-token")
+                version = google_play.publish_bundle("systems.suncoast.internal", "internal", bundle, "test-token", "Updated apps.")
 
         self.assertEqual(version, 41)
         self.assertTrue(request.call_args_list[-1].args[2].endswith("/own-edit:commit"))
         update = json.loads(request.call_args_list[-2].args[4])
         self.assertEqual(update["track"], "internal")
-        self.assertEqual(update["releases"], [{"versionCodes": ["41"], "status": "completed"}])
+        self.assertEqual(update["releases"], [{"versionCodes": ["41"], "status": "completed",
+                                              "releaseNotes": [{"language": "en-US", "text": "Updated apps."}]}])
 
     def test_play_leaves_a_staged_release_intact(self):
         responses = [{"id": "own-edit"}, {"releases": [{"status": "inProgress"}]}, {}]
         with patch.object(google_play, "request", side_effect=responses) as request:
             with self.assertRaisesRegex(ValueError, "draft or staged"):
-                google_play.publish_bundle("systems.suncoast.internal", "internal", Path("unused"), "test-token")
+                google_play.publish_bundle("systems.suncoast.internal", "internal", Path("unused"), "test-token", "Test")
         self.assertEqual([call.args[1] for call in request.call_args_list], ["POST", "GET", "DELETE"])
         self.assertTrue(request.call_args_list[-1].args[2].endswith("/own-edit"))
 

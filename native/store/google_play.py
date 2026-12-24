@@ -7,6 +7,7 @@ import re
 import subprocess
 import time
 from urllib.parse import quote, urlencode
+from release_notes import play_release_notes
 
 API = "/androidpublisher/v3/applications"
 
@@ -58,7 +59,7 @@ def service_account_token(credentials, directory):
     return token
 
 
-def publish_bundle(package, track, bundle, token):
+def publish_bundle(package, track, bundle, token, notes):
     host = "androidpublisher.googleapis.com"
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     app = f"{API}/{quote(package, safe='')}/edits"
@@ -81,7 +82,9 @@ def publish_bundle(package, track, bundle, token):
         version = uploaded.get("versionCode")
         if type(version) is not int or version < 1:
             raise ValueError("Google Play returned an invalid version code")
-        update = {"track": track, "releases": [{"status": "completed", "versionCodes": [str(version)]}]}
+        update = {"track": track, "releases": [{
+            "status": "completed", "versionCodes": [str(version)], "releaseNotes": play_release_notes(notes),
+        }]}
         request(host, "PUT", track_path, headers, json.dumps(update).encode())
         request(host, "POST", f"{edit_path}:commit", headers, b"{}")
         return version

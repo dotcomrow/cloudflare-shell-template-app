@@ -40,7 +40,7 @@ function fixture(t, { symbolicLink = false } = {}) {
   const systemGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
   writeFileSync(join(checkoutBin, "git"), `#!/bin/sh
 if [ "$1" = clone ]; then
-  [ "$*" = "clone --quiet --single-branch --depth 1 --branch prod https://github.com/example/demo.git $9" ] || exit 30
+  [ "$*" = "clone --quiet --single-branch --depth 2 --branch prod https://github.com/example/demo.git $9" ] || exit 30
   [ "$GIT_CONFIG_VALUE_1" = false ] || exit 31
   [ -z "$SUNCOAST_NATIVE_APP_SOURCE_TOKEN" ] || exit 32
   exec "$FIXTURE_SYSTEM_GIT" clone --quiet --branch prod "$FIXTURE_APP_REPO" "$9"
@@ -74,7 +74,10 @@ test("hydrates only the requested app and records its reviewed prod commit", { s
   assert.equal(existsSync(sample.staged), false);
   const result = sample.prepare("demo", sample.commit);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(readFileSync(join(sample.staged, ".suncoast-source.json"))), { commit: sample.commit });
+  assert.deepEqual(JSON.parse(readFileSync(join(sample.staged, ".suncoast-source.json"))), {
+    commit: sample.commit,
+    categories: { interface: false, android: false, ios: false, macos: false, windows: false },
+  });
   assert.equal(existsSync(join(sample.staged, "legacy-android", "reply", "build.gradle.kts")), true);
 });
 

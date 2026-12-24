@@ -54,7 +54,7 @@ const checkout = mkdtempSync(join(tmpdir(), "suncoast-native-source-"));
 const stage = mkdtempSync(join(root, ".suncoast-native-stage-"));
 try {
   const basic = Buffer.from(`x-access-token:${token}`, "utf8").toString("base64");
-  runGit(["clone", "--quiet", "--single-branch", "--depth", "1", "--branch", "prod",
+  runGit(["clone", "--quiet", "--single-branch", "--depth", "2", "--branch", "prod",
     `https://github.com/${repository}.git`, checkout], {
     ...gitEnv,
     GIT_CONFIG_COUNT: "3",
@@ -90,7 +90,18 @@ try {
       recursive: true, errorOnExist: true, force: false,
     });
   }
-  writeFileSync(join(staged, ".suncoast-source.json"), JSON.stringify({ commit }) + "\n");
+  const changed = runGit(["-C", checkout, "log", "-1", "--diff-merges=first-parent",
+    "--format=", "--name-only", "--", `native/apps/${app}/`], gitEnv);
+  const changes = changed.split("\n").filter(path => path.startsWith(`native/apps/${app}/`))
+    .map(path => path.slice(`native/apps/${app}/`.length));
+  const categories = {
+    interface: changes.some(path => /^(lib|modules|assets)\//.test(path)),
+    android: changes.some(path => /^android\//.test(path)),
+    ios: changes.some(path => /^ios\//.test(path)),
+    macos: changes.some(path => /^macos\//.test(path)),
+    windows: changes.some(path => /^windows\//.test(path)),
+  };
+  writeFileSync(join(staged, ".suncoast-source.json"), JSON.stringify({ commit, categories }) + "\n");
   mkdirSync(dirname(destination), { recursive: true });
   renameSync(staged, destination);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `commit=${commit}\n`);

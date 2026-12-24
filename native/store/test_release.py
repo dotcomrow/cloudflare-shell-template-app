@@ -295,7 +295,9 @@ class ReleaseTests(unittest.TestCase):
                 release.check_internal_testflight("token", team, bundle, host)
 
     def test_testflight_only_captures_apple_output_and_keeps_no_github_archive(self):
-        target = release.load_profile("research", "preview", "ios") | {"client": "flutter"}
+        target = release.load_profile("research", "preview", "ios") | {
+            "client": "flutter", "store_capabilities": {"push_notifications": True},
+        }
         bundle = target["bundle_id"]
         credentials = {
             "apple-connect-key-id": b"KEYID01234",
@@ -308,6 +310,10 @@ class ReleaseTests(unittest.TestCase):
             def fake_run(args, **options):
                 if args == ["xcodebuild", "-version"]:
                     return SimpleNamespace(stdout="Xcode 26.3\n")
+                if args[:2] == ["codesign", "-d"]:
+                    self.assertEqual(args[2:5], ["--entitlements", "-", "--xml"])
+                    self.assertTrue(options["capture_output"])
+                    return SimpleNamespace(stdout=plistlib.dumps({"aps-environment": "production"}))
                 if "archive" in args:
                     self.assertTrue(options["capture_output"])
                     archive = scratch / "store.xcarchive"
@@ -330,6 +336,7 @@ class ReleaseTests(unittest.TestCase):
                 patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ATTEMPT": "1"}),
                 patch.object(release, "run", side_effect=fake_run) as run,
                 patch.object(release, "prepare_flutter_ios"),
+                patch.object(release, "apply_apple_entitlements"),
                 patch.object(release, "ios_signing", return_value=nullcontext(("TEAMID0123", "test-profile"))),
             ):
                 release.ios(target, "native-store-preview", True, None, scratch,

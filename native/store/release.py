@@ -383,6 +383,15 @@ def ios_export_options(team_id, bundle_id, profile, internal_testing):
     return options
 
 
+def read_signed_entitlements(app):
+    # codesign otherwise prints a human-readable summary on current macOS.
+    signed = run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], capture_output=True).stdout
+    try:
+        return plistlib.loads(signed) if signed else {}
+    except plistlib.InvalidFileException:
+        raise ValueError("The signed Apple archive did not return a valid entitlement property list.") from None
+
+
 def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing=False,
         read_secret=None, verify_revision=None, notes=None):
     read_secret = read_secret or vault_value
@@ -437,8 +446,7 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
         if signing != ["CODE_SIGNING_ALLOWED=NO"]:
             run(["codesign", "--verify", "--deep", "--strict", str(app)])
             if target.get("store_capabilities"):
-                signed = run(["codesign", "-d", "--entitlements", "-", str(app)], capture_output=True).stdout
-                verify_apple_entitlements(plistlib.loads(signed) if signed else {}, target, "ios")
+                verify_apple_entitlements(read_signed_entitlements(app), target, "ios")
 
     if upload or sign:
         verify_revision()
@@ -542,8 +550,7 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
     if compliance or (upload and target.get("store_capabilities")):
         app = root_path((archive / "Products").resolve(), properties["ApplicationPath"])
         if upload and target.get("store_capabilities"):
-            signed = run(["codesign", "-d", "--entitlements", "-", str(app)], capture_output=True).stdout
-            verify_apple_entitlements(plistlib.loads(signed) if signed else {}, target, platform)
+            verify_apple_entitlements(read_signed_entitlements(app), target, platform)
         plist = app / ("Contents/Info.plist" if platform == "macos" else "Info.plist")
         metadata = plistlib.loads(plist.read_bytes())
         if any(metadata.get(item) != value for item, value in compliance.items()):

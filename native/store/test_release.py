@@ -263,6 +263,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(release.ios_export_options(*args, True)["testFlightInternalTestingOnly"])
         self.assertNotIn("testFlightInternalTestingOnly", release.ios_export_options(*args, False))
 
+    def test_testflight_requires_release_notes_before_starting_the_build(self):
+        with patch.object(release, "run") as run, self.assertRaisesRegex(ValueError, "requires generated release notes"):
+            release.ios({"client": "flutter"}, "native-store-production", True, None, None,
+                        internal_testing=True, notes="  ")
+        run.assert_not_called()
+
     def test_internal_testflight_requires_a_matching_apple_app_record(self):
         with patch.object(release, "api_list", return_value=[]):
             with self.assertRaisesRegex(ValueError, "Create the App Store Connect app record"):
@@ -310,6 +316,8 @@ class ReleaseTests(unittest.TestCase):
             def fake_run(args, **options):
                 if args == ["xcodebuild", "-version"]:
                     return SimpleNamespace(stdout="Xcode 26.3\n")
+                if args[0] == "swift":
+                    return SimpleNamespace(stdout="fixture-token")
                 if args[:2] == ["codesign", "-d"]:
                     self.assertEqual(args[2:5], ["--entitlements", "-", "--xml"])
                     self.assertTrue(options["capture_output"])
@@ -338,10 +346,13 @@ class ReleaseTests(unittest.TestCase):
                 patch.object(release, "prepare_flutter_ios"),
                 patch.object(release, "apply_apple_entitlements"),
                 patch.object(release, "ios_signing", return_value=nullcontext(("TEAMID0123", "test-profile"))),
+                patch.object(release, "save_testflight_notes") as save_notes,
             ):
                 release.ios(target, "native-store-preview", True, None, scratch,
                             internal_testing=True, read_secret=lambda _, key: credentials[key],
-                            verify_revision=lambda: None)
+                            verify_revision=lambda: None, notes="Test Apps.")
+                save_notes.assert_called_once()
+                self.assertEqual(save_notes.call_args.args[1:], (bundle, target["version"], "1.42.1", "Test Apps."))
             commands = [call.args[0] for call in run.call_args_list]
             self.assertTrue(any("-exportArchive" in command for command in commands))
             self.assertFalse(any(command[0] == "ditto" for command in commands))

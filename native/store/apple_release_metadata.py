@@ -5,7 +5,10 @@ import re
 import time
 from pathlib import Path
 
-from apple_profiles import API, AppleApiError, api_list, api_request, resource_id
+from apple_profiles import API, AppleApiError, AppleConnectionError, api_list, api_request, resource_id
+
+
+RETRYABLE_APPLE_STATUSES = {408, 429, 500, 502, 503, 504}
 
 
 def configure_export_compliance(project_root, config):
@@ -43,17 +46,21 @@ def _app(token, bundle_id):
     return entries[0]
 
 
-def _save_localization(token, path, record_type, locale, notes, parent, parent_type, parent_id):
-    if len(notes) > 4000:
-        notes = notes[:3999].rstrip() + "…"
-    entries = list(api_list(token, path))
-    matches = [entry for entry in entries if entry.get("attributes", {}).get("locale") == locale]
+def _localization(token, path, locale):
+    matches = [entry for entry in api_list(token, path) if entry.get("attributes", {}).get("locale") == locale]
     if len(matches) > 1:
         raise ValueError("App Store Connect returned duplicate release note localizations.")
-    if matches:
-        if matches[0].get("attributes", {}).get("whatsNew") == notes:
-            return
-        identifier = resource_id(matches[0], record_type)
+    return matches[0] if matches else None
+
+
+def _save_localization(token, path, record_type, locale, notes, parent, parent_type, parent_id, *, verify=False):
+    if len(notes) > 4000:
+        notes = notes[:3999].rstrip() + "…"
+    match = _localization(token, path, locale)
+    if match is not None:
+        identifier = resource_id(match, record_type)
+        if match.get("attributes", {}).get("whatsNew") == notes:
+            return True
         api_request(token, f"{API}/v1/{record_type}/{identifier}", {"data": {
             "id": identifier, "type": record_type, "attributes": {"whatsNew": notes},
         }}, method="PATCH")
@@ -63,36 +70,64 @@ def _save_localization(token, path, record_type, locale, notes, parent, parent_t
             "attributes": {"locale": locale, "whatsNew": notes},
             "relationships": {parent: {"data": {"id": parent_id, "type": parent_type}}},
         }})
+    if verify:
+        match = _localization(token, path, locale)
+        return match is not None and match.get("attributes", {}).get("whatsNew") == notes
+    return True
 
 
-def save_testflight_notes(make_token, bundle_id, version, build, notes, timeout_seconds=480):
-    token = make_token()
-    app = _app(token, bundle_id)
-    app_id = resource_id(app, "apps")
-    locale = app["attributes"].get("primaryLocale") or "en-US"
+def save_testflight_notes(make_token, bundle_id, version, build, notes, timeout_seconds=900):
     deadline = time.monotonic() + timeout_seconds
+    token = make_token()
     renew_at = time.monotonic() + 240
-    filters = {"filter[app]": app_id, "filter[version]": build,
-               "filter[preReleaseVersion.version]": version, "filter[preReleaseVersion.platform]": "IOS"}
+    filters = None
+    identifier = None
     while True:
         if time.monotonic() >= renew_at:
             token = make_token()
             renew_at = time.monotonic() + 240
-        entries = list(api_list(token, "/v1/builds", filters))
-        if len(entries) > 1:
-            raise ValueError("App Store Connect returned multiple builds for the requested iOS version.")
-        if entries:
-            identifier = resource_id(entries[0], "builds")
-            state = entries[0].get("attributes", {}).get("processingState")
-            if state == "VALID":
-                _save_localization(token, f"/v1/builds/{identifier}/betaBuildLocalizations",
-                                   "betaBuildLocalizations", locale, notes, "build", "builds", identifier)
+        try:
+            if filters is None:
+                app = _app(token, bundle_id)
+                locale = app["attributes"].get("primaryLocale") or "en-US"
+                filters = {
+                    "filter[app]": resource_id(app, "apps"),
+                    "filter[version]": build,
+                    "filter[preReleaseVersion.version]": version,
+                    "filter[preReleaseVersion.platform]": "IOS",
+                }
+            if identifier is None:
+                entries = list(api_list(token, "/v1/builds", filters))
+                if len(entries) > 1:
+                    raise ValueError("App Store Connect returned multiple builds for the requested iOS version.")
+                if entries:
+                    state = entries[0].get("attributes", {}).get("processingState")
+                    if state in {"FAILED", "INVALID"}:
+                        raise ValueError("Apple rejected the uploaded build during processing.")
+                    if state == "VALID":
+                        identifier = resource_id(entries[0], "builds")
+            if identifier is None:
+                issue = "Apple is still processing the uploaded build."
+            elif _save_localization(
+                token, f"/v1/builds/{identifier}/betaBuildLocalizations", "betaBuildLocalizations",
+                locale, notes, "build", "builds", identifier, verify=True,
+            ):
                 return
-            if state in {"FAILED", "INVALID"}:
-                raise ValueError("Apple rejected the uploaded build during processing.")
-        if time.monotonic() >= deadline:
-            raise ValueError("Apple is still processing the uploaded build.")
-        time.sleep(15)
+            else:
+                issue = "Apple did not return the saved TestFlight notes."
+        except AppleConnectionError as error:
+            issue = str(error)
+        except AppleApiError as error:
+            if error.status not in RETRYABLE_APPLE_STATUSES and not (
+                identifier is not None and error.status in {404, 409}
+            ):
+                raise
+            # Re-list the localization before retrying a write that may have completed.
+            issue = str(error)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError(f"Timed out waiting for TestFlight notes. {issue}")
+        time.sleep(min(15, remaining))
 
 
 def save_app_store_notes(token, bundle_id, platform, version, notes):

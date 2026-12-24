@@ -17,10 +17,14 @@ from ssl import PEM_cert_to_DER_cert
 from pathlib import Path
 from zipfile import ZipFile
 
-from apple_profiles import api_list, resolve_profile
+from apple_profiles import api_list, ensure_apple_bundle, resolve_profile
 from apple_release_metadata import configure_export_compliance, save_app_store_notes, save_testflight_notes
 from google_play import publish_bundle, service_account_token
 from release_notes import generate_notes
+from store_capabilities import (
+    apply_android_manifest, apply_apple_entitlements, apply_windows_manifest,
+    load_capabilities, requested_apple_capabilities, verify_apple_entitlements,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,49}")
@@ -59,6 +63,14 @@ def load_profile(app, release_channel, platform):
     target = data.get(platform)
     if not isinstance(target, dict):
         raise ValueError(f"No {platform} target is configured for {app} {release_channel}")
+    capabilities = load_capabilities(app, release_channel)
+    if capabilities:
+        # Only the reviewed profile supplies project paths, hosts, and package IDs.
+        if platform in ("android", "windows"):
+            host = target.get("app_host") or data.get("flutter", {}).get("app_host")
+            if host:
+                target = {**target, "app_host": host}
+        return {**target, "store_capabilities": capabilities}
     return target
 
 
@@ -130,6 +142,8 @@ def android(target, release_channel, prefix, mode, output, scratch, container=Fa
             *, notes=None):
     package = configured(target["package_id"], PRODUCT_ID, "Android package ID")
     track = target["track"]
+    if mode == "build" and target.get("store_capabilities"):
+        apply_android_manifest(root_path(ROOT, target["project"]), target, "app/src/main/AndroidManifest.xml")
     if track not in PLAY_TRACKS or (release_channel == "preview" and track == "production"):
         raise ValueError("Choose a valid Play track for the requested release channel")
     artifact = output / f"{package}.aab"
@@ -197,7 +211,7 @@ def ios_build_settings(target):
     ]
 
 
-def validate_ios_profile(profile, team_id, bundle_id, host):
+def validate_ios_profile(profile, team_id, bundle_id, host, *, push=False):
     entitlements = profile.get("Entitlements", {})
     domains = entitlements.get("com.apple.developer.associated-domains", [])
     # App Store profiles may encode the wildcard as a scalar plist string.
@@ -208,8 +222,9 @@ def validate_ios_profile(profile, team_id, bundle_id, host):
             or entitlements.get("application-identifier") != f"{team_id}.{bundle_id}"
             or entitlements.get("get-task-allow") is not False
             or "ProvisionedDevices" in profile or profile.get("ProvisionsAllDevices", False)
-            or not domain_allowed):
-        raise ValueError("Use an App Store provisioning profile for this team and bundle with Associated Domains")
+            or not domain_allowed
+            or (push and entitlements.get("aps-environment") != "production")):
+        raise ValueError("Use an App Store provisioning profile for this team and bundle with the required entitlements")
     return configured(profile.get("UUID"), UUID, "provisioning profile UUID")
 
 
@@ -256,10 +271,13 @@ def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
                 decoded = run(["security", "cms", "-D", "-i", str(profile_file)], capture_output=True).stdout
                 return plistlib.loads(decoded)
 
+            policy = target.get("store_capabilities", {})
+            push = policy.get("push_notifications", False)
+
             def matches_profile(content):
                 profile = read_profile(content)
                 try:
-                    validate_ios_profile(profile, team_id, bundle_id, target["app_host"])
+                    validate_ios_profile(profile, team_id, bundle_id, target["app_host"], push=push)
                 except ValueError:
                     return False
                 expiration = profile.get("ExpirationDate")
@@ -272,8 +290,11 @@ def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
             if internal_testing:
                 check_internal_testflight(token, team_id, bundle_id, target["app_host"])
             verify_revision()
+            capabilities = requested_apple_capabilities(target)
+            if capabilities:
+                ensure_apple_bundle(token, bundle_id, target["display_name"], capabilities=capabilities, create=False)
             profile_bytes = resolve_profile(token, bundle_id, distribution_certificate, matches_profile)
-            uuid = validate_ios_profile(read_profile(profile_bytes), team_id, bundle_id, target["app_host"])
+            uuid = validate_ios_profile(read_profile(profile_bytes), team_id, bundle_id, target["app_host"], push=push)
             installed = profiles / f"{uuid}.mobileprovision"
             if installed.exists():
                 if installed.read_bytes() != profile_bytes:
@@ -376,6 +397,7 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
         raise ValueError("Install and select Xcode 26 or later on the Apple runner")
     settings = ios_build_settings(target)
     compliance = configure_export_compliance(project.parent, target.get("export_compliance"))
+    apply_apple_entitlements(project, target, "ios")
     if flutter:
         prepare_flutter_ios(project, dict(setting.split("=", 1) for setting in settings))
         project_option = "-workspace"
@@ -410,6 +432,9 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
                 raise ValueError("The archived app does not contain the compiled Flutter client")
         if signing != ["CODE_SIGNING_ALLOWED=NO"]:
             run(["codesign", "--verify", "--deep", "--strict", str(app)])
+            if target.get("store_capabilities"):
+                signed = run(["codesign", "-d", "--entitlements", "-", str(app)], capture_output=True).stdout
+                verify_apple_entitlements(plistlib.loads(signed) if signed else {}, target, "ios")
 
     if upload or sign:
         verify_revision()
@@ -477,6 +502,7 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
     scheme = configured(target["scheme"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}"), "Xcode scheme")
     archive = scratch / "store.xcarchive"
     compliance = configure_export_compliance(project.parent, target.get("export_compliance"))
+    apply_apple_entitlements(project, target, platform)
     destination = {"ios": "generic/platform=iOS", "macos": "generic/platform=macOS"}[platform]
     authentication = []
     archive_signing = ["CODE_SIGNING_ALLOWED=NO"]
@@ -494,6 +520,11 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
         issuer = configured(issuer, UUID, "App Store Connect issuer ID")
         key = scratch / f"AuthKey_{key_id}.p8"
         key.write_bytes(vault_value(prefix, "apple-connect-private-key"))
+        if capabilities := requested_apple_capabilities(target):
+            token = run(["swift", str(ROOT / "native/store/apple_api_token.swift"), str(key), key_id, issuer],
+                        capture_output=True, text=True).stdout.strip()
+            ensure_apple_bundle(token, bundle_id, target.get("display_name", bundle_id),
+                                capabilities=capabilities, create=False, platform=platform)
         authentication = ["-allowProvisioningUpdates", "-authenticationKeyPath", str(key),
                           "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer]
         archive_signing = [f"DEVELOPMENT_TEAM={team_id}"]
@@ -504,8 +535,11 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
     properties = plistlib.loads((archive / "Info.plist").read_bytes()).get("ApplicationProperties", {})
     if properties.get("CFBundleIdentifier") != bundle_id:
         raise ValueError("The archived bundle ID differs from the selected store profile")
-    if compliance:
+    if compliance or (upload and target.get("store_capabilities")):
         app = root_path((archive / "Products").resolve(), properties["ApplicationPath"])
+        if upload and target.get("store_capabilities"):
+            signed = run(["codesign", "-d", "--entitlements", "-", str(app)], capture_output=True).stdout
+            verify_apple_entitlements(plistlib.loads(signed) if signed else {}, target, platform)
         plist = app / ("Contents/Info.plist" if platform == "macos" else "Info.plist")
         metadata = plistlib.loads(plist.read_bytes())
         if any(metadata.get(item) != value for item, value in compliance.items()):
@@ -539,6 +573,7 @@ def windows(target, output):
     architecture = target["architecture"]
     if architecture not in ("x86", "x64", "ARM64"):
         raise ValueError("Unknown Windows package architecture")
+    apply_windows_manifest(project, target)
     run(["msbuild", str(project), "/restore", "/p:Configuration=Release", f"/p:Platform={architecture}",
          "/p:AppxBundle=Never", "/p:AppxPackageSigningEnabled=false",
          "/p:GenerateAppxPackageOnBuild=true", "/p:UapAppxPackageBuildMode=StoreUpload",

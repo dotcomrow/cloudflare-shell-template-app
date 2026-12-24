@@ -68,6 +68,35 @@ managed app's actual project settings.
 }
 ```
 
+## Capabilities
+
+Use **Apps → Capabilities** in Internal to set Push Notifications and
+Associated Domains for each app's Preview and Production releases. The
+settings live in the app's Directus configuration under
+`nativeStore.capabilities.preview` and `nativeStore.capabilities.production`.
+Use app default to keep the setting from the reviewed source.
+
+Internal Preview release controls read the saved Preview setting at dispatch.
+For an approved manual store run, select the app and environment in Internal,
+copy its saved workflow settings, and paste them into the workflow's
+`capabilities` input. That snapshot contains the app key, environment and
+boolean settings. Keep signing credentials in Vault and package identities
+and hostnames in the reviewed store profile.
+
+- Google Play applies these settings to the Android manifest before the bundle
+  is built. Enabling them requires an existing Firebase message handler or
+  HTTPS App Links handler, respectively.
+- Apple workflows apply the entitlements to the archive and check signed
+  output. Signing also checks the registered bundle capabilities and, on iOS,
+  the distribution provisioning profile. APNs delivery requires app enrollment
+  and server routing in addition to signing.
+- Windows applies the app URI handler to the MSIX manifest. Push requires a
+  reviewed WNS app and COM activator identified by `wns_com_class` in its store
+  profile. Verify the domain association file for the package identity.
+
+Android and Apple builds require any associated domain used by native sign-in.
+Every store requires a reviewed build target for that app and environment.
+
 ## Build and upload
 
 Dispatch from the shared template's `prod` branch. Choose `build` to

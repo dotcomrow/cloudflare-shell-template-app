@@ -65,9 +65,11 @@ def apple_bundle(token, bundle):
     return bundles[0] if bundles else None
 
 
-def ensure_apple_bundle(token, bundle, name):
+def ensure_apple_bundle(token, bundle, name, *, capabilities=("ASSOCIATED_DOMAINS",), create=True, platform="ios"):
     record = apple_bundle(token, bundle)
     if record is None:
+        if not create:
+            raise ValueError(f"Register the explicit Apple App ID {bundle} before signing.")
         try:
             record = api_request(token, f"{API}/v1/bundleIds", {
                 "data": {"type": "bundleIds", "attributes": {
@@ -80,24 +82,28 @@ def ensure_apple_bundle(token, bundle, name):
     bundle_id = resource_id(record, "bundleIds")
     if record.get("attributes", {}).get("identifier") != bundle:
         raise ValueError("Apple returned a different bundle identifier")
-    if record.get("attributes", {}).get("platform") not in ("IOS", "UNIVERSAL"):
-        raise ValueError("The configured bundle ID is unavailable for iOS")
+    app_platform = "MAC_OS" if platform == "macos" else "IOS"
+    if record.get("attributes", {}).get("platform") not in (app_platform, "UNIVERSAL"):
+        raise ValueError(f"The configured bundle ID is unavailable for {platform}")
 
-    def has_associated_domains():
-        return any(item.get("attributes", {}).get("capabilityType") == "ASSOCIATED_DOMAINS"
-                   for item in api_list(token, f"/v1/bundleIds/{bundle_id}/bundleIdCapabilities"))
+    def enabled_capabilities():
+        return {item.get("attributes", {}).get("capabilityType")
+                for item in api_list(token, f"/v1/bundleIds/{bundle_id}/bundleIdCapabilities")}
 
-    if not has_associated_domains():
+    enabled = enabled_capabilities() if capabilities else set()
+    for capability in capabilities:
+        if capability in enabled:
+            continue
         try:
             api_request(token, f"{API}/v1/bundleIdCapabilities", {
                 "data": {
                     "type": "bundleIdCapabilities",
-                    "attributes": {"capabilityType": "ASSOCIATED_DOMAINS"},
+                    "attributes": {"capabilityType": capability},
                     "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_id}}},
                 },
             })
         except AppleApiError as error:
-            if error.status != 409 or not has_associated_domains():
+            if error.status != 409 or capability not in enabled_capabilities():
                 raise
     return bundle_id
 

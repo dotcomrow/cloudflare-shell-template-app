@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from release import APPLE_HOST, PRODUCT_ID, ROOT, SLUG, configured, load_profile, root_path, run
+from store_capabilities import apply_android_manifest
 
 CLIENTS = ("managed", "web-wrapper", "flutter-pilot")
 CHANNELS = ("preview", "production")
@@ -37,6 +38,8 @@ def plan(app, channel, client):
         "app_host": configured(flutter["app_host"], APPLE_HOST, "app hostname"),
         "gateway_host": configured(flutter["gateway_host"], APPLE_HOST, "gateway hostname"),
         "app_slug": configured(flutter["gateway_app_slug"], SLUG, "gateway app slug"),
+        "store_capabilities": android.get("store_capabilities", {}),
+        "manifest": android.get("manifest", "app/src/main/AndroidManifest.xml"),
     }
 
 
@@ -57,6 +60,10 @@ def compile_bundle(settings):
         "SUNCOAST_DISPLAY_NAME": settings["display_name"],
         "SUNCOAST_BUILD_VERSION": str(version),
     }
+    policy = settings.get("store_capabilities", {})
+    if "push_notifications" in policy:
+        settings_env["SUNCOAST_PUSH_NOTIFICATIONS"] = str(policy["push_notifications"]).lower()
+    apply_android_manifest(project / "android", settings, "app/src/main/AndroidManifest.xml")
     environment = {
         **os.environ,
         **settings_env,
@@ -88,6 +95,10 @@ def main():
     outputs = {"client": settings["client"]}
     if settings["client"] == "flutter-pilot":
         outputs["pilot_package_id"] = settings["package_id"]
+        apply_android_manifest(settings["project"] / "android", settings, "app/src/main/AndroidManifest.xml")
+        policy = settings["store_capabilities"]
+        if "push_notifications" in policy:
+            outputs["push_notifications"] = str(policy["push_notifications"]).lower()
     if args.mode == "build":
         outputs["artifacts"] = compile_bundle(settings)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:

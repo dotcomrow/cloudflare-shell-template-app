@@ -14,6 +14,7 @@ from release import require_reviewed_revision, run, vault_value
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}")
 SHA256 = re.compile(r"(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}")
+CMS_CHANNEL = {"preview": "preview", "production": "prod"}
 
 
 def apple_configuration(app, channel):
@@ -35,7 +36,7 @@ def apple_configuration(app, channel):
 def android_configuration(app, channel):
     target = load_profile(app, channel, "android")
     package = configured(target["package_id"], PRODUCT_ID, "Android package ID")
-    settings = { "package_id": package, "track": target["track"] }
+    settings = {"package_id": package, "track": target["track"]}
     # Older wrapper-only Android profiles do not share the Flutter branding.
     if target.get("client") == "flutter":
         flutter = load_profile(app, channel, "flutter")
@@ -48,7 +49,8 @@ def android_configuration(app, channel):
                 raise ValueError("Play app signing certificate fingerprints must be a list")
             settings["directus_content"] = {
                 "content_key": "android-assetlinks:" + host,
-                "release_channel": channel,
+                "release_channel": CMS_CHANNEL[channel],
+                "refresh_target": CMS_CHANNEL[channel],
                 "content_json": {"apps": [{
                     "package_name": package,
                     "sha256_cert_fingerprints": sorted({
@@ -82,7 +84,8 @@ def prepare_apple(app, channel, read_secret):
     )
     settings["directus_content"] = {
         "content_key": "apple-app-site-association:" + settings["sign_in_domain"],
-        "release_channel": channel,
+        "release_channel": CMS_CHANNEL[channel],
+        "refresh_target": CMS_CHANNEL[channel],
         "content_json": {"apps": [f"{team}.{bundle}"]},
     }
     return settings

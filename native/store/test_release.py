@@ -281,6 +281,13 @@ class ReleaseTests(unittest.TestCase):
             },
         }
         self.assertEqual(release.validate_ios_profile(valid, team, bundle, host), profile_id)
+        associated_domains = "com.apple.developer.associated-domains"
+        entitlements = valid["Entitlements"]
+        wildcard = valid | {"Entitlements": entitlements | {associated_domains: "*"}}
+        self.assertEqual(release.validate_ios_profile(wildcard, team, bundle, host), profile_id)
+        invalid = valid | {"Entitlements": entitlements | {associated_domains: "webcredentials:other.example"}}
+        with self.assertRaisesRegex(ValueError, "App Store provisioning profile"):
+            release.validate_ios_profile(invalid, team, bundle, host)
         with self.assertRaisesRegex(ValueError, "App Store provisioning profile"):
             release.validate_ios_profile(valid | {"ProvisionedDevices": ["fixture"]}, team, bundle, host)
         with self.assertRaisesRegex(ValueError, "App Store provisioning profile"):

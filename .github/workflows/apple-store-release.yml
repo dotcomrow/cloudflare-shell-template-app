@@ -44,6 +44,25 @@ jobs:
           SUNCOAST_NATIVE_APP_SOURCES: ${{ vars.SUNCOAST_NATIVE_APP_SOURCES }}
           SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
         run: node scripts/prepare-native-app.mjs "$APP"
+      - name: Read the configured iOS client
+        id: ios
+        if: inputs.platform == 'ios'
+        env:
+          APP: ${{ inputs.app }}
+          CHANNEL: ${{ inputs.release_channel }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          sys.path.insert(0, "native/store")
+          from release import load_profile
+          target = load_profile(os.environ["APP"], os.environ["CHANNEL"], "ios")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f'flutter={str(target.get("client") == "flutter").lower()}\n')
+          PY
+      - name: Set up the reviewed Flutter SDK
+        if: steps.ios.outputs.flutter == 'true'
+        uses: ./.github/actions/setup-native-flutter
       - name: Check upload runner tools
         if: inputs.mode == 'upload'
         run: |

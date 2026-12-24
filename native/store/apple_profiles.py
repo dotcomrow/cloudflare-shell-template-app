@@ -54,14 +54,58 @@ def resource_id(resource, resource_type):
     return identifier
 
 
-def resolve_profile(token, bundle, certificate, validate_profile):
+def apple_bundle(token, bundle):
     bundles = [
         item for item in api_list(token, "/v1/bundleIds", {"filter[identifier]": bundle})
         if item.get("attributes", {}).get("identifier") == bundle
     ]
-    if len(bundles) != 1:
+    if len(bundles) > 1:
+        raise ValueError(f"Apple returned multiple records for the bundle {bundle}.")
+    return bundles[0] if bundles else None
+
+
+def ensure_apple_bundle(token, bundle, name):
+    record = apple_bundle(token, bundle)
+    if record is None:
+        try:
+            record = api_request(token, f"{API}/v1/bundleIds", {
+                "data": {"type": "bundleIds", "attributes": {
+                    "identifier": bundle, "name": name, "platform": "UNIVERSAL",
+                }},
+            })["data"]
+        except AppleApiError as error:
+            if error.status != 409 or (record := apple_bundle(token, bundle)) is None:
+                raise
+    bundle_id = resource_id(record, "bundleIds")
+    if record.get("attributes", {}).get("identifier") != bundle:
+        raise ValueError("Apple returned a different bundle identifier")
+    if record.get("attributes", {}).get("platform") not in ("IOS", "UNIVERSAL"):
+        raise ValueError("The configured bundle ID is unavailable for iOS")
+
+    def has_associated_domains():
+        return any(item.get("attributes", {}).get("capabilityType") == "ASSOCIATED_DOMAINS"
+                   for item in api_list(token, f"/v1/bundleIds/{bundle_id}/bundleIdCapabilities"))
+
+    if not has_associated_domains():
+        try:
+            api_request(token, f"{API}/v1/bundleIdCapabilities", {
+                "data": {
+                    "type": "bundleIdCapabilities",
+                    "attributes": {"capabilityType": "ASSOCIATED_DOMAINS"},
+                    "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_id}}},
+                },
+            })
+        except AppleApiError as error:
+            if error.status != 409 or not has_associated_domains():
+                raise
+    return bundle_id
+
+
+def resolve_profile(token, bundle, certificate, validate_profile):
+    record = apple_bundle(token, bundle)
+    if record is None:
         raise ValueError(f"Register the explicit Apple App ID {bundle} before signing.")
-    bundle_id = resource_id(bundles[0], "bundleIds")
+    bundle_id = resource_id(record, "bundleIds")
 
     def existing_profile():
         fields = {"fields[profiles]": "profileType,profileState,profileContent"}

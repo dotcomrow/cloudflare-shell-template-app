@@ -11,13 +11,13 @@ import shlex
 import shutil
 import subprocess
 import tempfile
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from datetime import datetime, timezone
 from ssl import PEM_cert_to_DER_cert
 from pathlib import Path
 from zipfile import ZipFile
 
-from apple_profiles import resolve_profile
+from apple_profiles import api_list, resolve_profile
 from google_play import publish_bundle, service_account_token
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,11 +64,17 @@ def run(args, **options):
     return subprocess.run(args, check=True, **options)
 
 
-def require_reviewed_revision():
+def require_reviewed_revision(read_token=None):
     # Recheck before signing or submitting in case prod advanced while building.
     current = run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    git_env = None
+    if read_token:
+        authorization = b64encode(f"x-access-token:{read_token}".encode()).decode()
+        git_env = {**os.environ, "GIT_CONFIG_COUNT": "1",
+                   "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                   "GIT_CONFIG_VALUE_0": f"Authorization: Basic {authorization}"}
     remote = run(["git", "ls-remote", "--exit-code", "origin", "refs/heads/prod"],
-                 cwd=ROOT, capture_output=True, text=True).stdout.split()
+                 cwd=ROOT, capture_output=True, text=True, env=git_env).stdout.split()
     if not remote or current != remote[0] or current != os.environ.get("GITHUB_SHA"):
         raise ValueError("The checked out revision must be the current prod head")
 
@@ -201,15 +207,16 @@ def validate_ios_profile(profile, team_id, bundle_id, host):
 
 
 @contextmanager
-def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key):
+def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
+                read_secret, verify_revision, *, internal_testing=False):
     # A Mac can run several runner services. Serialize changes to the
     # runner user's keychain search list and provisioning profile directory.
     from fcntl import flock, LOCK_EX
 
-    team_id = configured(vault_value(prefix, "apple-team-id").decode().strip(), APPLE_KEY_ID, "Apple Team ID")
+    team_id = configured(read_secret(prefix, "apple-team-id").decode().strip(), APPLE_KEY_ID, "Apple Team ID")
     certificate = scratch / "distribution.p12"
-    certificate.write_bytes(b64decode(vault_value(prefix, "apple-distribution-p12").strip(), validate=True))
-    certificate_password = vault_value(prefix, "apple-distribution-password").decode().rstrip("\n")
+    certificate.write_bytes(b64decode(read_secret(prefix, "apple-distribution-p12").strip(), validate=True))
+    certificate_password = read_secret(prefix, "apple-distribution-password").decode().rstrip("\n")
     keychain_password = secrets.token_urlsafe(24)
     keychain = str(scratch / "signing.keychain-db")
     profiles = Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
@@ -255,7 +262,9 @@ def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key)
                     and profile.get("DeveloperCertificates") == [distribution_certificate]
                 )
 
-            require_reviewed_revision()
+            if internal_testing:
+                check_internal_testflight(token, team_id, bundle_id, target["app_host"])
+            verify_revision()
             profile_bytes = resolve_profile(token, bundle_id, distribution_certificate, matches_profile)
             uuid = validate_ios_profile(read_profile(profile_bytes), team_id, bundle_id, target["app_host"])
             installed = profiles / f"{uuid}.mobileprovision"
@@ -279,7 +288,71 @@ def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key)
                         run(["security", "delete-keychain", keychain], capture_output=True)
 
 
-def ios(target, prefix, upload, output, scratch):
+def check_internal_testflight(token, team_id, bundle_id, host):
+    from urllib.error import URLError
+    from urllib.request import build_opener
+    from apple_profiles import NoRedirect
+
+    matches = [
+        app for app in api_list(token, "/v1/apps", {"filter[bundleId]": bundle_id})
+        if app.get("attributes", {}).get("bundleId") == bundle_id
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Create the App Store Connect app record for {bundle_id} before uploading.")
+    try:
+        url = f"https://{host}/.well-known/apple-app-site-association"
+        with build_opener(NoRedirect()).open(url, timeout=15) as response:
+            association = json.load(response)
+        apps = association.get("webcredentials", {}).get("apps", [])
+    except (URLError, TimeoutError, ValueError, AttributeError):
+        apps = []
+    if not isinstance(apps, list) or f"{team_id}.{bundle_id}" not in apps:
+        raise ValueError(f"The Apple sign-in association for {host} does not include {bundle_id}.")
+
+
+def prepare_flutter_ios(project, settings):
+    if project.suffix != ".xcworkspace" or not project.is_dir():
+        raise ValueError("The Flutter iOS store profile must point to an Xcode workspace")
+    app = project.parent.parent
+    if not (app / "pubspec.yaml").is_file():
+        raise ValueError("The iOS workspace must belong to the configured Flutter app")
+    defines = {
+        "SUNCOAST_DISPLAY_NAME": settings["SUNCOAST_APP_NAME"],
+        "SUNCOAST_APP_HOST": settings["SUNCOAST_APP_HOST"],
+        "SUNCOAST_GATEWAY_HOST": settings["SUNCOAST_GATEWAY_HOST"],
+        "SUNCOAST_APP_SLUG": settings["SUNCOAST_APP_SLUG"],
+    }
+    run(["flutter", "pub", "get", "--enforce-lockfile"], cwd=app)
+    run([
+        "flutter", "build", "ios", "--release", "--no-codesign", "--config-only", "--no-pub",
+        f"--build-name={settings['MARKETING_VERSION']}",
+        f"--build-number={settings['CURRENT_PROJECT_VERSION']}",
+        *(f"--dart-define={key}={value}" for key, value in defines.items()),
+    ], cwd=app)
+
+
+def ios_export_options(team_id, bundle_id, profile, internal_testing):
+    options = {
+        "method": "app-store-connect",
+        "destination": "upload",
+        "teamID": team_id,
+        "signingStyle": "manual",
+        "signingCertificate": "Apple Distribution",
+        "provisioningProfiles": {bundle_id: profile},
+        "manageAppVersionAndBuildNumber": False,
+    }
+    if internal_testing:
+        options["testFlightInternalTestingOnly"] = True
+    return options
+
+
+def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing=False,
+        read_secret=None, verify_revision=None):
+    read_secret = read_secret or vault_value
+    verify_revision = verify_revision or require_reviewed_revision
+    flutter = target.get("client") == "flutter"
+    if internal_testing and (not upload or not flutter):
+        raise ValueError("Internal TestFlight upload requires a Flutter iOS app")
     project = root_path(ROOT, target["project"])
     scheme = configured(target["scheme"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}"), "Xcode scheme")
     bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
@@ -287,11 +360,19 @@ def ios(target, prefix, upload, output, scratch):
                        capture_output=True, text=True).stdout, re.MULTILINE)
     if not match or int(match.group(1)) < 26:
         raise ValueError("Install and select Xcode 26 or later on the Apple runner")
+    settings = ios_build_settings(target)
+    if flutter:
+        prepare_flutter_ios(project, dict(setting.split("=", 1) for setting in settings))
+        project_option = "-workspace"
+        bundle_setting = "SUNCOAST_IOS_BUNDLE_ID"
+    else:
+        project_option = "-project"
+        bundle_setting = "PRODUCT_BUNDLE_IDENTIFIER"
     archive = scratch / "store.xcarchive"
     archive_command = [
-        "xcodebuild", "-project", str(project), "-scheme", scheme, "-configuration", "Release",
+        "xcodebuild", project_option, str(project), "-scheme", scheme, "-configuration", "Release",
         "-destination", "generic/platform=iOS", "-archivePath", str(archive), "-quiet",
-        f"PRODUCT_BUNDLE_IDENTIFIER={bundle_id}", *ios_build_settings(target),
+        f"{bundle_setting}={bundle_id}", *settings,
     ]
 
     def build(signing):
@@ -300,36 +381,47 @@ def ios(target, prefix, upload, output, scratch):
         if info.get("CFBundleIdentifier") != bundle_id:
             raise ValueError("The archived bundle ID differs from the selected store profile")
         app = root_path((archive / "Products").resolve(), info["ApplicationPath"])
-        settings = plistlib.loads((app / "Info.plist").read_bytes())
-        if settings.get("SuncoastAppHost") != target["app_host"]:
+        metadata = plistlib.loads((app / "Info.plist").read_bytes())
+        if metadata.get("SuncoastAppHost") != target["app_host"]:
             raise ValueError("The archived app hostname differs from the selected store profile")
+        if flutter:
+            binaries = ("Frameworks/App.framework/App", "Frameworks/Flutter.framework/Flutter")
+            if not all((app / binary).is_file() for binary in binaries):
+                raise ValueError("The archived app does not contain the compiled Flutter client")
+        if signing != ["CODE_SIGNING_ALLOWED=NO"]:
+            run(["codesign", "--verify", "--deep", "--strict", str(app)])
 
-    if upload:
-        key_id = configured(vault_value(prefix, "apple-connect-key-id").decode().strip(),
+    if upload or sign:
+        verify_revision()
+        key_id = configured(read_secret(prefix, "apple-connect-key-id").decode().strip(),
                             APPLE_KEY_ID, "App Store Connect Key ID")
-        issuer = configured(vault_value(prefix, "apple-connect-issuer-id").decode().strip(),
+        issuer = configured(read_secret(prefix, "apple-connect-issuer-id").decode().strip(),
                             UUID, "App Store Connect issuer ID")
         private_key = scratch / f"AuthKey_{key_id}.p8"
-        private_key.write_bytes(vault_value(prefix, "apple-connect-private-key"))
-        with ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key) as (team_id, profile):
-            build([f"DEVELOPMENT_TEAM={team_id}", "CODE_SIGN_STYLE=Manual",
-                   "CODE_SIGN_IDENTITY=Apple Distribution", f"PROVISIONING_PROFILE={profile}"])
-            require_reviewed_revision()
-            export_options = scratch / "ExportOptions.plist"
-            export_options.write_bytes(plistlib.dumps({
-                "method": "app-store-connect",
-                "destination": "upload",
-                "teamID": team_id,
-                "signingStyle": "manual",
-                "signingCertificate": "Apple Distribution",
-                "provisioningProfiles": {bundle_id: profile},
-                "manageAppVersionAndBuildNumber": False,
-            }))
-            run(["xcodebuild", "-exportArchive", "-archivePath", str(archive),
-                 "-exportPath", str(scratch / "export"), "-exportOptionsPlist", str(export_options),
-                 "-allowProvisioningUpdates", "-authenticationKeyPath", str(private_key),
-                 "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer], cwd=ROOT)
-            print(f"Uploaded {bundle_id} for iOS to App Store Connect.")
+        private_key.write_bytes(read_secret(prefix, "apple-connect-private-key"))
+        with ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
+                         read_secret, verify_revision, internal_testing=internal_testing) as (team_id, profile):
+            if flutter:
+                signing = [f"SUNCOAST_IOS_TEAM={team_id}", "SUNCOAST_IOS_SIGN_STYLE=Manual",
+                           "SUNCOAST_IOS_SIGN_IDENTITY=Apple Distribution", f"SUNCOAST_IOS_PROFILE={profile}"]
+            else:
+                signing = [f"DEVELOPMENT_TEAM={team_id}", "CODE_SIGN_STYLE=Manual",
+                           "CODE_SIGN_IDENTITY=Apple Distribution", f"PROVISIONING_PROFILE={profile}"]
+            build(signing)
+            if upload:
+                verify_revision()
+                export_options = scratch / "ExportOptions.plist"
+                export_options.write_bytes(plistlib.dumps(
+                    ios_export_options(team_id, bundle_id, profile, internal_testing)
+                ))
+                run(["xcodebuild", "-exportArchive", "-archivePath", str(archive),
+                     "-exportPath", str(scratch / "export"), "-exportOptionsPlist", str(export_options),
+                     "-allowProvisioningUpdates", "-authenticationKeyPath", str(private_key),
+                     "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer], cwd=ROOT)
+                destination = "internal TestFlight" if internal_testing else "App Store Connect"
+                print(f"Uploaded {bundle_id} for iOS to {destination}.")
+            else:
+                print(f"Verified signed iOS archive for {bundle_id}.")
     else:
         build(["CODE_SIGNING_ALLOWED=NO"])
 

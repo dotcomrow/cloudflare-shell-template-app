@@ -2,7 +2,7 @@ import unittest
 from base64 import b64encode
 from unittest.mock import patch
 
-from apple_profiles import API, AppleApiError, resolve_profile
+from apple_profiles import API, AppleApiError, ensure_apple_bundle, resolve_profile
 
 BUNDLE = "systems.suncoast.internal.preview"
 CERTIFICATE = b"environment-distribution-certificate"
@@ -55,3 +55,26 @@ class AppleProfilesTests(unittest.TestCase):
             [BUNDLE_RECORD], [], [CERT_RECORD], [apple_profile(b"valid")]
         ]), patch("apple_profiles.api_request", side_effect=AppleApiError(409)):
             self.assertEqual(resolve_profile("token", BUNDLE, CERTIFICATE, lambda data: data == b"valid"), b"valid")
+
+    def test_setup_creates_only_the_configured_bundle_and_association(self):
+        created = BUNDLE_RECORD | {"attributes": {"identifier": BUNDLE, "platform": "UNIVERSAL"}}
+        with (
+            patch("apple_profiles.api_list", side_effect=[[], []]),
+            patch("apple_profiles.api_request", side_effect=[{"data": created}, {}]) as request,
+        ):
+            self.assertEqual(ensure_apple_bundle("token", BUNDLE, "Internal Preview"), "BUNDLE1")
+        create, enable = request.call_args_list
+        self.assertEqual(create.args[1], f"{API}/v1/bundleIds")
+        self.assertEqual(create.args[2]["data"]["attributes"]["identifier"], BUNDLE)
+        self.assertEqual(enable.args[2]["data"]["relationships"]["bundleId"]["data"]["id"], "BUNDLE1")
+        self.assertEqual(enable.args[2]["data"]["attributes"]["capabilityType"], "ASSOCIATED_DOMAINS")
+
+    def test_setup_is_read_only_when_the_exact_bundle_is_already_configured(self):
+        record = BUNDLE_RECORD | {"attributes": {"identifier": BUNDLE, "platform": "IOS"}}
+        associated = {"attributes": {"capabilityType": "ASSOCIATED_DOMAINS"}}
+        with (
+            patch("apple_profiles.api_list", side_effect=[[record], [associated]]),
+            patch("apple_profiles.api_request") as request,
+        ):
+            self.assertEqual(ensure_apple_bundle("token", BUNDLE, "Internal Preview"), "BUNDLE1")
+        request.assert_not_called()

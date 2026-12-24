@@ -112,10 +112,11 @@ App Store Connect record and TestFlight.
 ## iOS setup
 
 The checked-in profiles build iPhone and iPad apps with a minimum of iOS 17.4.
-They package the native app, launch screen, icon, navigation controls, and
-connection recovery. The shell serves the live UI and data from the selected
-hostname. Sign-in uses Apple's system browser session and the existing Suncoast
-gateway, then resumes in the app using the existing shell callback.
+Set `"client": "flutter"` in the iOS profile to build the app-owned Flutter
+workspace and scheme. The resulting app renders the Flutter screens and uses
+the sign-in configuration of the selected hostname. The legacy profiles package
+a web client. Both use Apple's system browser session and the existing Suncoast
+gateway for sign-in, then resume through the shell callback.
 
 | Workflow app | Preview bundle ID | Production bundle ID |
 | --- | --- | --- |
@@ -123,8 +124,14 @@ gateway, then resumes in the app using the existing shell callback.
 | `www` | `systems.suncoast.www.preview` | `systems.suncoast.www` |
 | `research` (Signal) | `systems.suncoast.signal.preview` | `systems.suncoast.signal` |
 
-Repeat these steps for each app and channel that will ship. Start with
-Internal Preview and use internal TestFlight testing for the first build.
+Repeat these steps for each app and channel that will ship.
+
+For the Internal production Flutter app, use **Apple production signing Vault
+access** on `prod`. The default `check` verifies access to the six shared Vault
+values. Use `sign` to verify a signed archive, or `testflight` to upload it for
+internal testers. The upload checks the App Store Connect record and the site's
+`webcredentials` association before signing. Assign the uploaded build to an
+internal group in TestFlight to make it available to testers.
 
 1. Sign in to [Apple Developer](https://developer.apple.com/account/) and
    [App Store Connect](https://appstoreconnect.apple.com/). Confirm the

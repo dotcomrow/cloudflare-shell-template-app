@@ -232,6 +232,40 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0][0], "ditto")
                 vault.assert_not_called()
 
+    def test_flutter_ios_uses_the_app_workspace_and_environment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            workspace = app / "ios/Runner.xcworkspace"
+            workspace.mkdir(parents=True)
+            (app / "pubspec.yaml").touch()
+            settings = {
+                "SUNCOAST_APP_NAME": "Example",
+                "SUNCOAST_APP_HOST": "app.example.test",
+                "SUNCOAST_GATEWAY_HOST": "login.example.test",
+                "SUNCOAST_APP_SLUG": "example",
+                "MARKETING_VERSION": "1.0.0",
+                "CURRENT_PROJECT_VERSION": "1.42.1",
+            }
+            with patch.object(release, "run") as run:
+                release.prepare_flutter_ios(workspace, settings)
+            pub, build = run.call_args_list
+            self.assertEqual(pub.args[0], ["flutter", "pub", "get", "--enforce-lockfile"])
+            self.assertEqual(build.kwargs["cwd"], app)
+            self.assertIn("--config-only", build.args[0])
+            self.assertIn("--build-number=1.42.1", build.args[0])
+            self.assertIn("--dart-define=SUNCOAST_APP_HOST=app.example.test", build.args[0])
+
+    def test_internal_testflight_exports_are_restricted(self):
+        args = ("TEAMID0123", "systems.suncoast.internal", "store-profile")
+        self.assertTrue(release.ios_export_options(*args, True)["testFlightInternalTestingOnly"])
+        self.assertNotIn("testFlightInternalTestingOnly", release.ios_export_options(*args, False))
+
+    def test_internal_testflight_requires_a_matching_apple_app_record(self):
+        with patch.object(release, "api_list", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "Create the App Store Connect app record"):
+                release.check_internal_testflight("token", "TEAMID0123", "systems.suncoast.internal",
+                                                 "internal.example.test")
+
     def test_ios_signing_requires_the_exact_associated_distribution_app(self):
         profile_id = "2dde079a-49ba-4d55-9477-0f413096adb7"
         team = "ABCDE12345"

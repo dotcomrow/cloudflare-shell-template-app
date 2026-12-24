@@ -1,4 +1,4 @@
-"""Verify the Mac runner can read shared Apple signing inputs for one channel."""
+"""Check Apple signing access, or release the reviewed Internal app to TestFlight."""
 
 import argparse
 from contextlib import contextmanager
@@ -18,7 +18,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "native/store"))
-from release import PRODUCT_ID, configured, load_profile
+from release import PRODUCT_ID, configured, ios, load_profile, require_reviewed_revision
 
 PROXY = "teleport.app.suncoast.systems"
 TELEPORT_VERSION = "18.7.6"
@@ -166,7 +166,7 @@ def github_identity(audience):
         raise VerificationError("Could not obtain the workflow's short-lived GitHub identity.") from None
 
 
-def verify_vault_reads(channel, bundle_id):
+def read_signing_inputs(channel, bundle_id):
     paths = signing_paths(channel)
     other_channel = "production" if channel == "preview" else "preview"
     denied = (*signing_paths(other_channel), "secret/metadata")
@@ -192,17 +192,20 @@ def verify_vault_reads(channel, bundle_id):
         if any(access.get(path) != ["deny"] for path in denied):
             raise VerificationError("The Vault role granted access outside the requested signing channel.")
 
+        signing_inputs = {}
         failures = []
         for path in paths:
             try:
                 secret = json_request(f"{VAULT}/{path}", credentials)["data"]["data"]["value"]
                 if not isinstance(secret, str) or not secret.strip():
                     raise VerificationError("empty value")
+                signing_inputs[path] = secret.encode()
             except (KeyError, VerificationError) as error:
                 failures.append(f"{path.rsplit('/', 1)[-1]} ({error})")
         if failures:
             raise VerificationError("Signing inputs could not be read: " + ", ".join(failures))
         print(f"Verified all six {channel} signing inputs for {bundle_id}. {other_channel.capitalize()} and metadata access denied.")
+        return signing_inputs
     finally:
         try:
             json_request(f"{VAULT}/auth/token/revoke-self", credentials, {})
@@ -215,7 +218,12 @@ def main():
     parser.add_argument("--connection-only", action="store_true", help="Check the Mac client and proxy with no identity.")
     parser.add_argument("--release-channel", choices=("preview", "production"), default="preview")
     parser.add_argument("--app", default="internal", help="Managed app profile to identify in the signing report.")
+    parser.add_argument("--mode", choices=("check", "sign", "testflight"), default="check")
     args = parser.parse_args()
+    if args.mode != "check" and (args.connection_only or args.app != "internal"
+                                 or args.release_channel != "production"):
+        parser.error("Signed builds through this runner are limited to Internal production.")
+    read_token = os.environ.pop("SHELL_RELEASE_READ_TOKEN", None)
     os.umask(0o077)
     try:
         with tempfile.TemporaryDirectory(prefix="apple-vault-check-") as directory:
@@ -225,12 +233,32 @@ def main():
             if not args.connection_only:
                 target = load_profile(args.app, args.release_channel, "ios")
                 bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
+                if args.mode != "check":
+                    if target.get("client") != "flutter" or bundle_id != "systems.suncoast.internal":
+                        raise VerificationError("Select the production Flutter app for Internal.")
+                    require_reviewed_revision(read_token)
                 with vault_tunnel(tbot, Path(directory), args.release_channel):
-                    verify_vault_reads(args.release_channel, bundle_id)
-    except VerificationError as error:
+                    signing_inputs = read_signing_inputs(args.release_channel, bundle_id)
+                if args.mode != "check":
+                    scratch = Path(directory) / "signing"
+                    scratch.mkdir()
+                    output = scratch / "artifacts"
+                    output.mkdir()
+                    upload = args.mode == "testflight"
+                    ios(target, "native-store-production", upload, output, scratch,
+                        sign=True, internal_testing=upload,
+                        read_secret=lambda prefix, suffix: signing_inputs[f"secret/data/{prefix}-{suffix}"],
+                        verify_revision=lambda: require_reviewed_revision(read_token))
+                    artifacts = Path(os.environ["RUNNER_TEMP"]) / "suncoast-ios-artifacts"
+                    artifacts.mkdir(exist_ok=False)
+                    for file in output.iterdir():
+                        shutil.move(file, artifacts)
+                    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
+                        output_file.write(f"artifacts={artifacts}\n")
+    except (VerificationError, ValueError) as error:
         raise SystemExit(str(error)) from None
-    except (OSError, TypeError, KeyError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
-        raise SystemExit(f"Apple Vault verification stopped ({type(error).__name__}).") from None
+    except (OSError, TypeError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
+        raise SystemExit(f"Apple operation stopped ({type(error).__name__}).") from None
 
 
 if __name__ == "__main__":

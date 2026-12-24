@@ -25,6 +25,7 @@ final class PlatformCommand {
     required this.queueTimeout,
     required this.moduleKey,
     required this.resourceKind,
+    this.handler = 'platform-operation-worker',
   });
 
   final String operation;
@@ -33,6 +34,7 @@ final class PlatformCommand {
   final Duration queueTimeout;
   final String moduleKey;
   final String resourceKind;
+  final String handler;
 }
 
 final class OperationPending implements Exception {
@@ -69,14 +71,15 @@ final class PlatformOperations {
     required String resourceName,
     required Map<String, dynamic> payload,
     required OperationTracking tracking,
+    String? requestId,
   }) async {
-    final requestId = newPlatformId();
+    final operationId = requestId ?? newPlatformId();
     final Map<String, dynamic> response;
     try {
       response = await services.execute(_submitDocument, {
         'input': {
-          'request_id': requestId,
-          'handler': 'platform-operation-worker',
+          'request_id': operationId,
+          'handler': command.handler,
           'operation': command.operation,
           'payload': payload,
           'priority': 'normal',
@@ -90,7 +93,7 @@ final class PlatformOperations {
             'module_key': command.moduleKey,
             'max_attempts': command.attempts,
             'cancelable': false,
-            'correlation_id': requestId,
+            'correlation_id': operationId,
             'result_retention_seconds': 604800,
             'resource': {
               'kind': command.resourceKind,
@@ -104,15 +107,15 @@ final class PlatformOperations {
       if (error.kind == GraphqlError.connection ||
           error.kind == GraphqlError.timeout) {
         // Ingress may already have accepted the command. Read its receipt first.
-        return waitForResult(requestId, tracking);
+        return waitForResult(operationId, tracking);
       }
       rethrow;
     }
     final receipt = response['publish_async_request'];
-    if (receipt is! Map || receipt['request_id'] != requestId) {
-      throw OperationPending(requestId);
+    if (receipt is! Map || receipt['request_id'] != operationId) {
+      throw OperationPending(operationId);
     }
-    return waitForResult(requestId, tracking);
+    return waitForResult(operationId, tracking);
   }
 
   Future<Map<String, dynamic>> waitForResult(

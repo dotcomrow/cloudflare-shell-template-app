@@ -76,7 +76,8 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
           MODE: ${{ inputs.mode }}
         run: python3 native/store/release.py "$PLATFORM" "$APP" "$CHANNEL" "$MODE"
-      - name: Retain the Xcode archive
+      - name: Retain the unsigned Xcode archive
+        if: inputs.mode == 'build'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: apple-${{ inputs.platform }}-${{ inputs.app }}-${{ inputs.release_channel }}

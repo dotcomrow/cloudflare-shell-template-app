@@ -9,7 +9,7 @@ on:
         required: true
         default: internal
       mode:
-        description: Verify access, prepare a bundle ID, sign an archive, or upload to internal TestFlight
+        description: Verify access, prepare a bundle ID, validate a signed build, or upload to internal TestFlight
         type: choice
         options: [check, prepare, sign, testflight]
         default: check
@@ -23,8 +23,11 @@ concurrency:
 
 jobs:
   sign-secrets-check:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/prod'
-    runs-on: MacOS-Build-Runner
+    if: >-
+      github.repository == 'dotcomrow/cloudflare-shell-template-app' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/prod'
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
@@ -48,18 +51,9 @@ jobs:
         if: (inputs.mode == 'sign' || inputs.mode == 'testflight') && inputs.app == 'internal'
         uses: ./.github/actions/setup-native-flutter
       - name: Verify signing access or release Internal iOS
-        id: release
         env:
           APP: ${{ inputs.app }}
           MODE: ${{ inputs.mode }}
           SHELL_RELEASE_READ_TOKEN: ${{ github.token }}
           FLUTTER_SUPPRESS_ANALYTICS: "true"
         run: python3 .github/scripts/check_apple_vault.py --release-channel production --app "$APP" --mode "$MODE"
-      - name: Retain the signed archive
-        if: inputs.mode == 'sign' || inputs.mode == 'testflight'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: apple-ios-internal-production
-          path: ${{ steps.release.outputs.artifacts }}
-          if-no-files-found: error
-          retention-days: 7

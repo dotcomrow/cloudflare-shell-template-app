@@ -20,7 +20,7 @@ permissions:
 jobs:
   connection-check:
     if: github.event_name == 'pull_request'
-    runs-on: MacOS-Build-Runner
+    runs-on: macos-26
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
@@ -32,8 +32,11 @@ jobs:
         run: python3 .github/scripts/check_apple_vault.py --connection-only
 
   sign-secrets-check:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/prod'
-    runs-on: MacOS-Build-Runner
+    if: >-
+      github.repository == 'dotcomrow/cloudflare-shell-template-app' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/prod'
+    runs-on: macos-26
     timeout-minutes: 8
     permissions:
       contents: read

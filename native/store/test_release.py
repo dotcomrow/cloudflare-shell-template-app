@@ -4,6 +4,7 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -265,6 +266,50 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Create the App Store Connect app record"):
                 release.check_internal_testflight("token", "TEAMID0123", "systems.suncoast.internal",
                                                  "internal.example.test")
+
+    def test_testflight_only_captures_apple_output_and_keeps_no_github_archive(self):
+        target = release.load_profile("research", "preview", "ios") | {"client": "flutter"}
+        bundle = target["bundle_id"]
+        credentials = {
+            "apple-connect-key-id": b"KEYID01234",
+            "apple-connect-issuer-id": b"2dde079a-49ba-4d55-9477-0f413096adb7",
+            "apple-connect-private-key": b"fixture-private-key",
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            scratch = Path(folder)
+
+            def fake_run(args, **options):
+                if args == ["xcodebuild", "-version"]:
+                    return SimpleNamespace(stdout="Xcode 26.3\n")
+                if "archive" in args:
+                    self.assertTrue(options["capture_output"])
+                    archive = scratch / "store.xcarchive"
+                    app = archive / "Products/Applications/Suncoast.app"
+                    app.mkdir(parents=True)
+                    info = {"CFBundleIdentifier": bundle, "ApplicationPath": "Applications/Suncoast.app"}
+                    (archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": info}))
+                    (app / "Info.plist").write_bytes(plistlib.dumps({"SuncoastAppHost": target["app_host"]}))
+                    for framework in ("App", "Flutter"):
+                        binary = app / f"Frameworks/{framework}.framework/{framework}"
+                        binary.parent.mkdir(parents=True)
+                        binary.touch()
+                if "-exportArchive" in args:
+                    self.assertTrue(options["capture_output"])
+                    export_options = plistlib.loads((scratch / "ExportOptions.plist").read_bytes())
+                    self.assertTrue(export_options["testFlightInternalTestingOnly"])
+
+            with (
+                patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ATTEMPT": "1"}),
+                patch.object(release, "run", side_effect=fake_run) as run,
+                patch.object(release, "prepare_flutter_ios"),
+                patch.object(release, "ios_signing", return_value=nullcontext(("TEAMID0123", "test-profile"))),
+            ):
+                release.ios(target, "native-store-preview", True, None, scratch,
+                            internal_testing=True, read_secret=lambda _, key: credentials[key],
+                            verify_revision=lambda: None)
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertTrue(any("-exportArchive" in command for command in commands))
+            self.assertFalse(any(command[0] == "ditto" for command in commands))
 
     def test_ios_signing_requires_the_exact_associated_distribution_app(self):
         profile_id = "2dde079a-49ba-4d55-9477-0f413096adb7"

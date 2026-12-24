@@ -140,8 +140,11 @@ access** on `prod`. The default `check` verifies access to the six shared Vault
 values. Use `prepare` with a reviewed managed app to register its Apple bundle
 identifier and Associated Domains, and to print its App Store Connect fields
 and Directus sign-in mapping. The operator still creates the initial app
-record in App Store Connect. Use `sign` to verify a signed Internal archive, or
-`testflight` to upload it for internal testers. The upload checks the App Store Connect record and the site's
+record in App Store Connect. The signing workflow uses GitHub's standard
+`macos-26` image. Use `sign` to verify a signed Internal build, or
+`testflight` to upload it for internal testers. Signing keys and certificates
+used by the job stay in temporary files, and the workflow does not retain a
+signed GitHub artifact. The upload checks the App Store Connect record and the site's
 `webcredentials` association before signing. Assign the uploaded build to an
 internal group in TestFlight to make it available to testers.
 

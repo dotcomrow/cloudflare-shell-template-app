@@ -126,7 +126,7 @@
     "workbox-streams": "^7.3.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "^7.5.0",
+    "@capacitor/cli": "^9.2.1",
     "@cloudflare/workers-types": "^5.20260926.1",
     "@ducanh2912/next-pwa": "10.2.9",
     "@opennextjs/cloudflare": "1.20.12",
@@ -146,7 +146,7 @@
     "ts-loader": "^9.5.1",
     "typescript": "^5.6.3",
     "webpack": "5.112.2",
-    "wrangler": "^4.150.0"
+    "wrangler": "^4.177.0"
   },
   "overrides": {
     "serialize-javascript": "7.1.4",

@@ -46,12 +46,15 @@ class StoreMetadataTests(unittest.TestCase):
     def test_testflight_updates_existing_localization_for_exact_build(self):
         with (
             patch.object(apple, "api_list", side_effect=[
-                [self.app], [self.build], [self.locale], [self.saved],
+                [self.build], [self.locale], [self.saved],
             ]) as request_list,
             patch.object(apple, "api_request") as request,
         ):
-            apple.save_testflight_notes(lambda: "fixture", "systems.suncoast.internal", "1.0.0", "1.8.1", "Test Apps.")
-        filters = request_list.call_args_list[1].args[2]
+            apple.save_testflight_notes(
+                lambda: "fixture", "systems.suncoast.internal", "1.0.0", "1.8.1", "Test Apps.", app=self.app,
+            )
+        self.assertEqual(request_list.call_args_list[0].args[1], "/v1/builds")
+        filters = request_list.call_args_list[0].args[2]
         self.assertEqual(filters["filter[app]"], "APP")
         self.assertEqual(filters["filter[version]"], "1.8.1")
         self.assertEqual(filters["filter[preReleaseVersion.version]"], "1.0.0")
@@ -60,6 +63,16 @@ class StoreMetadataTests(unittest.TestCase):
         self.assertEqual(request.call_args.kwargs["method"], "PATCH")
         self.assertEqual(request.call_args.args[2]["data"]["attributes"], {"whatsNew": "Test Apps."})
         self.assertEqual(request_list.call_args.args[1], "/v1/builds/BUILD/betaBuildLocalizations")
+
+    def test_testflight_rejects_a_verified_record_for_the_other_channel(self):
+        with (
+            patch.object(apple, "api_list") as request,
+            self.assertRaisesRegex(ValueError, "differs from the selected bundle"),
+        ):
+            apple.save_testflight_notes(
+                lambda: "fixture", "systems.suncoast.internal.preview", "1.0.0", "1.8.1", "Test Apps.", app=self.app,
+            )
+        request.assert_not_called()
 
     def test_testflight_waits_for_build_and_reconciles_an_ambiguous_create(self):
         with (

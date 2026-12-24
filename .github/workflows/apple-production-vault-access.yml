@@ -13,10 +13,16 @@ on:
         required: true
         default: internal
       mode:
-        description: Verify access, prepare a bundle ID, validate a signed build, or upload to internal TestFlight
+        description: Verify access, prepare a bundle ID, build, upload to internal TestFlight, or retry notes
         type: choice
-        options: [check, prepare, sign, testflight]
+        options: [check, prepare, sign, testflight, testflight-notes]
         default: check
+      build_number:
+        description: Exact uploaded build number for testflight-notes
+        type: string
+      source_commit:
+        description: Native app source commit from the original release log for testflight-notes
+        type: string
 
 env:
   SUNCOAST_STORE_CAPABILITIES: ${{ inputs.capabilities || '' }}
@@ -61,6 +67,10 @@ jobs:
         env:
           APP: ${{ inputs.app }}
           MODE: ${{ inputs.mode }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
           SHELL_RELEASE_READ_TOKEN: ${{ github.token }}
           FLUTTER_SUPPRESS_ANALYTICS: "true"
-        run: python3 .github/scripts/check_apple_vault.py --release-channel production --app "$APP" --mode "$MODE"
+        run: |
+          python3 .github/scripts/check_apple_vault.py --release-channel production --app "$APP" --mode "$MODE" \
+            --build-number "$BUILD_NUMBER" --source-commit "$SOURCE_COMMIT"

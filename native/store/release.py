@@ -17,8 +17,8 @@ from ssl import PEM_cert_to_DER_cert
 from pathlib import Path
 from zipfile import ZipFile
 
-from apple_profiles import api_list, ensure_apple_bundle, resolve_profile
-from apple_release_metadata import configure_export_compliance, save_app_store_notes, save_testflight_notes
+from apple_profiles import ensure_apple_bundle, resolve_profile
+from apple_release_metadata import configure_export_compliance, find_apple_app, save_app_store_notes, save_testflight_notes
 from google_play import publish_bundle, service_account_token
 from release_notes import generate_notes
 from store_capabilities import (
@@ -228,6 +228,29 @@ def validate_ios_profile(profile, team_id, bundle_id, host, *, push=False):
     return configured(profile.get("UUID"), UUID, "provisioning profile UUID")
 
 
+def apple_release_credentials(prefix, scratch, read_secret):
+    key_id = configured(read_secret(prefix, "apple-connect-key-id").decode().strip(),
+                        APPLE_KEY_ID, "App Store Connect Key ID")
+    issuer = configured(read_secret(prefix, "apple-connect-issuer-id").decode().strip(),
+                        UUID, "App Store Connect issuer ID")
+    private_key = scratch / f"AuthKey_{key_id}.p8"
+    private_key.write_bytes(read_secret(prefix, "apple-connect-private-key"))
+    return private_key, key_id, issuer
+
+
+def apple_release_token(private_key, key_id, issuer):
+    return run(["swift", str(ROOT / "native/store/apple_api_token.swift"), str(private_key), key_id, issuer],
+               capture_output=True, text=True).stdout.strip()
+
+
+def save_existing_testflight_notes(target, prefix, scratch, build_number, notes, read_secret):
+    bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
+    version = configured(target["version"], re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"), "app version")
+    credentials = apple_release_credentials(prefix, scratch, read_secret)
+    save_testflight_notes(lambda: apple_release_token(*credentials), bundle_id, version, build_number, notes)
+    print(f"Saved the generated Apple release notes for {version} ({build_number}).")
+
+
 @contextmanager
 def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
                 read_secret, verify_revision, *, internal_testing=False):
@@ -263,8 +286,7 @@ def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
             pem = run(["security", "find-certificate", "-c", "Apple Distribution", "-p", keychain],
                       capture_output=True, text=True).stdout
             distribution_certificate = PEM_cert_to_DER_cert(pem)
-            token = run(["swift", str(ROOT / "native/store/apple_api_token.swift"), str(private_key), key_id, issuer],
-                        capture_output=True, text=True).stdout.strip()
+            token = apple_release_token(private_key, key_id, issuer)
 
             def read_profile(content):
                 profile_file.write_bytes(content)
@@ -287,8 +309,7 @@ def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
                     and profile.get("DeveloperCertificates") == [distribution_certificate]
                 )
 
-            if internal_testing:
-                check_internal_testflight(token, team_id, bundle_id, target["app_host"])
+            store_app = check_internal_testflight(token, team_id, bundle_id, target["app_host"]) if internal_testing else None
             verify_revision()
             capabilities = requested_apple_capabilities(target)
             if capabilities:
@@ -303,7 +324,7 @@ def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
                 with installed.open("xb") as profile_output:
                     added_profile = True
                     profile_output.write(profile_bytes)
-            yield team_id, uuid
+            yield team_id, uuid, store_app
         finally:
             try:
                 if added_profile:
@@ -321,12 +342,7 @@ def check_internal_testflight(token, team_id, bundle_id, host):
     from urllib.request import Request, build_opener
     from apple_profiles import NoRedirect
 
-    matches = [
-        app for app in api_list(token, "/v1/apps", {"filter[bundleId]": bundle_id})
-        if app.get("attributes", {}).get("bundleId") == bundle_id
-    ]
-    if len(matches) != 1:
-        raise ValueError(f"Create the App Store Connect app record for {bundle_id} before uploading.")
+    app = find_apple_app(token, bundle_id)
     request = Request(
         f"https://{host}/.well-known/apple-app-site-association",
         headers={"User-Agent": "Suncoast-Store-Release/1.0", "Accept": "application/json"},
@@ -343,6 +359,7 @@ def check_internal_testflight(token, team_id, bundle_id, host):
         raise ValueError(f"The Apple sign-in association for {host} is not valid JSON metadata.") from None
     if not isinstance(apps, list) or f"{team_id}.{bundle_id}" not in apps:
         raise ValueError(f"The Apple sign-in association for {host} does not include {bundle_id}.")
+    return app
 
 
 def prepare_flutter_ios(project, settings, policy=None):
@@ -452,14 +469,9 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
 
     if upload or sign:
         verify_revision()
-        key_id = configured(read_secret(prefix, "apple-connect-key-id").decode().strip(),
-                            APPLE_KEY_ID, "App Store Connect Key ID")
-        issuer = configured(read_secret(prefix, "apple-connect-issuer-id").decode().strip(),
-                            UUID, "App Store Connect issuer ID")
-        private_key = scratch / f"AuthKey_{key_id}.p8"
-        private_key.write_bytes(read_secret(prefix, "apple-connect-private-key"))
+        private_key, key_id, issuer = apple_release_credentials(prefix, scratch, read_secret)
         with ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
-                         read_secret, verify_revision, internal_testing=internal_testing) as (team_id, profile):
+                         read_secret, verify_revision, internal_testing=internal_testing) as (team_id, profile, store_app):
             if flutter:
                 signing = [f"SUNCOAST_IOS_TEAM={team_id}", "SUNCOAST_IOS_SIGN_STYLE=Manual",
                            "SUNCOAST_IOS_SIGN_IDENTITY=Apple Distribution", f"SUNCOAST_IOS_PROFILE={profile}"]
@@ -487,15 +499,14 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
                 print(f"Verified signed iOS archive for {bundle_id}.")
         if upload and notes:
             def make_token():
-                return run(["swift", str(ROOT / "native/store/apple_api_token.swift"),
-                            str(private_key), key_id, issuer], capture_output=True, text=True).stdout.strip()
+                return apple_release_token(private_key, key_id, issuer)
 
             versions = dict(setting.split("=", 1) for setting in settings)
             version = versions["MARKETING_VERSION"]
             build_number = versions["CURRENT_PROJECT_VERSION"]
             try:
                 if internal_testing:
-                    save_testflight_notes(make_token, bundle_id, version, build_number, notes)
+                    save_testflight_notes(make_token, bundle_id, version, build_number, notes, app=store_app)
                 else:
                     save_app_store_notes(make_token(), bundle_id, "ios", version, notes)
                 print(f"Saved the generated Apple release notes for {version} ({build_number}).")

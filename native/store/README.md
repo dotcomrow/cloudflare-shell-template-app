@@ -181,6 +181,10 @@ Both TestFlight workflows generate notes from the reviewed source and confirm
 that App Store Connect returns the saved What to Test text for the exact build.
 If a run fails after upload, use the version and build number in the error to
 find the existing build in App Store Connect.
+To retry notes on that build, run the same workflow in `testflight-notes`
+mode with the build number and native source commit from the original build
+log. The current reviewed native source must match that commit. The workflow
+regenerates and verifies the notes on the existing build without an upload.
 
 1. Sign in to [Apple Developer](https://developer.apple.com/account/) and
    [App Store Connect](https://appstoreconnect.apple.com/). Confirm the

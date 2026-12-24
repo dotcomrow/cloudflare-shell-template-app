@@ -12,9 +12,12 @@ import shutil
 import subprocess
 import tempfile
 from base64 import b64decode
+from datetime import datetime, timezone
+from ssl import PEM_cert_to_DER_cert
 from pathlib import Path
 from zipfile import ZipFile
 
+from apple_profiles import resolve_profile
 from google_play import publish_bundle, service_account_token
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -198,18 +201,12 @@ def validate_ios_profile(profile, team_id, bundle_id, host):
 
 
 @contextmanager
-def ios_signing(prefix, target, bundle_id, scratch):
+def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key):
     # A Mac can run several runner services. Serialize changes to the
     # runner user's keychain search list and provisioning profile directory.
     from fcntl import flock, LOCK_EX
 
     team_id = configured(vault_value(prefix, "apple-team-id").decode().strip(), APPLE_KEY_ID, "Apple Team ID")
-    profile_bytes = b64decode(vault_value(prefix, f"apple-provisioning-profile-{bundle_id}").strip(), validate=True)
-    profile_file = scratch / "app.mobileprovision"
-    profile_file.write_bytes(profile_bytes)
-    decoded = run(["security", "cms", "-D", "-i", str(profile_file)], capture_output=True).stdout
-    uuid = validate_ios_profile(plistlib.loads(decoded), team_id, bundle_id, target["app_host"])
-
     certificate = scratch / "distribution.p12"
     certificate.write_bytes(b64decode(vault_value(prefix, "apple-distribution-p12").strip(), validate=True))
     certificate_password = vault_value(prefix, "apple-distribution-password").decode().rstrip("\n")
@@ -217,7 +214,7 @@ def ios_signing(prefix, target, bundle_id, scratch):
     keychain = str(scratch / "signing.keychain-db")
     profiles = Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
     profiles.mkdir(parents=True, exist_ok=True)
-    installed = profiles / f"{uuid}.mobileprovision"
+    profile_file = scratch / "app.mobileprovision"
 
     with (profiles / ".suncoast-store.lock").open("a") as lock:
         flock(lock, LOCK_EX)
@@ -234,6 +231,34 @@ def ios_signing(prefix, target, bundle_id, scratch):
             run(["security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s",
                  "-k", keychain_password, keychain], capture_output=True)
             run(["security", "list-keychains", "-d", "user", "-s", keychain, *search_list])
+            pem = run(["security", "find-certificate", "-c", "Apple Distribution", "-p", keychain],
+                      capture_output=True, text=True).stdout
+            distribution_certificate = PEM_cert_to_DER_cert(pem)
+            token = run(["swift", str(ROOT / "native/store/apple_api_token.swift"), str(private_key), key_id, issuer],
+                        capture_output=True, text=True).stdout.strip()
+
+            def read_profile(content):
+                profile_file.write_bytes(content)
+                decoded = run(["security", "cms", "-D", "-i", str(profile_file)], capture_output=True).stdout
+                return plistlib.loads(decoded)
+
+            def matches_profile(content):
+                profile = read_profile(content)
+                try:
+                    validate_ios_profile(profile, team_id, bundle_id, target["app_host"])
+                except ValueError:
+                    return False
+                expiration = profile.get("ExpirationDate")
+                return (
+                    isinstance(expiration, datetime)
+                    and expiration.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)
+                    and profile.get("DeveloperCertificates") == [distribution_certificate]
+                )
+
+            require_reviewed_revision()
+            profile_bytes = resolve_profile(token, bundle_id, distribution_certificate, matches_profile)
+            uuid = validate_ios_profile(read_profile(profile_bytes), team_id, bundle_id, target["app_host"])
+            installed = profiles / f"{uuid}.mobileprovision"
             if installed.exists():
                 if installed.read_bytes() != profile_bytes:
                     raise ValueError("A different provisioning profile is already installed with this UUID")
@@ -286,7 +311,7 @@ def ios(target, prefix, upload, output, scratch):
                             UUID, "App Store Connect issuer ID")
         private_key = scratch / f"AuthKey_{key_id}.p8"
         private_key.write_bytes(vault_value(prefix, "apple-connect-private-key"))
-        with ios_signing(prefix, target, bundle_id, scratch) as (team_id, profile):
+        with ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key) as (team_id, profile):
             build([f"DEVELOPMENT_TEAM={team_id}", "CODE_SIGN_STYLE=Manual",
                    "CODE_SIGN_IDENTITY=Apple Distribution", f"PROVISIONING_PROFILE={profile}"])
             require_reviewed_revision()

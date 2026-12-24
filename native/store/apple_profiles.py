@@ -12,9 +12,24 @@ PROFILE_TYPE = "IOS_APP_STORE"
 
 
 class AppleApiError(ValueError):
-    def __init__(self, status):
+    def __init__(self, status, operation=None, codes=()):
         self.status = status
-        super().__init__(f"App Store Connect provisioning API returned HTTP {status}.")
+        location = f" during {operation}" if operation else ""
+        reason = f" ({', '.join(codes)})" if codes else ""
+        super().__init__(f"App Store Connect provisioning API returned HTTP {status}{location}{reason}.")
+
+def apple_error_operation(path, method):
+    permitted = {"bundleIds", "bundleIdCapabilities", "app", "apps", "profiles", "certificates", "builds"}
+    resource = next((part for part in reversed(path.split("/")) if part in permitted), "resource")
+    return f"{method} {resource}"
+
+def apple_error_codes(error):
+    try:
+        errors = json.loads(error.read(4096)).get("errors", [])
+        return tuple(sorted({entry["code"] for entry in errors[:10] if isinstance(entry, dict)
+                             and re.fullmatch(r"[A-Z0-9_.]{1,96}", str(entry.get("code", "")))}))
+    except (AttributeError, TypeError, ValueError, OSError):
+        return ()
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -35,7 +50,8 @@ def api_request(token, url, data=None, *, method=None):
         with build_opener(NoRedirect()).open(request, timeout=20) as response:
             return json.load(response)
     except HTTPError as error:
-        raise AppleApiError(error.code) from None
+        operation = apple_error_operation(parsed.path, request.get_method())
+        raise AppleApiError(error.code, operation, apple_error_codes(error)) from None
     except (URLError, TimeoutError):
         raise ValueError("Could not connect to the App Store Connect provisioning API.") from None
 
@@ -106,6 +122,21 @@ def ensure_apple_bundle(token, bundle, name, *, capabilities=("ASSOCIATED_DOMAIN
             if error.status != 409 or capability not in enabled_capabilities():
                 raise
     return bundle_id
+
+
+def app_for_bundle(token, bundle_id, bundle):
+    try:
+        result = api_request(token, f"{API}/v1/bundleIds/{bundle_id}/app")
+    except AppleApiError as error:
+        if error.status == 404:
+            return False
+        raise
+    record = result.get("data")
+    if record is None:
+        return False
+    if record.get("type") != "apps" or record.get("attributes", {}).get("bundleId") != bundle:
+        raise ValueError("Apple returned an unexpected App Store Connect record")
+    return True
 
 
 def resolve_profile(token, bundle, certificate, validate_profile):

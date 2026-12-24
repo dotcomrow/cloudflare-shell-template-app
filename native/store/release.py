@@ -345,7 +345,7 @@ def check_internal_testflight(token, team_id, bundle_id, host):
         raise ValueError(f"The Apple sign-in association for {host} does not include {bundle_id}.")
 
 
-def prepare_flutter_ios(project, settings):
+def prepare_flutter_ios(project, settings, policy=None):
     if project.suffix != ".xcworkspace" or not project.is_dir():
         raise ValueError("The Flutter iOS store profile must point to an Xcode workspace")
     app = project.parent.parent
@@ -357,6 +357,8 @@ def prepare_flutter_ios(project, settings):
         "SUNCOAST_GATEWAY_HOST": settings["SUNCOAST_GATEWAY_HOST"],
         "SUNCOAST_APP_SLUG": settings["SUNCOAST_APP_SLUG"],
     }
+    if policy and "push_notifications" in policy:
+        defines["SUNCOAST_PUSH_NOTIFICATIONS"] = str(policy["push_notifications"]).lower()
     run(["flutter", "pub", "get", "--enforce-lockfile"], cwd=app)
     run([
         "flutter", "build", "ios", "--release", "--no-codesign", "--config-only", "--no-pub",
@@ -399,7 +401,9 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
     compliance = configure_export_compliance(project.parent, target.get("export_compliance"))
     apply_apple_entitlements(project, target, "ios")
     if flutter:
-        prepare_flutter_ios(project, dict(setting.split("=", 1) for setting in settings))
+        prepare_flutter_ios(
+            project, dict(setting.split("=", 1) for setting in settings), target.get("store_capabilities"),
+        )
         project_option = "-workspace"
         bundle_setting = "SUNCOAST_IOS_BUNDLE_ID"
     else:

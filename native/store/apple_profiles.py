@@ -56,8 +56,11 @@ def api_request(token, url, data=None, *, method=None):
         raise ValueError("Could not connect to the App Store Connect provisioning API.") from None
 
 
-def api_list(token, path, filters=None):
-    url = f"{API}{path}?{urlencode({'limit': 100, **(filters or {})})}"
+def api_list(token, path, filters=None, *, limit=100):
+    query = {**({"limit": limit} if limit is not None else {}), **(filters or {})}
+    url = f"{API}{path}"
+    if query:
+        url += "?" + urlencode(query)
     while url:
         result = api_request(token, url)
         yield from result["data"]
@@ -103,8 +106,10 @@ def ensure_apple_bundle(token, bundle, name, *, capabilities=("ASSOCIATED_DOMAIN
         raise ValueError(f"The configured bundle ID is unavailable for {platform}")
 
     def enabled_capabilities():
+        # The live capability relationship rejects an explicit page size.
+        path = f"/v1/bundleIds/{bundle_id}/bundleIdCapabilities"
         return {item.get("attributes", {}).get("capabilityType")
-                for item in api_list(token, f"/v1/bundleIds/{bundle_id}/bundleIdCapabilities")}
+                for item in api_list(token, path, limit=None)}
 
     enabled = enabled_capabilities() if capabilities else set()
     for capability in capabilities:

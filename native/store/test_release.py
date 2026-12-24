@@ -5,9 +5,11 @@ import subprocess
 import tempfile
 import unittest
 from contextlib import nullcontext
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import HTTPError
 from zipfile import ZipFile
 
 import flutter_android
@@ -266,6 +268,31 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Create the App Store Connect app record"):
                 release.check_internal_testflight("token", "TEAMID0123", "systems.suncoast.internal",
                                                  "internal.example.test")
+
+    def test_internal_testflight_identifies_the_release_client_and_checks_the_exact_association(self):
+        host = "internal.example.test"
+        bundle = "systems.suncoast.internal"
+        team = "TEAMID0123"
+        with (
+            patch.object(release, "api_list", return_value=[{"attributes": {"bundleId": bundle}}]),
+            patch("urllib.request.build_opener") as build_opener,
+        ):
+            opener = build_opener.return_value
+            opener.open.return_value = BytesIO(json.dumps({"webcredentials": {"apps": [f"{team}.{bundle}"]}}).encode())
+            release.check_internal_testflight("token", team, bundle, host)
+            request = opener.open.call_args.args[0]
+            self.assertEqual(request.full_url, f"https://{host}/.well-known/apple-app-site-association")
+            self.assertEqual(request.get_header("User-agent"), "Suncoast-Store-Release/1.0")
+            self.assertEqual(request.get_header("Accept"), "application/json")
+            self.assertIsNone(request.get_header("Authorization"))
+
+            opener.open.return_value = BytesIO(json.dumps({"webcredentials": {"apps": [f"OTHERTEAM.{bundle}"]}}).encode())
+            with self.assertRaisesRegex(ValueError, "does not include"):
+                release.check_internal_testflight("token", team, bundle, host)
+
+            opener.open.side_effect = HTTPError(request.full_url, 403, "Forbidden", {}, None)
+            with self.assertRaisesRegex(ValueError, r"Could not fetch.*HTTP 403"):
+                release.check_internal_testflight("token", team, bundle, host)
 
     def test_testflight_only_captures_apple_output_and_keeps_no_github_archive(self):
         target = release.load_profile("research", "preview", "ios") | {"client": "flutter"}

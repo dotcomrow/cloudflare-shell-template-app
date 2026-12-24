@@ -293,8 +293,8 @@ def ios_signing(prefix, target, bundle_id, scratch, key_id, issuer, private_key,
 
 
 def check_internal_testflight(token, team_id, bundle_id, host):
-    from urllib.error import URLError
-    from urllib.request import build_opener
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, build_opener
     from apple_profiles import NoRedirect
 
     matches = [
@@ -303,13 +303,20 @@ def check_internal_testflight(token, team_id, bundle_id, host):
     ]
     if len(matches) != 1:
         raise ValueError(f"Create the App Store Connect app record for {bundle_id} before uploading.")
+    request = Request(
+        f"https://{host}/.well-known/apple-app-site-association",
+        headers={"User-Agent": "Suncoast-Store-Release/1.0", "Accept": "application/json"},
+    )
     try:
-        url = f"https://{host}/.well-known/apple-app-site-association"
-        with build_opener(NoRedirect()).open(url, timeout=15) as response:
+        with build_opener(NoRedirect()).open(request, timeout=15) as response:
             association = json.load(response)
         apps = association.get("webcredentials", {}).get("apps", [])
-    except (URLError, TimeoutError, ValueError, AttributeError):
-        apps = []
+    except HTTPError as error:
+        raise ValueError(f"Could not fetch the Apple sign-in association for {host} (HTTP {error.code}).") from None
+    except (URLError, TimeoutError):
+        raise ValueError(f"Could not connect to the Apple sign-in association for {host}.") from None
+    except (ValueError, AttributeError):
+        raise ValueError(f"The Apple sign-in association for {host} is not valid JSON metadata.") from None
     if not isinstance(apps, list) or f"{team_id}.{bundle_id}" not in apps:
         raise ValueError(f"The Apple sign-in association for {host} does not include {bundle_id}.")
 

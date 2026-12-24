@@ -1,0 +1,40 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import setup_app
+
+
+class StoreSetupTests(unittest.TestCase):
+    def test_apple_production_uses_the_directus_channel(self):
+        config = {"name": "Example", "bundle_id": "systems.example.app",
+                  "sign_in_domain": "app.example.com"}
+        secrets = {
+            "apple-team-id": b"TEAMID0123",
+            "apple-connect-key-id": b"KEYID01234",
+            "apple-connect-issuer-id": b"2dde079a-49ba-4d55-9477-0f413096adb7",
+            "apple-connect-private-key": b"fixture",
+        }
+        with (
+            patch.object(setup_app, "apple_configuration", return_value=config),
+            patch.object(setup_app, "run", return_value=SimpleNamespace(stdout="token")),
+            patch.object(setup_app, "ensure_apple_bundle"),
+            patch.object(setup_app, "api_list", return_value=[]),
+        ):
+            settings = setup_app.prepare_apple("example", "production", lambda _, key: secrets[key])
+        self.assertEqual(settings["directus_content"]["release_channel"], "prod")
+        self.assertEqual(settings["directus_content"]["refresh_target"], "prod")
+
+    def test_android_uses_the_selected_directus_channel(self):
+        android = {
+            "package_id": "systems.example.app", "track": "internal", "client": "flutter",
+            "play_signing_sha256_fingerprints": [":".join(["AB"] * 32)],
+        }
+        flutter = {"app_host": "app.example.com", "display_name": "Example"}
+        for store, cms in (("preview", "preview"), ("production", "prod")):
+            with self.subTest(channel=store), patch.object(
+                setup_app, "load_profile", side_effect=[android, flutter]
+            ):
+                settings = setup_app.android_configuration("example", store)
+            self.assertEqual(settings["directus_content"]["release_channel"], cms)
+            self.assertEqual(settings["directus_content"]["refresh_target"], cms)

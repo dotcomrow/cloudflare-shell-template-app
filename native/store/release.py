@@ -197,11 +197,15 @@ def ios_build_settings(target):
 def validate_ios_profile(profile, team_id, bundle_id, host):
     entitlements = profile.get("Entitlements", {})
     domains = entitlements.get("com.apple.developer.associated-domains", [])
+    # App Store profiles may encode the wildcard as a scalar plist string.
+    domain_allowed = domains == "*" or (
+        isinstance(domains, list) and ("*" in domains or f"webcredentials:{host}" in domains)
+    )
     if (profile.get("TeamIdentifier") != [team_id]
             or entitlements.get("application-identifier") != f"{team_id}.{bundle_id}"
             or entitlements.get("get-task-allow") is not False
             or "ProvisionedDevices" in profile or profile.get("ProvisionsAllDevices", False)
-            or not isinstance(domains, list) or ("*" not in domains and f"webcredentials:{host}" not in domains)):
+            or not domain_allowed):
         raise ValueError("Use an App Store provisioning profile for this team and bundle with Associated Domains")
     return configured(profile.get("UUID"), UUID, "provisioning profile UUID")
 

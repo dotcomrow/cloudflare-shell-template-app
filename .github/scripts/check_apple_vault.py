@@ -166,7 +166,7 @@ def github_identity(audience):
         raise VerificationError("Could not obtain the workflow's short-lived GitHub identity.") from None
 
 
-def read_signing_inputs(channel, bundle_id):
+def verify_vault_reads(channel, bundle_id):
     paths = signing_paths(channel)
     other_channel = "production" if channel == "preview" else "preview"
     denied = (*signing_paths(other_channel), "secret/metadata")
@@ -238,7 +238,7 @@ def main():
                         raise VerificationError("Select the production Flutter app for Internal.")
                     require_reviewed_revision(read_token)
                 with vault_tunnel(tbot, Path(directory), args.release_channel):
-                    signing_inputs = read_signing_inputs(args.release_channel, bundle_id)
+                    signing_inputs = verify_vault_reads(args.release_channel, bundle_id)
                 if args.mode != "check":
                     scratch = Path(directory) / "signing"
                     scratch.mkdir()

@@ -380,7 +380,10 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
     ]
 
     def build(signing):
-        run([*archive_command, *signing, "archive"], cwd=ROOT)
+        try:
+            run([*archive_command, *signing, "archive"], cwd=ROOT, capture_output=upload or sign)
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"Xcode iOS archive failed with exit code {error.returncode}.") from None
         info = plistlib.loads((archive / "Info.plist").read_bytes()).get("ApplicationProperties", {})
         if info.get("CFBundleIdentifier") != bundle_id:
             raise ValueError("The archived bundle ID differs from the selected store profile")
@@ -418,10 +421,14 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
                 export_options.write_bytes(plistlib.dumps(
                     ios_export_options(team_id, bundle_id, profile, internal_testing)
                 ))
-                run(["xcodebuild", "-exportArchive", "-archivePath", str(archive),
-                     "-exportPath", str(scratch / "export"), "-exportOptionsPlist", str(export_options),
-                     "-allowProvisioningUpdates", "-authenticationKeyPath", str(private_key),
-                     "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer], cwd=ROOT)
+                try:
+                    run(["xcodebuild", "-exportArchive", "-archivePath", str(archive),
+                         "-exportPath", str(scratch / "export"), "-exportOptionsPlist", str(export_options),
+                         "-allowProvisioningUpdates", "-authenticationKeyPath", str(private_key),
+                         "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer],
+                        cwd=ROOT, capture_output=True)
+                except subprocess.CalledProcessError as error:
+                    raise ValueError(f"Xcode iOS export or upload failed with exit code {error.returncode}.") from None
                 destination = "internal TestFlight" if internal_testing else "App Store Connect"
                 print(f"Uploaded {bundle_id} for iOS to {destination}.")
             else:
@@ -429,7 +436,8 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
     else:
         build(["CODE_SIGNING_ALLOWED=NO"])
 
-    run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
+    if output is not None:
+        run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
 
 
 def apple(platform, target, prefix, upload, output, scratch):

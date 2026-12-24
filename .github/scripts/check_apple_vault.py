@@ -243,6 +243,10 @@ def main():
                     raise VerificationError("Select the production Flutter app for Internal.")
                 with vault_tunnel(tbot, Path(directory), args.release_channel):
                     signing_inputs = verify_vault_reads(args.release_channel, bundle_id)
+                # Only the Vault access step needs the GitHub identity endpoint.
+                for name in ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"):
+                    os.environ.pop(name, None)
+
                 def read_secret(prefix, suffix):
                     return signing_inputs[f"secret/data/{prefix}-{suffix}"]
 
@@ -252,19 +256,11 @@ def main():
                 if args.mode in ("sign", "testflight"):
                     scratch = Path(directory) / "signing"
                     scratch.mkdir()
-                    output = scratch / "artifacts"
-                    output.mkdir()
                     upload = args.mode == "testflight"
-                    ios(target, "native-store-production", upload, output, scratch,
+                    ios(target, "native-store-production", upload, None, scratch,
                         sign=True, internal_testing=upload,
                         read_secret=read_secret,
                         verify_revision=lambda: require_reviewed_revision(read_token))
-                    artifacts = Path(os.environ["RUNNER_TEMP"]) / "suncoast-ios-artifacts"
-                    artifacts.mkdir(exist_ok=False)
-                    for file in output.iterdir():
-                        shutil.move(file, artifacts)
-                    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
-                        output_file.write(f"artifacts={artifacts}\n")
     except (VerificationError, ValueError) as error:
         raise SystemExit(str(error)) from None
     except (OSError, TypeError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:

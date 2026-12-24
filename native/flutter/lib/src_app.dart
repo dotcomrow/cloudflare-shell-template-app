@@ -19,6 +19,11 @@ typedef CompiledModule = ({
   Widget Function(ModuleServices services) build,
 });
 
+typedef SignedInContent = Widget Function(
+  ModuleServices services,
+  Widget child,
+);
+
 Future<void> runSuncoastApp({
   required NativeProfile profile,
   required Map<String, CompiledModule> modules,
@@ -26,6 +31,7 @@ Future<void> runSuncoastApp({
   ThemeData? darkTheme,
   DeviceIntegrations deviceIntegrations = const DeviceIntegrations(),
   bool visualReplayReviewed = false,
+  SignedInContent? signedInContent,
 }) async {
   final startup = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,6 +50,7 @@ Future<void> runSuncoastApp({
       darkTheme: darkTheme,
       deviceIntegrations: deviceIntegrations,
       visualReplayReviewed: visualReplayReviewed,
+      signedInContent: signedInContent,
       preparation: preparation,
       startupImage: configuration.then((cms) {
         final images = resolveImages(cms, profile.host);
@@ -120,6 +127,7 @@ class SuncoastApp extends StatelessWidget {
     this.visualReplayReviewed = false,
     this.preparation,
     this.startupImage,
+    this.signedInContent,
   });
 
   final ShellServices shell;
@@ -135,6 +143,7 @@ class SuncoastApp extends StatelessWidget {
   final bool visualReplayReviewed;
   final Future<ShellStartupData>? preparation;
   final Future<ImageProvider>? startupImage;
+  final SignedInContent? signedInContent;
 
   @override
   Widget build(BuildContext context) {
@@ -184,6 +193,7 @@ class SuncoastApp extends StatelessWidget {
       signInLogo:
           signInLogo ?? resolveImages(cms, profile.host)['sign-in-logo'],
       rum: prepared?.rum ?? rum,
+      signedInContent: signedInContent,
     );
   }
 }
@@ -197,11 +207,13 @@ class _Home extends StatefulWidget {
     required this.initiallySignedIn,
     required this.signInLogo,
     required this.rum,
+    this.signedInContent,
   });
 
   final ShellServices shell;
   final bool initiallySignedIn;
   final ConfiguredImage? signInLogo;
+  final SignedInContent? signedInContent;
   final String title;
   final List<ModuleConfig> modules;
   final Map<String, CompiledModule> compiled;
@@ -265,6 +277,19 @@ class _HomeState extends State<_Home> {
     super.dispose();
   }
 
+  Widget _signedInBody(
+    ModuleConfig? module,
+    Widget Function(ModuleServices)? buildModule,
+  ) {
+    final child = buildModule == null
+        ? const Center(child: Text('No sections are configured.'))
+        : KeyedSubtree(
+            key: ValueKey(module?.id),
+            child: buildModule(widget.shell),
+          );
+    return widget.signedInContent?.call(widget.shell, child) ?? child;
+  }
+
   @override
   Widget build(BuildContext context) {
     final modules = widget.modules;
@@ -302,12 +327,7 @@ class _HomeState extends State<_Home> {
           : null,
       body: SafeArea(
         child: _signedIn
-            ? buildModule == null
-                  ? const Center(child: Text('No sections are configured.'))
-                  : KeyedSubtree(
-                      key: ValueKey(module?.id),
-                      child: buildModule(widget.shell),
-                    )
+            ? _signedInBody(module, buildModule)
             : Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),

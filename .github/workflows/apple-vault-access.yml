@@ -42,6 +42,17 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
+      - name: Set up Node.js for app source checkout
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Check out the reviewed app source
+        env:
+          APP: ${{ inputs.app }}
+          SUNCOAST_NATIVE_APP_SOURCES: ${{ vars.SUNCOAST_NATIVE_APP_SOURCES }}
+          SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
+        run: node scripts/prepare-native-app.mjs "$APP"
       - name: Verify preview signing access without uploading
         env:
           APP: ${{ inputs.app }}

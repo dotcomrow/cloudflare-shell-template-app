@@ -18,7 +18,9 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from apple_profiles import api_list, resolve_profile
+from apple_release_metadata import configure_export_compliance, save_app_store_notes, save_testflight_notes
 from google_play import publish_bundle, service_account_token
+from release_notes import generate_notes
 
 ROOT = Path(__file__).resolve().parents[2]
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,49}")
@@ -124,7 +126,8 @@ def sign_flutter_preview_apk(target, prefix, unsigned_dir, output, scratch):
     run([*command, "verify", "--print-certs", str(signed)], env=environment)
 
 
-def android(target, release_channel, prefix, mode, output, scratch, container=False, unsigned_bundle_dir=None):
+def android(target, release_channel, prefix, mode, output, scratch, container=False, unsigned_bundle_dir=None,
+            *, notes=None):
     package = configured(target["package_id"], PRODUCT_ID, "Android package ID")
     track = target["track"]
     if track not in PLAY_TRACKS or (release_channel == "preview" and track == "production"):
@@ -175,7 +178,7 @@ def android(target, release_channel, prefix, mode, output, scratch, container=Fa
 
     require_reviewed_revision()
     oauth = service_account_token(vault_value(prefix, "play-publisher-service-account"), scratch)
-    version = publish_bundle(package, track, artifact, oauth)
+    version = publish_bundle(package, track, artifact, oauth, notes or package)
     print(f"Submitted Android version code {version} to Google Play track {track}.")
 
 
@@ -358,7 +361,7 @@ def ios_export_options(team_id, bundle_id, profile, internal_testing):
 
 
 def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing=False,
-        read_secret=None, verify_revision=None):
+        read_secret=None, verify_revision=None, notes=None):
     read_secret = read_secret or vault_value
     verify_revision = verify_revision or require_reviewed_revision
     flutter = target.get("client") == "flutter"
@@ -372,6 +375,7 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
     if not match or int(match.group(1)) < 26:
         raise ValueError("Install and select Xcode 26 or later on the Apple runner")
     settings = ios_build_settings(target)
+    compliance = configure_export_compliance(project.parent, target.get("export_compliance"))
     if flutter:
         prepare_flutter_ios(project, dict(setting.split("=", 1) for setting in settings))
         project_option = "-workspace"
@@ -398,6 +402,8 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
         metadata = plistlib.loads((app / "Info.plist").read_bytes())
         if metadata.get("SuncoastAppHost") != target["app_host"]:
             raise ValueError("The archived app hostname differs from the selected store profile")
+        if any(metadata.get(key) != value for key, value in compliance.items()):
+            raise ValueError("The archived app is missing its reviewed export compliance metadata")
         if flutter:
             binaries = ("Frameworks/App.framework/App", "Frameworks/Flutter.framework/Flutter")
             if not all((app / binary).is_file() for binary in binaries):
@@ -440,6 +446,21 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
                 print(f"Uploaded {bundle_id} for iOS to {destination}.")
             else:
                 print(f"Verified signed iOS archive for {bundle_id}.")
+        if upload and notes:
+            def make_token():
+                return run(["swift", str(ROOT / "native/store/apple_api_token.swift"),
+                            str(private_key), key_id, issuer], capture_output=True, text=True).stdout.strip()
+
+            versions = dict(setting.split("=", 1) for setting in settings)
+            try:
+                if internal_testing:
+                    save_testflight_notes(make_token, bundle_id, versions["MARKETING_VERSION"],
+                                          versions["CURRENT_PROJECT_VERSION"], notes)
+                else:
+                    save_app_store_notes(make_token(), bundle_id, "ios", versions["MARKETING_VERSION"], notes)
+                print("Saved the generated Apple release notes.")
+            except (ValueError, OSError, KeyError, subprocess.SubprocessError):
+                print("::warning::The Apple build uploaded, but its release notes could not be saved. Check the exact build in App Store Connect.")
     else:
         build(["CODE_SIGNING_ALLOWED=NO"])
 
@@ -447,7 +468,7 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
         run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
 
 
-def apple(platform, target, prefix, upload, output, scratch):
+def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
     project = root_path(ROOT, target["project"])
     switch = {".xcodeproj": "-project", ".xcworkspace": "-workspace"}.get(project.suffix)
     if switch is None:
@@ -455,6 +476,7 @@ def apple(platform, target, prefix, upload, output, scratch):
     bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
     scheme = configured(target["scheme"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}"), "Xcode scheme")
     archive = scratch / "store.xcarchive"
+    compliance = configure_export_compliance(project.parent, target.get("export_compliance"))
     destination = {"ios": "generic/platform=iOS", "macos": "generic/platform=macOS"}[platform]
     authentication = []
     archive_signing = ["CODE_SIGNING_ALLOWED=NO"]
@@ -482,6 +504,12 @@ def apple(platform, target, prefix, upload, output, scratch):
     properties = plistlib.loads((archive / "Info.plist").read_bytes()).get("ApplicationProperties", {})
     if properties.get("CFBundleIdentifier") != bundle_id:
         raise ValueError("The archived bundle ID differs from the selected store profile")
+    if compliance:
+        app = root_path((archive / "Products").resolve(), properties["ApplicationPath"])
+        plist = app / ("Contents/Info.plist" if platform == "macos" else "Info.plist")
+        metadata = plistlib.loads(plist.read_bytes())
+        if any(metadata.get(item) != value for item, value in compliance.items()):
+            raise ValueError("The archived app is missing its reviewed export compliance metadata")
 
     if upload:
         require_reviewed_revision()
@@ -492,6 +520,14 @@ def apple(platform, target, prefix, upload, output, scratch):
         run(["xcodebuild", "-exportArchive", "-archivePath", str(archive), "-exportOptionsPlist",
              str(export_options), "-exportPath", str(scratch / "export"), *authentication], cwd=ROOT)
         print(f"Uploaded {bundle_id} for {platform} to App Store Connect.")
+        if notes:
+            try:
+                token = run(["swift", str(ROOT / "native/store/apple_api_token.swift"),
+                             str(key), key_id, issuer], capture_output=True, text=True).stdout.strip()
+                save_app_store_notes(token, bundle_id, platform, properties["CFBundleShortVersionString"], notes)
+                print("Saved the generated Apple release notes.")
+            except (ValueError, OSError, KeyError, subprocess.SubprocessError):
+                print("::warning::The Apple build uploaded, but its release notes could not be saved. Check the matching App Store version.")
 
     run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
 
@@ -535,6 +571,7 @@ def main():
         require_reviewed_revision()
 
     target = load_profile(args.app, args.release_channel, args.platform)
+    notes = generate_notes(ROOT, args.app, args.release_channel, args.platform, target)
     upload = args.mode == "upload"
     prefix = (f"native-store-{args.release_channel}" if args.platform in ("android", "ios")
               else f"{args.app}-{args.release_channel}")
@@ -551,13 +588,14 @@ def main():
             sign_flutter_preview_apk(target, prefix, args.unsigned_bundle_dir, output, scratch)
         elif args.platform == "android":
             android(target, args.release_channel, prefix, args.mode, output, scratch,
-                    args.android_container, args.unsigned_bundle_dir)
+                    args.android_container, args.unsigned_bundle_dir, notes=notes)
         elif args.platform == "ios" and "app_host" in target:
-            ios(target, prefix, upload, output, scratch)
+            ios(target, prefix, upload, output, scratch, notes=notes)
         elif args.platform in ("ios", "macos"):
-            apple(args.platform, target, prefix, upload, output, scratch)
+            apple(args.platform, target, prefix, upload, output, scratch, notes=notes)
         else:
             windows(target, output)
+            (output / "release-notes.txt").write_text(notes + "\n", encoding="utf-8")
 
         # Copy only successful build outputs. Keys and auth files stay in the scratch directory.
         shutil.copytree(output, artifacts)

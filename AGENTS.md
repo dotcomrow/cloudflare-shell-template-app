@@ -85,6 +85,14 @@ material through the approved secret provider for each target. In Android
 release reports, include a scannable QR code for the verified install or tester
 opt-in URL.
 
+Generate release notes in the shared store workflows from the reviewed app
+source. Keep raw commit messages and repository paths out of store notes.
+Use a platform profile's reviewed `release_notes` list for app-specific
+wording. For Apple, `export_compliance` takes the app's `info_plist` path
+relative to the Xcode project folder and the reviewed
+`uses_non_exempt_encryption` Boolean. Add `code` when Apple approves a code
+for that app. An unset profile preserves the app's existing metadata.
+
 Use one account identity, shared GraphQL operations, and Kafka for service
 messaging across the clients. Keep preview and production routing separate.
 The shared native runtime owns authentication and the GraphQL WebSocket.

@@ -18,7 +18,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "native/store"))
-from release import PRODUCT_ID, configured, ios, load_profile, require_reviewed_revision
+from release import PRODUCT_ID, ROOT, configured, ios, load_profile, require_reviewed_revision
+from release_notes import generate_notes
 from setup_app import prepare_apple
 
 PROXY = "teleport.app.suncoast.systems"
@@ -260,7 +261,8 @@ def main():
                     ios(target, "native-store-production", upload, None, scratch,
                         sign=True, internal_testing=upload,
                         read_secret=read_secret,
-                        verify_revision=lambda: require_reviewed_revision(read_token))
+                        verify_revision=lambda: require_reviewed_revision(read_token),
+                        notes=generate_notes(ROOT, args.app, args.release_channel, "ios", target) if upload else None)
     except (VerificationError, ValueError) as error:
         raise SystemExit(str(error)) from None
     except (OSError, TypeError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:

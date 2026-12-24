@@ -1,6 +1,6 @@
 import unittest
 from base64 import b64encode
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from apple_profiles import API, AppleApiError, ensure_apple_bundle, resolve_profile
 
@@ -23,6 +23,25 @@ def apple_profile(content, state="ACTIVE"):
 
 
 class AppleProfilesTests(unittest.TestCase):
+    def test_capability_lookup_uses_apple_pagination_without_setting_a_page_size(self):
+        record = BUNDLE_RECORD | {"attributes": {"identifier": BUNDLE, "platform": "IOS"}}
+        capabilities_url = f"{API}/v1/bundleIds/BUNDLE1/bundleIdCapabilities"
+        next_page = f"{capabilities_url}?cursor=fixture"
+        with patch("apple_profiles.api_request", side_effect=[
+            {"data": [record]},
+            {"data": [{"attributes": {"capabilityType": "ASSOCIATED_DOMAINS"}}],
+             "links": {"next": next_page}},
+            {"data": [{"attributes": {"capabilityType": "PUSH_NOTIFICATIONS"}}]},
+        ]) as request:
+            self.assertEqual(ensure_apple_bundle(
+                "token", BUNDLE, "Internal Preview", capabilities=("ASSOCIATED_DOMAINS", "PUSH_NOTIFICATIONS"),
+            ), "BUNDLE1")
+        self.assertEqual(request.call_args_list, [
+            call("token", f"{API}/v1/bundleIds?limit=100&filter%5Bidentifier%5D={BUNDLE}"),
+            call("token", capabilities_url),
+            call("token", next_page),
+        ])
+
     def test_reuses_valid_profile_and_ignores_invalid_ones(self):
         with patch("apple_profiles.api_list", side_effect=[
             [BUNDLE_RECORD], [apple_profile(b"expired", "INVALID"), apple_profile(b"wrong"), apple_profile(b"valid")]

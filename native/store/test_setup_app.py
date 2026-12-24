@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import apple_profiles
 import setup_app
 
 
@@ -18,12 +19,25 @@ class StoreSetupTests(unittest.TestCase):
         with (
             patch.object(setup_app, "apple_configuration", return_value=config),
             patch.object(setup_app, "run", return_value=SimpleNamespace(stdout="token")),
-            patch.object(setup_app, "ensure_apple_bundle"),
-            patch.object(setup_app, "api_list", return_value=[]),
+            patch.object(setup_app, "ensure_apple_bundle", return_value="bundle-resource"),
+            patch.object(setup_app, "app_for_bundle", return_value=False) as record,
         ):
             settings = setup_app.prepare_apple("example", "production", lambda _, key: secrets[key])
+        record.assert_called_once_with("token", "bundle-resource", config["bundle_id"])
+        self.assertFalse(settings["app_store_connect_record_exists"])
         self.assertEqual(settings["directus_content"]["release_channel"], "prod")
         self.assertEqual(settings["directus_content"]["refresh_target"], "prod")
+
+    def test_app_record_lookup_uses_exact_registered_bundle(self):
+        bundle = "systems.example.app"
+        response = {"data": {"type": "apps", "attributes": {"bundleId": bundle}}}
+        with patch.object(apple_profiles, "api_request", return_value=response) as api:
+            self.assertTrue(apple_profiles.app_for_bundle("token", "bundle-resource", bundle))
+            api.assert_called_once_with("token", f"{apple_profiles.API}/v1/bundleIds/bundle-resource/app")
+            with self.assertRaisesRegex(ValueError, "unexpected App Store Connect record"):
+                apple_profiles.app_for_bundle("token", "bundle-resource", "systems.example.other")
+        with patch.object(apple_profiles, "api_request", side_effect=apple_profiles.AppleApiError(404)):
+            self.assertFalse(apple_profiles.app_for_bundle("token", "bundle-resource", bundle))
 
     def test_android_uses_the_selected_directus_channel(self):
         android = {

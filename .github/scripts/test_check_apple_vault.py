@@ -1,6 +1,9 @@
 import contextlib
 import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import check_apple_vault as check
@@ -128,6 +131,45 @@ class PreviewTestFlightTests(unittest.TestCase):
         )
         with self.assertRaises(KeyError):
             release.call_args.kwargs["read_secret"]("native-store-production", "apple-team-id")
+
+    def test_production_can_restore_notes_for_a_pinned_build_without_uploading(self):
+        commit = "a" * 40
+        production = self.profile | {
+            "bundle_id": "systems.suncoast.internal", "app_host": "internal.suncoast.systems",
+            "gateway_app_slug": "internal",
+        }
+        args = [
+            "check_apple_vault.py", "--app", "internal", "--release-channel", "production",
+            "--mode", "testflight-notes", "--build-number", "1.12.1", "--source-commit", commit,
+        ]
+        signing_inputs = dict.fromkeys(check.signing_paths("production"), b"production-fixture")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "native/apps/internal/.suncoast-source.json"
+            source.parent.mkdir(parents=True)
+            source.write_text(json.dumps({"commit": commit}))
+            with (
+                patch("sys.argv", args), patch.dict(check.os.environ, clear=True),
+                patch.object(check, "ROOT", root), patch.object(check, "install_tbot"),
+                patch.object(check, "verify_proxy"), patch.object(check, "load_profile", return_value=production),
+                patch.object(check, "require_reviewed_revision"),
+                patch.object(check, "vault_tunnel", return_value=contextlib.nullcontext()),
+                patch.object(check, "verify_vault_reads", return_value=signing_inputs) as vault,
+                patch.object(check, "generate_notes", return_value="Reviewed notes") as generate_notes,
+                patch.object(check, "save_existing_testflight_notes") as save, patch.object(check, "ios") as release,
+            ):
+                check.main()
+                vault.assert_called_once_with("production", production["bundle_id"])
+                generate_notes.assert_called_once_with(root, "internal", "production", "ios", production)
+                save.assert_called_once()
+                self.assertEqual(save.call_args.args[:2], (production, "native-store-production"))
+                self.assertEqual(save.call_args.args[3:5], ("1.12.1", "Reviewed notes"))
+                release.assert_not_called()
+                source.write_text(json.dumps({"commit": "b" * 40}))
+                with self.assertRaisesRegex(SystemExit, "does not match the original build commit"):
+                    check.main()
+                save.assert_called_once()
+                vault.assert_called_once()
 
     def test_preview_upload_rejects_production_sign_in_target(self):
         for overrides in (

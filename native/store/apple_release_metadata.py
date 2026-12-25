@@ -39,11 +39,15 @@ def configure_export_compliance(project_root, config):
     return expected
 
 
-def _app(token, bundle_id):
-    entries = list(api_list(token, "/v1/apps", {"filter[bundleId]": bundle_id}))
-    if len(entries) != 1 or entries[0].get("attributes", {}).get("bundleId") != bundle_id:
-        raise ValueError("App Store Connect did not return the exact app record.")
-    return entries[0]
+def find_apple_app(token, bundle_id):
+    matches = [
+        entry for entry in api_list(token, "/v1/apps", {"filter[bundleId]": bundle_id})
+        if entry.get("attributes", {}).get("bundleId") == bundle_id
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"App Store Connect must have one app record for the exact bundle ID {bundle_id}.")
+    resource_id(matches[0], "apps")
+    return matches[0]
 
 
 def _localization(token, path, locale):
@@ -76,7 +80,7 @@ def _save_localization(token, path, record_type, locale, notes, parent, parent_t
     return True
 
 
-def save_testflight_notes(make_token, bundle_id, version, build, notes, timeout_seconds=900):
+def save_testflight_notes(make_token, bundle_id, version, build, notes, timeout_seconds=900, *, app=None):
     deadline = time.monotonic() + timeout_seconds
     token = make_token()
     renew_at = time.monotonic() + 240
@@ -88,7 +92,9 @@ def save_testflight_notes(make_token, bundle_id, version, build, notes, timeout_
             renew_at = time.monotonic() + 240
         try:
             if filters is None:
-                app = _app(token, bundle_id)
+                app = find_apple_app(token, bundle_id) if app is None else app
+                if app.get("attributes", {}).get("bundleId") != bundle_id:
+                    raise ValueError("The verified App Store Connect record differs from the selected bundle.")
                 locale = app["attributes"].get("primaryLocale") or "en-US"
                 filters = {
                     "filter[app]": resource_id(app, "apps"),
@@ -131,7 +137,7 @@ def save_testflight_notes(make_token, bundle_id, version, build, notes, timeout_
 
 
 def save_app_store_notes(token, bundle_id, platform, version, notes):
-    app = _app(token, bundle_id)
+    app = find_apple_app(token, bundle_id)
     app_id = resource_id(app, "apps")
     locale = app["attributes"].get("primaryLocale") or "en-US"
     versions = list(api_list(token, f"/v1/apps/{app_id}/appStoreVersions", {

@@ -1,5 +1,6 @@
 import { deliverNotificationToVisibleClient, resolveNotificationNavigation } from "./notification-delivery.js";
 import { cachedNotificationAssetDataUrl } from "./notification-assets.js";
+import { removeCachedBrowserSubscriptionResponses } from "./browser-subscription-cache.js";
 
 const SUNCOAST_SYNC_DATABASE = "suncoast-shell-sync-v1";
 const SUNCOAST_SYNC_STORE = "operations";
@@ -32,6 +33,9 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
+  event.waitUntil(removeCachedBrowserSubscriptionResponses(caches, self.location.origin).catch(() => {
+    // Cache storage can be unavailable. The network-only route still takes effect.
+  }));
   event.waitUntil((async () => {
     try {
       const cache = await caches.open(SUNCOAST_UPDATE_CONTROL_CACHE);

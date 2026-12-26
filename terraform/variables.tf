@@ -1299,7 +1299,7 @@ variable "app_html_cache_control" {
 variable "app_html_cdn_cache_control" {
   description = "Shared CDN cache policy applied to anonymous HTML/document responses. Private responses always use no-store."
   type        = string
-  default     = "public, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800"
+  default     = "public, max-age=60, stale-while-revalidate=604800, stale-if-error=604800"
   nullable    = false
 }
 

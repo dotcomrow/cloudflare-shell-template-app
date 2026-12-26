@@ -203,6 +203,16 @@ def metadata_for_version(version, settings):
         metadata["placement"] = {"mode": "smart"}
     if version.get("cache_options"):
         metadata["cache_options"] = version["cache_options"]
+    # The loader creates the version that receives traffic. Use the same
+    # entrypoint policies as Terraform's base version, including the uncached
+    # gateway, even when the read API omits these fields.
+    for env_name, field in (
+        ("WORKER_CACHE_OPTIONS", "cache_options"),
+        ("WORKER_EXPORTS", "exports"),
+    ):
+        declared = json.loads(env_default(env_name, "null"))
+        if declared is not None:
+            metadata[field] = declared
     if settings.get("logpush") is not None:
         metadata["logpush"] = settings["logpush"]
     if settings.get("tail_consumers"):

@@ -1303,6 +1303,13 @@ variable "app_html_cdn_cache_control" {
   nullable    = false
 }
 
+variable "app_public_html_edge_cache_preview_hostname" {
+  description = "Exact external preview hostname eligible for the cached public HTML Worker entrypoint. An empty value disables it."
+  type        = string
+  default     = "www-preview.suncoast.systems"
+  nullable    = false
+}
+
 variable "app_static_cache_control" {
   description = "Optional Cache-Control value applied to static assets."
   type        = string

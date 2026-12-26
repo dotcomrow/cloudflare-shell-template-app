@@ -407,7 +407,8 @@ headers, credentials, or arbitrary GraphQL document.
 - Anonymous HTML responses make browsers revalidate and advertise 60 seconds of shared-cache freshness, with a seven-day `stale-while-revalidate` and `stale-if-error` window. The browser and CDN policies are declared by `app_html_cache_control` and `app_html_cdn_cache_control`. Use `max-age` in the CDN-specific header because Cloudflare treats `s-maxage` as requiring synchronous revalidation.
 - Requests with authorization, shell access-token cookies, or browser-subscription ownership proof always use `Cache-Control: no-store, no-cache, must-revalidate`. The subscription box refreshes its customer-specific state in the browser. Its same-origin HTTP fallback is network-only in the service worker.
 - Published Directus page rows can override the anonymous HTML policy with `page_cache_enabled`, `page_cache_browser_max_age_seconds`, `page_cache_cdn_max_age_seconds`, and `page_cache_stale_while_revalidate_seconds`. Middleware reads these from the D1 content cache, so a page must be refreshed into D1 before the headers change.
-- CDN caching for language-varying pages requires a Cloudflare Cache Rule Vary setting for `Accept-Language`; otherwise set `page_cache_cdn_max_age_seconds=0` and use browser caching only.
+- Terraform enables the named `PublicHtml` Workers Cache entrypoint for the external `www-preview.suncoast.systems` workspace. The default entrypoint always runs and sends only cookie-free, uncredentialed HTML GETs for `/status`, `/updates`, and published article routes to the cache. Filtered URLs, Markdown, framework requests, and customer-specific routes go directly to the shell.
+- The gateway checks the current CMS cache policy and keys entries by the canonical language and CMS content revision. The cached entrypoint stores only successful, complete HTML. Cloudflare refreshes a stale entry in the background on the next eligible request. A new Worker version starts with its own cache.
 - `/manifest.json` is generated from Directus page head asset fields, including icons and optional wide/narrow screenshots.
 - Next build assets under `/_next/static/*` use `Cache-Control: public, max-age=31536000, immutable`.
 - Service worker assets under `/sw.js` and `/worker-*.js` use `Cache-Control: public, max-age=0, must-revalidate` (override with `app_service_worker_cache_control`).
@@ -719,6 +720,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_google_ads_client_id` (optional ads client id)
 - `app_html_cache_control` (optional browser HTML policy; default `public, max-age=0, must-revalidate`)
 - `app_html_cdn_cache_control` (optional shared CDN HTML policy; default `public, max-age=60, stale-while-revalidate=604800, stale-if-error=604800`)
+- `app_public_html_edge_cache_preview_hostname` (exact external preview hostname eligible for the shared HTML cache; defaults to `www-preview.suncoast.systems`; set an empty string to disable it)
 - `app_static_cache_control` (optional override for static asset cache header)
 - `app_service_worker_cache_control` (optional override for generated service worker cache header)
 - `app_content_version_check_enabled` (optional, default `true`)

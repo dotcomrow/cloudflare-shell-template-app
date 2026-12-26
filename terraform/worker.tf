@@ -1,14 +1,28 @@
 locals {
-  worker_build_dir                         = "${path.module}/.open-next"
-  worker_entry_file                        = "${local.worker_build_dir}/worker.js"
-  worker_assets_dir                        = "${local.worker_build_dir}/assets"
+  worker_build_dir                        = "${path.module}/.open-next"
+  worker_entry_file                       = "${local.worker_build_dir}/worker.js"
+  worker_assets_dir                       = "${local.worker_build_dir}/assets"
   flutter_web_enabled                     = fileexists("${local.worker_assets_dir}/flutter/index.html")
-  openobserve_rum_application_id           = trimspace(var.app_log_openobserve_application_id) != "" ? trimspace(var.app_log_openobserve_application_id) : trimspace(var.project_name)
-  openobserve_rum_service                  = trimspace(var.app_log_openobserve_service) != "" ? trimspace(var.app_log_openobserve_service) : trimspace(var.project_name)
-  openobserve_rum_env                      = trimspace(var.app_log_openobserve_env) != "" ? trimspace(var.app_log_openobserve_env) : trimspace(var.deployment_environment)
-  openobserve_rum_version                  = trimspace(var.app_log_openobserve_version) != "" ? trimspace(var.app_log_openobserve_version) : trimspace(var.app_build_version)
-  openobserve_rum_organization_identifier  = trimspace(var.app_log_openobserve_organization_identifier)
-  cache_refresh_aud                        = trimspace(local.cache_refresh_auth_audience_effective)
+  openobserve_rum_application_id          = trimspace(var.app_log_openobserve_application_id) != "" ? trimspace(var.app_log_openobserve_application_id) : trimspace(var.project_name)
+  openobserve_rum_service                 = trimspace(var.app_log_openobserve_service) != "" ? trimspace(var.app_log_openobserve_service) : trimspace(var.project_name)
+  openobserve_rum_env                     = trimspace(var.app_log_openobserve_env) != "" ? trimspace(var.app_log_openobserve_env) : trimspace(var.deployment_environment)
+  openobserve_rum_version                 = trimspace(var.app_log_openobserve_version) != "" ? trimspace(var.app_log_openobserve_version) : trimspace(var.app_build_version)
+  openobserve_rum_organization_identifier = trimspace(var.app_log_openobserve_organization_identifier)
+  cache_refresh_aud                       = trimspace(local.cache_refresh_auth_audience_effective)
+  requested_public_html_cache_host        = lower(trimspace(var.app_public_html_edge_cache_preview_hostname))
+  public_html_cache_host = (
+    local.is_preview_deployment &&
+    local.directus_content_site_key_effective == "external" &&
+    lower(local.preview_hostname) == local.requested_public_html_cache_host
+  ) ? local.requested_public_html_cache_host : ""
+  public_html_cache_options = local.public_html_cache_host == "" ? null : {
+    enabled             = false
+    cross_version_cache = false
+  }
+  public_html_worker_exports = local.public_html_cache_host == "" ? null : {
+    default    = { type = "worker", cache = { enabled = false } }
+    PublicHtml = { type = "worker", cache = { enabled = true } }
+  }
 }
 
 resource "cloudflare_worker" "app_production" {
@@ -43,6 +57,8 @@ resource "cloudflare_worker_version" "app_production" {
   compatibility_date  = var.worker_compatibility_date
   compatibility_flags = var.worker_compatibility_flags
   main_module         = "worker.js"
+  cache_options       = local.public_html_cache_options
+  exports             = local.public_html_worker_exports
 
   modules = [
     {
@@ -574,6 +590,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_PUBLIC_HTML_EDGE_CACHE_HOST"
+      text = local.public_html_cache_host
+    },
+    {
+      type = "plain_text"
       name = "APP_STATIC_CACHE_CONTROL"
       text = var.app_static_cache_control
     },
@@ -710,11 +731,13 @@ resource "cloudflare_workers_deployment" "app_production" {
 
 resource "terraform_data" "template_function_worker_loader_deployment" {
   input = {
-    account_id       = var.cloudflare_account_id
-    entry_file       = local.worker_entry_file
-    loader_binding   = var.cms_template_function_worker_loader_binding
-    script_name      = cloudflare_worker.app_production.name
-    version_id       = cloudflare_worker_version.app_production.id
+    account_id     = var.cloudflare_account_id
+    entry_file     = local.worker_entry_file
+    loader_binding = var.cms_template_function_worker_loader_binding
+    script_name    = cloudflare_worker.app_production.name
+    version_id     = cloudflare_worker_version.app_production.id
+    cache_options  = jsonencode(local.public_html_cache_options)
+    worker_exports = jsonencode(local.public_html_worker_exports)
   }
 
   triggers_replace = {
@@ -734,13 +757,15 @@ resource "terraform_data" "template_function_worker_loader_deployment" {
     command     = "python3 scripts/deploy-worker-loader-version.py"
 
     environment = {
-      CLOUDFLARE_ACCOUNT_ID   = self.input.account_id
-      CLOUDFLARE_API_TOKEN    = var.cloudflare_token
-      WORKER_ENTRY_FILE       = self.input.entry_file
-      WORKER_LOADER_BINDING   = self.input.loader_binding
-      WORKER_MAIN_MODULE      = "worker.js"
-      WORKER_SCRIPT_NAME      = self.input.script_name
-      WORKER_VERSION_ID       = self.input.version_id
+      CLOUDFLARE_ACCOUNT_ID = self.input.account_id
+      CLOUDFLARE_API_TOKEN  = var.cloudflare_token
+      WORKER_ENTRY_FILE     = self.input.entry_file
+      WORKER_LOADER_BINDING = self.input.loader_binding
+      WORKER_MAIN_MODULE    = "worker.js"
+      WORKER_SCRIPT_NAME    = self.input.script_name
+      WORKER_VERSION_ID     = self.input.version_id
+      WORKER_CACHE_OPTIONS  = self.input.cache_options
+      WORKER_EXPORTS        = self.input.worker_exports
     }
   }
 }

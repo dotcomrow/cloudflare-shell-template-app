@@ -1,12 +1,25 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
 import openNextWorker from "../.open-next/worker.js";
 import { serveFlutterWeb } from "./flutter-web.ts";
 import { proxyGraphqlWebSocketUpgrade } from "./graphql-websocket-proxy.ts";
+import {
+  guardPublicHtmlResponse,
+  preparePublicHtmlCacheRequest,
+  restorePublicHtmlFallback,
+} from "./public-html-edge-cache.ts";
 
 export {
   BucketCachePurge,
   DOQueueHandler,
   DOShardedTagCache,
 } from "../.open-next/worker.js";
+
+export class PublicHtml extends WorkerEntrypoint {
+  async fetch(request) {
+    const response = await openNextWorker.fetch(request, this.env, this.ctx);
+    return guardPublicHtmlResponse(response, request);
+  }
+}
 
 const shellWorker = {
   ...openNextWorker,
@@ -18,6 +31,13 @@ const shellWorker = {
     const websocketResponse = await proxyGraphqlWebSocketUpgrade(request, env);
     if (websocketResponse) {
       return websocketResponse;
+    }
+    if (ctx.exports?.PublicHtml) {
+      const publicHtml = await preparePublicHtmlCacheRequest(request, env);
+      if (publicHtml) {
+        const response = await ctx.exports.PublicHtml({ props: publicHtml.props }).fetch(publicHtml.request);
+        return restorePublicHtmlFallback(response);
+      }
     }
     return openNextWorker.fetch(request, env, ctx);
   },

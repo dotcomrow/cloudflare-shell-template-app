@@ -3,16 +3,9 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { shouldEnforceShellTrustedTypes } from "./lib/csp/nonce";
 import {
-  buildCmsContentRouteCandidates,
-  normalizeCmsContentSlug,
-  resolveCmsContentCacheKey,
-  resolveCmsLanguageFromAcceptLanguage,
-} from "./lib/cms/directus/cache-key";
-import {
-  DEFAULT_COLLECTION,
-  DEFAULT_RELEASE_CHANNEL,
-} from "./lib/cms/directus/constants";
-import type { D1Database } from "./lib/cms/directus/types";
+  resolveCachedPageMetadata,
+  type CachedPageBindings,
+} from "./lib/cms/cached-page-cache-metadata";
 import {
   requestHasPrivatePageState,
 } from "./lib/cms/page-cache-privacy";
@@ -36,57 +29,9 @@ const ORIGINAL_REQUEST_URL_HEADER = "x-suncoast-original-request-url";
 const ASSET_FILE_PATTERN =
   /\.(?:js|mjs|css|map|txt|xml|json|webmanifest|ico|png|jpg|jpeg|gif|webp|svg|avif|woff|woff2|ttf|otf|wasm)$/i;
 
-type RuntimeEnv = {
-  CACHE?: D1Database;
-};
-
 function readHeaderValue(envName: string, fallback: string): string {
   const value = (process.env[envName] ?? "").trim();
   return value.length > 0 ? value : fallback;
-}
-
-function readOptionalEnv(envName: string): string | undefined {
-  const value = (process.env[envName] ?? "").trim();
-  return value.length > 0 ? value : undefined;
-}
-
-function readBooleanEnv(envName: string, fallback: boolean): boolean {
-  const value = readOptionalEnv(envName);
-  if (!value) {
-    return fallback;
-  }
-  const normalized = value.toLowerCase();
-  if (["1", "true", "yes", "on"].includes(normalized)) {
-    return true;
-  }
-  if (["0", "false", "no", "off"].includes(normalized)) {
-    return false;
-  }
-  return fallback;
-}
-
-function readReleaseChannelEnv(envName: string, fallback: "preview" | "prod"): "preview" | "prod" {
-  const value = readOptionalEnv(envName)?.toLowerCase();
-  return value === "preview" || value === "prod" ? value : fallback;
-}
-
-function sanitizeIdentifier(value: string | undefined, fallback: string): string {
-  if (!value) {
-    return fallback;
-  }
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value) ? value : fallback;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
-}
-
-function getRuntimeEnv(): RuntimeEnv | undefined {
-  try {
-    return getCloudflareContext().env as RuntimeEnv;
-  } catch {
-    return undefined;
-  }
 }
 
 function isStaticAssetPath(pathname: string): boolean {
@@ -207,78 +152,19 @@ function applySecurityHeaders(
   }
 }
 
-function safeDecodePathname(pathname: string): string {
+async function resolvePageCacheHeaders(request: NextRequest): Promise<PageCacheHeaders | null | undefined> {
   try {
-    return decodeURIComponent(pathname);
-  } catch {
-    return pathname;
-  }
-}
-
-function resolveRequestCmsSlug(request: NextRequest): string | undefined {
-  const pathSlug = normalizeCmsContentSlug(safeDecodePathname(request.nextUrl.pathname));
-  return pathSlug ?? normalizeCmsContentSlug(process.env.DIRECTUS_CONTENT_SLUG);
-}
-
-function resolveRequestCacheKey(request: NextRequest, slug: string): string {
-  return resolveCmsContentCacheKey(
-    {
-      collection: sanitizeIdentifier(process.env.DIRECTUS_CONTENT_COLLECTION, DEFAULT_COLLECTION),
-      appId: readOptionalEnv("DIRECTUS_CONTENT_APP_ID"),
-      siteKey: readOptionalEnv("DIRECTUS_CONTENT_SITE_KEY"),
-      releaseChannel: readReleaseChannelEnv(
-        "DIRECTUS_CONTENT_RELEASE_CHANNEL",
-        DEFAULT_RELEASE_CHANNEL,
-      ),
-      languageCode: resolveCmsLanguageFromAcceptLanguage(request.headers.get("Accept-Language")),
-      slug,
-      useSlugFilter: readBooleanEnv("DIRECTUS_CONTENT_USE_SLUG_FILTER", true),
-    },
-    readOptionalEnv("DIRECTUS_CACHE_KEY") ?? "",
-  );
-}
-
-async function readCachedPagePayload(cacheKey: string): Promise<Record<string, unknown> | undefined> {
-  const db = getRuntimeEnv()?.CACHE;
-  if (!db) {
-    return undefined;
-  }
-
-  try {
-    const row = await db
-      .prepare(`
-        SELECT payload
-        FROM cms_cache
-        WHERE cache_key = ?1
-        LIMIT 1
-      `)
-      .bind(cacheKey)
-      .first<{ payload: string }>();
-    if (!row?.payload) {
-      return undefined;
-    }
-    return asRecord(JSON.parse(row.payload));
+    const payload = await resolveCachedPageMetadata(
+      request.nextUrl.pathname,
+      request.headers.get("Accept-Language"),
+      getCloudflareContext().env as CachedPageBindings,
+    );
+    if (!payload) return undefined;
+    if (cachedPageRequiresPrivateResponse(payload)) return null;
+    return resolveCachedPageCacheHeaders(payload);
   } catch {
     return undefined;
   }
-}
-
-async function resolvePageCacheHeaders(
-  request: NextRequest,
-): Promise<PageCacheHeaders | null | undefined> {
-  const slug = resolveRequestCmsSlug(request);
-  if (!slug) {
-    return undefined;
-  }
-
-  for (const candidate of buildCmsContentRouteCandidates(slug)) {
-    const payload = await readCachedPagePayload(resolveRequestCacheKey(request, candidate));
-    if (payload) {
-      if (cachedPageRequiresPrivateResponse(payload)) return null;
-      return resolveCachedPageCacheHeaders(payload);
-    }
-  }
-  return undefined;
 }
 
 export async function middleware(request: NextRequest) {

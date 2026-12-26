@@ -861,6 +861,12 @@ Modes:
 - Optional `DIRECTUS_CACHE_KEY` supports tokens: `{collection}`, `{app_id}` (or `{app}`), `{site_key}` (or `{site}`), `{release_channel}` (or `{channel}`), `{slug}`, `{language}` (or `{language_code}`/`{locale}`), `{scope}`.
 - Language-aware CMS content resolution is routed through the configured GraphQL endpoint. The shell app does not call resolver services directly.
 
+### Post-deploy public HTML cache warming
+
+For the external preview hostname configured in `app_public_html_edge_cache_preview_hostname`, Terraform warms public HTML after the final Worker version and its route are ready. The warmer waits for the expected build, then requests canonical, same-origin URLs from `/sitemap.xml` in the default language. The sitemap includes published articles when the Updates index and article template are public. Only pages that opt into shared caching in the CMS can enter the cache. Subscription lookups and authenticated requests continue to use the network.
+
+The Terraform log reports cache outcomes and skipped URLs. Cloudflare serves cached content during request-triggered revalidation. An edge cache miss can still occur after eviction, on a different cache key, or when traffic reaches an unprimed location.
+
 ## Scheduled Refresh Worker (Optional)
 
 Use:

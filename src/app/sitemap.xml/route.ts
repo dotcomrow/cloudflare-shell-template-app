@@ -1,4 +1,5 @@
-import { fetchAppShellSitemapEntries } from "@lib/cms/directus";
+import { fetchAppShellPublicPage, fetchAppShellSitemapEntries } from "@lib/cms/directus";
+import { listPublicUpdateSitemapEntries } from "@lib/cms/public-cms-updates";
 import type { NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +36,19 @@ function absoluteUrl(origin: string, path: string): string {
 export async function GET(request: NextRequest): Promise<Response> {
   const origin = requestOrigin(request);
   const entries = await fetchAppShellSitemapEntries();
-  const urls = entries.map((entry) => {
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+  if (process.env.DIRECTUS_CONTENT_SITE_KEY?.trim() === "external" && byPath.has("/updates")) {
+    try {
+      if (await fetchAppShellPublicPage("updates/:slug")) {
+        for (const entry of await listPublicUpdateSitemapEntries()) {
+          if (!byPath.has(entry.path)) byPath.set(entry.path, { ...entry, slug: entry.path.slice(1) });
+        }
+      }
+    } catch {
+      console.warn("[sitemap] Published update articles could not be listed.");
+    }
+  }
+  const urls = [...byPath.values()].map((entry) => {
     const loc = entry.canonicalUrl?.startsWith("http")
       ? entry.canonicalUrl
       : absoluteUrl(origin, entry.canonicalUrl ?? entry.path);

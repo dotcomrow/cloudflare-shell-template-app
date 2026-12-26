@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  listPublicUpdateSitemapEntries,
   parsePublicCmsUpdatesQuery,
   publicCmsUpdatesTestConstants,
 } from "./public-cms-updates";
@@ -8,6 +9,29 @@ import {
   handlePublicCmsFunctionRequest,
   listPublicCmsFunctions,
 } from "./public-cms-functions";
+
+test("lists canonical published update sitemap entries across result pages", async () => {
+  const offsets: number[] = [];
+  const pages = [
+    [{ slug: "first", status: "published", date_updated: "2026-12-14T20:58:22.348Z" }, { slug: "draft", status: "draft" }],
+    [{ slug: "second", status: "published", published_at: "2026-12-15" }, { slug: "unsafe/path", status: "published" }],
+  ];
+  const result = await listPublicUpdateSitemapEntries(async (_query, variables) => {
+    const items = pages[offsets.length];
+    const { offset } = (variables.input as { query: { offset: number } }).query;
+    offsets.push(offset);
+    return {
+      [publicCmsUpdatesTestConstants.action]: {
+        ok: true, items, pagination: { count: items.length, total: 4, limit: 20, offset },
+      },
+    };
+  });
+  assert.deepEqual(offsets, [0, 2]);
+  assert.deepEqual(result, [
+    { path: "/updates/first", lastModified: "2026-12-14T20:58:22.348Z" },
+    { path: "/updates/second", lastModified: "2026-12-15T00:00:00.000Z" },
+  ]);
+});
 
 test("parses the supported public CMS updates query", () => {
   assert.deepEqual(

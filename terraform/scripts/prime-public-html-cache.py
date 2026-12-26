@@ -1,0 +1,155 @@
+"""Prime the deployed shell's public HTML cache through its canonical URLs."""
+
+import concurrent.futures
+import http.client
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from collections import Counter
+
+
+SITEMAP_NAMESPACE = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+DOCUMENT_PATH = re.compile(r"/(?:[a-z0-9][a-z0-9_-]{0,127}(?:/[a-z0-9][a-z0-9_-]{0,127})*)?")
+RESERVED_PREFIXES = {"api", "auth", "flutter", "graphql"}
+PRIORITY_PATHS = ("/", "/status", "/updates")
+EDGE_CACHE_RESULTS = {"MISS", "HIT", "UPDATING", "REVALIDATED", "EXPIRED", "STALE"}
+MAX_URLS = 1_000
+MAX_BODY_BYTES = 2 * 1024 * 1024
+REQUEST_ERRORS = (OSError, http.client.HTTPException)
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def get(url, accept, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Cache warmer deadline reached")
+    request = urllib.request.Request(url, headers={
+        "Accept": accept,
+        "Accept-Language": "en-US",
+        "User-Agent": "Suncoast-Deploy-Cache-Warmer/1.0",
+    })
+    opener = urllib.request.build_opener(NoRedirects())
+    with opener.open(request, timeout=min(8, remaining)) as response:
+        body = bytearray()
+        while chunk := response.read1(65536):
+            body.extend(chunk)
+            if time.monotonic() >= deadline or len(body) > MAX_BODY_BYTES:
+                raise OSError("Cache warmer response limit reached")
+        return response.headers, bytes(body)
+
+
+def sitemap_paths(xml, host):
+    root = ET.fromstring(xml)
+    if root.tag != f"{SITEMAP_NAMESPACE}urlset":
+        raise ValueError("Expected the shell sitemap urlset")
+    paths = set()
+    for entry in root.findall(f"{SITEMAP_NAMESPACE}url/{SITEMAP_NAMESPACE}loc"):
+        try:
+            url = urllib.parse.urlsplit((entry.text or "").strip())
+        except ValueError:
+            continue
+        if (url.scheme == "https" and url.netloc == host and not url.query and not url.fragment
+                and DOCUMENT_PATH.fullmatch(url.path)
+                and url.path.split("/", 2)[1] not in RESERVED_PREFIXES):
+            paths.add(url.path)
+    return sorted(paths, key=lambda path: (path not in PRIORITY_PATHS, path))
+
+
+def wait_for_build(origin, version):
+    deadline = time.monotonic() + 60
+    query = urllib.parse.urlencode({"warm_for": version})
+    while time.monotonic() < deadline:
+        try:
+            _, document = get(f"{origin}/release-metadata.json?{query}", "application/json", deadline)
+            metadata = json.loads(document)
+            if isinstance(metadata, dict) and metadata.get("version") == version:
+                return
+        except REQUEST_ERRORS + (ValueError,):
+            pass
+        time.sleep(min(3, max(0, deadline - time.monotonic())))
+    raise TimeoutError("The deployed build did not become visible before the cache warm deadline")
+
+
+def discover_paths(origin, host):
+    deadline = time.monotonic() + 20
+    for _ in range(3):
+        try:
+            _, xml = get(f"{origin}/sitemap.xml", "application/xml", deadline)
+            paths = sitemap_paths(xml, host)
+            if paths:
+                return paths
+        except REQUEST_ERRORS + (ValueError, ET.ParseError):
+            pass
+        time.sleep(min(2, max(0, deadline - time.monotonic())))
+    raise ValueError("The deployed sitemap returned no usable public URLs")
+
+
+def prime_page(origin, path, build_marker, deadline):
+    for attempt in range(2):
+        if time.monotonic() >= deadline:
+            return "timed_out"
+        try:
+            headers, body = get(origin + path, "text/html", deadline)
+        except urllib.error.HTTPError as error:
+            if error.code in {401, 403, 404} or 300 <= error.code < 400:
+                return "skipped"
+            continue
+        except REQUEST_ERRORS:
+            continue
+        if headers.get_content_type() != "text/html" or headers.get("Set-Cookie"):
+            return "skipped"
+        if build_marker not in body:
+            continue
+        outcome = headers.get("CF-Cache-Status", "").upper()
+        if outcome in EDGE_CACHE_RESULTS:
+            return outcome.lower()
+        edge_policy = headers.get("CDN-Cache-Control", "").lower()
+        needs_retry = edge_policy.startswith("public,") or path in {"/status", "/updates"}
+        if not needs_retry:
+            return "skipped"
+        # A cold CMS lookup can populate the row needed for the next request
+        # to qualify for edge storage.
+        if attempt == 1:
+            return "skipped"
+        time.sleep(min(1, max(0, deadline - time.monotonic())))
+    return "failed"
+
+
+def main():
+    host = os.environ["PUBLIC_CACHE_HOST"]
+    version = os.environ["APP_BUILD_VERSION"]
+    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host) or not re.fullmatch(r"[a-zA-Z0-9._-]+", version):
+        raise ValueError("A canonical hostname and build version are required")
+    origin = f"https://{host}"
+    wait_for_build(origin, version)
+    paths = discover_paths(origin, host)
+    selected = paths[:MAX_URLS]
+    deadline = time.monotonic() + 90
+    build_marker = f'data-shell-build-version="{version}"'.encode()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda path: prime_page(origin, path, build_marker, deadline), selected))
+    counts = Counter(results)
+    failed = [path for path, result in zip(selected, results) if result in {"failed", "timed_out"}]
+    print(json.dumps({
+        "sitemap_urls": len(paths), "over_limit": len(paths) - len(selected), "failed_paths": failed[:10], **counts,
+    }, sort_keys=True))
+    return int(not any(counts[result.lower()] for result in EDGE_CACHE_RESULTS))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (TimeoutError, ValueError) as error:
+        sys.exit(f"Public HTML cache warming did not complete. {error}")
+    except REQUEST_ERRORS + (KeyError,) as error:
+        sys.exit(f"Public HTML cache warming did not complete ({type(error).__name__}).")

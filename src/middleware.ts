@@ -14,9 +14,12 @@ import {
 } from "./lib/cms/directus/constants";
 import type { D1Database } from "./lib/cms/directus/types";
 import {
-  cachedPageRequiresRequestTimeRendering,
   requestHasPrivatePageState,
 } from "./lib/cms/page-cache-privacy";
+import {
+  resolveCachedPageCacheHeaders,
+  type PageCacheHeaders,
+} from "./lib/cms/page-cache-policy";
 import { AGENT_MARKDOWN_ROUTE, wantsAgentMarkdown } from "./lib/cms/agent-markdown-negotiation";
 
 const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
@@ -33,11 +36,6 @@ const ASSET_FILE_PATTERN =
 
 type RuntimeEnv = {
   CACHE?: D1Database;
-};
-
-type PageCacheHeaders = {
-  browserCacheControl: string;
-  cdnCacheControl: string;
 };
 
 function readHeaderValue(envName: string, fallback: string): string {
@@ -79,38 +77,6 @@ function sanitizeIdentifier(value: string | undefined, fallback: string): string
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
-}
-
-function asOptionalString(value: unknown): string | undefined {
-  if (typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number") {
-    return String(value);
-  }
-  return undefined;
-}
-
-function normalizeBoolean(value: unknown): boolean {
-  if (typeof value === "boolean") {
-    return value;
-  }
-  const normalized = asOptionalString(value)?.trim().toLowerCase();
-  if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
-    return true;
-  }
-  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
-    return false;
-  }
-  return false;
-}
-
-function normalizeDurationSeconds(value: unknown, fallback: number, maxSeconds: number): number {
-  const rawValue = typeof value === "number" ? value : Number.parseInt(asOptionalString(value) ?? "", 10);
-  if (!Number.isFinite(rawValue)) {
-    return fallback;
-  }
-  return Math.min(maxSeconds, Math.max(0, Math.floor(rawValue)));
 }
 
 function getRuntimeEnv(): RuntimeEnv | undefined {
@@ -295,57 +261,6 @@ async function readCachedPagePayload(cacheKey: string): Promise<Record<string, u
   }
 }
 
-function buildCdnCacheControl(maxAgeSeconds: number, staleWhileRevalidateSeconds: number): string {
-  if (maxAgeSeconds <= 0) {
-    return DEFAULT_PAGE_CACHE_CONTROL;
-  }
-
-  const directives = ["public", `s-maxage=${maxAgeSeconds}`];
-  if (staleWhileRevalidateSeconds > 0) {
-    directives.push(`stale-while-revalidate=${staleWhileRevalidateSeconds}`);
-  }
-  return directives.join(", ");
-}
-
-function resolveCachedPageCacheHeaders(payload: Record<string, unknown>): PageCacheHeaders | undefined {
-  if (cachedPageRequiresRequestTimeRendering(payload)) {
-    return {
-      browserCacheControl: NO_STORE_CACHE_CONTROL,
-      cdnCacheControl: NO_STORE_CACHE_CONTROL,
-    };
-  }
-  if (normalizeBoolean(payload.forceLoginForPageAccess)) {
-    return undefined;
-  }
-  if (!normalizeBoolean(payload.pageCacheEnabled)) {
-    return undefined;
-  }
-
-  const browserMaxAgeSeconds = normalizeDurationSeconds(
-    payload.pageCacheBrowserMaxAgeSeconds,
-    0,
-    86400,
-  );
-  const cdnMaxAgeSeconds = normalizeDurationSeconds(
-    payload.pageCacheCdnMaxAgeSeconds,
-    60,
-    604800,
-  );
-  const staleWhileRevalidateSeconds = normalizeDurationSeconds(
-    payload.pageCacheStaleWhileRevalidateSeconds,
-    300,
-    604800,
-  );
-  const browserCacheControl =
-    browserMaxAgeSeconds > 0
-      ? `public, max-age=${browserMaxAgeSeconds}`
-      : DEFAULT_PAGE_CACHE_CONTROL;
-  return {
-    browserCacheControl,
-    cdnCacheControl: buildCdnCacheControl(cdnMaxAgeSeconds, staleWhileRevalidateSeconds),
-  };
-}
-
 async function resolvePageCacheHeaders(request: NextRequest): Promise<PageCacheHeaders | undefined> {
   const slug = resolveRequestCmsSlug(request);
   if (!slug) {
@@ -413,6 +328,8 @@ export async function middleware(request: NextRequest) {
   if (canNegotiateMarkdown) appendVaryHeader(response, "Accept");
 
   if (privatePageState) {
+    // Authorization and browser-subscription ownership proof can change the
+    // rendered module state. These responses must never enter a shared cache.
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
     appendVaryHeader(response, "Authorization");
     return response;
@@ -462,6 +379,9 @@ export async function middleware(request: NextRequest) {
 
   const pageCacheHeaders = await resolvePageCacheHeaders(request);
   if (pageCacheHeaders) {
+    // Request-time public modules are safe to cache here because all inputs
+    // that can reveal customer-specific state returned through the private
+    // branch above. Each such module still refreshes its live state in-browser.
     applyCacheHeaders(response, pageCacheHeaders.browserCacheControl, {
       cdnCacheControl: pageCacheHeaders.cdnCacheControl,
     });

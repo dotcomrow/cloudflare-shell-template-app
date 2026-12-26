@@ -526,7 +526,12 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
         run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
 
 
-def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
+def apple(platform, target, prefix, upload, output, scratch, *, notes=None,
+          read_secret=None, verify_revision=None):
+    # Hosted releases pass only their channel's in-memory credential reader.
+    shared_credentials = read_secret is not None
+    read_secret = read_secret or vault_value
+    verify_revision = verify_revision or require_reviewed_revision
     project = root_path(ROOT, target["project"])
     switch = {".xcodeproj": "-project", ".xcworkspace": "-workspace"}.get(project.suffix)
     if switch is None:
@@ -540,10 +545,17 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
     authentication = []
     archive_signing = ["CODE_SIGNING_ALLOWED=NO"]
     if upload:
-        if platform == "ios":
-            team_id = vault_value(prefix, "apple-team-id").decode().strip()
-            key_id = vault_value(prefix, "apple-connect-key-id").decode().strip()
-            issuer = vault_value(prefix, "apple-connect-issuer-id").decode().strip()
+        if shared_credentials:
+            verify_revision()
+        if platform == "ios" or shared_credentials:
+            team_id = read_secret(prefix, "apple-team-id").decode().strip()
+            key_id = read_secret(prefix, "apple-connect-key-id").decode().strip()
+            issuer = read_secret(prefix, "apple-connect-issuer-id").decode().strip()
+            if platform == "macos":
+                for field, value in (("team_id", team_id), ("connect_key_id", key_id),
+                                     ("connect_issuer_id", issuer)):
+                    if field in target and target[field] != value:
+                        raise ValueError(f"Mac App Store profile {field} differs from the channel's shared Apple credentials")
         else:
             team_id = target["team_id"]
             key_id = target["connect_key_id"]
@@ -552,7 +564,7 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
         key_id = configured(key_id, APPLE_KEY_ID, "App Store Connect Key ID")
         issuer = configured(issuer, UUID, "App Store Connect issuer ID")
         key = scratch / f"AuthKey_{key_id}.p8"
-        key.write_bytes(vault_value(prefix, "apple-connect-private-key"))
+        key.write_bytes(read_secret(prefix, "apple-connect-private-key"))
         if capabilities := requested_apple_capabilities(target):
             token = run(["swift", str(ROOT / "native/store/apple_api_token.swift"), str(key), key_id, issuer],
                         capture_output=True, text=True).stdout.strip()
@@ -578,7 +590,7 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
             raise ValueError("The archived app is missing its reviewed export compliance metadata")
 
     if upload:
-        require_reviewed_revision()
+        verify_revision()
         options = plistlib.loads(root_path(ROOT, target["export_options"]).read_bytes())
         options.update({"method": "app-store-connect", "destination": "upload", "teamID": team_id})
         export_options = scratch / "ExportOptions.plist"
@@ -595,7 +607,8 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None):
             except (ValueError, OSError, KeyError, subprocess.SubprocessError):
                 print("::warning::The Apple build uploaded, but its release notes could not be saved. Check the matching App Store version.")
 
-    run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
+    if output is not None:
+        run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
 
 
 def windows(target, output):
@@ -675,3 +688,4 @@ if __name__ == "__main__":
         main()
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Store build failed: {type(error).__name__}" if isinstance(error, subprocess.CalledProcessError) else str(error))
+

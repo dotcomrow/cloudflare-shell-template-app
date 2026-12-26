@@ -1290,9 +1290,16 @@ variable "app_log_openobserve_npm_sdk_enabled" {
 }
 
 variable "app_html_cache_control" {
-  description = "Optional Cache-Control value applied to HTML/document responses."
+  description = "Browser Cache-Control value applied to anonymous HTML/document responses. Private responses always use no-store."
   type        = string
-  default     = ""
+  default     = "public, max-age=0, must-revalidate"
+  nullable    = false
+}
+
+variable "app_html_cdn_cache_control" {
+  description = "Shared CDN cache policy applied to anonymous HTML/document responses. Private responses always use no-store."
+  type        = string
+  default     = "public, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800"
   nullable    = false
 }
 

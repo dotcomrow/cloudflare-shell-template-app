@@ -1,4 +1,6 @@
-const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
+export const DEFAULT_BROWSER_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
+export const DEFAULT_CDN_PAGE_CACHE_CONTROL =
+  "public, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800";
 
 export type PageCacheHeaders = {
   browserCacheControl: string;
@@ -19,6 +21,10 @@ function normalizeBoolean(value: unknown): boolean {
   return false;
 }
 
+export function cachedPageRequiresPrivateResponse(payload: Record<string, unknown>): boolean {
+  return normalizeBoolean(payload.forceLoginForPageAccess);
+}
+
 function normalizeDurationSeconds(value: unknown, fallback: number, maxSeconds: number): number {
   const rawValue = typeof value === "number"
     ? value
@@ -28,7 +34,7 @@ function normalizeDurationSeconds(value: unknown, fallback: number, maxSeconds: 
 }
 
 function buildCdnCacheControl(maxAgeSeconds: number, staleWhileRevalidateSeconds: number): string {
-  if (maxAgeSeconds <= 0) return DEFAULT_PAGE_CACHE_CONTROL;
+  if (maxAgeSeconds <= 0) return DEFAULT_BROWSER_PAGE_CACHE_CONTROL;
   const directives = ["public", `s-maxage=${maxAgeSeconds}`];
   if (staleWhileRevalidateSeconds > 0) {
     directives.push(`stale-while-revalidate=${staleWhileRevalidateSeconds}`);
@@ -40,7 +46,7 @@ function buildCdnCacheControl(maxAgeSeconds: number, staleWhileRevalidateSeconds
 export function resolveCachedPageCacheHeaders(
   payload: Record<string, unknown>,
 ): PageCacheHeaders | undefined {
-  if (normalizeBoolean(payload.forceLoginForPageAccess)) return undefined;
+  if (cachedPageRequiresPrivateResponse(payload)) return undefined;
   if (!normalizeBoolean(payload.pageCacheEnabled)) return undefined;
 
   const browserMaxAgeSeconds = normalizeDurationSeconds(
@@ -55,13 +61,13 @@ export function resolveCachedPageCacheHeaders(
   );
   const staleWhileRevalidateSeconds = normalizeDurationSeconds(
     payload.pageCacheStaleWhileRevalidateSeconds,
-    300,
+    604800,
     604800,
   );
   return {
     browserCacheControl: browserMaxAgeSeconds > 0
       ? `public, max-age=${browserMaxAgeSeconds}`
-      : DEFAULT_PAGE_CACHE_CONTROL,
+      : DEFAULT_BROWSER_PAGE_CACHE_CONTROL,
     cdnCacheControl: buildCdnCacheControl(cdnMaxAgeSeconds, staleWhileRevalidateSeconds),
   };
 }

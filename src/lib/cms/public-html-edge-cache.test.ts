@@ -9,6 +9,7 @@ import type { D1Database } from "./directus/types";
 
 const host = "www-preview.suncoast.systems";
 const publicMetadata = {
+  slug: "updates",
   pageCacheEnabled: 1,
   pageCacheCdnMaxAgeSeconds: 60,
   forceLoginForPageAccess: 0,
@@ -47,9 +48,31 @@ test("the gateway canonicalizes public HTML and keys it by language and CMS revi
     headers: { Accept: "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9", "X-Arbitrary": "value" },
   });
   const result = await preparePublicHtmlCacheRequest(request, env);
-  assert.deepEqual(result?.props, { host, revision: publicMetadata.contentHash });
+  assert.deepEqual(result?.props, { host, language: "en", revision: publicMetadata.contentHash });
   assert.deepEqual(Object.fromEntries(result!.request.headers), { accept: "text/html", "accept-language": "en" });
   assert.match(keys[0], /:external:preview:updates:en$/);
+});
+
+test("exact public CMS paths and the configured home page can use the cache", async () => {
+  for (const [path, slug] of [["/", "home"], ["/about", "about"], ["/products/signal", "products/signal"]]) {
+    const { env, keys } = bindings({ ...publicMetadata, slug });
+    const request = new Request(`https://${host}${path}`, { headers: { "Accept-Language": "fr-FR" } });
+    const result = await preparePublicHtmlCacheRequest(request, { ...env, DIRECTUS_CONTENT_SLUG: "home" });
+    assert.equal(result?.props.language, "fr-FR");
+    assert.ok(keys.at(-1)?.endsWith(`:${slug.replace("/", "-")}:fr-fr`));
+  }
+});
+
+test("generic CMS paths cannot inherit a wildcard page cache policy", async () => {
+  const { env, keys } = bindings(null);
+  await preparePublicHtmlCacheRequest(new Request(`https://${host}/products/signal`), env);
+  assert.equal(keys.length, 1);
+  await preparePublicHtmlCacheRequest(new Request(`https://${host}/updates/sample`), env);
+  assert.equal(keys.length, 3);
+  assert.match(keys.at(-1) ?? "", /updates-slug:en$/);
+  const collidingRow = bindings({ ...publicMetadata, slug: "products-signal" });
+  const result = await preparePublicHtmlCacheRequest(new Request(`https://${host}/products/signal`), collidingRow.env);
+  assert.equal(result, undefined);
 });
 
 test("private, non-document, and out-of-scope requests skip the cache lookup", async () => {
@@ -64,7 +87,10 @@ test("private, non-document, and out-of-scope requests skip the cache lookup", a
     ["/updates", { method: "HEAD" }],
     ["/updates?category=company"],
     ["/api/notifications/browser-subscriptions"],
-    ["/updates/news/extra"],
+    ["/updates/news/"],
+    ["/auth/callback"],
+    ["/manifest.json"],
+    ["/flutter/settings"],
   ];
   for (const [path, init] of options) {
     assert.equal(await preparePublicHtmlCacheRequest(new Request(`https://${host}${path}`, init), env), undefined);
@@ -87,7 +113,7 @@ test("an unknown, unversioned, protected, or opted-out CMS page cannot read a ca
     { ...publicMetadata, pageCacheCdnMaxAgeSeconds: 0 },
   ]) {
     assert.equal(await preparePublicHtmlCacheRequest(
-      new Request(`https://${host}/status`), bindings(metadata).env,
+      new Request(`https://${host}/updates`), bindings(metadata).env,
     ), undefined);
   }
 });
@@ -116,6 +142,21 @@ test("only complete public HTML keeps the edge freshness directives", async () =
     assert.equal(output.headers.get("Cloudflare-CDN-Cache-Control"), edgePolicy);
     assert.match(await output.text(), /<main>/);
   }
+});
+
+test("a generic CMS page must render the same public revision that was selected", async () => {
+  const request = new Request(`https://${host}/about`);
+  const root = '<div id="cms-root" data-content-hash="v1-fixture" data-cache-state="hit-fresh"><h1>About</h1></div>';
+  const current = await guardPublicHtmlResponse(html(root), request, "v1-fixture");
+  assert.equal(current.headers.get("Cloudflare-CDN-Cache-Control"), edgePolicy);
+  const old = await guardPublicHtmlResponse(html(root), request, "v2-fixture");
+  assert.equal(old.status, 503);
+  const protectedPage = await guardPublicHtmlResponse(
+    html(root.replace("data-cache-state", 'data-force-login-for-page-access="true" data-cache-state')),
+    request,
+    "v1-fixture",
+  );
+  assert.equal(protectedPage.headers.get("Cache-Control"), "no-store");
 });
 
 test("fallbacks, cookie-bearing responses, errors, and explicit opt-outs are not stored", async () => {

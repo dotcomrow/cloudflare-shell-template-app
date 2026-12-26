@@ -5,12 +5,14 @@ import {
 } from "../src/lib/cms/cached-page-cache-metadata";
 import { resolveCmsLanguageFromAcceptLanguage } from "../src/lib/cms/directus/cache-key";
 import { resolveCachedPageCacheHeaders } from "../src/lib/cms/page-cache-policy";
+import { PUBLIC_UPDATE_ARTICLE_PATH } from "../src/lib/cms/public-update-path";
 
 type EdgeCacheBindings = CachedPageBindings & {
   APP_PUBLIC_HTML_EDGE_CACHE_HOST?: string;
 };
 
-const ARTICLE_PATH = /^\/updates\/[a-z0-9][a-z0-9-]{0,127}$/;
+const CMS_DOCUMENT_PATH = /^\/(?:[a-z0-9][a-z0-9_-]{0,127}(?:\/[a-z0-9][a-z0-9_-]{0,127})*)?$/;
+const NON_CMS_PATH = /^\/(?:api|auth|flutter|graphql)(?:\/|$)/;
 const PRIVATE_OR_SPECIAL_HEADERS = [
   "authorization", "cookie", "proxy-authorization", "cf-access-jwt-assertion",
   "range", "upgrade", "rsc", "next-router-state-tree", "next-router-prefetch",
@@ -30,7 +32,7 @@ export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeC
     url.protocol !== "https:" || url.port ||
     url.search ||
     request.method !== "GET" ||
-    !(url.pathname === "/status" || url.pathname === "/updates" || ARTICLE_PATH.test(url.pathname)) ||
+    !CMS_DOCUMENT_PATH.test(url.pathname) || NON_CMS_PATH.test(url.pathname) ||
     PRIVATE_OR_SPECIAL_HEADERS.some((name) => request.headers.has(name)) ||
     wantsAgentMarkdown(request.headers.get("Accept"))
   ) return;
@@ -39,7 +41,10 @@ export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeC
   if (accept && !/\btext\/html\b|\*\/\*/i.test(accept)) return;
 
   const language = resolveCmsLanguageFromAcceptLanguage(request.headers.get("Accept-Language"));
-  const page = await resolveCachedPageMetadata(url.pathname, language, env);
+  const page = await resolveCachedPageMetadata(url.pathname, language, env, {
+    allowRoutePattern: PUBLIC_UPDATE_ARTICLE_PATH.test(url.pathname),
+    requireMatchingSlug: true,
+  });
   // Require an explicit public CMS page and cache opt-in before consulting the edge.
   // The page revision is part of the key so a CMS edit cannot reuse old HTML.
   if (!page || !(page.forceLoginForPageAccess === false || page.forceLoginForPageAccess === 0) ||
@@ -48,7 +53,7 @@ export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeC
 
   return {
     request: new Request(url, { headers: { Accept: "text/html", "Accept-Language": language } }),
-    props: { host: url.hostname, revision: page.contentHash },
+    props: { host: url.hostname, language, revision: page.contentHash },
   };
 }
 
@@ -64,7 +69,7 @@ function preventCache(response: Response, incomplete = false): Response {
   });
 }
 
-async function hasCompletePublicHtml(response: Response, pathname: string): Promise<boolean> {
+async function hasCompletePublicHtml(response: Response, pathname: string, revision?: string): Promise<boolean> {
   const reader = response.clone().body?.getReader();
   if (!reader) return false;
   const decoder = new TextDecoder();
@@ -86,17 +91,22 @@ async function hasCompletePublicHtml(response: Response, pathname: string): Prom
   }
   // Inspect visible content, not the duplicate data embedded for hydration.
   const main = text.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1];
-  if (!main || !text.includes("data-shell-build-version=")) return false;
+  if (!main || !text.includes("data-shell-build-version=") || text.includes('data-force-login-for-page-access="true"')) return false;
   if (pathname === "/status") {
     return /Status generated:\s*\d{4}-\d{2}-\d{2}T/i.test(main) &&
       !/current status is temporarily unavailable/i.test(main);
   }
   if (pathname === "/updates") return /href=["']\/updates\/[a-z0-9-]+["']/i.test(main);
-  const articleTitle = main.match(/<h1\b[^>]*\bupdate-article-header__title\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
-  return Boolean(articleTitle?.replace(/<[^>]*>/g, "").trim());
+  if (PUBLIC_UPDATE_ARTICLE_PATH.test(pathname)) {
+    const articleTitle = main.match(/<h1\b[^>]*\bupdate-article-header__title\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+    return Boolean(articleTitle?.replace(/<[^>]*>/g, "").trim());
+  }
+  const root = text.match(/<div\b[^>]*\bid=["']cms-root["'][^>]*>/i)?.[0];
+  const renderedRevision = root?.match(/\bdata-content-hash=["']([^"']+)["']/i)?.[1];
+  return Boolean(renderedRevision && renderedRevision === revision && !root?.includes('data-cache-state="miss"'));
 }
 
-export async function guardPublicHtmlResponse(response: Response, request: Request): Promise<Response> {
+export async function guardPublicHtmlResponse(response: Response, request: Request, revision?: string): Promise<Response> {
   const headers = response.headers;
   const edgeControl = headers.get("Cloudflare-CDN-Cache-Control") ?? headers.get("CDN-Cache-Control") ?? "";
   if (
@@ -110,7 +120,7 @@ export async function guardPublicHtmlResponse(response: Response, request: Reque
   ) return preventCache(response);
   // Surface a refresh failure to Cloudflare so stale-if-error can retain the
   // last complete document. The gateway restores the shell's cold-miss result.
-  return await hasCompletePublicHtml(response, new URL(request.url).pathname)
+  return await hasCompletePublicHtml(response, new URL(request.url).pathname, revision)
     ? response
     : preventCache(response, true);
 }

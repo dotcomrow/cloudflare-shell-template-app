@@ -1,10 +1,12 @@
 import { executeGraphQL } from "./directus";
+import { PUBLIC_UPDATE_ARTICLE_PATH } from "./public-update-path";
 
 const CMS_UPDATES_ACTION = "gravitee_cms_content_resolver_api_list_cms_updates_updates_get";
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 const MAX_OFFSET = 100_000;
 const MAX_REPEATED_FILTERS = 20;
+const MAX_SITEMAP_PAGES = 50;
 
 export const publicCmsUpdatesOpenApi = {
   operationId: "listPublishedUpdates",
@@ -147,7 +149,7 @@ function readPaginationInteger(
   return Number(value);
 }
 
-function parseActionResult(value: unknown): Record<string, unknown> {
+function parseActionResult(value: unknown) {
   let result = value;
   if (typeof result === "string") {
     try {
@@ -170,7 +172,7 @@ function parseActionResult(value: unknown): Record<string, unknown> {
   }
   return {
     ok: result.ok === true,
-    items: result.items,
+    items: result.items as unknown[],
     pagination,
   };
 }
@@ -179,7 +181,7 @@ export async function requestPublicCmsUpdates(
   query: Record<string, unknown>,
   graphql: PublicCmsGraphQLExecutor = (operation, variables, options) =>
     executeGraphQL<Record<string, unknown>>(operation, variables, options),
-): Promise<Record<string, unknown>> {
+) {
   const usePreviewCache = process.env.DIRECTUS_CONTENT_SITE_KEY?.trim() === "external"
     && process.env.DIRECTUS_CONTENT_RELEASE_CHANNEL?.trim().toLowerCase() === "preview";
   const sourceQuery = usePreviewCache
@@ -197,6 +199,26 @@ export async function requestPublicCmsUpdates(
     },
   );
   return parseActionResult(data[CMS_UPDATES_ACTION]);
+}
+
+export async function listPublicUpdateSitemapEntries(graphql?: PublicCmsGraphQLExecutor) {
+  const entries = new Map<string, { path: string; lastModified?: string }>();
+  let offset = 0;
+  for (let page = 0; page < MAX_SITEMAP_PAGES; page += 1) {
+    const { ok, items, pagination } = await requestPublicCmsUpdates({ limit: DEFAULT_LIMIT, offset }, graphql);
+    if (!ok || pagination.offset !== offset) throw new Error("Unable to list published updates for the sitemap.");
+    for (const item of items) {
+      if (!isRecord(item) || item.status !== "published" || typeof item.slug !== "string") continue;
+      const path = `/updates/${item.slug}`;
+      if (!PUBLIC_UPDATE_ARTICLE_PATH.test(path)) continue;
+      const modified = item.date_updated ?? item.published_at ?? item.date_created;
+      const timestamp = typeof modified === "string" ? Date.parse(modified) : NaN;
+      entries.set(path, { path, lastModified: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined });
+    }
+    offset += items.length;
+    if (items.length === 0 || offset >= pagination.total) break;
+  }
+  return [...entries.values()];
 }
 
 export const publicCmsUpdatesTestConstants = {

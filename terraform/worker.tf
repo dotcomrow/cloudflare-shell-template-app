@@ -569,6 +569,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_HTML_CDN_CACHE_CONTROL"
+      text = var.app_html_cdn_cache_control
+    },
+    {
+      type = "plain_text"
       name = "APP_STATIC_CACHE_CONTROL"
       text = var.app_static_cache_control
     },

@@ -17,12 +17,14 @@ import {
   requestHasPrivatePageState,
 } from "./lib/cms/page-cache-privacy";
 import {
+  cachedPageRequiresPrivateResponse,
+  DEFAULT_BROWSER_PAGE_CACHE_CONTROL,
+  DEFAULT_CDN_PAGE_CACHE_CONTROL,
   resolveCachedPageCacheHeaders,
   type PageCacheHeaders,
 } from "./lib/cms/page-cache-policy";
 import { AGENT_MARKDOWN_ROUTE, wantsAgentMarkdown } from "./lib/cms/agent-markdown-negotiation";
 
-const DEFAULT_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const DEFAULT_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const DEFAULT_SERVICE_WORKER_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate";
@@ -261,7 +263,9 @@ async function readCachedPagePayload(cacheKey: string): Promise<Record<string, u
   }
 }
 
-async function resolvePageCacheHeaders(request: NextRequest): Promise<PageCacheHeaders | undefined> {
+async function resolvePageCacheHeaders(
+  request: NextRequest,
+): Promise<PageCacheHeaders | null | undefined> {
   const slug = resolveRequestCmsSlug(request);
   if (!slug) {
     return undefined;
@@ -270,6 +274,7 @@ async function resolvePageCacheHeaders(request: NextRequest): Promise<PageCacheH
   for (const candidate of buildCmsContentRouteCandidates(slug)) {
     const payload = await readCachedPagePayload(resolveRequestCacheKey(request, candidate));
     if (payload) {
+      if (cachedPageRequiresPrivateResponse(payload)) return null;
       return resolveCachedPageCacheHeaders(payload);
     }
   }
@@ -378,7 +383,9 @@ export async function middleware(request: NextRequest) {
   }
 
   const pageCacheHeaders = await resolvePageCacheHeaders(request);
-  if (pageCacheHeaders) {
+  if (pageCacheHeaders === null) {
+    applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
+  } else if (pageCacheHeaders) {
     // Request-time public modules are safe to cache here because all inputs
     // that can reveal customer-specific state returned through the private
     // branch above. Each such module still refreshes its live state in-browser.
@@ -386,7 +393,16 @@ export async function middleware(request: NextRequest) {
       cdnCacheControl: pageCacheHeaders.cdnCacheControl,
     });
   } else {
-    applyCacheHeaders(response, readHeaderValue("APP_HTML_CACHE_CONTROL", DEFAULT_PAGE_CACHE_CONTROL));
+    applyCacheHeaders(
+      response,
+      readHeaderValue("APP_HTML_CACHE_CONTROL", DEFAULT_BROWSER_PAGE_CACHE_CONTROL),
+      {
+        cdnCacheControl: readHeaderValue(
+          "APP_HTML_CDN_CACHE_CONTROL",
+          DEFAULT_CDN_PAGE_CACHE_CONTROL,
+        ),
+      },
+    );
   }
   appendVaryHeader(response, "Accept-Language");
   return response;

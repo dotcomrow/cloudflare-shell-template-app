@@ -202,12 +202,18 @@ regenerates and verifies the notes on the existing build without an upload.
    API key with the Admin role for profile creation and binary uploads. Record its Key ID
    and Issuer ID and save the `.p8` file. Reuse that environment's key for
    subsequent apps. Team keys apply across apps in the team. [App Store Connect API setup](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/).
-6. Store the values in Vault using the names below. Register a Mac runner
-   with the repository and give it the `vault` label or set the repository
-   variable `SUNCOAST_APPLE_RUNNER_LABEL` to its dedicated label. It needs
-   Xcode 26 selected, Python 3.10 or later, the Vault CLI, access to Apple and
-   GitHub, and approved Vault authentication scoped to the signing and
-   upload entries it needs.
+6. Store the values in Vault using the names below. All Apple builds and
+   uploads use GitHub-hosted `macos-26` runners; there is no self-hosted Mac
+   requirement or Vault CLI dependency. The upload opens a temporary
+   Teleport tunnel using GitHub OIDC, obtains only the selected channel's
+   six signing values from Vault, verifies that access to the opposite
+   channel and secret metadata is denied, revokes the Vault token, and
+   closes the tunnel before invoking the signing/export code. The exact
+   shared workflow and `prod` ref must be allowed by the reviewed Teleport
+   and Vault release roles in `dotcomrow/k8s-teleport`. Merge and reconcile
+   those manifests before using hosted upload. The shared workflow
+   supports `mode=verify` to prove channel-isolated access from a hosted Mac
+   without building, signing, or uploading an app.
 7. After deploying the shared shell, publish the Apple association in
    Directus and verify it on the profile's app hostname. The exact record
    format is in the [shell README](../../README.md#apple-associated-domains).
@@ -284,3 +290,4 @@ the environment's release identity. If old app-prefixed values already exist,
 populate the new paths with the same registered credentials before switching.
 The Apple release credentials are separate from the APNs key. Pull request
 checks build unsigned archives without store credentials.
+

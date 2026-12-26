@@ -2,6 +2,7 @@ import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import withPWAInit from "@ducanh2912/next-pwa";
 import type { NextConfig } from "next";
 import path from "node:path";
+import { isBrowserSubscriptionRequest } from "./worker/browser-subscription-cache.js";
 import {
   isRequestContextDocument,
   isRequestContextRscPayload,
@@ -49,6 +50,12 @@ export default withPWAInit({
     skipWaiting: false,
     clientsClaim: true,
     runtimeCaching: [
+      {
+        // The subscription HTTP fallback requires a live response for this browser.
+        urlPattern: isBrowserSubscriptionRequest,
+        handler: "NetworkOnly",
+        method: "GET",
+      },
       {
         // Flutter browser assets use stable names and must stay in sync on rollout.
         urlPattern: ({ sameOrigin, url: { pathname } }) =>

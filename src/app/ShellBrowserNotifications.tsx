@@ -1110,10 +1110,10 @@ export default function ShellBrowserNotifications({
       }
     }
     if (response === undefined) {
-      response = await requestJson<unknown>(browserSubscriptionDetailsEndpoint(
-        browserPush.subscription_id,
-        browserPush.browser_installation_id,
-      ));
+      response = await requestJson<unknown>(
+        browserSubscriptionDetailsEndpoint(browserPush.subscription_id, browserPush.browser_installation_id),
+        { cache: "no-store" },
+      );
       if (webSocketAttempted) refreshSharedShellGraphqlConnectionContext();
     }
     const envelope = asRecord(response) ?? {};

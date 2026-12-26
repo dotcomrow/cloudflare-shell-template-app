@@ -1,6 +1,6 @@
 export const DEFAULT_BROWSER_PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 export const DEFAULT_CDN_PAGE_CACHE_CONTROL =
-  "public, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800";
+  "public, max-age=60, stale-while-revalidate=604800, stale-if-error=604800";
 
 export type PageCacheHeaders = {
   browserCacheControl: string;
@@ -34,8 +34,8 @@ function normalizeDurationSeconds(value: unknown, fallback: number, maxSeconds: 
 }
 
 function buildCdnCacheControl(maxAgeSeconds: number, staleWhileRevalidateSeconds: number): string {
-  if (maxAgeSeconds <= 0) return DEFAULT_BROWSER_PAGE_CACHE_CONTROL;
-  const directives = ["public", `s-maxage=${maxAgeSeconds}`];
+  if (maxAgeSeconds <= 0) return "no-store";
+  const directives = ["public", `max-age=${maxAgeSeconds}`];
   if (staleWhileRevalidateSeconds > 0) {
     directives.push(`stale-while-revalidate=${staleWhileRevalidateSeconds}`);
     directives.push(`stale-if-error=${staleWhileRevalidateSeconds}`);

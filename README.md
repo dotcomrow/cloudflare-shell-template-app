@@ -404,8 +404,8 @@ headers, credentials, or arbitrary GraphQL document.
 
 ## Browser Cache Versioning
 
-- Anonymous HTML responses make browsers revalidate and remain in the shared CDN cache for 60 seconds, with a seven-day `stale-while-revalidate` and `stale-if-error` window. The browser and CDN policies are declared by `app_html_cache_control` and `app_html_cdn_cache_control`.
-- Requests with authorization, shell access-token cookies, or browser-subscription ownership proof always use `Cache-Control: no-store, no-cache, must-revalidate`. Customer-specific subscription state is refreshed in the browser and never enters the shared HTML cache.
+- Anonymous HTML responses make browsers revalidate and advertise 60 seconds of shared-cache freshness, with a seven-day `stale-while-revalidate` and `stale-if-error` window. The browser and CDN policies are declared by `app_html_cache_control` and `app_html_cdn_cache_control`. Use `max-age` in the CDN-specific header because Cloudflare treats `s-maxage` as requiring synchronous revalidation.
+- Requests with authorization, shell access-token cookies, or browser-subscription ownership proof always use `Cache-Control: no-store, no-cache, must-revalidate`. The subscription box refreshes its customer-specific state in the browser. Its same-origin HTTP fallback is network-only in the service worker.
 - Published Directus page rows can override the anonymous HTML policy with `page_cache_enabled`, `page_cache_browser_max_age_seconds`, `page_cache_cdn_max_age_seconds`, and `page_cache_stale_while_revalidate_seconds`. Middleware reads these from the D1 content cache, so a page must be refreshed into D1 before the headers change.
 - CDN caching for language-varying pages requires a Cloudflare Cache Rule Vary setting for `Accept-Language`; otherwise set `page_cache_cdn_max_age_seconds=0` and use browser caching only.
 - `/manifest.json` is generated from Directus page head asset fields, including icons and optional wide/narrow screenshots.
@@ -718,7 +718,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - OpenObserve RUM page config can optionally override client log wiring with `__forwardShellLogs`, `__logEventName`, and `__logEventMethodPath`.
 - `app_google_ads_client_id` (optional ads client id)
 - `app_html_cache_control` (optional browser HTML policy; default `public, max-age=0, must-revalidate`)
-- `app_html_cdn_cache_control` (optional shared CDN HTML policy; default `public, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800`)
+- `app_html_cdn_cache_control` (optional shared CDN HTML policy; default `public, max-age=60, stale-while-revalidate=604800, stale-if-error=604800`)
 - `app_static_cache_control` (optional override for static asset cache header)
 - `app_service_worker_cache_control` (optional override for generated service worker cache header)
 - `app_content_version_check_enabled` (optional, default `true`)

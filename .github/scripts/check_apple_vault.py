@@ -1,4 +1,4 @@
-"""Check Apple signing access, or release the reviewed Internal app to TestFlight."""
+"""Check hosted Apple signing access and release reviewed native apps."""
 
 import argparse
 from contextlib import contextmanager
@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "native/store"))
-from release import PRODUCT_ID, ROOT, configured, ios, load_profile, require_reviewed_revision, save_existing_testflight_notes
+from release import PRODUCT_ID, ROOT, apple, configured, ios, load_profile, require_reviewed_revision, save_existing_testflight_notes
 from release_notes import generate_notes
 from setup_app import prepare_apple
 
@@ -169,15 +169,17 @@ def github_identity(audience):
         raise VerificationError("Could not obtain the workflow's short-lived GitHub identity.") from None
 
 
-def verify_vault_reads(channel, bundle_id):
+def verify_vault_reads(channel, bundle_id, *, workflow_role="internal"):
+    if workflow_role not in ("internal", "release"):
+        raise VerificationError("Unknown Apple release workflow role.")
     paths = signing_paths(channel)
     other_channel = "production" if channel == "preview" else "preview"
     denied = (*signing_paths(other_channel), "secret/metadata")
     try:
         auth = json_request(f"{VAULT}/auth/jwt-github-apple-releases/login",
                             data={
-                                "role": f"internal-{channel}",
-                                "jwt": github_identity(f"vault-apple-internal-{channel}"),
+                                "role": f"{workflow_role}-{channel}",
+                                "jwt": github_identity(f"vault-apple-{workflow_role}-{channel}"),
                             })
         token = auth["auth"]["client_token"]
         if not isinstance(token, str) or not token:
@@ -220,13 +222,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--connection-only", action="store_true", help="Check the Mac client and proxy with no identity.")
     parser.add_argument("--release-channel", choices=("preview", "production"), default="preview")
-    parser.add_argument("--app", default="internal", help="Managed app profile to identify in the signing report.")
-    parser.add_argument("--mode", choices=("check", "prepare", "sign", "testflight", "testflight-notes"), default="check")
+    parser.add_argument("--app", default="internal", help="Reviewed managed app profile.")
+    parser.add_argument("--platform", choices=("ios", "macos"), default="ios")
+    parser.add_argument("--mode", choices=("check", "prepare", "sign", "testflight", "testflight-notes", "verify", "upload"), default="check")
     parser.add_argument("--build-number", default="", help="Exact previously uploaded TestFlight build number.")
     parser.add_argument("--source-commit", default="", help="Native app commit printed by the original build.")
     args = parser.parse_args()
     if args.mode != "check" and args.connection_only:
         parser.error("--connection-only requires check mode.")
+    if args.platform != "ios" and args.mode not in ("verify", "upload"):
+        parser.error("The platform selector is supported for shared store uploads only.")
     internal_modes = ("sign", "testflight", "testflight-notes")
     if args.mode in internal_modes and args.app != "internal":
         parser.error("Signed builds and TestFlight notes through this workflow are limited to Internal.")
@@ -245,7 +250,7 @@ def main():
             print(f"Verified the pinned Teleport {TELEPORT_VERSION} Mac client.", flush=True)
             verify_proxy()
             if not args.connection_only:
-                target = load_profile(args.app, args.release_channel, "ios")
+                target = load_profile(args.app, args.release_channel, args.platform)
                 bundle_id = configured(target["bundle_id"], PRODUCT_ID, "Apple bundle ID")
                 if args.mode != "check":
                     require_reviewed_revision(read_token)
@@ -264,7 +269,10 @@ def main():
                     if not source.is_file() or json.loads(source.read_text()).get("commit") != args.source_commit:
                         raise VerificationError("The reviewed native source does not match the original build commit.")
                 with vault_tunnel(tbot, Path(directory), args.release_channel):
-                    signing_inputs = verify_vault_reads(args.release_channel, bundle_id)
+                    if args.mode in ("verify", "upload"):
+                        signing_inputs = verify_vault_reads(args.release_channel, bundle_id, workflow_role="release")
+                    else:
+                        signing_inputs = verify_vault_reads(args.release_channel, bundle_id)
                 # Only the Vault access step needs the GitHub identity endpoint.
                 for name in ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"):
                     os.environ.pop(name, None)
@@ -283,6 +291,22 @@ def main():
                     save_existing_testflight_notes(
                         target, f"native-store-{args.release_channel}", scratch, args.build_number, notes, read_secret,
                     )
+                if args.mode == "upload":
+                    scratch = Path(directory) / "signing"
+                    scratch.mkdir()
+                    prefix = f"native-store-{args.release_channel}"
+                    # Keep the exact reviewed profile and existing App Store Connect upload
+                    # semantics. This does not submit the app for review or publish it.
+                    notes = generate_notes(ROOT, args.app, args.release_channel, args.platform, target)
+                    verify_revision = lambda: require_reviewed_revision(read_token)
+                    if args.platform == "ios" and "app_host" in target:
+                        ios(target, prefix, True, None, scratch, sign=True,
+                            read_secret=read_secret, verify_revision=verify_revision, notes=notes)
+                    else:
+                        # Native macOS/legacy iOS uploads use automatic Xcode provisioning
+                        # with the same environment's shared Apple team credentials.
+                        apple(args.platform, target, prefix, True, None, scratch,
+                              read_secret=read_secret, verify_revision=verify_revision, notes=notes)
                 if args.mode in ("sign", "testflight"):
                     scratch = Path(directory) / "signing"
                     scratch.mkdir()
@@ -300,3 +324,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

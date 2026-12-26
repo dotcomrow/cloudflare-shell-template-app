@@ -188,5 +188,89 @@ class PreviewTestFlightTests(unittest.TestCase):
                 tunnel.assert_not_called()
 
 
+class HostedSharedReleaseTests(unittest.TestCase):
+    def test_generic_role_uses_separate_audience_and_no_opposite_channel(self):
+        for channel in ("preview", "production"):
+            with self.subTest(channel=channel):
+                fixture = VaultAccessTests()
+                fixture.channel = channel
+                def response(url, headers=None, data=None):
+                    if url.endswith("/login"):
+                        self.assertEqual(data["role"], f"release-{channel}")
+                        return {"auth": {"client_token": "fixture-vault-token"}}
+                    return fixture.response(url, headers, data)
+                with patch.object(check, "github_identity", return_value="fixture-github-jwt") as identity, \
+                        patch.object(check, "json_request", side_effect=response) as requests:
+                    result = check.verify_vault_reads(channel, "fixture.bundle", workflow_role="release")
+                identity.assert_called_once_with(f"vault-apple-release-{channel}")
+                self.assertEqual(set(result), set(check.signing_paths(channel)))
+                self.assertTrue(requests.call_args.args[0].endswith("/revoke-self"))
+
+    def test_hosted_upload_uses_exact_reviewed_app_and_channel(self):
+        for app, bundle in (("internal", "internal"), ("research", "signal"), ("www", "www")):
+            for channel in ("preview", "production"):
+                with self.subTest(app=app, channel=channel):
+                    suffix = ".preview" if channel == "preview" else ""
+                    target = {"bundle_id": f"systems.suncoast.{bundle}{suffix}", "client": "flutter",
+                              "app_host": f"{app}{suffix}.example.test"}
+                    self._dispatch(target, app, channel, "ios", "upload")
+
+    def test_mac_upload_uses_hosted_reader_and_verify_does_not_upload(self):
+        target = {"bundle_id": "systems.suncoast.internal.mac"}
+        self._dispatch(target, "internal", "production", "macos", "upload")
+        self._dispatch(target, "internal", "preview", "macos", "verify")
+        self._dispatch({"bundle_id": "systems.suncoast.signal"}, "research", "production", "ios", "verify")
+
+    def _dispatch(self, target, app, channel, platform, mode):
+        args = ["check_apple_vault.py", "--app", app, "--release-channel", channel,
+                "--platform", platform, "--mode", mode]
+        inputs = dict.fromkeys(check.signing_paths(channel), b"channel-fixture")
+        tunnel_open = False
+
+        @contextlib.contextmanager
+        def tunnel(*args):
+            nonlocal tunnel_open
+            self.assertEqual(args[-1], channel)
+            tunnel_open = True
+            try:
+                yield
+            finally:
+                tunnel_open = False
+
+        def signing(*args, **kwargs):
+            self.assertFalse(tunnel_open, "Vault tunnel must be closed before signing")
+            self.assertNotIn("ACTIONS_ID_TOKEN_REQUEST_TOKEN", check.os.environ)
+            self.assertNotIn("ACTIONS_ID_TOKEN_REQUEST_URL", check.os.environ)
+            self.assertEqual(kwargs["read_secret"](f"native-store-{channel}", "apple-team-id"), b"channel-fixture")
+            other = "production" if channel == "preview" else "preview"
+            with self.assertRaises(KeyError):
+                kwargs["read_secret"](f"native-store-{other}", "apple-team-id")
+
+        with patch("sys.argv", args), patch.dict(check.os.environ, {
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "fixture", "ACTIONS_ID_TOKEN_REQUEST_URL": "fixture"
+            }, clear=True), patch.object(check, "install_tbot"), patch.object(check, "verify_proxy"), \
+                patch.object(check, "load_profile", return_value=target) as profile, \
+                patch.object(check, "require_reviewed_revision"), patch.object(check, "vault_tunnel", side_effect=tunnel), \
+                patch.object(check, "verify_vault_reads", return_value=inputs) as vault, \
+                patch.object(check, "generate_notes", return_value="Reviewed notes"), \
+                patch.object(check, "ios", side_effect=signing) as ios, \
+                patch.object(check, "apple", side_effect=signing) as apple:
+            check.main()
+            profile.assert_called_once_with(app, channel, platform)
+            vault.assert_called_once_with(channel, target["bundle_id"], workflow_role="release")
+            if mode == "verify":
+                ios.assert_not_called()
+                apple.assert_not_called()
+            elif platform == "ios":
+                ios.assert_called_once()
+                self.assertEqual(ios.call_args.args[:4], (target, f"native-store-{channel}", True, None))
+                apple.assert_not_called()
+            else:
+                apple.assert_called_once()
+                self.assertEqual(apple.call_args.args[:5], (platform, target, f"native-store-{channel}", True, None))
+                ios.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
+

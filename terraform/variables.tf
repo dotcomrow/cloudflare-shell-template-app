@@ -1310,6 +1310,22 @@ variable "app_public_html_edge_cache_preview_hostname" {
   nullable    = false
 }
 
+variable "app_public_html_edge_min_stale_while_revalidate_seconds" {
+  description = "Minimum background revalidation window for eligible preview HTML with stale-while-revalidate enabled. Zero preserves the CMS window."
+  type        = number
+  default     = 604800
+  nullable    = false
+
+  validation {
+    condition = (
+      var.app_public_html_edge_min_stale_while_revalidate_seconds >= 0 &&
+      var.app_public_html_edge_min_stale_while_revalidate_seconds <= 604800 &&
+      floor(var.app_public_html_edge_min_stale_while_revalidate_seconds) == var.app_public_html_edge_min_stale_while_revalidate_seconds
+    )
+    error_message = "The public HTML background revalidation window must be a whole number from 0 to 604800 seconds."
+  }
+}
+
 variable "app_static_cache_control" {
   description = "Optional Cache-Control value applied to static assets."
   type        = string

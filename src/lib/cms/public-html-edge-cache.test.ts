@@ -159,6 +159,34 @@ test("a generic CMS page must render the same public revision that was selected"
   assert.equal(protectedPage.headers.get("Cache-Control"), "no-store");
 });
 
+test("short preview policies get the edge background window without changing freshness or stale-on-error", async () => {
+  const body = '<div id="cms-root" data-content-hash="v1-fixture"><h1>Public page</h1></div>';
+  for (const [path, maxAge, stale] of [["/about", 30, 120], ["/products/signal", 60, 300]] as const) {
+    const policy = `public, max-age=${maxAge}, stale-while-revalidate=${stale}, stale-if-error=${stale}`;
+    const response = html(body, { headers: { "CDN-Cache-Control": policy, "Cloudflare-CDN-Cache-Control": policy } });
+    const guarded = await guardPublicHtmlResponse(response, new Request(`https://${host}${path}`), "v1-fixture", 604800);
+    const extended = `public, max-age=${maxAge}, stale-while-revalidate=604800, stale-if-error=${stale}`;
+    assert.equal(guarded.headers.get("Cache-Control"), "public, max-age=0, must-revalidate");
+    assert.equal(guarded.headers.get("Cloudflare-CDN-Cache-Control"), extended);
+    assert.equal(guarded.headers.get("CDN-Cache-Control"), extended);
+    assert.match(await guarded.text(), /Public page/);
+  }
+});
+
+test("the minimum keeps disabled, absent, already-long, and locally disabled background policies intact", async () => {
+  const body = "<p>Status generated: 2026-12-26T12:00:00Z</p>";
+  const request = new Request(`https://${host}/status`);
+  for (const [policy, floor] of [
+    ["public, max-age=60, stale-while-revalidate=0, stale-if-error=120", 604800],
+    ["public, max-age=60, stale-if-error=120", 604800],
+    [edgePolicy, 604800],
+    ["public, max-age=60, stale-while-revalidate=120, stale-if-error=120", 0],
+  ] as const) {
+    const guarded = await guardPublicHtmlResponse(html(body, { headers: { "Cloudflare-CDN-Cache-Control": policy } }), request, undefined, floor);
+    assert.equal(guarded.headers.get("Cloudflare-CDN-Cache-Control"), policy);
+  }
+});
+
 test("fallbacks, cookie-bearing responses, errors, and explicit opt-outs are not stored", async () => {
   const body = "<p>Status generated: 2026-12-26T12:00:00Z</p>";
   const request = new Request(`https://${host}/status`);
@@ -167,9 +195,10 @@ test("fallbacks, cookie-bearing responses, errors, and explicit opt-outs are not
     html(body, { headers: { "Set-Cookie": "example=fixture" } }),
     html(body, { status: 503 }),
     html(body, { headers: { "Cloudflare-CDN-Cache-Control": "no-store" } }),
+    html(body, { headers: { "Cloudflare-CDN-Cache-Control": "public, max-age=0, stale-while-revalidate=120" } }),
     html(body, { headers: { "Cache-Control": "private" } }),
   ]) {
-    const output = await guardPublicHtmlResponse(response, request);
+    const output = await guardPublicHtmlResponse(response, request, undefined, 604800);
     assert.equal(output.headers.get("Cache-Control"), "no-store");
     assert.equal(output.headers.get("CDN-Cache-Control"), "no-store");
     assert.equal(output.headers.get("Cloudflare-CDN-Cache-Control"), "no-store");

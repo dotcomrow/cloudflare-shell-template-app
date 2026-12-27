@@ -17,7 +17,12 @@ export {
 export class PublicHtml extends WorkerEntrypoint {
   async fetch(request) {
     const response = await openNextWorker.fetch(request, this.env, this.ctx);
-    return guardPublicHtmlResponse(response, request, this.ctx.props?.revision);
+    return guardPublicHtmlResponse(
+      response,
+      request,
+      this.ctx.props?.revision,
+      Number(this.env.APP_PUBLIC_HTML_EDGE_MIN_STALE_WHILE_REVALIDATE_SECONDS),
+    );
   }
 }
 

@@ -250,7 +250,7 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  if (pathname === "/release-metadata.json" || pathname.startsWith("/.well-known/")) {
+  if (pathname === "/sitemap.xml" || pathname === "/release-metadata.json" || pathname.startsWith("/.well-known/")) {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
     return response;
   }

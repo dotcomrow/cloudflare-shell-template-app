@@ -196,6 +196,9 @@ function createErrorResponse(
   allow?: string,
 ): Response {
   const headers: Record<string, string> = {
+    "Cache-Control": "no-store",
+    "CDN-Cache-Control": "no-store",
+    "Cloudflare-CDN-Cache-Control": "no-store",
     "Content-Type": "application/json",
     SpanId: spanId,
   };
@@ -239,6 +242,7 @@ async function proxyRequest(request: NextRequest): Promise<Response> {
     method,
     headers,
     body,
+    ...(isWebSocket ? {} : { cache: "no-store" }),
   };
   const binding = env.GRAPHQL;
   let upstreamResponse: Response;
@@ -257,6 +261,9 @@ async function proxyRequest(request: NextRequest): Promise<Response> {
   }
 
   const responseHeaders = new Headers(upstreamResponse.headers);
+  responseHeaders.set("Cache-Control", "no-store");
+  responseHeaders.set("CDN-Cache-Control", "no-store");
+  responseHeaders.set("Cloudflare-CDN-Cache-Control", "no-store");
   responseHeaders.set("SpanId", upstreamResponse.headers.get("SpanId") || spanId);
 
   return new Response(upstreamResponse.body, {

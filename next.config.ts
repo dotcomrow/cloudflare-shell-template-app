@@ -1,9 +1,10 @@
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-import withPWAInit from "@ducanh2912/next-pwa";
+import withPWAInit, { runtimeCaching } from "@ducanh2912/next-pwa";
 import type { NextConfig } from "next";
 import path from "node:path";
-import { isBrowserSubscriptionRequest } from "./worker/browser-subscription-cache.js";
 import {
+  isApiRequest,
+  isUncachedDataRequest,
   isRequestContextDocument,
   isRequestContextRscPayload,
 } from "./src/lib/pwa/page-runtime-cache-policy";
@@ -35,26 +36,46 @@ const nextConfig: NextConfig = {
   },
 };
 
+const staticAssetCacheNames = new Set([
+  "google-fonts-webfonts",
+  "google-fonts-stylesheets",
+  "static-font-assets",
+  "static-image-assets",
+  "next-static-js-assets",
+  "next-image",
+  "static-audio-assets",
+  "static-video-assets",
+  "static-js-assets",
+  "static-style-assets",
+]);
+
 export default withPWAInit({
   dest: "public",
   disable: process.env.NODE_ENV === "development",
   register: true,
   sw: "sw.js",
+  cacheStartUrl: false,
+  dynamicStartUrl: false,
   buildExcludes: ["app-build-manifest.json"],
   // The active shell must fetch the newly deployed release metadata from the
   // network while its previous service worker is still controlling the page.
   publicExcludes: ["!release-metadata.json"],
-  extendDefaultRuntimeCaching: true,
   workboxOptions: {
     // Updates are prepared in the waiting state and activated through UpdateService.
     skipWaiting: false,
     clientsClaim: true,
     runtimeCaching: [
       {
-        // The subscription HTTP fallback requires a live response for this browser.
-        urlPattern: isBrowserSubscriptionRequest,
+        urlPattern: isApiRequest,
         handler: "NetworkOnly",
         method: "GET",
+        options: { fetchOptions: { cache: "no-store" } },
+      },
+      {
+        urlPattern: isUncachedDataRequest,
+        handler: "NetworkOnly",
+        method: "GET",
+        options: { fetchOptions: { cache: "no-store" } },
       },
       {
         // Flutter browser assets use stable names and must stay in sync on rollout.
@@ -79,14 +100,10 @@ export default withPWAInit({
         handler: "NetworkOnly",
         method: "GET",
       },
-      {
-        urlPattern: ({ sameOrigin, url: { pathname } }) =>
-          !sameOrigin &&
-          (pathname.includes("/protocol/openid-connect/") ||
-            pathname.startsWith("/v1/auth/")),
-        handler: "NetworkOnly",
-        method: "GET",
-      },
+      // Runtime caching is opt-in for assets. The library's defaults also
+      // include API, JSON, document and catch-all caches.
+      ...runtimeCaching.filter(({ options }) =>
+        staticAssetCacheNames.has(options?.cacheName ?? "")),
     ],
   },
 })(nextConfig);

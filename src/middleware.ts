@@ -17,6 +17,7 @@ import {
   type PageCacheHeaders,
 } from "./lib/cms/page-cache-policy";
 import { AGENT_MARKDOWN_ROUTE, wantsAgentMarkdown } from "./lib/cms/agent-markdown-negotiation";
+import { isApiRequest } from "./lib/pwa/page-runtime-cache-policy";
 
 const DEFAULT_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const DEFAULT_SERVICE_WORKER_CACHE_CONTROL = "public, max-age=0, must-revalidate";
@@ -232,7 +233,7 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  if (pathname.startsWith("/api/")) {
+  if (isApiRequest({ url: request.nextUrl })) {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
     return response;
   }

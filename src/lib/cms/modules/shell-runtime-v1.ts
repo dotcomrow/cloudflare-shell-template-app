@@ -649,7 +649,9 @@ function createHttpService(
             headers,
             body: requestBody(request.body, headers),
             credentials: "omit",
-            cache: request.cacheMode === "default" || !request.cacheMode ? "default" : "no-store",
+            cache: accessToken || request.cacheMode === "bypass" || request.cacheMode === "refresh"
+              ? "no-store"
+              : "default",
             signal: linked.signal,
           });
           return { response, data: await parseResponseBody(response) };

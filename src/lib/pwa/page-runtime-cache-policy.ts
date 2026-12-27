@@ -6,6 +6,25 @@ type RuntimeCacheMatchInput = {
 
 // These matchers must remain self-contained because Workbox serializes them
 // into the generated service worker.
+export function isApiRequest({
+  url: { pathname },
+}: Pick<RuntimeCacheMatchInput, "url">): boolean {
+  return /^\/(?:api|graphql)(?:\/|$)/.test(pathname);
+}
+
+export function isUncachedDataRequest({
+  request,
+  url: { pathname },
+}: {
+  request: Pick<Request, "cache" | "headers">;
+  url: Pick<URL, "pathname">;
+}): boolean {
+  return request.cache === "no-store"
+    || request.headers.has("Authorization")
+    || pathname.includes("/protocol/openid-connect/")
+    || pathname.startsWith("/v1/auth/");
+}
+
 export function isRequestContextDocument({
   request,
   sameOrigin,

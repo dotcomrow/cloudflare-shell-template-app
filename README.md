@@ -867,6 +867,8 @@ For the external preview hostname configured in `app_public_html_edge_cache_prev
 
 The Terraform log reports cache outcomes and skipped URLs. Cloudflare serves cached content during request-triggered revalidation. An edge cache miss can still occur after eviction, on a different cache key, or when traffic reaches an unprimed location.
 
+For eligible preview pages that enable background revalidation, `app_public_html_edge_min_stale_while_revalidate_seconds` sets a minimum window of seven days by default. The CMS still controls the fresh lifetime and stale-on-error window. Pages that disable stale-while-revalidate retain their configured policy.
+
 ## Scheduled Refresh Worker (Optional)
 
 Use:

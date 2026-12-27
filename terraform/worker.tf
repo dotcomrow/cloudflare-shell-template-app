@@ -595,6 +595,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_PUBLIC_HTML_EDGE_MIN_STALE_WHILE_REVALIDATE_SECONDS"
+      text = local.public_html_cache_host == "" ? "0" : tostring(var.app_public_html_edge_min_stale_while_revalidate_seconds)
+    },
+    {
+      type = "plain_text"
       name = "APP_STATIC_CACHE_CONTROL"
       text = var.app_static_cache_control
     },

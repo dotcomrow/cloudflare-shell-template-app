@@ -21,6 +21,8 @@ const PRIVATE_OR_SPECIAL_HEADERS = [
 const CACHE_HEADERS = ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"];
 const INCOMPLETE_RENDER_HEADER = "X-Suncoast-Incomplete-Public-Render";
 const MAX_HTML_CHECK_BYTES = 1024 * 1024;
+const STALE_WHILE_REVALIDATE = /(^|,\s*)stale-while-revalidate=(\d+)(?=\s*(?:,|$))/i;
+const MAX_BACKGROUND_REVALIDATION_SECONDS = 604800;
 
 export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeCacheBindings) {
   const url = new URL(request.url);
@@ -106,7 +108,24 @@ async function hasCompletePublicHtml(response: Response, pathname: string, revis
   return Boolean(renderedRevision && renderedRevision === revision && !root?.includes('data-cache-state="miss"'));
 }
 
-export async function guardPublicHtmlResponse(response: Response, request: Request, revision?: string): Promise<Response> {
+function extendBackgroundRevalidation(response: Response, policy: string, minimumSeconds: number): Response {
+  const staleSeconds = Number(STALE_WHILE_REVALIDATE.exec(policy)?.[2] ?? 0);
+  if (!Number.isInteger(minimumSeconds) || minimumSeconds > MAX_BACKGROUND_REVALIDATION_SECONDS ||
+      staleSeconds <= 0 || staleSeconds >= minimumSeconds) return response;
+
+  const extended = policy.replace(STALE_WHILE_REVALIDATE, `$1stale-while-revalidate=${minimumSeconds}`);
+  const headers = new Headers(response.headers);
+  headers.set("Cloudflare-CDN-Cache-Control", extended);
+  if (headers.get("CDN-Cache-Control") === policy) headers.set("CDN-Cache-Control", extended);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+export async function guardPublicHtmlResponse(
+  response: Response,
+  request: Request,
+  revision?: string,
+  minimumStaleWhileRevalidateSeconds = 0,
+): Promise<Response> {
   const headers = response.headers;
   const edgeControl = headers.get("Cloudflare-CDN-Cache-Control") ?? headers.get("CDN-Cache-Control") ?? "";
   if (
@@ -120,9 +139,8 @@ export async function guardPublicHtmlResponse(response: Response, request: Reque
   ) return preventCache(response);
   // Surface a refresh failure to Cloudflare so stale-if-error can retain the
   // last complete document. The gateway restores the shell's cold-miss result.
-  return await hasCompletePublicHtml(response, new URL(request.url).pathname, revision)
-    ? response
-    : preventCache(response, true);
+  if (!await hasCompletePublicHtml(response, new URL(request.url).pathname, revision)) return preventCache(response, true);
+  return extendBackgroundRevalidation(response, edgeControl, minimumStaleWhileRevalidateSeconds);
 }
 
 export function restorePublicHtmlFallback(response: Response): Response {

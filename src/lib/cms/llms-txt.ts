@@ -14,9 +14,10 @@ function markdownText(text: string): string {
 }
 
 function link(title: string, url: string, description?: string): string {
-  const destination = url.replace(/</g, "%3C").replace(/>/g, "%3E");
+  const label = markdownText(title.replace(/[[\]]/g, bracket => `&#${bracket.charCodeAt(0)};`));
+  const destination = url.replace(/[()<>\\]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
   const note = description ? `: ${markdownText(description)}` : "";
-  return `- [${markdownText(title)}](<${destination}>)${note}`;
+  return `- [${label}](${destination})${note}`;
 }
 
 export async function serveLlmsTxt(
@@ -39,9 +40,10 @@ export async function serveLlmsTxt(
       ...(homepage ? [`> ${markdownText(homepage.description)}`] : []),
     ];
     if (pageLinks.length) {
-      sections.push(["## Public pages", ...pageLinks].join("\n"));
+      sections.push(["## Public pages", "", ...pageLinks].join("\n"));
       sections.push([
         "## Site discovery",
+        "",
         link("Sitemap", new URL("/sitemap.xml", url).href),
         link("Public content catalog", new URL("/.well-known/ai-catalog.json", url).href),
       ].join("\n"));
@@ -51,6 +53,7 @@ export async function serveLlmsTxt(
     if (serviceLinks.length || pageLinks.length || mcpResource) {
       sections.push([
         "## APIs and tools",
+        "",
         link("MCP server", new URL("/mcp", url).href, pageLinks.length || serviceLinks.length
           ? "Connect using MCP Streamable HTTP." : "Sign in to discover this app's tools."),
         ...(serviceLinks.length ? [

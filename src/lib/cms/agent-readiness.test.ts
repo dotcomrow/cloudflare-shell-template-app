@@ -76,7 +76,7 @@ test("llms.txt describes the current app and omits external, reserved and privat
   const read = (url: URL) => resolvePublicCmsDiscovery(
     url, async () => ({ siteKey: "external" }), listPublicCmsDiscoveryEntries(), async () => [
       ...pages,
-      { slug: "roadmap", path: "/roadmap", title: "Roadmap\n## fake heading" },
+      { slug: "roadmap-(beta)", path: "/roadmap-(beta)", title: "Roadmap [Beta]\n## fake heading" },
       { slug: "hidden", path: "/hidden", canonicalUrl: "https://unrelated.example.test/" },
       { slug: "private-api", path: "/api/private-api" },
     ],
@@ -87,9 +87,14 @@ test("llms.txt describes the current app and omits external, reserved and privat
   assert.equal(result.headers.get("content-type"), "text/plain; charset=utf-8");
   const content = await result.text();
   assert.match(content, /^# Example Studio\n/);
+  assert.ok(content.includes(`## Public pages\n\n- [Example Studio](${origin}/)`));
+  assert.ok(content.includes(`- [Roadmap &#91;Beta&#93; ## fake heading](${origin}/roadmap-%28beta%29)`));
   assert.match(content, /https:\/\/preview\.example\.test\/mcp/);
   assert.match(content, /\/api\/cms\/functions\/cms_updates/);
   assert.doesNotMatch(content, /\n## fake heading|unrelated|hidden|private-api/);
+  for (const line of content.split("\n").filter(line => line.startsWith("- "))) {
+    assert.match(line, /^- \[[^[\]]+\]\(https:\/\/[^\s<>()]+\)(?:: .+)?$/);
+  }
 
   const internal = await serveLlmsTxt(request, url => resolvePublicCmsDiscovery(
     url, async () => ({ siteKey: "internal" }), listPublicCmsDiscoveryEntries(),

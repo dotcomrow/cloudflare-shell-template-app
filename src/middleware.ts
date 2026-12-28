@@ -271,6 +271,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (canNegotiateMarkdown && pathname === "/") {
+    response.headers.append("Link", '</.well-known/ard.json>; rel="ard"; type="application/ai-catalog+json"');
     response.headers.append("Link", '</.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/ai-catalog+json"');
     response.headers.append("Link", '</sitemap.xml>; rel="sitemap"; type="application/xml"');
   }

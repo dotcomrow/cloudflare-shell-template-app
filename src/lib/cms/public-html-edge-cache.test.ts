@@ -6,6 +6,11 @@ import {
   restorePublicHtmlFallback,
 } from "../../../cloudflare-worker/public-html-edge-cache";
 import type { D1Database } from "./directus/types";
+import {
+  completePublicDocumentEnrollment,
+  ENCODED_BROWSER_ENROLLMENT_SLOT,
+  SHARED_HTML_ENROLLMENT_HEADER,
+} from "./public-document-enrollment";
 
 const host = "www-preview.suncoast.systems";
 const publicMetadata = {
@@ -205,6 +210,52 @@ test("an empty changelog refresh cannot replace the published releases", async (
   );
   assert.equal(empty.status, 503);
   assert.equal(empty.headers.get("Cloudflare-CDN-Cache-Control"), "no-store");
+});
+
+test("the edge delivers personalized SSR props and hydration from the same cached document", async () => {
+  const url = `https://${host}/updates`;
+  const markup = `<div data-cms-module-props="%7B%22state%22%3A${ENCODED_BROWSER_ENROLLMENT_SLOT}%7D"></div>`;
+  const hydration = `<script>self.__next_f.push([1,${JSON.stringify(markup)}]);</script>`;
+  const sharedBody = `<div data-shell-build-version="fixture"><main><a href="/updates/sample">Published update</a>${markup}</main>${hydration}</div>`;
+  const shared = await guardPublicHtmlResponse(new Response(sharedBody, {
+    headers: { "Content-Type": "text/html", "Cloudflare-CDN-Cache-Control": edgePolicy },
+  }), new Request(url));
+  assert.equal(shared.headers.get(SHARED_HTML_ENROLLMENT_HEADER), "present");
+  assert.equal(shared.headers.get("Cloudflare-CDN-Cache-Control"), edgePolicy);
+
+  const calls: string[] = [];
+  const values = {
+    ["a".repeat(48)]: { available: true, permission: "granted", email: "subscriber@example.test" },
+    ["b".repeat(48)]: { available: true, permission: "granted", email: "</script><script>alert(1)</script>@example.test" },
+  };
+  const binding = { fetch: async (_url: unknown, init?: RequestInit) => {
+    assert.equal(init?.method, "POST");
+    const payload = JSON.parse(String(init?.body));
+    assert.equal(payload.handlerKey, "outbound.notification_enrollment");
+    const proof = payload.context.browserSubscriptionProof as string;
+    calls.push(proof);
+    return Response.json({ ok: true, value: values[proof] });
+  } };
+  for (const [proof, value] of Object.entries(values)) {
+    const output = await completePublicDocumentEnrollment(shared.clone(), new Request(url, {
+      headers: { Cookie: `suncoast_browser_subscription_proof=${proof}` },
+    }), binding);
+    const text = await output.text();
+    const expected = encodeURIComponent(JSON.stringify(value));
+    assert.equal(text.split(expected).length - 1, 2);
+    assert.ok(!text.includes(ENCODED_BROWSER_ENROLLMENT_SLOT));
+    assert.ok(!text.includes("<script>alert(1)</script>"));
+    for (const header of ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"]) {
+      assert.equal(output.headers.get(header), "no-store");
+    }
+    assert.equal(output.headers.get(SHARED_HTML_ENROLLMENT_HEADER), null);
+  }
+  const anonymous = await completePublicDocumentEnrollment(shared.clone(), new Request(url), binding);
+  const anonymousBody = await anonymous.text();
+  assert.ok(!anonymousBody.includes(ENCODED_BROWSER_ENROLLMENT_SLOT));
+  assert.ok(!anonymousBody.includes("subscriber"));
+  assert.deepEqual(calls, Object.keys(values));
+  assert.equal(await shared.text(), sharedBody);
 });
 
 test("short preview policies get the edge background window without changing freshness or stale-on-error", async () => {

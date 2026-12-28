@@ -1,4 +1,5 @@
 import { decodeModuleProps, encodeModuleProps } from "./modules/contract";
+import { BROWSER_ENROLLMENT_SLOT, BROWSER_ENROLLMENT_TOKEN } from "./public-document-enrollment";
 import {
   resolveTemplateFunctionRuntimeValues,
   type TemplateFunctionRuntimeContext,
@@ -7,7 +8,6 @@ import {
 
 const BINDINGS_KEY = "__serverStateBindings";
 const FUNCTIONS_KEY = "__serverStateFunctions";
-const BROWSER_ENROLLMENT_TOKEN = "system.participation_enrollment";
 const MODULE_PROPS_PATTERN = /data-cms-module-props="([^"]*)"/g;
 const TARGET_PATH_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){0,7}$/;
 const TOKEN_PATTERN = /^system\.[A-Za-z_][A-Za-z0-9_.-]{0,159}$/;
@@ -78,6 +78,7 @@ export async function renderRequestContextModuleState(
   html: string,
   context: TemplateFunctionRuntimeContext,
   dependencies: TemplateFunctionRuntimeDependencies,
+  { sharedDocument = false }: { sharedDocument?: boolean } = {},
 ): Promise<string> {
   if (!html.includes(BINDINGS_KEY) && !html.includes(encodeURIComponent(BINDINGS_KEY))) {
     return html;
@@ -94,8 +95,8 @@ export async function renderRequestContextModuleState(
     for (const [path, token] of bindings) {
       const descriptor = functions[path];
       if (descriptor === undefined) continue;
-      if (token === BROWSER_ENROLLMENT_TOKEN && !context.browserSubscriptionProof) {
-        setNestedValue(props, path, null);
+      if (token === BROWSER_ENROLLMENT_TOKEN && sharedDocument) {
+        setNestedValue(props, path, BROWSER_ENROLLMENT_SLOT);
         continue;
       }
       const value = await resolveTemplateFunctionRuntimeValues(

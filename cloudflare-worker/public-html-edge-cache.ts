@@ -7,6 +7,10 @@ import {
 import { resolveCmsLanguageFromAcceptLanguage } from "../src/lib/cms/directus/cache-key";
 import { resolveCachedPageCacheHeaders } from "../src/lib/cms/page-cache-policy";
 import { PUBLIC_UPDATE_ARTICLE_PATH } from "../src/lib/cms/public-update-path";
+import {
+  ENCODED_BROWSER_ENROLLMENT_SLOT,
+  SHARED_HTML_ENROLLMENT_HEADER,
+} from "../src/lib/cms/public-document-enrollment";
 
 type EdgeCacheBindings = CachedPageBindings & {
   APP_PUBLIC_HTML_EDGE_CACHE_HOST?: string;
@@ -109,9 +113,9 @@ function preventCache(response: Response, incomplete = false): Response {
   });
 }
 
-async function hasCompletePublicHtml(response: Response, pathname: string, revision?: string): Promise<boolean> {
+async function readPublicHtml(response: Response): Promise<string | undefined> {
   const reader = response.clone().body?.getReader();
-  if (!reader) return false;
+  if (!reader) return;
   const decoder = new TextDecoder();
   let text = "";
   let bytes = 0;
@@ -120,15 +124,19 @@ async function hasCompletePublicHtml(response: Response, pathname: string, revis
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > MAX_HTML_CHECK_BYTES) return false;
+      if (bytes > MAX_HTML_CHECK_BYTES) return;
       text += decoder.decode(chunk.value, { stream: true });
     }
     text += decoder.decode();
   } catch {
-    return false;
+    return;
   } finally {
     void reader.cancel().catch(() => {});
   }
+  return text;
+}
+
+function hasCompletePublicHtml(text: string, pathname: string, revision?: string): boolean {
   // Inspect visible content, not the duplicate data embedded for hydration.
   const main = text.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1];
   if (!main || !text.includes("data-shell-build-version=") || text.includes('data-force-login-for-page-access="true"')) return false;
@@ -180,8 +188,12 @@ export async function guardPublicHtmlResponse(
   ) return preventCache(response);
   // Surface a refresh failure to Cloudflare so stale-if-error can retain the
   // last complete document. The gateway restores the shell's cold-miss result.
-  if (!await hasCompletePublicHtml(response, new URL(request.url).pathname, revision)) return preventCache(response, true);
-  return extendBackgroundRevalidation(response, edgeControl, minimumStaleWhileRevalidateSeconds);
+  const html = await readPublicHtml(response);
+  if (!html || !hasCompletePublicHtml(html, new URL(request.url).pathname, revision)) return preventCache(response, true);
+  const updated = extendBackgroundRevalidation(response, edgeControl, minimumStaleWhileRevalidateSeconds);
+  const annotatedHeaders = new Headers(updated.headers);
+  annotatedHeaders.set(SHARED_HTML_ENROLLMENT_HEADER, html.includes(ENCODED_BROWSER_ENROLLMENT_SLOT) ? "present" : "absent");
+  return new Response(updated.body, { status: updated.status, statusText: updated.statusText, headers: annotatedHeaders });
 }
 
 export function restorePublicHtmlFallback(response: Response): Response {

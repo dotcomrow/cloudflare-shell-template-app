@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import openNextWorker from "../.open-next/worker.js";
 import { serveFlutterWeb } from "./flutter-web.ts";
 import { proxyGraphqlWebSocketUpgrade } from "./graphql-websocket-proxy.ts";
+import { completePublicDocumentEnrollment, SHARED_HTML_RENDER_HEADER } from "../src/lib/cms/public-document-enrollment.ts";
 import {
   guardPublicHtmlResponse,
   preparePublicHtmlCacheRequest,
@@ -17,7 +18,9 @@ export {
 
 export class PublicHtml extends WorkerEntrypoint {
   async fetch(request) {
-    const response = await openNextWorker.fetch(request, this.env, this.ctx);
+    const headers = new Headers(request.headers);
+    headers.set(SHARED_HTML_RENDER_HEADER, "1");
+    const response = await openNextWorker.fetch(new Request(request, { headers }), this.env, this.ctx);
     return guardPublicHtmlResponse(
       response,
       request,
@@ -51,6 +54,11 @@ const shellWorker = {
   },
 
   async fetch(request, env, ctx) {
+    if (request.headers.has(SHARED_HTML_RENDER_HEADER)) {
+      const headers = new Headers(request.headers);
+      headers.delete(SHARED_HTML_RENDER_HEADER);
+      request = new Request(request, { headers });
+    }
     const flutterResponse = await serveFlutterWeb(request, env.ASSETS, env.FLUTTER_WEB_ORIGIN, env.APP_AUTH_GATEWAY_URL);
     if (flutterResponse) return flutterResponse;
 
@@ -59,7 +67,12 @@ const shellWorker = {
       return websocketResponse;
     }
     const publicHtml = await fetchPublicHtml(request, env, ctx);
-    if (publicHtml) return restorePublicHtmlFallback(publicHtml);
+    if (publicHtml) {
+      const complete = await completePublicDocumentEnrollment(
+        restorePublicHtmlFallback(publicHtml), request, env.SSR_FUNCTIONS,
+      ).catch(() => undefined);
+      if (complete) return complete;
+    }
     return openNextWorker.fetch(request, env, ctx);
   },
 };

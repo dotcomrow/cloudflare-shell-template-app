@@ -4057,6 +4057,7 @@ export async function renderRequestContextModuleState(
   scope: { siteKey: string; releaseChannel: "preview" | "prod" },
   authorization?: string,
   browserSubscriptionProof?: string,
+  { sharedDocument = false }: { sharedDocument?: boolean } = {},
 ): Promise<string> {
   return renderRequestContextModuleStateCore(
     html,
@@ -4088,6 +4089,7 @@ export async function renderRequestContextModuleState(
         details,
       ),
     },
+    { sharedDocument },
   );
 }
 

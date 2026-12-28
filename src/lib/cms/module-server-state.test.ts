@@ -6,6 +6,7 @@ import {
   renderRequestContextModuleState,
 } from "./module-server-state";
 import { createTemplateFunctionRuntimeDescriptor } from "./template-function-runtime";
+import { BROWSER_ENROLLMENT_SLOT } from "./public-document-enrollment";
 
 const descriptor = createTemplateFunctionRuntimeDescriptor({
   tokenKey: "system.participation_enrollment",
@@ -88,7 +89,7 @@ test("drops invalid and unresolved bindings from client props", async () => {
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
 });
 
-test("Updates omits enrollment from shared documents and resolves it only with browser proof", async () => {
+test("Updates leaves a private enrollment slot in shared documents and preserves regular SSR", async () => {
   assert.ok(descriptor);
   const attached = attachModuleServerStateDescriptors({
     input: { experience: "subscribe" },
@@ -110,7 +111,7 @@ test("Updates omits enrollment from shared documents and resolves it only with b
   const cases = [
     { proof: "registered", enrollment: registered },
     { proof: "pending", enrollment: pending },
-    { proof: undefined, enrollment: null },
+    { proof: undefined, enrollment: { available: false, permission: "default" } },
   ];
   for (const path of ["/updates", "/updates/example-article"]) {
     const publicContent = "<article>Same public Updates snapshot</article>";
@@ -120,7 +121,6 @@ test("Updates omits enrollment from shared documents and resolves it only with b
         html,
         { siteKey: "external", releaseChannel: "preview", page: { path }, browserSubscriptionProof: proof },
         { invoke: async ({ context }) => {
-          assert.ok(proof, "shared HTML must not invoke enrollment");
           assert.equal((context as Record<string, unknown>).browserSubscriptionProof, proof);
           return enrollment;
         } },
@@ -131,5 +131,16 @@ test("Updates omits enrollment from shared documents and resolves it only with b
         input: { experience: "subscribe", initialEnrollment: enrollment },
       });
     }
+    const shared = await renderRequestContextModuleState(
+      html,
+      { siteKey: "external", releaseChannel: "preview", page: { path } },
+      { invoke: async () => assert.fail("shared HTML must not invoke enrollment") },
+      { sharedDocument: true },
+    );
+    assert.ok(shared.startsWith(publicContent));
+    const encoded = shared.match(/data-cms-module-props="([^"]+)"/)?.[1];
+    assert.deepEqual(decodeModuleProps(encoded), {
+      input: { experience: "subscribe", initialEnrollment: BROWSER_ENROLLMENT_SLOT },
+    });
   }
 });

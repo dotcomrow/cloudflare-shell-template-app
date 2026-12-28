@@ -1,4 +1,5 @@
 import { readPublicAppDiscovery, type PublicAppDiscoveryReader } from "./public-api-catalog";
+import { readMcpResource } from "./graphql-mcp-auth";
 
 const headers = {
   "cache-control": "no-store",
@@ -46,10 +47,12 @@ export async function serveLlmsTxt(
       ].join("\n"));
     }
 
-    if (serviceLinks.length || pageLinks.length) {
+    const mcpResource = readMcpResource(request);
+    if (serviceLinks.length || pageLinks.length || mcpResource) {
       sections.push([
         "## APIs and tools",
-        link("MCP server", new URL("/mcp", url).href, "Connect using MCP Streamable HTTP."),
+        link("MCP server", new URL("/mcp", url).href, pageLinks.length || serviceLinks.length
+          ? "Connect using MCP Streamable HTTP." : "Sign in to discover this app's tools."),
         ...(serviceLinks.length ? [
           link("OpenAPI", new URL("/.well-known/openapi.json", url).href),
           ...serviceLinks,

@@ -8,6 +8,9 @@ import { servePublicApiDiscovery } from "./public-api-catalog";
 import { serveLlmsTxt } from "./llms-txt";
 import { rejectMcpMethod, servePublicMcp } from "./public-mcp";
 import { publicMcpTools } from "./public-mcp-tools";
+import { graphqlToolsFromFields } from "./graphql-mcp-tools";
+import { serveMcpResourceMetadata, verifyMcpCaller } from "./graphql-mcp-auth";
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 
 const origin = "https://preview.example.test";
 const pages = [
@@ -197,4 +200,84 @@ test("MCP checks origin, request size, and protocol header agreement before app 
   assert.equal((await mcpResult(mismatch)).error.code, -32020);
   const valid = await servePublicMcp(modern("server/discover"), readToolsFor("external"));
   assert.ok((await mcpResult(valid)).result.supportedVersions.includes("2026-07-28"));
+});
+
+test("generated GraphQL tools require the app binding and pass only validated inputs to the action", async () => {
+  const name = "gravitee_research_api_listworkspaces";
+  const description = 'managed-by=gravitee-hasura-sync\nsuncoast-mcp-v1:' + JSON.stringify({
+    apps: ["research"], title: "List workspaces", description: "Read caller workspaces", method: "GET", jsonQueryParameters: ["filter"],
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        query: { type: "object", additionalProperties: false, properties: { count: { type: "integer", maximum: 50 }, filter: { type: "object" } } },
+      },
+    },
+  });
+  const calls: Array<Record<string, unknown> | undefined> = [];
+  const execute = async (document: string, variables?: Record<string, unknown>) => {
+    assert.equal(document, `mutation McpToolCall($input: json!) { ${name}(input: $input) }`);
+    calls.push(variables);
+    return { [name]: { workspaces: ["Caller workspace"] } };
+  };
+  const fields = [{ name, description }, { name: "gravitee_other", description: "no MCP descriptor" }];
+  assert.deepEqual(graphqlToolsFromFields(fields, "internal", execute), []);
+  const tools = graphqlToolsFromFields(fields, "research", execute);
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0].readOnly, true);
+  await assert.rejects(tools[0].execute({ query: { count: 100 } }));
+  await assert.rejects(tools[0].execute({ headers: { Authorization: "caller input" } }));
+  assert.deepEqual(await tools[0].execute({ query: { count: 5, filter: { status: { _eq: "running" } } } }), { workspaces: ["Caller workspace"] });
+  assert.deepEqual(calls, [{ input: { query: { count: 5, filter: '{"status":{"_eq":"running"}}' } } }]);
+});
+
+test("private shell apps advertise their MCP URL and request credentials for the exact resource", async (t) => {
+  const values = {
+    APP_MCP_RESOURCE_URL: `${origin}/mcp`,
+    APP_MCP_APP_KEY: "internal",
+    APP_MCP_ISSUER: "https://identity.example.test/realms/internal",
+    APP_AUTH_APP_SLUG: "internal-preview",
+    APP_AUTH_GATEWAY_URL: "https://login.example.test",
+  };
+  const previous = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const index = await serveLlmsTxt(new Request(`${origin}/llms.txt`), readToolsFor("internal"));
+  assert.match(await index.text(), /Sign in to discover this app's tools/);
+  const request = mcpRequest({ method: "tools/list" });
+  const challenge = await servePublicMcp(request, readToolsFor("internal"));
+  assert.equal(challenge.status, 401);
+  assert.match(challenge.headers.get("www-authenticate") ?? "", /scope="mcp:internal-preview"/);
+  assert.equal(challenge.headers.get("cache-control"), "no-store");
+  const metadata = serveMcpResourceMetadata(new Request(`${origin}/.well-known/oauth-protected-resource/mcp`));
+  assert.deepEqual(await metadata.json(), {
+    resource: `${origin}/mcp`, authorization_servers: [values.APP_MCP_ISSUER],
+    scopes_supported: ["mcp:internal-preview"], bearer_methods_supported: ["header"],
+  });
+  assert.equal(serveMcpResourceMetadata(new Request("https://production.example.test/.well-known/oauth-protected-resource/mcp")).status, 404);
+});
+
+test("MCP caller tokens verify the signature, resource audience and environment-specific scope", async () => {
+  const issuer = "https://identity.example.test/realms/internal";
+  const resource = {
+    url: `${origin}/mcp`, issuer, scope: "mcp:internal-preview", app: "internal",
+    gatewaySlug: "internal-preview", exchangeUrl: new URL("https://login.example.test/v1/auth/token-exchange"),
+  };
+  const keys = await generateKeyPair("RS256", { extractable: true });
+  const jwk = await exportJWK(keys.publicKey);
+  const getKeys = () => createLocalJWKSet({ keys: [{ ...jwk, kid: "fixture" }] });
+  const signed = (audience: string, scope: string, expiration = "5m") => new SignJWT({ typ: "Bearer", scope })
+    .setProtectedHeader({ alg: "RS256", kid: "fixture" })
+    .setSubject("signed-in-user").setIssuer(issuer).setAudience(audience).setExpirationTime(expiration)
+    .sign(keys.privateKey);
+  const request = (token: string) => new Request(resource.url, { headers: { authorization: `Bearer ${token}` } });
+  const valid = await signed(resource.url, resource.scope);
+  assert.equal((await verifyMcpCaller(request(valid), resource, getKeys)).subject, "signed-in-user");
+  assert.equal((await verifyMcpCaller(request(await signed("https://production.example.test/mcp", resource.scope)), resource, getKeys)).error, "invalid_token");
+  assert.equal((await verifyMcpCaller(request(await signed(resource.url, "mcp:internal")), resource, getKeys)).error, "insufficient_scope");
+  assert.equal((await verifyMcpCaller(request(await signed(resource.url, resource.scope, "-1m")), resource, getKeys)).error, "invalid_token");
 });

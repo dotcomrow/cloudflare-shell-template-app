@@ -120,6 +120,21 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_MCP_APP_KEY"
+      text = local.project_name_slug
+    },
+    {
+      type = "plain_text"
+      name = "APP_MCP_RESOURCE_URL"
+      text = "${trimsuffix(local.active_auth_gateway_base_url, "/")}/mcp"
+    },
+    {
+      type = "plain_text"
+      name = "APP_MCP_ISSUER"
+      text = "https://auth.suncoast.systems/realms/${local.keycloak_realm_normalized}"
+    },
+    {
+      type = "plain_text"
       name = "FLUTTER_WEB_ORIGIN"
       text = local.flutter_web_enabled ? local.active_auth_gateway_base_url : ""
     },

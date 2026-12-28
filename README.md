@@ -1009,6 +1009,3 @@ connection point without publishing private tool descriptions or data.
 Original work in this repository is licensed under the
 [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`).
 Third-party materials and files with separate license notices retain their own terms.
-
-Any ThemeForest assets or template code remain subject to the applicable
-[ThemeForest license](https://themeforest.net/licenses/standard) and are excluded from the AGPL grant.

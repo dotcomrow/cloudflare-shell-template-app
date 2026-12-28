@@ -1,8 +1,9 @@
-import { createRemoteJWKSet, decodeJwt, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 
 type McpResource = {
   url: string;
   issuer: string;
+  jwksUrl: URL;
   scope: string;
   app: string;
   gatewaySlug: string;
@@ -10,7 +11,7 @@ type McpResource = {
 };
 
 const APP_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const jwksByIssuer = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+const jwksByUrl = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
 export function readMcpResource(request: Request): McpResource | null {
   const url = process.env.APP_MCP_RESOURCE_URL;
@@ -22,8 +23,10 @@ export function readMcpResource(request: Request): McpResource | null {
     || !APP_SLUG.test(app) || !APP_SLUG.test(gatewaySlug)) return null;
   if (url !== new URL("/mcp", request.url).href) return null;
   if (URL.parse(issuer)?.protocol !== "https:") return null;
+  const jwksUrl = URL.parse(process.env.APP_MCP_JWKS_URL || `${issuer}/protocol/openid-connect/certs`);
+  if (jwksUrl?.protocol !== "https:" || jwksUrl.username || jwksUrl.password || jwksUrl.hash) return null;
   return {
-    url, issuer, app, gatewaySlug,
+    url, issuer, jwksUrl, app, gatewaySlug,
     scope: `mcp:${gatewaySlug}`,
     exchangeUrl: new URL("/v1/auth/token-exchange", gateway),
   };
@@ -47,24 +50,20 @@ export function serveMcpResourceMetadata(request: Request): Response {
   }, { headers });
 }
 
-function remoteJwks(issuer: string) {
-  let jwks = jwksByIssuer.get(issuer);
+function remoteJwks(url: URL) {
+  let jwks = jwksByUrl.get(url.href);
   if (!jwks) {
-    jwks = createRemoteJWKSet(new URL(`${issuer}/protocol/openid-connect/certs`), { timeoutDuration: 5_000 });
-    jwksByIssuer.set(issuer, jwks);
+    jwks = createRemoteJWKSet(url, { timeoutDuration: 5_000 });
+    jwksByUrl.set(url.href, jwks);
   }
   return jwks;
 }
 
-export async function verifyMcpCaller(
-  request: Request,
-  resource: McpResource,
-  getKeys: (issuer: string) => JWTVerifyGetKey = remoteJwks,
-) {
+export async function verifyMcpCaller(request: Request, resource: McpResource) {
   const token = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_.-]+)$/i)?.[1];
   if (!token || token.length > 16_384) return { error: "invalid_token" } as const;
   try {
-    const { payload } = await jwtVerify(token, getKeys(resource.issuer), {
+    const { payload } = await jwtVerify(token, remoteJwks(resource.jwksUrl), {
       issuer: resource.issuer,
       audience: resource.url,
       algorithms: ["RS256"],

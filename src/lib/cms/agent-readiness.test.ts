@@ -9,8 +9,8 @@ import { serveLlmsTxt } from "./llms-txt";
 import { rejectMcpMethod, servePublicMcp } from "./public-mcp";
 import { publicMcpTools } from "./public-mcp-tools";
 import { graphqlToolsFromFields } from "./graphql-mcp-tools";
-import { serveMcpResourceMetadata, verifyMcpCaller } from "./graphql-mcp-auth";
-import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
+import { readMcpResource, serveMcpResourceMetadata, verifyMcpCaller } from "./graphql-mcp-auth";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 const origin = "https://preview.example.test";
 const pages = [
@@ -240,6 +240,7 @@ test("private shell apps advertise their MCP URL and request credentials for the
     APP_MCP_RESOURCE_URL: `${origin}/mcp`,
     APP_MCP_APP_KEY: "internal",
     APP_MCP_ISSUER: "https://identity.example.test/realms/internal",
+    APP_MCP_JWKS_URL: "https://identity-origin.example.test/realms/internal/protocol/openid-connect/certs",
     APP_AUTH_APP_SLUG: "internal-preview",
     APP_AUTH_GATEWAY_URL: "https://login.example.test",
   };
@@ -258,6 +259,7 @@ test("private shell apps advertise their MCP URL and request credentials for the
   assert.equal(challenge.status, 401);
   assert.match(challenge.headers.get("www-authenticate") ?? "", /scope="mcp:internal-preview"/);
   assert.equal(challenge.headers.get("cache-control"), "no-store");
+  assert.equal(readMcpResource(request)?.jwksUrl.href, values.APP_MCP_JWKS_URL);
   const metadata = serveMcpResourceMetadata(new Request(`${origin}/.well-known/oauth-protected-resource/mcp`));
   assert.deepEqual(await metadata.json(), {
     resource: `${origin}/mcp`, authorization_servers: [values.APP_MCP_ISSUER],
@@ -266,23 +268,29 @@ test("private shell apps advertise their MCP URL and request credentials for the
   assert.equal(serveMcpResourceMetadata(new Request("https://production.example.test/.well-known/oauth-protected-resource/mcp")).status, 404);
 });
 
-test("MCP caller tokens verify the signature, resource audience and environment-specific scope", async () => {
+test("MCP caller tokens use the managed signing-key endpoint and verify issuer, audience and scope", async (t) => {
   const issuer = "https://identity.example.test/realms/internal";
   const resource = {
     url: `${origin}/mcp`, issuer, scope: "mcp:internal-preview", app: "internal",
+    jwksUrl: new URL("https://identity-origin.example.test/realms/internal/protocol/openid-connect/certs"),
     gatewaySlug: "internal-preview", exchangeUrl: new URL("https://login.example.test/v1/auth/token-exchange"),
   };
   const keys = await generateKeyPair("RS256", { extractable: true });
   const jwk = await exportJWK(keys.publicKey);
-  const getKeys = () => createLocalJWKSet({ keys: [{ ...jwk, kid: "fixture" }] });
-  const signed = (audience: string, scope: string, expiration = "5m") => new SignJWT({ typ: "Bearer", scope })
+  const fetchKeys = t.mock.method(globalThis, "fetch", async (input: string) => {
+    assert.equal(input, resource.jwksUrl.href);
+    return Response.json({ keys: [{ ...jwk, kid: "fixture" }] });
+  });
+  const signed = (audience: string, scope: string, expiration = "5m", tokenIssuer = issuer) => new SignJWT({ typ: "Bearer", scope })
     .setProtectedHeader({ alg: "RS256", kid: "fixture" })
-    .setSubject("signed-in-user").setIssuer(issuer).setAudience(audience).setExpirationTime(expiration)
+    .setSubject("signed-in-user").setIssuer(tokenIssuer).setAudience(audience).setExpirationTime(expiration)
     .sign(keys.privateKey);
   const request = (token: string) => new Request(resource.url, { headers: { authorization: `Bearer ${token}` } });
   const valid = await signed(resource.url, resource.scope);
-  assert.equal((await verifyMcpCaller(request(valid), resource, getKeys)).subject, "signed-in-user");
-  assert.equal((await verifyMcpCaller(request(await signed("https://production.example.test/mcp", resource.scope)), resource, getKeys)).error, "invalid_token");
-  assert.equal((await verifyMcpCaller(request(await signed(resource.url, "mcp:internal")), resource, getKeys)).error, "insufficient_scope");
-  assert.equal((await verifyMcpCaller(request(await signed(resource.url, resource.scope, "-1m")), resource, getKeys)).error, "invalid_token");
+  assert.equal((await verifyMcpCaller(request(valid), resource)).subject, "signed-in-user");
+  assert.equal((await verifyMcpCaller(request(await signed("https://production.example.test/mcp", resource.scope)), resource)).error, "invalid_token");
+  assert.equal((await verifyMcpCaller(request(await signed(resource.url, "mcp:internal")), resource)).error, "insufficient_scope");
+  assert.equal((await verifyMcpCaller(request(await signed(resource.url, resource.scope, "-1m")), resource)).error, "invalid_token");
+  assert.equal((await verifyMcpCaller(request(await signed(resource.url, resource.scope, "5m", resource.jwksUrl.origin)), resource)).error, "invalid_token");
+  assert.equal(fetchKeys.mock.callCount(), 1);
 });

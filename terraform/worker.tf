@@ -135,6 +135,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_MCP_JWKS_URL"
+      text = local.cache_refresh_auth_jwks_url_effective
+    },
+    {
+      type = "plain_text"
       name = "FLUTTER_WEB_ORIGIN"
       text = local.flutter_web_enabled ? local.active_auth_gateway_base_url : ""
     },

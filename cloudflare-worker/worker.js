@@ -30,9 +30,9 @@ export class PublicHtml extends WorkerEntrypoint {
   }
 }
 
-async function fetchPublicHtml(request, env, ctx) {
+async function fetchPublicHtml(request, env, ctx, seedMissingMetadata) {
   if (!ctx.exports?.PublicHtml) return;
-  const document = await preparePublicHtmlCacheRequest(request, env);
+  const document = await preparePublicHtmlCacheRequest(request, env, seedMissingMetadata);
   if (!document) return;
   return ctx.exports.PublicHtml({ props: document.props }).fetch(document.request);
 }
@@ -46,7 +46,14 @@ const shellWorker = {
 
     await Promise.all(PUBLIC_DOCUMENT_WARM_PATHS.map(async (path) => {
       const request = new Request(`https://${host}${path}`);
-      const response = await fetchPublicHtml(request, env, ctx);
+      const response = await fetchPublicHtml(request, env, ctx, async (language) => {
+        const version = new URL("/api/cache/version", request.url);
+        version.searchParams.set("slug", path.slice(1));
+        version.searchParams.set("language", language);
+        const seeded = await openNextWorker.fetch(new Request(version), env, ctx);
+        // Let the version request finish seeding before checking eligibility.
+        await seeded.arrayBuffer();
+      });
       // Drain the cacheable response so a cold entry can finish storing.
       if (response?.ok) await response.arrayBuffer();
       else await response?.body?.cancel();

@@ -23,6 +23,7 @@ const publicMetadata = {
 
 function bindings(row: Record<string, unknown> | null = publicMetadata) {
   const keys: string[] = [];
+  let cachedRow = row;
   const db = {
     prepare() {
       return {
@@ -31,7 +32,7 @@ function bindings(row: Record<string, unknown> | null = publicMetadata) {
           return this;
         },
         async first() {
-          return row;
+          return cachedRow;
         },
       };
     },
@@ -44,6 +45,9 @@ function bindings(row: Record<string, unknown> | null = publicMetadata) {
       CACHE: db,
     },
     keys,
+    write(row: Record<string, unknown>) {
+      cachedRow = row;
+    },
   };
 }
 
@@ -154,6 +158,25 @@ test("an unknown, unversioned, protected, or opted-out CMS page cannot read a ca
       } }), bindings(metadata).env,
     ), undefined);
   }
+});
+
+test("a scheduled warmer seeds missing metadata and rechecks the new public policy", async () => {
+  const request = new Request(`https://${host}/updates`);
+  const cold = bindings(null);
+  assert.equal(await preparePublicHtmlCacheRequest(request, cold.env), undefined);
+
+  const result = await preparePublicHtmlCacheRequest(request, cold.env, async (language) => {
+    assert.equal(language, "en");
+    cold.write(publicMetadata);
+  });
+  assert.equal(result?.props.revision, publicMetadata.contentHash);
+
+  const protectedPage = bindings(null);
+  assert.equal(await preparePublicHtmlCacheRequest(request, protectedPage.env, async () => {
+    protectedPage.write({ ...publicMetadata, forceLoginForPageAccess: 1 });
+  }), undefined);
+  assert.equal(await preparePublicHtmlCacheRequest(request, protectedPage.env,
+    async () => assert.fail("an existing protected row must not be seeded")), undefined);
 });
 
 const edgePolicy = "public, max-age=60, stale-while-revalidate=604800, stale-if-error=604800";

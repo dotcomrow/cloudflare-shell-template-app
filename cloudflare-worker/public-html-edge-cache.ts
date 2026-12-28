@@ -62,7 +62,11 @@ function allowPublicDocumentQuery(url: URL): boolean {
   return false;
 }
 
-export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeCacheBindings) {
+export async function preparePublicHtmlCacheRequest(
+  request: Request,
+  env: EdgeCacheBindings,
+  seedMissingMetadata?: (language: string) => Promise<void>,
+) {
   const url = new URL(request.url);
   if (
     env.DIRECTUS_CONTENT_RELEASE_CHANNEL !== "preview" ||
@@ -82,10 +86,15 @@ export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeC
   if (accept && !/\btext\/html\b|\*\/\*/i.test(accept)) return;
 
   const language = resolveCmsLanguageFromAcceptLanguage(request.headers.get("Accept-Language"));
-  const page = await resolveCachedPageMetadata(url.pathname, language, env, {
+  const metadataOptions = {
     allowRoutePattern: PUBLIC_UPDATE_ARTICLE_PATH.test(url.pathname),
     requireMatchingSlug: true,
-  });
+  };
+  let page = await resolveCachedPageMetadata(url.pathname, language, env, metadataOptions);
+  if (!page && seedMissingMetadata) {
+    await seedMissingMetadata(language);
+    page = await resolveCachedPageMetadata(url.pathname, language, env, metadataOptions);
+  }
   // Require an explicit public CMS page and cache opt-in before consulting the edge.
   // The page revision is part of the key so a CMS edit cannot reuse old HTML.
   if (!page || !(page.forceLoginForPageAccess === false || page.forceLoginForPageAccess === 0) ||

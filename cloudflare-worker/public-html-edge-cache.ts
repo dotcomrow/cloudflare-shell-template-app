@@ -35,10 +35,11 @@ const PUBLIC_ANALYTICS_COOKIE = /^(?:_ga_|_gat_)[a-zA-Z0-9_]+$/;
 const UPDATE_CATEGORIES = new Set(["company", "experiments", "insights", "product"]);
 const CHANGELOG_TYPES = new Set(["breaking", "feature", "fix", "improvement", "other", "performance", "security"]);
 
-export const PUBLIC_DOCUMENT_WARM_PATHS = ["/", "/changelog", "/roadmap", "/status", "/updates"];
+const PRIORITY_PUBLIC_DOCUMENTS = ["/", "/changelog", "/roadmap", "/status", "/updates"];
+const MAX_SITEMAP_WARM_PATHS = 1_000;
 const CACHE_HEADERS = ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"];
 const INCOMPLETE_RENDER_HEADER = "X-Suncoast-Incomplete-Public-Render";
-const MAX_HTML_CHECK_BYTES = 1024 * 1024;
+const MAX_PUBLIC_DOCUMENT_BYTES = 1024 * 1024;
 const STALE_WHILE_REVALIDATE = /(^|,\s*)stale-while-revalidate=(\d+)(?=\s*(?:,|$))/i;
 const MAX_BACKGROUND_REVALIDATION_SECONDS = 604800;
 
@@ -122,7 +123,7 @@ function preventCache(response: Response, incomplete = false): Response {
   });
 }
 
-async function readPublicHtml(response: Response): Promise<string | undefined> {
+async function readPublicDocument(response: Response): Promise<string | undefined> {
   const reader = response.clone().body?.getReader();
   if (!reader) return;
   const decoder = new TextDecoder();
@@ -133,7 +134,7 @@ async function readPublicHtml(response: Response): Promise<string | undefined> {
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > MAX_HTML_CHECK_BYTES) return;
+      if (bytes > MAX_PUBLIC_DOCUMENT_BYTES) return;
       text += decoder.decode(chunk.value, { stream: true });
     }
     text += decoder.decode();
@@ -143,6 +144,35 @@ async function readPublicHtml(response: Response): Promise<string | undefined> {
     void reader.cancel().catch(() => {});
   }
   return text;
+}
+
+export async function readPublicDocumentWarmPaths(
+  origin: string, fetchSitemap: (request: Request) => Promise<Response>,
+): Promise<string[]> {
+  const paths = new Set(PRIORITY_PUBLIC_DOCUMENTS);
+  const sitemapUrl = new URL("/sitemap.xml", origin);
+  const response = await fetchSitemap(new Request(sitemapUrl, { headers: {
+    accept: "application/xml", host: sitemapUrl.host, "x-forwarded-proto": "https",
+  } })).catch(() => undefined);
+  try {
+    if (!response?.ok || !response.headers.get("content-type")?.startsWith("application/xml")) {
+      return [...paths];
+    }
+    const sitemap = await readPublicDocument(response);
+    if (!sitemap) return [...paths];
+
+    // The shell generates this sitemap. Accept canonical, queryless CMS paths only.
+    for (const match of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+      const url = URL.parse(match[1]);
+      if (url?.origin !== sitemapUrl.origin || url.username || url.password || url.search || url.hash
+        || !CMS_DOCUMENT_PATH.test(url.pathname) || NON_CMS_PATH.test(url.pathname)) continue;
+      paths.add(url.pathname);
+      if (paths.size === MAX_SITEMAP_WARM_PATHS) break;
+    }
+    return [...paths];
+  } finally {
+    void response?.body?.cancel().catch(() => {});
+  }
 }
 
 function hasCompletePublicHtml(text: string, pathname: string, revision?: string): boolean {
@@ -197,7 +227,7 @@ export async function guardPublicHtmlResponse(
   ) return preventCache(response);
   // Surface a refresh failure to Cloudflare so stale-if-error can retain the
   // last complete document. The gateway restores the shell's cold-miss result.
-  const html = await readPublicHtml(response);
+  const html = await readPublicDocument(response);
   if (!html || !hasCompletePublicHtml(html, new URL(request.url).pathname, revision)) return preventCache(response, true);
   const updated = extendBackgroundRevalidation(response, edgeControl, minimumStaleWhileRevalidateSeconds);
   const annotatedHeaders = new Headers(updated.headers);

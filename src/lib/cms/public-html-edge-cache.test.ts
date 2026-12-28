@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   guardPublicHtmlResponse,
   preparePublicHtmlCacheRequest,
+  readPublicDocumentWarmPaths,
   restorePublicHtmlFallback,
 } from "../../../cloudflare-worker/public-html-edge-cache";
 import type { D1Database } from "./directus/types";
@@ -50,6 +51,34 @@ function bindings(row: Record<string, unknown> | null = publicMetadata) {
     },
   };
 }
+
+test("scheduled warming includes canonical sitemap pages and update articles", async () => {
+  const origin = `https://${host}`;
+  const values = [
+    `${origin}/about`,
+    `${origin}/updates/fixture-update`,
+    `${origin}/about`,
+    `${origin}/updates?category=product`,
+    `${origin}/api/private`,
+    `${origin}/mcp`,
+    "https://other.example/about",
+    "not-a-url",
+  ];
+  const paths = await readPublicDocumentWarmPaths(origin, async (request) => {
+    assert.equal(request.url, `${origin}/sitemap.xml`);
+    assert.equal(request.headers.get("Host"), host);
+    assert.equal(request.headers.get("Authorization"), null);
+    assert.equal(request.headers.get("Cookie"), null);
+    const entries = values.map((value) => `<url><loc>${value}</loc></url>`).join("");
+    return new Response(`<urlset>${entries}</urlset>`, { headers: { "Content-Type": "application/xml" } });
+  });
+  assert.deepEqual(paths, ["/", "/changelog", "/roadmap", "/status", "/updates", "/about", "/updates/fixture-update"]);
+});
+
+test("scheduled warming keeps priority routes available when sitemap reading fails", async () => {
+  const paths = await readPublicDocumentWarmPaths(`https://${host}`, async () => new Response(null, { status: 503 }));
+  assert.deepEqual(paths, ["/", "/changelog", "/roadmap", "/status", "/updates"]);
+});
 
 test("the gateway canonicalizes public HTML and keys it by language and CMS revision", async () => {
   const { env, keys } = bindings();

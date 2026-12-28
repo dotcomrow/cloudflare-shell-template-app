@@ -7,7 +7,7 @@ import { completePublicDocumentEnrollment, SHARED_HTML_RENDER_HEADER } from "../
 import {
   guardPublicHtmlResponse,
   preparePublicHtmlCacheRequest,
-  PUBLIC_DOCUMENT_WARM_PATHS,
+  readPublicDocumentWarmPaths,
   restorePublicHtmlFallback,
 } from "./public-html-edge-cache.ts";
 
@@ -38,6 +38,28 @@ async function fetchPublicHtml(request, env, ctx, seedMissingMetadata) {
   return ctx.exports.PublicHtml({ props: document.props }).fetch(document.request);
 }
 
+async function warmPublicHtml(host, env, ctx) {
+  const origin = `https://${host}`;
+  const paths = await readPublicDocumentWarmPaths(origin, request => openNextWorker.fetch(request, env, ctx));
+  const concurrency = 4;
+  for (let start = 0; start < paths.length; start += concurrency) {
+    await Promise.allSettled(paths.slice(start, start + concurrency).map(async (path) => {
+      const request = new Request(new URL(path, origin));
+      const response = await fetchPublicHtml(request, env, ctx, async (language) => {
+        const version = new URL("/api/cache/version", origin);
+        version.searchParams.set("slug", path.slice(1));
+        version.searchParams.set("language", language);
+        const seeded = await openNextWorker.fetch(new Request(version, { headers: { host } }), env, ctx);
+        // Let the version request finish seeding before checking eligibility.
+        await seeded.arrayBuffer();
+      });
+      // Drain the cacheable response so a cold entry can finish storing.
+      if (response?.ok) await response.arrayBuffer();
+      else await response?.body?.cancel();
+    }));
+  }
+}
+
 const shellWorker = {
   ...openNextWorker,
 
@@ -45,21 +67,7 @@ const shellWorker = {
     const discovery = refreshPublicDiscovery(env, request => openNextWorker.fetch(request, env, ctx), caches.default);
     const host = env.APP_PUBLIC_HTML_EDGE_CACHE_HOST;
     if (!host) return discovery;
-
-    await Promise.all([discovery, ...PUBLIC_DOCUMENT_WARM_PATHS.map(async (path) => {
-      const request = new Request(`https://${host}${path}`);
-      const response = await fetchPublicHtml(request, env, ctx, async (language) => {
-        const version = new URL("/api/cache/version", request.url);
-        version.searchParams.set("slug", path.slice(1));
-        version.searchParams.set("language", language);
-        const seeded = await openNextWorker.fetch(new Request(version), env, ctx);
-        // Let the version request finish seeding before checking eligibility.
-        await seeded.arrayBuffer();
-      });
-      // Drain the cacheable response so a cold entry can finish storing.
-      if (response?.ok) await response.arrayBuffer();
-      else await response?.body?.cancel();
-    })]);
+    await Promise.all([discovery, warmPublicHtml(host, env, ctx)]);
   },
 
   async fetch(request, env, ctx) {

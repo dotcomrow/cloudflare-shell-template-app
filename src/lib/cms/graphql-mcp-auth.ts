@@ -25,10 +25,11 @@ export function readMcpResource(request: Request): McpResource | null {
   if (URL.parse(issuer)?.protocol !== "https:") return null;
   const jwksUrl = URL.parse(process.env.APP_MCP_JWKS_URL || `${issuer}/protocol/openid-connect/certs`);
   if (jwksUrl?.protocol !== "https:" || jwksUrl.username || jwksUrl.password || jwksUrl.hash) return null;
+  const exchangeUrl = URL.parse(process.env.APP_MCP_TOKEN_EXCHANGE_URL || new URL("/v1/auth/token-exchange", gateway).href);
+  if (exchangeUrl?.protocol !== "https:" || exchangeUrl.username || exchangeUrl.password || exchangeUrl.hash) return null;
   return {
-    url, issuer, jwksUrl, app, gatewaySlug,
+    url, issuer, jwksUrl, app, gatewaySlug, exchangeUrl,
     scope: `mcp:${gatewaySlug}`,
-    exchangeUrl: new URL("/v1/auth/token-exchange", gateway),
   };
 }
 

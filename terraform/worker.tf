@@ -140,6 +140,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_MCP_TOKEN_EXCHANGE_URL"
+      text = local.app_mcp_token_exchange_url
+    },
+    {
+      type = "plain_text"
       name = "FLUTTER_WEB_ORIGIN"
       text = local.flutter_web_enabled ? local.active_auth_gateway_base_url : ""
     },

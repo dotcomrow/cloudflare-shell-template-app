@@ -960,3 +960,31 @@ npm run mobile:sync
 npm run mobile:open:ios
 npm run mobile:open:android
 ```
+
+## Agent discovery and MCP
+
+Each deployed shell generates `/llms.txt` from the app's published Directus
+pages. The file links to the public sitemap, catalog, and available APIs.
+Its title and summary come from the public homepage or the catalog's reviewed
+display name. Internal apps receive a minimal index without private links.
+
+Connect an MCP client to `https://<app-host>/mcp` using Streamable HTTP.
+`tools/list` returns capabilities for that host and release channel. Public apps
+offer `list_public_pages` and `read_public_page` when enabled by their discovery
+settings. The Website also offers `cms_updates` wherever its public Updates page
+is published. Tool invocations use the public Markdown renderer and the same
+fixed API handlers and input validation as the shell's public API.
+
+To add an app API tool, register its reviewed read-only handler and query schema
+in `src/lib/cms/public-cms-functions.ts`. Restrict it to the appropriate site
+key and associate it with a public CMS page. The shell uses that registry and
+the current app's published pages to generate its OpenAPI and MCP tool lists.
+For APIs synced from Gravitee into Hasura Actions, use the upstream OpenAPI
+operation to review the input schema and keep the fixed Action as the executor.
+Hasura's `/api/swagger/json` describes RESTified endpoints. The Gravitee-synced
+Actions have their OpenAPI descriptions in Gravitee. Keep internal parameters
+such as site and release selection under server control.
+
+Internal tools and signed-in operations such as Signal workspace queries and
+workflow actions require a separate authenticated capability with caller scopes
+and the service's existing authorization checks.

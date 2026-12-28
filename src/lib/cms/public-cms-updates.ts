@@ -1,4 +1,5 @@
-import { executeGraphQL } from "./directus";
+import { executeGraphQL, fetchAppShellPublicPage, fetchAppShellSitemapEntries } from "./directus";
+import type { AppShellSitemapEntry } from "./directus/types";
 import { PUBLIC_UPDATE_ARTICLE_PATH } from "./public-update-path";
 
 const CMS_UPDATES_ACTION = "gravitee_cms_content_resolver_api_list_cms_updates_updates_get";
@@ -14,7 +15,7 @@ export const publicCmsUpdatesOpenApi = {
     ...([["category", 100], ["tag", 100], ["q", 200]] as const).map(([name, maxLength]) => ({
       name, in: "query", style: "form", explode: true,
       schema: { type: "array", maxItems: MAX_REPEATED_FILTERS, items: { type: "string", maxLength } },
-    })),
+    } as const)),
     {
       name: "limit", in: "query",
       schema: { type: "integer", default: DEFAULT_LIMIT, minimum: 1, maximum: MAX_LIMIT },
@@ -23,7 +24,7 @@ export const publicCmsUpdatesOpenApi = {
       name: "offset", in: "query",
       schema: { type: "integer", default: 0, minimum: 0, maximum: MAX_OFFSET },
     },
-  ],
+  ] as const,
   responses: {
     200: {
       description: "Published updates and pagination.",
@@ -201,8 +202,8 @@ export async function requestPublicCmsUpdates(
   return parseActionResult(data[CMS_UPDATES_ACTION]);
 }
 
-export async function listPublicUpdateSitemapEntries(graphql?: PublicCmsGraphQLExecutor) {
-  const entries = new Map<string, { path: string; lastModified?: string }>();
+export async function listPublicUpdateSitemapEntries(graphql?: PublicCmsGraphQLExecutor, includeTitles = false) {
+  const entries = new Map<string, { path: string; lastModified?: string; title?: string }>();
   let offset = 0;
   for (let page = 0; page < MAX_SITEMAP_PAGES; page += 1) {
     const { ok, items, pagination } = await requestPublicCmsUpdates({ limit: DEFAULT_LIMIT, offset }, graphql);
@@ -213,12 +214,33 @@ export async function listPublicUpdateSitemapEntries(graphql?: PublicCmsGraphQLE
       if (!PUBLIC_UPDATE_ARTICLE_PATH.test(path)) continue;
       const modified = item.date_updated ?? item.published_at ?? item.date_created;
       const timestamp = typeof modified === "string" ? Date.parse(modified) : NaN;
-      entries.set(path, { path, lastModified: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined });
+      entries.set(path, {
+        path,
+        lastModified: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined,
+        ...(includeTitles && typeof item.title === "string" ? { title: item.title } : {}),
+      });
     }
     offset += items.length;
     if (items.length === 0 || offset >= pagination.total) break;
   }
   return [...entries.values()];
+}
+
+export async function fetchPublicSitemapEntries(includePageMetadata = false): Promise<AppShellSitemapEntry[]> {
+  const pages = await fetchAppShellSitemapEntries({ includePageMetadata });
+  if (process.env.DIRECTUS_CONTENT_SITE_KEY?.trim() !== "external"
+    || !pages.some(page => page.path === "/updates")) return pages;
+  try {
+    if (!await fetchAppShellPublicPage("updates/:slug")) return pages;
+    const paths = new Set(pages.map(page => page.path));
+    const articles = await listPublicUpdateSitemapEntries(undefined, includePageMetadata);
+    return [...pages, ...articles.filter(article => !paths.has(article.path)).map(article => ({
+      ...article, slug: article.path.slice(1),
+    }))];
+  } catch {
+    console.warn("[sitemap] Published update articles could not be listed.");
+    return pages;
+  }
 }
 
 export const publicCmsUpdatesTestConstants = {

@@ -73,7 +73,8 @@ function buildPublicPageEntries(pages: readonly AppShellSitemapEntry[], origin: 
   for (const page of pages) {
     if (!page.path.startsWith("/") || page.path.startsWith("//")) continue;
     const url = URL.parse(page.path, origin);
-    if (!url || url.origin !== origin.origin || url.search || url.hash) continue;
+    if (!url || url.origin !== origin.origin || url.search || url.hash
+      || /^\/(?:api|auth|graphql|mcp|flutter|_next|llms\.txt|\.well-known)(?:\/|$)/i.test(url.pathname)) continue;
     if (page.canonicalUrl && URL.parse(page.canonicalUrl, origin)?.origin !== origin.origin) continue;
 
     const displayName = (page.title?.trim() || (url.pathname === "/" ? "Home" : page.slug.replaceAll("-", " ")))
@@ -115,7 +116,7 @@ export async function resolvePublicCmsDiscovery(
   // A public homepage is required before advertising an app's resources.
   const homepage = publicPages.find((page) => page.url === `${requestUrl.origin}/`);
   const eligibleFunctions = homepage && config?.includePublicFunctions !== false
-    ? publicFunctions.filter((entry) => publicPages.some(
+    ? publicFunctions.filter((entry) => entry.siteKey === siteKey && publicPages.some(
         (page) => page.url === new URL(entry.pagePath, requestUrl.origin).href,
       ))
     : [];
@@ -127,7 +128,13 @@ export async function resolvePublicCmsDiscovery(
   for (const override of overrides ?? []) {
     if (!isRecord(override) || typeof override.function !== "string") continue;
     const published = entries.get(override.function);
-    if (published) entries.set(override.function, { ...published, ...override });
+    if (published) entries.set(override.function, {
+      ...published,
+      displayName: readText(override.displayName ?? published.displayName, 120),
+      description: readText(override.description ?? published.description, 600),
+      representativeQueries: Array.isArray(override.representativeQueries)
+        ? override.representativeQueries.map(query => readText(query, 200)) : published.representativeQueries,
+    });
   }
 
   const catalog = buildPublicArdCatalog({
@@ -137,7 +144,7 @@ export async function resolvePublicCmsDiscovery(
   }, requestUrl, eligibleFunctions.map((entry) => entry.function));
   if (!catalog) throw new Error("invalid_catalog_origin");
   if (homepage && config?.includePublicPages !== false) catalog.entries.push(...publicPages);
-  return { catalog, functions: Array.from(entries.values()) };
+  return { catalog, functions: Array.from(entries.values()), homepage, siteKey };
 }
 
 export async function servePublicArdCatalog(

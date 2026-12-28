@@ -9,7 +9,7 @@ type RuntimeCacheMatchInput = {
 export function isApiRequest({
   url: { pathname },
 }: Pick<RuntimeCacheMatchInput, "url">): boolean {
-  return /^\/(?:api|graphql)(?:\/|$)/.test(pathname);
+  return pathname === "/mcp" || /^\/(?:api|graphql)(?:\/|$)/.test(pathname);
 }
 
 export function isUncachedDataRequest({

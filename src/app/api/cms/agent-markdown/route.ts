@@ -1,7 +1,5 @@
-import { publicHtmlToMarkdown } from "@lib/cms/agent-markdown";
+import { readPublicPageMarkdown } from "@lib/cms/public-page-markdown";
 import { AGENT_MARKDOWN_ROUTE, wantsAgentMarkdown } from "@lib/cms/agent-markdown-negotiation";
-import { fetchAppShellContent, fetchAppShellPublicPage } from "@lib/cms/directus";
-import { normalizeCmsContentSlug, resolveCmsLanguageFromAcceptLanguage } from "@lib/cms/directus/cache-key";
 
 export const dynamic = "force-dynamic";
 
@@ -19,17 +17,7 @@ export async function GET(request: Request): Promise<Response> {
     || !wantsAgentMarkdown(request.headers.get("accept"))) return notFound();
 
   try {
-    const slug = original.pathname === "/" ? "home" : normalizeCmsContentSlug(decodeURIComponent(original.pathname));
-    if (!slug) return notFound();
-    const page = await fetchAppShellPublicPage(slug);
-    if (!page || page.path !== original.pathname
-      || (page.canonicalUrl && URL.parse(page.canonicalUrl, original)?.origin !== original.origin)) return notFound();
-    const languageCode = resolveCmsLanguageFromAcceptLanguage(request.headers.get("accept-language"));
-    const content = await fetchAppShellContent({ slug, languageCode });
-    if (content.siteKey === "internal" || content.forceLoginForPageAccess || content.requiredRoleForPageAccess
-      || /(^|[,\s])noindex([,\s]|$)/i.test(content.headRobots ?? "") || !content.renderedHtml.trim()) return notFound();
-
-    const markdown = publicHtmlToMarkdown(content.renderedHtml, original);
+    const markdown = await readPublicPageMarkdown(original, request.headers.get("accept-language"));
     return markdown ? new Response(`${markdown}\n`, { headers }) : notFound();
   } catch (error) {
     if (error instanceof URIError) return notFound();

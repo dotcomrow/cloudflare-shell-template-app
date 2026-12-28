@@ -9,6 +9,7 @@ import type { PublicCmsGraphQLExecutor } from "./public-cms-updates";
 export type PublicCmsDiscoveryEntry = {
   function: string;
   pagePath: string;
+  siteKey: string;
   displayName: string;
   description: string;
   representativeQueries: readonly string[];
@@ -16,7 +17,15 @@ export type PublicCmsDiscoveryEntry = {
 
 type PublicCmsFunctionDefinition = {
   discovery: Omit<PublicCmsDiscoveryEntry, "function">;
-  openApi: { operationId: string; responses: Record<string, unknown> };
+  openApi: {
+    operationId: string;
+    parameters?: readonly {
+      name: string;
+      in: "query";
+      schema: { type: "string" | "integer" | "array"; maxItems?: number; items?: { type: "string"; maxLength: number } };
+    }[];
+    responses: Record<string, unknown>;
+  };
   parse: (searchParams: URLSearchParams) => Record<string, unknown>;
   execute: (
     input: Record<string, unknown>,
@@ -32,6 +41,7 @@ const PUBLIC_CMS_FUNCTIONS: Readonly<Record<string, PublicCmsFunctionDefinition>
   cms_updates: {
     discovery: {
       pagePath: "/updates",
+      siteKey: "external",
       displayName: "Website updates",
       description: "Read published product and company updates. Search by keyword or filter by category and tag.",
       representativeQueries: [
@@ -67,7 +77,8 @@ export async function handlePublicCmsFunctionRequest(
     return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
   }
 
-  const definition = PUBLIC_CMS_FUNCTIONS[functionName];
+  const definition = Object.hasOwn(PUBLIC_CMS_FUNCTIONS, functionName)
+    ? PUBLIC_CMS_FUNCTIONS[functionName] : undefined;
   if (!definition) {
     return jsonResponse({ ok: false, error: "function_not_found" }, 404);
   }

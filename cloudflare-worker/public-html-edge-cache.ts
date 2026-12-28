@@ -17,7 +17,7 @@ type EdgeCacheBindings = CachedPageBindings & {
 };
 
 const CMS_DOCUMENT_PATH = /^\/(?:[a-z0-9][a-z0-9_-]{0,127}(?:\/[a-z0-9][a-z0-9_-]{0,127})*)?$/;
-const NON_CMS_PATH = /^\/(?:api|auth|flutter|graphql)(?:\/|$)/;
+const NON_CMS_PATH = /^\/(?:api|auth|flutter|graphql|mcp)(?:\/|$)/;
 const PRIVATE_OR_SPECIAL_HEADERS = [
   "authorization", "proxy-authorization", "cf-access-jwt-assertion",
   "range", "upgrade", "rsc", "next-router-state-tree", "next-router-prefetch",

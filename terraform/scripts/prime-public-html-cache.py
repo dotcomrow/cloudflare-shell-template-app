@@ -16,7 +16,7 @@ from collections import Counter
 
 SITEMAP_NAMESPACE = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 DOCUMENT_PATH = re.compile(r"/(?:[a-z0-9][a-z0-9_-]{0,127}(?:/[a-z0-9][a-z0-9_-]{0,127})*)?")
-RESERVED_PREFIXES = {"api", "auth", "flutter", "graphql"}
+RESERVED_PREFIXES = {"api", "auth", "flutter", "graphql", "llms.txt", "mcp"}
 PRIORITY_PATHS = ("/", "/changelog", "/roadmap", "/status", "/updates")
 EDGE_CACHE_RESULTS = {"MISS", "HIT", "UPDATING", "REVALIDATED", "EXPIRED", "STALE"}
 MAX_URLS = 1_000

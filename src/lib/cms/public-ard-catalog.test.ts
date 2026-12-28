@@ -6,6 +6,7 @@ const origin = "https://preview.example.test";
 const publicFunctions = [{
   function: "cms_updates",
   pagePath: "/updates",
+  siteKey: "external",
   displayName: "Website updates",
   description: "Search published updates.",
   representativeQueries: ["What changed recently?", "Find product announcements."],

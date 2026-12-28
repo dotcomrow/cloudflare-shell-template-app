@@ -15,7 +15,7 @@ type EdgeCache = Pick<Cache, "match" | "put" | "delete">;
 type Snapshot = { body: string; content_type: string; link: string | null; status: number; fetched_at: number };
 
 function cacheKey(url: URL): string {
-  return `${url.href}?discovery-cache=v1`;
+  return `${url.href}?discovery-cache=v2`;
 }
 
 function deliver(response: Response, method: string, source: string): Response {
@@ -30,6 +30,8 @@ function snapshotResponse(snapshot: Snapshot): Response {
     headers: {
       "content-type": snapshot.content_type,
       "cache-control": CACHE_CONTROL,
+      "cdn-cache-control": CACHE_CONTROL,
+      "cloudflare-cdn-cache-control": CACHE_CONTROL,
       "x-content-type-options": "nosniff",
       ...(snapshot.link ? { link: snapshot.link } : {}),
     },
@@ -43,13 +45,20 @@ async function readSnapshot(db: D1Database, key: string): Promise<Snapshot | nul
 
 async function refresh(db: D1Database, url: URL, fetchDocument: FetchDocument) {
   const fetchedAt = Date.now();
-  const response = await fetchDocument(new Request(url));
+  // OpenNext derives its server request URL from the Host header.
+  const response = await fetchDocument(new Request(url, { headers: {
+    host: url.host, "x-forwarded-host": url.host, "x-forwarded-proto": "https",
+  } }));
   const contentType = response.headers.get("content-type") ?? "";
   const expectedType = url.pathname === "/llms.txt" ? "text/plain" : "application/ai-catalog+json";
   const missingType = url.pathname === "/llms.txt" ? "text/plain" : "application/json";
   // A 404 is an authoritative publication opt-out. Keep existing content on transient errors.
-  if ((response.status !== 200 && response.status !== 404) || response.headers.has("set-cookie")
-    || contentType.split(";")[0] !== (response.ok ? expectedType : missingType)) return { response, stored: false };
+  if (response.status !== 200 && response.status !== 404) return { response, stored: false };
+  if (response.headers.has("set-cookie") || response.headers.get("x-suncoast-discovery-origin") !== url.origin
+    || contentType.split(";")[0] !== (response.ok ? expectedType : missingType)) {
+    await response.body?.cancel();
+    return { response: new Response(null, { status: 503, headers: { "cache-control": "no-store" } }), stored: false };
+  }
 
   const body = await response.clone().text();
   if (!body || body.length > 1_000_000) return { response, stored: false };

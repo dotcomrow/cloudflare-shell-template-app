@@ -158,16 +158,18 @@ export async function servePublicArdCatalog(
     "x-content-type-options": "nosniff",
   };
   try {
+    const url = new URL(request.url);
+    const discoveryHeaders = { ...headers, "x-suncoast-discovery-origin": url.origin };
     const discovery = await resolvePublicCmsDiscovery(
-      new URL(request.url), readSource, publicFunctions, readPublicPages,
+      url, readSource, publicFunctions, readPublicPages,
     );
     if (!discovery) {
-      return Response.json({ error: "catalog_not_found" }, { status: 404, headers });
+      return Response.json({ error: "catalog_not_found" }, { status: 404, headers: discoveryHeaders });
     }
     const { catalog, functions } = discovery;
     return Response.json(catalog, {
       headers: {
-        ...headers,
+        ...discoveryHeaders,
         "content-type": CATALOG_MEDIA_TYPE,
         ...(functions.length ? { Link: '</.well-known/api-catalog>; rel="api-catalog"' } : {}),
       },

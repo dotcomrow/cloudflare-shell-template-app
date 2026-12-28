@@ -4,7 +4,7 @@ import { readPublicPageMarkdown } from "./public-page-markdown";
 
 type Discovery = NonNullable<Awaited<ReturnType<PublicAppDiscoveryReader>>>;
 type ToolArguments = Record<string, unknown>;
-type Tool = {
+export type McpTool = {
   name: string;
   title: string;
   description: string;
@@ -14,6 +14,7 @@ type Tool = {
     required?: string[];
     additionalProperties: false;
   };
+  readOnly?: boolean;
   execute: (args: ToolArguments) => Promise<Record<string, unknown>>;
 };
 
@@ -47,8 +48,8 @@ export function publicMcpTools(
   url: URL,
   readMarkdown = readPublicPageMarkdown,
   callPublicApi = handlePublicCmsFunctionRequest,
-): Tool[] {
-  const tools: Tool[] = [];
+): McpTool[] {
+  const tools: McpTool[] = [];
   const pages = discovery.catalog.entries.filter(entry => entry.type === "text/html");
   if (pages.length) {
     const pageByPath = new Map(pages.map(page => [new URL(page.url).pathname, page]));

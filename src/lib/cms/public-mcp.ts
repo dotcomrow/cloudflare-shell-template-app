@@ -1,4 +1,6 @@
 import { readPublicAppDiscovery, type PublicAppDiscoveryReader } from "./public-api-catalog";
+import { exchangeMcpToken, mcpAuthChallenge, readMcpResource, verifyMcpCaller } from "./graphql-mcp-auth";
+import { discoverGraphqlMcpTools } from "./graphql-mcp-tools";
 import { InvalidPublicToolArguments, publicMcpTools } from "./public-mcp-tools";
 
 const MODERN_VERSION = "2026-07-28";
@@ -11,7 +13,7 @@ const headers = {
   "cloudflare-cdn-cache-control": "no-store",
   "x-content-type-options": "nosniff",
 };
-const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
 
 type RpcId = string | number | null;
 
@@ -19,8 +21,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function rpcError(id: RpcId, code: number, message: string, status = 200, data?: object) {
-  return Response.json({ jsonrpc: "2.0", id, error: { code, message, ...(data && { data }) } }, { status, headers });
+function rpcError(id: RpcId, code: number, message: string, status = 200, data?: object, challenge?: string) {
+  return Response.json({ jsonrpc: "2.0", id, error: { code, message, ...(data && { data }) } }, {
+    status,
+    headers: { ...headers, ...(challenge && { "www-authenticate": challenge }) },
+  });
 }
 
 function acceptsMcpResponse(request: Request): boolean {
@@ -125,13 +130,33 @@ export async function servePublicMcp(
 
   const url = new URL(request.url);
   if (url.protocol !== "https:") return rpcError(id, -32600, "HTTPS required.", 400);
-  let discovery: Awaited<ReturnType<PublicAppDiscoveryReader>>;
+  const resource = readMcpResource(request);
+  let discovery: Awaited<ReturnType<PublicAppDiscoveryReader>> = null;
   try {
     discovery = await readDiscovery(url);
   } catch {
-    return rpcError(id, -32603, "App discovery is temporarily unavailable.", 503);
+    if (!resource || !request.headers.has("authorization")) {
+      return rpcError(id, -32603, "App discovery is temporarily unavailable.", 503);
+    }
   }
-  if (!discovery?.homepage) return rpcError(id, -32601, "This app does not publish MCP tools.", 404);
+
+  const protectedCall = body.method === "tools/call" && typeof params.name === "string" && params.name.startsWith("gravitee_");
+  const authenticatedRequest = resource && (!discovery?.homepage || protectedCall || request.headers.has("authorization"));
+  let caller: { token: string; subject: string } | undefined;
+  if (authenticatedRequest) {
+    if (!request.headers.has("authorization")) {
+      return rpcError(id, -32600, "Sign in to use this app's tools.", 401, undefined, mcpAuthChallenge(resource));
+    }
+    const verification = await verifyMcpCaller(request, resource);
+    if (verification.error) {
+      const status = verification.error === "insufficient_scope" ? 403 : 401;
+      return rpcError(id, -32600, "The MCP credential was not accepted.", status, undefined,
+        mcpAuthChallenge(resource, verification.error));
+    }
+    caller = verification;
+  } else if (!discovery?.homepage) {
+    return rpcError(id, -32601, "This app does not publish MCP tools.", 404);
+  }
 
   if (id === null) {
     if (!modern && ["notifications/initialized", "notifications/cancelled"].includes(body.method)) {
@@ -140,14 +165,14 @@ export async function servePublicMcp(
     return rpcError(null, -32600, "Invalid notification.", 400);
   }
 
-  const serverInfo = { name: url.hostname, title: discovery.catalog.host.displayName, version: "1.0.0" };
+  const serverInfo = { name: url.hostname, title: discovery?.homepage ? discovery.catalog.host.displayName : url.hostname, version: "1.0.0" };
   const capabilities = { tools: {} };
   const result = (value: object, cacheable = false) => Response.json({
     jsonrpc: "2.0", id,
     result: modern ? {
       resultType: "complete",
       _meta: { "io.modelcontextprotocol/serverInfo": serverInfo },
-      ...(cacheable && { ttlMs: 0, cacheScope: "public" }),
+      ...(cacheable && { ttlMs: 0, cacheScope: caller ? "private" : "public" }),
       ...value,
     } : value,
   }, { headers });
@@ -163,11 +188,22 @@ export async function servePublicMcp(
     return rpcError(id, -32601, "Method not found.", modern ? 404 : 200);
   }
 
-  const tools = listTools(discovery, url);
+  const tools = discovery?.homepage ? listTools(discovery, url) : [];
+  if (resource && caller) {
+    try {
+      const graphqlToken = await exchangeMcpToken(resource, caller.token, caller.subject);
+      tools.push(...await discoverGraphqlMcpTools(resource.app, graphqlToken));
+    } catch {
+      return rpcError(id, -32603, "The authenticated GraphQL catalog is temporarily unavailable.", 503);
+    }
+  }
   if (body.method === "tools/list") {
     if (params.cursor !== undefined) return rpcError(id, -32602, "Invalid cursor.");
     return result({
-      tools: tools.map(({ name, title, description, inputSchema }) => ({ name, title, description, inputSchema, annotations })),
+      tools: tools.map(({ name, title, description, inputSchema, readOnly = true }) => ({
+        name, title, description, inputSchema,
+        annotations: { readOnlyHint: readOnly, destructiveHint: !readOnly, idempotentHint: readOnly, openWorldHint: false },
+      })),
     }, true);
   }
 

@@ -18,7 +18,8 @@ SITEMAP_NAMESPACE = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 DOCUMENT_PATH = re.compile(r"/(?:[a-z0-9][a-z0-9_-]{0,127}(?:/[a-z0-9][a-z0-9_-]{0,127})*)?")
 RESERVED_PREFIXES = {"api", "auth", "flutter", "graphql", "llms.txt", "mcp"}
 PRIORITY_PATHS = ("/", "/changelog", "/roadmap", "/status", "/updates")
-EDGE_CACHE_RESULTS = {"MISS", "HIT", "UPDATING", "REVALIDATED", "EXPIRED", "STALE"}
+WARM_EDGE_RESULTS = {"HIT", "UPDATING", "REVALIDATED", "STALE"}
+COLD_EDGE_RESULTS = {"MISS", "EXPIRED"}
 MAX_URLS = 1_000
 MAX_BODY_BYTES = 2 * 1024 * 1024
 PAGE_REQUEST_TIMEOUT_SECONDS = 30
@@ -121,14 +122,14 @@ def prime_page(origin, path, build_marker, deadline):
         if build_marker not in body:
             continue
         outcome = headers.get("CF-Cache-Status", "").upper()
-        if outcome in EDGE_CACHE_RESULTS:
+        if outcome in WARM_EDGE_RESULTS:
             return outcome.lower()
         edge_policy = headers.get("CDN-Cache-Control", "").lower()
-        needs_retry = edge_policy.startswith("public,") or path in {"/status", "/updates"}
+        needs_retry = outcome in COLD_EDGE_RESULTS or edge_policy.startswith("public,") or path in {"/status", "/updates"}
         if not needs_retry:
             return "skipped"
-        # A cold CMS lookup can populate the row needed for the next request
-        # to qualify for edge storage.
+        # A miss or inline refresh can fill the cache. Confirm that a later
+        # request actually uses the stored document.
         if attempt < 2:
             time.sleep(min(1, max(0, deadline - time.monotonic())))
     return "failed"
@@ -183,7 +184,7 @@ def main():
     print(json.dumps({
         "sitemap_urls": len(paths), "over_limit": len(paths) - len(selected), "failed_paths": failed[:10], **counts,
     }, sort_keys=True))
-    return int(bool(failed) or not any(counts[result.lower()] for result in EDGE_CACHE_RESULTS))
+    return int(bool(failed) or not any(counts[result.lower()] for result in WARM_EDGE_RESULTS))
 
 
 if __name__ == "__main__":

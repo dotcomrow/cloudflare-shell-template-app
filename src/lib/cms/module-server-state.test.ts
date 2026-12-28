@@ -88,7 +88,7 @@ test("drops invalid and unresolved bindings from client props", async () => {
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
 });
 
-test("Updates renders each visitor's subscription state on first render with the same public listing or article", async () => {
+test("Updates omits enrollment from shared documents and resolves it only with browser proof", async () => {
   assert.ok(descriptor);
   const attached = attachModuleServerStateDescriptors({
     input: { experience: "subscribe" },
@@ -107,11 +107,10 @@ test("Updates renders each visitor's subscription state on first render with the
     emailValidationStatus: "pending",
     routineNotificationsEnabled: false,
   };
-  const anonymous = { available: false, permission: "default" };
   const cases = [
     { proof: "registered", enrollment: registered },
     { proof: "pending", enrollment: pending },
-    { proof: undefined, enrollment: anonymous },
+    { proof: undefined, enrollment: null },
   ];
   for (const path of ["/updates", "/updates/example-article"]) {
     const publicContent = "<article>Same public Updates snapshot</article>";
@@ -121,6 +120,7 @@ test("Updates renders each visitor's subscription state on first render with the
         html,
         { siteKey: "external", releaseChannel: "preview", page: { path }, browserSubscriptionProof: proof },
         { invoke: async ({ context }) => {
+          assert.ok(proof, "shared HTML must not invoke enrollment");
           assert.equal((context as Record<string, unknown>).browserSubscriptionProof, proof);
           return enrollment;
         } },

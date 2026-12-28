@@ -7,6 +7,7 @@ import {
 
 const BINDINGS_KEY = "__serverStateBindings";
 const FUNCTIONS_KEY = "__serverStateFunctions";
+const BROWSER_ENROLLMENT_TOKEN = "system.participation_enrollment";
 const MODULE_PROPS_PATTERN = /data-cms-module-props="([^"]*)"/g;
 const TARGET_PATH_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){0,7}$/;
 const TOKEN_PATTERN = /^system\.[A-Za-z_][A-Za-z0-9_.-]{0,159}$/;
@@ -90,9 +91,13 @@ export async function renderRequestContextModuleState(
     const functions = isRecord(props[FUNCTIONS_KEY]) ? props[FUNCTIONS_KEY] : {};
     delete props[BINDINGS_KEY];
     delete props[FUNCTIONS_KEY];
-    for (const [path] of bindings) {
+    for (const [path, token] of bindings) {
       const descriptor = functions[path];
       if (descriptor === undefined) continue;
+      if (token === BROWSER_ENROLLMENT_TOKEN && !context.browserSubscriptionProof) {
+        setNestedValue(props, path, null);
+        continue;
+      }
       const value = await resolveTemplateFunctionRuntimeValues(
         descriptor,
         context,

@@ -1,4 +1,5 @@
 import { wantsAgentMarkdown } from "../src/lib/cms/agent-markdown-negotiation";
+import { BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME } from "../src/app/graphql/browser-subscription-proof";
 import {
   resolveCachedPageMetadata,
   type CachedPageBindings,
@@ -14,15 +15,48 @@ type EdgeCacheBindings = CachedPageBindings & {
 const CMS_DOCUMENT_PATH = /^\/(?:[a-z0-9][a-z0-9_-]{0,127}(?:\/[a-z0-9][a-z0-9_-]{0,127})*)?$/;
 const NON_CMS_PATH = /^\/(?:api|auth|flutter|graphql)(?:\/|$)/;
 const PRIVATE_OR_SPECIAL_HEADERS = [
-  "authorization", "cookie", "proxy-authorization", "cf-access-jwt-assertion",
+  "authorization", "proxy-authorization", "cf-access-jwt-assertion",
   "range", "upgrade", "rsc", "next-router-state-tree", "next-router-prefetch",
   "next-router-segment-prefetch",
 ];
+const PUBLIC_DOCUMENT_COOKIES = new Set([
+  BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME,
+  "suncoast_browser_id",
+  // The auth hint is read by the browser to initialize sign-in. Session
+  // credentials and unknown cookies still require a private request.
+  "suncoast_auth_present",
+  "_ga", "_gid", "_gat", "__cf_bm", "_cfuvid", "cf_clearance",
+]);
+const PUBLIC_ANALYTICS_COOKIE = /^(?:_ga_|_gat_)[a-zA-Z0-9_]+$/;
+const UPDATE_CATEGORIES = new Set(["company", "experiments", "insights", "product"]);
+const CHANGELOG_TYPES = new Set(["breaking", "feature", "fix", "improvement", "other", "performance", "security"]);
+
+export const PUBLIC_DOCUMENT_WARM_PATHS = ["/", "/changelog", "/roadmap", "/status", "/updates"];
 const CACHE_HEADERS = ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"];
 const INCOMPLETE_RENDER_HEADER = "X-Suncoast-Incomplete-Public-Render";
 const MAX_HTML_CHECK_BYTES = 1024 * 1024;
 const STALE_WHILE_REVALIDATE = /(^|,\s*)stale-while-revalidate=(\d+)(?=\s*(?:,|$))/i;
 const MAX_BACKGROUND_REVALIDATION_SECONDS = 604800;
+
+function hasOnlyCacheSafeCookies(header: string | null): boolean {
+  return !header || header.split(";").every((part) => {
+    const equals = part.indexOf("=");
+    if (equals < 1) return false;
+    const name = part.slice(0, equals).trim();
+    return PUBLIC_DOCUMENT_COOKIES.has(name) || PUBLIC_ANALYTICS_COOKIE.test(name);
+  });
+}
+
+function allowPublicDocumentQuery(url: URL): boolean {
+  if (!url.search) return true;
+  const params = url.searchParams;
+  if (params.size !== 1) return false;
+  if (url.pathname === "/updates") return UPDATE_CATEGORIES.has(params.get("category") ?? "");
+  if (url.pathname === "/changelog") {
+    return CHANGELOG_TYPES.has(params.get("type") ?? "") || /^[1-9]\d?$/.test(params.get("page") ?? "");
+  }
+  return false;
+}
 
 export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeCacheBindings) {
   const url = new URL(request.url);
@@ -32,10 +66,11 @@ export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeC
     !env.APP_PUBLIC_HTML_EDGE_CACHE_HOST ||
     url.hostname !== env.APP_PUBLIC_HTML_EDGE_CACHE_HOST ||
     url.protocol !== "https:" || url.port ||
-    url.search ||
+    !allowPublicDocumentQuery(url) ||
     request.method !== "GET" ||
     !CMS_DOCUMENT_PATH.test(url.pathname) || NON_CMS_PATH.test(url.pathname) ||
     PRIVATE_OR_SPECIAL_HEADERS.some((name) => request.headers.has(name)) ||
+    !hasOnlyCacheSafeCookies(request.headers.get("Cookie")) ||
     wantsAgentMarkdown(request.headers.get("Accept"))
   ) return;
 
@@ -53,6 +88,9 @@ export async function preparePublicHtmlCacheRequest(request: Request, env: EdgeC
       page.requiredRoleForPageAccess || typeof page.contentHash !== "string" || !page.contentHash ||
       !resolveCachedPageCacheHeaders(page)?.cdnCacheControl.startsWith("public, max-age=")) return;
 
+  // One anonymous render per URL, language and revision. Browser ownership
+  // proof stays on the live subscription request and never reaches this entrypoint.
+  url.search = url.searchParams.toString();
   return {
     request: new Request(url, { headers: { Accept: "text/html", "Accept-Language": language } }),
     props: { host: url.hostname, language, revision: page.contentHash },
@@ -105,7 +143,10 @@ async function hasCompletePublicHtml(response: Response, pathname: string, revis
   }
   const root = text.match(/<div\b[^>]*\bid=["']cms-root["'][^>]*>/i)?.[0];
   const renderedRevision = root?.match(/\bdata-content-hash=["']([^"']+)["']/i)?.[1];
-  return Boolean(renderedRevision && renderedRevision === revision && !root?.includes('data-cache-state="miss"'));
+  if (!renderedRevision || renderedRevision !== revision || root?.includes('data-cache-state="miss"')) return false;
+  // The feed error renders a CMS shell without releases. Keep serving the last
+  // complete document instead of replacing it with that empty response.
+  return pathname !== "/changelog" || /<h3\b[^>]*\bchangelog-release__title\b[^>]*>\s*[^<\s]/i.test(main);
 }
 
 function extendBackgroundRevalidation(response: Response, policy: string, minimumSeconds: number): Response {

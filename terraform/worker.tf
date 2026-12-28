@@ -615,6 +615,11 @@ resource "cloudflare_worker_version" "app_production" {
     },
     {
       type = "plain_text"
+      name = "APP_PUBLIC_DISCOVERY_ORIGIN"
+      text = "https://${local.is_preview_deployment ? local.preview_hostname : local.app_hostname}"
+    },
+    {
+      type = "plain_text"
       name = "APP_PUBLIC_HTML_EDGE_MIN_STALE_WHILE_REVALIDATE_SECONDS"
       text = local.public_html_cache_host == "" ? "0" : tostring(var.app_public_html_edge_min_stale_while_revalidate_seconds)
     },

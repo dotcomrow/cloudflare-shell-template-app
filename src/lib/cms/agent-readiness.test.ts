@@ -11,12 +11,73 @@ import { publicMcpTools } from "./public-mcp-tools";
 import { graphqlToolsFromFields } from "./graphql-mcp-tools";
 import { readMcpResource, serveMcpResourceMetadata, verifyMcpCaller } from "./graphql-mcp-auth";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { refreshPublicDiscovery, serveCachedPublicDiscovery } from "../../../cloudflare-worker/public-discovery-cache";
+import type { D1Database } from "./directus/types";
 
 const origin = "https://preview.example.test";
 const pages = [
   { slug: "home", path: "/", title: "Example Studio" },
   { slug: "updates", path: "/updates" },
 ];
+
+test("public discovery serves a durable snapshot on a cold edge and refreshes it without caching credentials or failures", async () => {
+  const rows = new Map<unknown, unknown>();
+  const database: D1Database = {
+    exec: async () => undefined,
+    prepare(sql) {
+      let values: unknown[] = [];
+      const statement = {
+        bind(...args: unknown[]) { values = args; return statement; },
+        async first<T>() { return (rows.get(values[0]) ?? null) as T | null; },
+        async run() {
+          if (!sql.startsWith("INSERT")) return;
+          const [key, body, content_type, link, status, fetched_at] = values;
+          rows.set(key, { body, content_type, link, status, fetched_at });
+        },
+      };
+      return statement;
+    },
+  };
+  const records = new Map<string, Response>();
+  const edge = {
+    match: async (key: RequestInfo | URL) => records.get(String(key))?.clone(),
+    delete: async (key: RequestInfo | URL) => records.delete(String(key)),
+    put: async (key: RequestInfo | URL, response: Response) => { records.set(String(key), response.clone()); },
+  };
+  let revision = "one";
+  let fail = false;
+  const fetchDocument = async (request: Request) => {
+    assert.equal(request.headers.has("authorization"), false);
+    assert.equal(request.headers.has("cookie"), false);
+    assert.equal(new URL(request.url).search, "");
+    if (fail) return new Response(null, { status: 503 });
+    const catalog = new URL(request.url).pathname === "/.well-known/ard.json";
+    return new Response(catalog ? JSON.stringify({ revision }) : `# Discovery ${revision}\n`, {
+      headers: { "content-type": catalog ? "application/ai-catalog+json" : "text/plain" },
+    });
+  };
+  const env = { CACHE: database, APP_PUBLIC_DISCOVERY_ORIGIN: origin };
+  await refreshPublicDiscovery(env, fetchDocument, edge);
+  const request = new Request(`${origin}/.well-known/ai-catalog.json?audit=1`, {
+    headers: { authorization: "Bearer fixture", cookie: "session=fixture" },
+  });
+  const work: Promise<unknown>[] = [];
+  const serve = (input: Request) => serveCachedPublicDiscovery(input, env, fetchDocument, edge, task => { work.push(task); });
+  const first = await serve(request);
+  assert.equal(first?.headers.get("x-suncoast-discovery-cache"), "snapshot");
+  assert.deepEqual(await first?.json(), { revision: "one" });
+  await Promise.all(work);
+  assert.equal((await serve(new Request(`${origin}/.well-known/ard.json`)))?.headers.get("x-suncoast-discovery-cache"), "edge");
+
+  revision = "two";
+  await refreshPublicDiscovery(env, fetchDocument, edge);
+  fail = true;
+  await refreshPublicDiscovery(env, fetchDocument, edge);
+  assert.deepEqual(await (await serve(request))?.json(), { revision: "two" });
+  assert.equal(await (await serve(new Request(`${origin}/llms.txt`, { method: "HEAD" })))?.text(), "");
+  assert.equal(await serve(new Request(`${origin}/mcp`)), undefined);
+  assert.equal(await serve(new Request("https://other.example.test/llms.txt")), undefined);
+});
 
 test("requires an explicit Markdown preference and honors HTML preference and q=0", () => {
   assert.equal(wantsAgentMarkdown("text/markdown"), true);

@@ -134,13 +134,44 @@ def prime_page(origin, path, build_marker, deadline):
     return "failed"
 
 
+def prime_discovery(origin):
+    deadline = time.monotonic() + 30
+    documents = {
+        "/llms.txt": "text/plain",
+        "/.well-known/ard.json": "application/ai-catalog+json",
+    }
+
+    def warm(item):
+        path, media_type = item
+        try:
+            for _ in range(2):
+                headers, body = get(origin + path, media_type, deadline, 12)
+                if (body and headers.get_content_type() == media_type and
+                        headers.get("X-Suncoast-Discovery-Cache") in {"edge", "snapshot"}):
+                    return "cached"
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return "disabled"
+        except REQUEST_ERRORS:
+            pass
+        return "failed"
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(documents)) as pool:
+        outcomes = dict(zip(documents, pool.map(warm, documents.items())))
+    print(json.dumps({"public_discovery": outcomes}, sort_keys=True))
+    return int("failed" in outcomes.values())
+
+
 def main():
-    host = os.environ["PUBLIC_CACHE_HOST"]
+    discovery_only = "--discovery-only" in sys.argv
+    host = os.environ["PUBLIC_DISCOVERY_HOST" if discovery_only else "PUBLIC_CACHE_HOST"]
     version = os.environ["APP_BUILD_VERSION"]
     if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host) or not re.fullmatch(r"[a-zA-Z0-9._-]+", version):
         raise ValueError("A canonical hostname and build version are required")
     origin = f"https://{host}"
     wait_for_build(origin, version)
+    if discovery_only:
+        return prime_discovery(origin)
     paths = discover_paths(origin, host)
     selected = paths[:MAX_URLS]
     deadline = time.monotonic() + 180

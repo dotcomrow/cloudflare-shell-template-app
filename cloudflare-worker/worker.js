@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import openNextWorker from "../.open-next/worker.js";
 import { serveFlutterWeb } from "./flutter-web.ts";
 import { proxyGraphqlWebSocketUpgrade } from "./graphql-websocket-proxy.ts";
+import { refreshPublicDiscovery, serveCachedPublicDiscovery } from "./public-discovery-cache.ts";
 import { completePublicDocumentEnrollment, SHARED_HTML_RENDER_HEADER } from "../src/lib/cms/public-document-enrollment.ts";
 import {
   guardPublicHtmlResponse,
@@ -41,10 +42,11 @@ const shellWorker = {
   ...openNextWorker,
 
   async scheduled(_event, env, ctx) {
+    const discovery = refreshPublicDiscovery(env, request => openNextWorker.fetch(request, env, ctx), caches.default);
     const host = env.APP_PUBLIC_HTML_EDGE_CACHE_HOST;
-    if (!host) return;
+    if (!host) return discovery;
 
-    await Promise.all(PUBLIC_DOCUMENT_WARM_PATHS.map(async (path) => {
+    await Promise.all([discovery, ...PUBLIC_DOCUMENT_WARM_PATHS.map(async (path) => {
       const request = new Request(`https://${host}${path}`);
       const response = await fetchPublicHtml(request, env, ctx, async (language) => {
         const version = new URL("/api/cache/version", request.url);
@@ -57,7 +59,7 @@ const shellWorker = {
       // Drain the cacheable response so a cold entry can finish storing.
       if (response?.ok) await response.arrayBuffer();
       else await response?.body?.cancel();
-    }));
+    })]);
   },
 
   async fetch(request, env, ctx) {
@@ -66,6 +68,11 @@ const shellWorker = {
       headers.delete(SHARED_HTML_RENDER_HEADER);
       request = new Request(request, { headers });
     }
+    const discovery = await serveCachedPublicDiscovery(
+      request, env, publicRequest => openNextWorker.fetch(publicRequest, env, ctx), caches.default,
+      work => ctx.waitUntil(work),
+    );
+    if (discovery) return discovery;
     const flutterResponse = await serveFlutterWeb(request, env.ASSETS, env.FLUTTER_WEB_ORIGIN, env.APP_AUTH_GATEWAY_URL);
     if (flutterResponse) return flutterResponse;
 

@@ -302,6 +302,7 @@ test("private shell apps advertise their MCP URL and request credentials for the
     APP_MCP_APP_KEY: "internal",
     APP_MCP_ISSUER: "https://identity.example.test/realms/internal",
     APP_MCP_JWKS_URL: "https://identity-origin.example.test/realms/internal/protocol/openid-connect/certs",
+    APP_MCP_TOKEN_EXCHANGE_URL: "https://managed-origin.example.test/v1/mcp/token-exchange/internal",
     APP_AUTH_APP_SLUG: "internal-preview",
     APP_AUTH_GATEWAY_URL: "https://login.example.test",
   };
@@ -321,6 +322,7 @@ test("private shell apps advertise their MCP URL and request credentials for the
   assert.match(challenge.headers.get("www-authenticate") ?? "", /scope="mcp:internal-preview"/);
   assert.equal(challenge.headers.get("cache-control"), "no-store");
   assert.equal(readMcpResource(request)?.jwksUrl.href, values.APP_MCP_JWKS_URL);
+  assert.equal(readMcpResource(request)?.exchangeUrl.href, values.APP_MCP_TOKEN_EXCHANGE_URL);
   const metadata = serveMcpResourceMetadata(new Request(`${origin}/.well-known/oauth-protected-resource/mcp`));
   assert.deepEqual(await metadata.json(), {
     resource: `${origin}/mcp`, authorization_servers: [values.APP_MCP_ISSUER],

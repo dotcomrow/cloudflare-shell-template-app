@@ -23,6 +23,12 @@ locals {
   app_auth_base_url_preview_effective    = trimspace(var.app_auth_base_url_preview) != "" ? trimspace(var.app_auth_base_url_preview) : local.default_app_auth_base_url_preview
   default_app_auth_gateway_url           = local.keycloak_realm_normalized == "internal" ? "https://login-internal.suncoast.systems" : "https://login.suncoast.systems"
   app_auth_gateway_url_effective         = trimspace(var.app_auth_gateway_url) != "" ? trimspace(var.app_auth_gateway_url) : local.default_app_auth_gateway_url
+  default_app_mcp_exchange_origin        = local.keycloak_realm_normalized == "internal" ? "https://login-internal-origin.suncoast.systems" : "https://login-origin.suncoast.systems"
+  app_mcp_token_exchange_url = (
+    trimsuffix(local.app_auth_gateway_url_effective, "/") == local.default_app_auth_gateway_url
+    ? "${local.default_app_mcp_exchange_origin}/v1/auth/token-exchange"
+    : ""
+  )
   app_auth_gateway_admin_url_effective   = trimspace(var.app_auth_gateway_admin_url) != "" ? trimspace(var.app_auth_gateway_admin_url) : local.default_app_auth_gateway_url
 
   default_d1_dev_cache_name         = "${local.project_name_slug}-dev-cache"

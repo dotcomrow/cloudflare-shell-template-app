@@ -28,7 +28,8 @@ import AuthRuntimeInitializer from "./AuthRuntimeInitializer";
 import AuthSessionExpiryPopup from "./AuthSessionExpiryPopup";
 import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
-import OpenObserveTelemetry from "./OpenObserveTelemetry";
+import OpenObserveTelemetry from "./OpenObserveTelemetryLoader";
+import { SHARED_HTML_RENDER_HEADER } from "@lib/cms/public-document-enrollment";
 import PublicPageAgentTool from "./PublicPageAgentTool";
 import PageAccessGate from "./PageAccessGate";
 import ShellBrowserNotifications from "./ShellBrowserNotifications";
@@ -1828,6 +1829,7 @@ export default async function HomePage(props: PageProps) {
     { siteKey: contentSiteKey, releaseChannel: content.releaseChannel },
     authorization,
     browserSubscriptionProof,
+    { sharedDocument: requestHeaders.get(SHARED_HTML_RENDER_HEADER) === "1" },
   );
   const serverRenderedHtml = await renderServerRenderedSections(requestStateRenderedHtml, {
     slug: content.slug,

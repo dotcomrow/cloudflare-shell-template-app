@@ -6,6 +6,11 @@ import {
   restorePublicHtmlFallback,
 } from "../../../cloudflare-worker/public-html-edge-cache";
 import type { D1Database } from "./directus/types";
+import {
+  completePublicDocumentEnrollment,
+  ENCODED_BROWSER_ENROLLMENT_SLOT,
+  SHARED_HTML_ENROLLMENT_HEADER,
+} from "./public-document-enrollment";
 
 const host = "www-preview.suncoast.systems";
 const publicMetadata = {
@@ -53,6 +58,30 @@ test("the gateway canonicalizes public HTML and keys it by language and CMS revi
   assert.match(keys[0], /:external:preview:updates:en$/);
 });
 
+test("normal browser cookies and subscription ownership share the same anonymous document", async () => {
+  const { env } = bindings();
+  const url = `https://${host}/updates`;
+  const baseline = await preparePublicHtmlCacheRequest(new Request(url), env);
+  const result = await preparePublicHtmlCacheRequest(new Request(url, { headers: {
+    Accept: "text/html",
+    Cookie: "_ga=fixture; _ga_ABC=fixture; __cf_bm=fixture; suncoast_auth_present=1; suncoast_browser_id=browser; suncoast_browser_subscription_proof=proof",
+  } }), env);
+  assert.ok(result && baseline);
+  assert.deepEqual(result.props, baseline.props);
+  assert.equal(result.request.url, baseline.request.url);
+  assert.deepEqual(Object.fromEntries(result.request.headers), Object.fromEntries(baseline.request.headers));
+  assert.equal(result.request.headers.get("Cookie"), null);
+});
+
+test("only bounded public filters and pagination have separate shared documents", async () => {
+  for (const [slug, query] of [["changelog", "page=2"], ["changelog", "type=fix"], ["updates", "category=product"]]) {
+    const { env } = bindings({ ...publicMetadata, slug });
+    const url = `https://${host}/${slug}?${query}`;
+    const result = await preparePublicHtmlCacheRequest(new Request(url), env);
+    assert.equal(result?.request.url, url);
+  }
+});
+
 test("exact public CMS paths and the configured home page can use the cache", async () => {
   for (const [path, slug] of [["/", "home"], ["/about", "about"], ["/products/signal", "products/signal"]]) {
     const { env, keys } = bindings({ ...publicMetadata, slug });
@@ -78,14 +107,21 @@ test("generic CMS paths cannot inherit a wildcard page cache policy", async () =
 test("private, non-document, and out-of-scope requests skip the cache lookup", async () => {
   const { env, keys } = bindings();
   const options: [string, RequestInit?][] = [
-    ["/updates", { headers: { Cookie: "suncoast_browser_subscription_proof=fixture" } }],
+    ["/updates", { headers: { Cookie: "suncoast_ssr_access_token=fixture" } }],
+    ["/updates", { headers: { Cookie: "_ga=fixture; suncoast_ssr_access_token.0=fixture" } }],
+    ["/updates", { headers: { Cookie: "unknown_session=fixture" } }],
+    ["/updates", { headers: { Cookie: "CF_Authorization=fixture" } }],
     ["/updates", { headers: { Authorization: "Bearer fixture" } }],
     ["/status", { headers: { "Cf-Access-Jwt-Assertion": "fixture" } }],
     ["/updates", { headers: { RSC: "1" } }],
     ["/updates", { headers: { Accept: "text/markdown" } }],
     ["/updates", { headers: { Range: "bytes=0-40" } }],
     ["/updates", { method: "HEAD" }],
-    ["/updates?category=company"],
+    ["/updates?category=company&category=product"],
+    ["/updates?category=private"],
+    ["/updates/sample?page=2"],
+    ["/changelog?q=public-looking-search"],
+    ["/changelog?page=1000000"],
     ["/api/notifications/browser-subscriptions"],
     ["/updates/news/"],
     ["/auth/callback"],
@@ -113,7 +149,9 @@ test("an unknown, unversioned, protected, or opted-out CMS page cannot read a ca
     { ...publicMetadata, pageCacheCdnMaxAgeSeconds: 0 },
   ]) {
     assert.equal(await preparePublicHtmlCacheRequest(
-      new Request(`https://${host}/updates`), bindings(metadata).env,
+      new Request(`https://${host}/updates`, { headers: {
+        Cookie: "suncoast_browser_subscription_proof=proof",
+      } }), bindings(metadata).env,
     ), undefined);
   }
 });
@@ -157,6 +195,67 @@ test("a generic CMS page must render the same public revision that was selected"
     "v1-fixture",
   );
   assert.equal(protectedPage.headers.get("Cache-Control"), "no-store");
+});
+
+test("an empty changelog refresh cannot replace the published releases", async () => {
+  const request = new Request(`https://${host}/changelog`);
+  const root = '<div id="cms-root" data-content-hash="v1-fixture" data-cache-state="hit-fresh">';
+  const releases = await guardPublicHtmlResponse(
+    html(`${root}<h3 class="changelog-release__title">Published release</h3></div>`), request, "v1-fixture",
+  );
+  assert.equal(releases.headers.get("Cloudflare-CDN-Cache-Control"), edgePolicy);
+
+  const empty = await guardPublicHtmlResponse(
+    html(`${root}<h1>Changelog</h1><p>No release data</p></div>`), request, "v1-fixture",
+  );
+  assert.equal(empty.status, 503);
+  assert.equal(empty.headers.get("Cloudflare-CDN-Cache-Control"), "no-store");
+});
+
+test("the edge delivers personalized SSR props and hydration from the same cached document", async () => {
+  const url = `https://${host}/updates`;
+  const markup = `<div data-cms-module-props="%7B%22state%22%3A${ENCODED_BROWSER_ENROLLMENT_SLOT}%7D"></div>`;
+  const hydration = `<script>self.__next_f.push([1,${JSON.stringify(markup)}]);</script>`;
+  const sharedBody = `<div data-shell-build-version="fixture"><main><a href="/updates/sample">Published update</a>${markup}</main>${hydration}</div>`;
+  const shared = await guardPublicHtmlResponse(new Response(sharedBody, {
+    headers: { "Content-Type": "text/html", "Cloudflare-CDN-Cache-Control": edgePolicy },
+  }), new Request(url));
+  assert.equal(shared.headers.get(SHARED_HTML_ENROLLMENT_HEADER), "present");
+  assert.equal(shared.headers.get("Cloudflare-CDN-Cache-Control"), edgePolicy);
+
+  const calls: string[] = [];
+  const values = {
+    ["a".repeat(48)]: { available: true, permission: "granted", email: "subscriber@example.test" },
+    ["b".repeat(48)]: { available: true, permission: "granted", email: "</script><script>alert(1)</script>@example.test" },
+  };
+  const binding = { fetch: async (_url: unknown, init?: RequestInit) => {
+    assert.equal(init?.method, "POST");
+    const payload = JSON.parse(String(init?.body));
+    assert.equal(payload.handlerKey, "outbound.notification_enrollment");
+    const proof = payload.context.browserSubscriptionProof as string;
+    calls.push(proof);
+    return Response.json({ ok: true, value: values[proof] });
+  } };
+  for (const [proof, value] of Object.entries(values)) {
+    const output = await completePublicDocumentEnrollment(shared.clone(), new Request(url, {
+      headers: { Cookie: `suncoast_browser_subscription_proof=${proof}` },
+    }), binding);
+    const text = await output.text();
+    const expected = encodeURIComponent(JSON.stringify(value));
+    assert.equal(text.split(expected).length - 1, 2);
+    assert.ok(!text.includes(ENCODED_BROWSER_ENROLLMENT_SLOT));
+    assert.ok(!text.includes("<script>alert(1)</script>"));
+    for (const header of ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"]) {
+      assert.equal(output.headers.get(header), "no-store");
+    }
+    assert.equal(output.headers.get(SHARED_HTML_ENROLLMENT_HEADER), null);
+  }
+  const anonymous = await completePublicDocumentEnrollment(shared.clone(), new Request(url), binding);
+  const anonymousBody = await anonymous.text();
+  assert.ok(!anonymousBody.includes(ENCODED_BROWSER_ENROLLMENT_SLOT));
+  assert.ok(!anonymousBody.includes("subscriber"));
+  assert.deepEqual(calls, Object.keys(values));
+  assert.equal(await shared.text(), sharedBody);
 });
 
 test("short preview policies get the edge background window without changing freshness or stale-on-error", async () => {

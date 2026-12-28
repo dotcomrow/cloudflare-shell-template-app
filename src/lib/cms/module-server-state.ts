@@ -1,4 +1,5 @@
 import { decodeModuleProps, encodeModuleProps } from "./modules/contract";
+import { BROWSER_ENROLLMENT_SLOT, BROWSER_ENROLLMENT_TOKEN } from "./public-document-enrollment";
 import {
   resolveTemplateFunctionRuntimeValues,
   type TemplateFunctionRuntimeContext,
@@ -77,6 +78,7 @@ export async function renderRequestContextModuleState(
   html: string,
   context: TemplateFunctionRuntimeContext,
   dependencies: TemplateFunctionRuntimeDependencies,
+  { sharedDocument = false }: { sharedDocument?: boolean } = {},
 ): Promise<string> {
   if (!html.includes(BINDINGS_KEY) && !html.includes(encodeURIComponent(BINDINGS_KEY))) {
     return html;
@@ -90,9 +92,13 @@ export async function renderRequestContextModuleState(
     const functions = isRecord(props[FUNCTIONS_KEY]) ? props[FUNCTIONS_KEY] : {};
     delete props[BINDINGS_KEY];
     delete props[FUNCTIONS_KEY];
-    for (const [path] of bindings) {
+    for (const [path, token] of bindings) {
       const descriptor = functions[path];
       if (descriptor === undefined) continue;
+      if (token === BROWSER_ENROLLMENT_TOKEN && sharedDocument) {
+        setNestedValue(props, path, BROWSER_ENROLLMENT_SLOT);
+        continue;
+      }
       const value = await resolveTemplateFunctionRuntimeValues(
         descriptor,
         context,

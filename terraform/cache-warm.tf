@@ -1,3 +1,13 @@
+resource "cloudflare_workers_cron_trigger" "public_html_cache_warm" {
+  count = local.public_html_cache_host == "" ? 0 : 1
+
+  account_id  = var.cloudflare_account_id
+  script_name = cloudflare_worker.app_production.name
+  schedules   = [{ cron = "*/5 * * * *" }]
+
+  depends_on = [terraform_data.template_function_worker_loader_deployment]
+}
+
 resource "terraform_data" "public_html_cache_warm" {
   count = local.public_html_cache_host == "" ? 0 : 1
 

@@ -6,6 +6,7 @@ import {
   renderRequestContextModuleState,
 } from "./module-server-state";
 import { createTemplateFunctionRuntimeDescriptor } from "./template-function-runtime";
+import { BROWSER_ENROLLMENT_SLOT } from "./public-document-enrollment";
 
 const descriptor = createTemplateFunctionRuntimeDescriptor({
   tokenKey: "system.participation_enrollment",
@@ -88,7 +89,7 @@ test("drops invalid and unresolved bindings from client props", async () => {
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
 });
 
-test("Updates renders each visitor's subscription state on first render with the same public listing or article", async () => {
+test("Updates leaves a private enrollment slot in shared documents and preserves regular SSR", async () => {
   assert.ok(descriptor);
   const attached = attachModuleServerStateDescriptors({
     input: { experience: "subscribe" },
@@ -107,11 +108,10 @@ test("Updates renders each visitor's subscription state on first render with the
     emailValidationStatus: "pending",
     routineNotificationsEnabled: false,
   };
-  const anonymous = { available: false, permission: "default" };
   const cases = [
     { proof: "registered", enrollment: registered },
     { proof: "pending", enrollment: pending },
-    { proof: undefined, enrollment: anonymous },
+    { proof: undefined, enrollment: { available: false, permission: "default" } },
   ];
   for (const path of ["/updates", "/updates/example-article"]) {
     const publicContent = "<article>Same public Updates snapshot</article>";
@@ -131,5 +131,16 @@ test("Updates renders each visitor's subscription state on first render with the
         input: { experience: "subscribe", initialEnrollment: enrollment },
       });
     }
+    const shared = await renderRequestContextModuleState(
+      html,
+      { siteKey: "external", releaseChannel: "preview", page: { path } },
+      { invoke: async () => assert.fail("shared HTML must not invoke enrollment") },
+      { sharedDocument: true },
+    );
+    assert.ok(shared.startsWith(publicContent));
+    const encoded = shared.match(/data-cms-module-props="([^"]+)"/)?.[1];
+    assert.deepEqual(decodeModuleProps(encoded), {
+      input: { experience: "subscribe", initialEnrollment: BROWSER_ENROLLMENT_SLOT },
+    });
   }
 });

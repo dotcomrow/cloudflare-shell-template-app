@@ -26,8 +26,9 @@ export async function serveLlmsTxt(
 ): Promise<Response> {
   try {
     const url = new URL(request.url);
+    const discoveryHeaders = { ...headers, "x-suncoast-discovery-origin": url.origin };
     const discovery = await readDiscovery(url);
-    if (!discovery) return new Response("This app does not publish an agent index.\n", { status: 404, headers });
+    if (!discovery) return new Response("This app does not publish an agent index.\n", { status: 404, headers: discoveryHeaders });
 
     const { catalog, homepage } = discovery;
     const pages = catalog.entries.filter(entry => entry.type === "text/html");
@@ -63,7 +64,7 @@ export async function serveLlmsTxt(
       ].join("\n"));
     }
 
-    return new Response(sections.join("\n\n") + "\n", { headers });
+    return new Response(sections.join("\n\n") + "\n", { headers: discoveryHeaders });
   } catch {
     return new Response("The app index is temporarily unavailable.\n", { status: 503, headers });
   }

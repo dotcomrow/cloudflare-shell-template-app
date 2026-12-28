@@ -46,14 +46,21 @@ test("public discovery serves a durable snapshot on a cold edge and refreshes it
   };
   let revision = "one";
   let fail = false;
+  let invalidOrigin = false;
   const fetchDocument = async (request: Request) => {
+    assert.equal(request.headers.get("host"), new URL(origin).host);
+    assert.equal(request.headers.get("x-forwarded-host"), new URL(origin).host);
+    assert.equal(request.headers.get("x-forwarded-proto"), "https");
     assert.equal(request.headers.has("authorization"), false);
     assert.equal(request.headers.has("cookie"), false);
     assert.equal(new URL(request.url).search, "");
     if (fail) return new Response(null, { status: 503 });
     const catalog = new URL(request.url).pathname === "/.well-known/ard.json";
     return new Response(catalog ? JSON.stringify({ revision }) : `# Discovery ${revision}\n`, {
-      headers: { "content-type": catalog ? "application/ai-catalog+json" : "text/plain" },
+      headers: {
+        "content-type": catalog ? "application/ai-catalog+json" : "text/plain",
+        "x-suncoast-discovery-origin": invalidOrigin ? "https://undefined" : origin,
+      },
     });
   };
   const env = { CACHE: database, APP_PUBLIC_DISCOVERY_ORIGIN: origin };
@@ -70,6 +77,9 @@ test("public discovery serves a durable snapshot on a cold edge and refreshes it
   assert.equal((await serve(new Request(`${origin}/.well-known/ard.json`)))?.headers.get("x-suncoast-discovery-cache"), "edge");
 
   revision = "two";
+  await refreshPublicDiscovery(env, fetchDocument, edge);
+  revision = "bad origin";
+  invalidOrigin = true;
   await refreshPublicDiscovery(env, fetchDocument, edge);
   fail = true;
   await refreshPublicDiscovery(env, fetchDocument, edge);

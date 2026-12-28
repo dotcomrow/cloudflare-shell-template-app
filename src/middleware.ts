@@ -177,7 +177,7 @@ export async function middleware(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
   const isDev = process.env.NODE_ENV === "development";
-  const shouldApplyPageCsp = shouldApplyCsp(pathname);
+  const shouldApplyPageCsp = pathname !== "/mcp" && shouldApplyCsp(pathname);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set(ORIGINAL_REQUEST_URL_HEADER, request.nextUrl.toString());
   const canNegotiateMarkdown = process.env.DIRECTUS_CONTENT_SITE_KEY !== "internal"
@@ -191,6 +191,7 @@ export async function middleware(request: NextRequest) {
     const markdown = NextResponse.rewrite(target, { request: { headers: requestHeaders } });
     applySecurityHeaders(markdown, request);
     applyCacheHeaders(markdown, NO_STORE_CACHE_CONTROL);
+    markdown.headers.append("Link", '</llms.txt>; rel="describedby"; type="text/plain"');
     appendVaryHeader(markdown, "Accept");
     appendVaryHeader(markdown, "Accept-Language");
     return markdown;
@@ -251,7 +252,8 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  if (pathname === "/sitemap.xml" || pathname === "/release-metadata.json" || pathname.startsWith("/.well-known/")) {
+  if (pathname === "/llms.txt" || pathname === "/sitemap.xml"
+    || pathname === "/release-metadata.json" || pathname.startsWith("/.well-known/")) {
     applyCacheHeaders(response, NO_STORE_CACHE_CONTROL);
     return response;
   }
@@ -262,6 +264,10 @@ export async function middleware(request: NextRequest) {
       readHeaderValue("APP_STATIC_CACHE_CONTROL", DEFAULT_STATIC_CACHE_CONTROL),
     );
     return response;
+  }
+
+  if (canNegotiateMarkdown) {
+    response.headers.append("Link", '</llms.txt>; rel="describedby"; type="text/plain"');
   }
 
   if (canNegotiateMarkdown && pathname === "/") {

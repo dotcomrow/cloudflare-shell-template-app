@@ -1806,15 +1806,13 @@ function normalizeIsoDate(value: unknown): string | undefined {
   return new Date(timestamp).toISOString();
 }
 
-function shouldIncludeSitemapRecord(record: Record<string, unknown>): boolean {
+function shouldIncludeSitemapRecord(record: Record<string, unknown>, access: CmsAccessConfig): boolean {
   const robots = normalizeTrimmedString(record.head_robots)?.toLowerCase() ?? "";
   if (/(^|[,\s])noindex([,\s]|$)/.test(robots)) {
     return false;
   }
-  if (normalizeForceLoginForPageAccess(record.force_login_for_page_access)) {
-    return false;
-  }
-  return true;
+  return !normalizeForceLoginForPageAccess(record[access.pageForceLoginForPageAccessField])
+    && !normalizeRequiredRoleForPageAccess(record[access.pageRequiredRoleForPageAccessField]);
 }
 
 function shouldBypassGraphQLHttpCache(): boolean {
@@ -2248,12 +2246,14 @@ export function fetchAppShellAppleAssociation(hostname: string) {
 export async function fetchAppShellPublicPage(slug: string): Promise<AppShellSitemapEntry | null> {
   const config = readQueryConfig({ slug });
   if (config.siteKey === "internal") return null;
+  const access = readAccessConfig();
   const record = await fetchSingleCollectionRecord(
     config.collection,
-    [config.slugField, "head_canonical_url", "head_robots", "force_login_for_page_access", "title", "head_title"],
+    [config.slugField, "head_canonical_url", "head_robots", access.pageForceLoginForPageAccessField,
+      access.pageRequiredRoleForPageAccessField, "title", "head_title"],
     { _and: [...buildSitemapFilter(config)._and, { [config.slugField]: { _eq: slug } }] },
   );
-  if (!record || !shouldIncludeSitemapRecord(record)) return null;
+  if (!record || !shouldIncludeSitemapRecord(record, access)) return null;
   return {
     slug,
     path: normalizeSitemapPath(slug),
@@ -2266,6 +2266,7 @@ export async function fetchAppShellSitemapEntries(
   { includePageMetadata = false }: { includePageMetadata?: boolean } = {},
 ): Promise<AppShellSitemapEntry[]> {
   const queryConfig = readQueryConfig();
+  const access = readAccessConfig();
   const records = await fetchCollectionRecordsPaged(
     queryConfig.collection,
     [
@@ -2275,7 +2276,8 @@ export async function fetchAppShellSitemapEntries(
       "date_updated",
       "head_canonical_url",
       "head_robots",
-      "force_login_for_page_access",
+      access.pageForceLoginForPageAccessField,
+      access.pageRequiredRoleForPageAccessField,
       ...(includePageMetadata ? ["title", "head_title", "head_description"] : []),
     ],
     buildSitemapFilter(queryConfig),
@@ -2287,7 +2289,7 @@ export async function fetchAppShellSitemapEntries(
   );
 
   const entries = records
-    .filter(shouldIncludeSitemapRecord)
+    .filter((record) => shouldIncludeSitemapRecord(record, access))
     .map((record): AppShellSitemapEntry | null => {
       const slug = normalizeCmsContentSlug(record[queryConfig.slugField]);
       if (!slug) {

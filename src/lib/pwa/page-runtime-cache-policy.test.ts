@@ -51,6 +51,7 @@ test("treats REST, browser subscriptions and GraphQL as live, including file-lik
     "/api/notifications/browser-subscriptions/id",
     "/graphql",
     "/graphql/healthz",
+    "/mcp",
   ]) {
     assert.equal(isApiRequest(input({ pathname })), true, pathname);
   }

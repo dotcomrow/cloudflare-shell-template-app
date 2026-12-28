@@ -1,4 +1,5 @@
 import { fetchAppShellArdConfiguration, fetchAppShellSitemapEntries } from "./directus";
+import { fetchPublicSitemapEntries } from "./public-cms-updates";
 import { resolvePublicCmsDiscovery } from "./public-ard-catalog";
 import { getPublicCmsOpenApiOperation, listPublicCmsDiscoveryEntries } from "./public-cms-functions";
 
@@ -6,16 +7,19 @@ const catalogPath = "/.well-known/api-catalog";
 const specPath = "/.well-known/openapi.json";
 const noStore = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
-async function readPublicApis(url: URL) {
+export function readPublicAppDiscovery(url: URL, includeArticles = false) {
   return resolvePublicCmsDiscovery(
-    url, fetchAppShellArdConfiguration, listPublicCmsDiscoveryEntries(), fetchAppShellSitemapEntries,
+    url, fetchAppShellArdConfiguration, listPublicCmsDiscoveryEntries(),
+    () => includeArticles ? fetchPublicSitemapEntries(true) : fetchAppShellSitemapEntries({ includePageMetadata: true }),
   );
 }
+
+export type PublicAppDiscoveryReader = (url: URL) => ReturnType<typeof readPublicAppDiscovery>;
 
 export async function servePublicApiDiscovery(
   request: Request,
   format: "linkset" | "openapi",
-  readDiscovery: typeof readPublicApis = readPublicApis,
+  readDiscovery: PublicAppDiscoveryReader = readPublicAppDiscovery,
 ): Promise<Response> {
   try {
     const url = new URL(request.url);

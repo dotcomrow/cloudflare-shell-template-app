@@ -43,6 +43,8 @@ if [ "$1" = clone ]; then
   [ "$*" = "clone --quiet --single-branch --depth 2 --branch prod https://github.com/example/demo.git $9" ] || exit 30
   [ "$GIT_CONFIG_VALUE_1" = false ] || exit 31
   [ -z "$SUNCOAST_NATIVE_APP_SOURCE_TOKEN" ] || exit 32
+  [ -f "$GIT_CONFIG_GLOBAL" ] && [ ! -s "$GIT_CONFIG_GLOBAL" ] || exit 33
+  [ "$GIT_CONFIG_KEY_2" = core.hooksPath ] && [ -d "$GIT_CONFIG_VALUE_2" ] || exit 34
   exec "$FIXTURE_SYSTEM_GIT" clone --quiet --branch prod "$FIXTURE_APP_REPO" "$9"
 fi
 exec "$FIXTURE_SYSTEM_GIT" "$@"

@@ -151,9 +151,6 @@ export default function FloatingWidgetDock({
       if (!(target instanceof Element)) {
         return;
       }
-      if (target.closest(".shell-theme-selector__content")) {
-        return;
-      }
       if (dockRef.current && !dockRef.current.contains(target)) {
         setOpen(false);
       }

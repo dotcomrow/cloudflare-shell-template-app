@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { wantsAgentMarkdown } from "./agent-markdown-negotiation";
 import { publicHtmlToMarkdown } from "./agent-markdown";
-import { resolvePublicCmsDiscovery } from "./public-ard-catalog";
+import { resolvePublicCmsDiscovery, servePublicArdCatalog } from "./public-ard-catalog";
 import { listPublicCmsDiscoveryEntries } from "./public-cms-functions";
 import { servePublicApiDiscovery } from "./public-api-catalog";
 import { serveLlmsTxt } from "./llms-txt";
-import { rejectMcpMethod, servePublicMcp } from "./public-mcp";
+import { rejectMcpMethod, serveBrowserMcp, servePublicMcp } from "./public-mcp";
+import { buildMcpServerCard, MCP_SERVER_CARD_MEDIA_TYPE } from "./mcp-server-card";
 import { publicMcpTools } from "./public-mcp-tools";
 import { graphqlToolsFromFields } from "./graphql-mcp-tools";
 import { readMcpResource, serveMcpResourceMetadata, verifyMcpCaller } from "./graphql-mcp-auth";
@@ -325,7 +326,21 @@ test("private shell apps advertise their MCP URL and request credentials for the
     }
   });
   const index = await serveLlmsTxt(new Request(`${origin}/llms.txt`), readToolsFor("internal"));
-  assert.match(await index.text(), /Sign in to discover this app's tools/);
+  const discoveryIndex = await index.text();
+  assert.match(discoveryIndex, /Sign in to list the tools available to your account/);
+  assert.ok(discoveryIndex.includes(`${origin}/mcp/server-card`));
+  const catalog = await servePublicArdCatalog(
+    new Request(`${origin}/.well-known/ai-catalog.json`),
+    async () => ({ siteKey: "internal" }), listPublicCmsDiscoveryEntries(), async () => pages,
+  );
+  assert.deepEqual((await catalog.json() as { entries: { url: string; type: string }[] }).entries.map(
+    ({ url, type }) => ({ url, type }),
+  ), [{ url: `${origin}/mcp/server-card`, type: MCP_SERVER_CARD_MEDIA_TYPE }]);
+  const card = buildMcpServerCard(new URL(origin));
+  assert.equal(card.name, "test.example.preview/mcp");
+  assert.ok(card.remotes[0].supportedProtocolVersions.includes("2025-11-25"));
+  assert.equal(card.remotes[0].url, `${origin}/mcp`);
+  assert.equal(Object.hasOwn(card, "tools"), false);
   const request = mcpRequest({ method: "tools/list" });
   const challenge = await servePublicMcp(request, readToolsFor("internal"));
   assert.equal(challenge.status, 401);
@@ -333,6 +348,35 @@ test("private shell apps advertise their MCP URL and request credentials for the
   assert.equal(challenge.headers.get("cache-control"), "no-store");
   assert.equal(readMcpResource(request)?.jwksUrl.href, values.APP_MCP_JWKS_URL);
   assert.equal(readMcpResource(request)?.exchangeUrl.href, values.APP_MCP_TOKEN_EXCHANGE_URL);
+  const browserHeaders = { origin, "sec-fetch-site": "same-origin" };
+  const browser = (input: object, additionalHeaders?: Record<string, string>) =>
+    mcpRequest(input, { ...browserHeaders, ...additionalHeaders });
+  const browserCatalog: typeof import("./graphql-mcp-tools").discoverGraphqlMcpTools = async (app, token) => {
+    assert.equal(app, "internal");
+    assert.equal(token, "app.session.token");
+    return [{
+      name: "gravitee_read_internal", title: "Read", description: "Read the actor's data.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      async execute() { return { app }; },
+    }];
+  };
+  const readInternal = readToolsFor("internal");
+  const anonymous = await serveBrowserMcp(browser({ method: "tools/list" }), readInternal, publicMcpTools, browserCatalog);
+  assert.equal(anonymous.status, 401);
+  const signedIn = { authorization: "Bearer app.session.token" };
+  const forbidden = await serveBrowserMcp(browser({ method: "tools/list" }, {
+    ...signedIn, origin: "https://other.example.test", "sec-fetch-site": "cross-site",
+  }), readInternal, publicMcpTools, browserCatalog);
+  assert.equal(forbidden.status, 403);
+  const protectedList = await serveBrowserMcp(browser({ method: "tools/list" }, signedIn),
+    readInternal, publicMcpTools, browserCatalog);
+  assert.equal(protectedList.headers.get("cloudflare-cdn-cache-control"), "no-store");
+  assert.deepEqual((await mcpResult(protectedList)).result.tools.map(tool => tool.name), ["gravitee_read_internal"]);
+  const toolCall = () => browser({ method: "tools/call", params: { name: "gravitee_read_internal" } }, signedIn);
+  const call = await serveBrowserMcp(toolCall(), readInternal, publicMcpTools, browserCatalog);
+  assert.deepEqual((await mcpResult(call)).result.structuredContent, { app: "internal" });
+  assert.equal((await servePublicMcp(toolCall(), readInternal)).status, 401);
+
   const metadata = serveMcpResourceMetadata(new Request(`${origin}/.well-known/oauth-protected-resource/mcp`));
   assert.deepEqual(await metadata.json(), {
     resource: `${origin}/mcp`, authorization_servers: [values.APP_MCP_ISSUER],

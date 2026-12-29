@@ -1,6 +1,8 @@
 import { readPublicAppDiscovery, type PublicAppDiscoveryReader } from "./public-api-catalog";
 import { readMcpResource } from "./graphql-mcp-auth";
 
+import { MCP_SERVER_CARD_PATH } from "./mcp-server-card";
+
 const headers = {
   "cache-control": "no-store",
   "content-type": "text/plain; charset=utf-8",
@@ -55,8 +57,11 @@ export async function serveLlmsTxt(
       sections.push([
         "## APIs and tools",
         "",
-        link("MCP server", new URL("/mcp", url).href, pageLinks.length || serviceLinks.length
-          ? "Connect using MCP Streamable HTTP." : "Sign in to discover this app's tools."),
+        link("MCP server", new URL("/mcp", url).href, mcpResource
+          ? "Connect using MCP Streamable HTTP. Sign in to list the tools available to your account."
+          : "Connect using MCP Streamable HTTP and list the published tools."),
+        link("MCP server card", new URL(MCP_SERVER_CARD_PATH, url).href),
+        ...(!pageLinks.length ? [link("AI catalog", new URL("/.well-known/ai-catalog.json", url).href)] : []),
         ...(serviceLinks.length ? [
           link("OpenAPI", new URL("/.well-known/openapi.json", url).href),
           ...serviceLinks,

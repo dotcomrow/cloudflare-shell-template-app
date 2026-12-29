@@ -30,7 +30,7 @@ import CmsModuleHydrator from "./CmsModuleHydrator";
 import FloatingWidgetDock from "./FloatingWidgetDock";
 import OpenObserveTelemetry from "./OpenObserveTelemetryLoader";
 import { SHARED_HTML_RENDER_HEADER } from "@lib/cms/public-document-enrollment";
-import PublicPageAgentTool from "./PublicPageAgentTool";
+import AppAgentTools from "./AppAgentTools";
 import PageAccessGate from "./PageAccessGate";
 import ShellBrowserNotifications from "./ShellBrowserNotifications";
 import ShellGraphqlTransportHost from "./ShellGraphqlTransportHost";
@@ -2212,8 +2212,11 @@ export default async function HomePage(props: PageProps) {
           uiText={shellWidgetText}
         />
       )}
-      {contentSiteKey !== "internal" && !forceLoginForPageAccess
-        && !/(^|[,\s])noindex([,\s]|$)/i.test(content.headRobots ?? "") ? <PublicPageAgentTool /> : null}
+      <AppAgentTools
+        publicPage={contentSiteKey !== "internal" && !forceLoginForPageAccess
+          && !/(^|[,\s])noindex([,\s]|$)/i.test(content.headRobots ?? "")}
+        requiredRole={requiredRoleForPageAccess}
+      />
       <CmsModuleHydrator
         waitForAccess={forceLoginForPageAccess}
       />

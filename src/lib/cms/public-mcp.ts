@@ -1,11 +1,9 @@
 import { readPublicAppDiscovery, type PublicAppDiscoveryReader } from "./public-api-catalog";
 import { exchangeMcpToken, mcpAuthChallenge, readMcpResource, verifyMcpCaller } from "./graphql-mcp-auth";
 import { discoverGraphqlMcpTools } from "./graphql-mcp-tools";
+import { LEGACY_MCP_VERSIONS, MODERN_MCP_VERSION, mcpServerInfo, SUPPORTED_MCP_VERSIONS } from "./mcp-server-card";
 import { InvalidPublicToolArguments, publicMcpTools } from "./public-mcp-tools";
 
-const MODERN_VERSION = "2026-07-28";
-const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const SUPPORTED_VERSIONS = [MODERN_VERSION, ...LEGACY_VERSIONS];
 const MAX_REQUEST_BYTES = 16_384;
 const headers = {
   "cache-control": "no-store",
@@ -78,10 +76,37 @@ export function rejectMcpMethod(request: Request): Response {
     : rpcError(null, -32600, "Origin not allowed.", 403);
 }
 
-export async function servePublicMcp(
+export function servePublicMcp(
   request: Request,
   readDiscovery: PublicAppDiscoveryReader = readPublicAppDiscovery,
   listTools = publicMcpTools,
+): Promise<Response> {
+  return serveMcp(request, readDiscovery, listTools);
+}
+
+export function serveBrowserMcp(
+  request: Request,
+  readDiscovery: PublicAppDiscoveryReader = readPublicAppDiscovery,
+  listTools = publicMcpTools,
+  discoverTools = discoverGraphqlMcpTools,
+): Promise<Response> {
+  if (request.headers.get("origin") !== new URL(request.url).origin
+    || request.headers.get("sec-fetch-site") !== "same-origin") {
+    return Promise.resolve(rpcError(null, -32600, "Origin not allowed.", 403));
+  }
+  const authorization = request.headers.get("authorization");
+  const accessToken = authorization?.match(/^Bearer ([A-Za-z0-9_.-]{1,16384})$/i)?.[1];
+  if (authorization && !accessToken) {
+    return Promise.resolve(rpcError(null, -32600, "The browser credential was not accepted.", 401));
+  }
+  return serveMcp(request, readDiscovery, listTools, { accessToken, discoverTools });
+}
+
+async function serveMcp(
+  request: Request,
+  readDiscovery: PublicAppDiscoveryReader,
+  listTools: typeof publicMcpTools,
+  browser?: { accessToken?: string; discoverTools: typeof discoverGraphqlMcpTools },
 ): Promise<Response> {
   if (!originAccepted(request)) return rpcError(null, -32600, "Origin not allowed.", 403);
   if (!acceptsMcpResponse(request)) return rpcError(null, -32600, "Accept JSON and event streams.", 406);
@@ -109,7 +134,7 @@ export async function servePublicMcp(
   const versionHeader = request.headers.get("mcp-protocol-version");
   const metadata = isObject(params._meta) ? params._meta : {};
   const bodyVersion = metadata["io.modelcontextprotocol/protocolVersion"];
-  const modern = bodyVersion !== undefined || (versionHeader !== null && !LEGACY_VERSIONS.includes(versionHeader))
+  const modern = bodyVersion !== undefined || (versionHeader !== null && !LEGACY_MCP_VERSIONS.includes(versionHeader))
     || body.method === "server/discover";
 
   if (modern) {
@@ -118,9 +143,9 @@ export async function servePublicMcp(
       || (body.method === "tools/call" && readMcpName(request) !== params.name)) {
       return rpcError(id, -32020, "MCP request metadata does not match.", 400);
     }
-    if (bodyVersion !== MODERN_VERSION) {
+    if (bodyVersion !== MODERN_MCP_VERSION) {
       return rpcError(id, -32022, "Unsupported protocol version.", 400, {
-        supported: SUPPORTED_VERSIONS, requested: bodyVersion,
+        supported: SUPPORTED_MCP_VERSIONS, requested: bodyVersion,
       });
     }
     if (!isObject(metadata["io.modelcontextprotocol/clientCapabilities"])) {
@@ -141,7 +166,9 @@ export async function servePublicMcp(
   }
 
   const protectedCall = body.method === "tools/call" && typeof params.name === "string" && params.name.startsWith("gravitee_");
-  const authenticatedRequest = resource && (!discovery?.homepage || protectedCall || request.headers.has("authorization"));
+  const authenticatedRequest = !browser && resource
+    && (!discovery?.homepage || protectedCall || request.headers.has("authorization"));
+  const browserToken = resource ? browser?.accessToken : undefined;
   let caller: { token: string; subject: string } | undefined;
   if (authenticatedRequest) {
     if (!request.headers.has("authorization")) {
@@ -154,7 +181,8 @@ export async function servePublicMcp(
         mcpAuthChallenge(resource, verification.error));
     }
     caller = verification;
-  } else if (!discovery?.homepage) {
+  } else if (!discovery?.homepage && !browserToken) {
+    if (browser && resource) return rpcError(id, -32600, "Sign in to use this app's tools.", 401);
     return rpcError(id, -32601, "This app does not publish MCP tools.", 404);
   }
 
@@ -165,22 +193,22 @@ export async function servePublicMcp(
     return rpcError(null, -32600, "Invalid notification.", 400);
   }
 
-  const serverInfo = { name: url.hostname, title: discovery?.homepage ? discovery.catalog.host.displayName : url.hostname, version: "1.0.0" };
+  const serverInfo = { ...mcpServerInfo(url), title: discovery?.homepage ? discovery.catalog.host.displayName : url.hostname };
   const capabilities = { tools: {} };
   const result = (value: object, cacheable = false) => Response.json({
     jsonrpc: "2.0", id,
     result: modern ? {
       resultType: "complete",
       _meta: { "io.modelcontextprotocol/serverInfo": serverInfo },
-      ...(cacheable && { ttlMs: 0, cacheScope: caller ? "private" : "public" }),
+      ...(cacheable && { ttlMs: 0, cacheScope: caller || browserToken ? "private" : "public" }),
       ...value,
     } : value,
   }, { headers });
 
-  if (modern && body.method === "server/discover") return result({ supportedVersions: SUPPORTED_VERSIONS, capabilities }, true);
+  if (modern && body.method === "server/discover") return result({ supportedVersions: SUPPORTED_MCP_VERSIONS, capabilities }, true);
   if (!modern && body.method === "initialize") {
     if (typeof params.protocolVersion !== "string") return rpcError(id, -32602, "Expected protocol version.");
-    const protocolVersion = LEGACY_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : LEGACY_VERSIONS[0];
+    const protocolVersion = LEGACY_MCP_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : LEGACY_MCP_VERSIONS[0];
     return result({ protocolVersion, capabilities, serverInfo });
   }
   if (!modern && body.method === "ping") return result({});
@@ -189,10 +217,13 @@ export async function servePublicMcp(
   }
 
   const tools = discovery?.homepage ? listTools(discovery, url) : [];
-  if (resource && caller) {
+  if (resource && (browserToken || caller)) {
     try {
-      const graphqlToken = await exchangeMcpToken(resource, caller.token, caller.subject);
-      tools.push(...await discoverGraphqlMcpTools(resource.app, graphqlToken));
+      const graphqlToken = caller ? await exchangeMcpToken(resource, caller.token, caller.subject) : browserToken;
+      if (graphqlToken) {
+        const discoverTools = browser?.discoverTools ?? discoverGraphqlMcpTools;
+        tools.push(...await discoverTools(resource.app, graphqlToken));
+      }
     } catch {
       return rpcError(id, -32603, "The authenticated GraphQL catalog is temporarily unavailable.", 503);
     }
@@ -216,6 +247,6 @@ export async function servePublicMcp(
     return result({ content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output });
   } catch (error) {
     if (error instanceof InvalidPublicToolArguments) return rpcError(id, -32602, "Invalid tool arguments.");
-    return result({ content: [{ type: "text", text: "The public tool could not complete its request." }], isError: true });
+    return result({ content: [{ type: "text", text: "The tool could not complete its request." }], isError: true });
   }
 }

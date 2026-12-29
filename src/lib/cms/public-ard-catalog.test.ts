@@ -54,6 +54,7 @@ test("generates HTML and public API entries without a catalog record", async () 
     `${origin}/updates`,
     `${origin}/about`,
     `${origin}/public-page`,
+    `${origin}/mcp/server-card`,
   ]);
   const about = catalog.entries.find(entry => entry.url === `${origin}/about`);
   assert.equal(about?.type, "text/html");
@@ -90,7 +91,7 @@ test("publishes identical catalogs at both discovery paths with distinct compati
 test("uses scoped editorial overrides and configurable inclusion without forwarding private fields", async () => {
   const catalog = await render({ ...catalogConfig, includePublicPages: false });
   assert.equal(catalog.host.displayName, "Example Studio");
-  assert.deepEqual(catalog.entries, [{
+  assert.deepEqual(catalog.entries.filter(entry => entry.type !== "application/mcp-server-card+json"), [{
     identifier: "urn:air:preview.example.test:cms_updates:dataset",
     displayName: "Studio updates",
     description: "Search published updates.",
@@ -99,7 +100,7 @@ test("uses scoped editorial overrides and configurable inclusion without forward
     representativeQueries: ["What changed recently?", "Find product announcements."],
   }]);
   assert.equal((await render({ ...catalogConfig, origin: "https://other.example.test" })).host.displayName, "Welcome");
-  assert.ok((await render({ ...catalogConfig, includePublicFunctions: false })).entries.every(entry => entry.type === "text/html"));
+  assert.ok((await render({ ...catalogConfig, includePublicFunctions: false })).entries.every(entry => entry.type === "text/html" || entry.type === "application/mcp-server-card+json"));
 });
 
 test("supports explicit opt-out for the configured origin", async () => {
@@ -124,7 +125,7 @@ test("serves a valid empty catalog on Internal without listing any pages or APIs
 
 test("omits resources without their published public page, and apps without a public homepage are empty", async () => {
   const withoutUpdates = await render(catalogConfig, pages.filter(page => page.path !== "/updates"));
-  assert.ok(withoutUpdates.entries.every(entry => entry.type === "text/html"));
+  assert.ok(withoutUpdates.entries.every(entry => entry.type === "text/html" || entry.type === "application/mcp-server-card+json"));
   assert.deepEqual((await render(catalogConfig, pages.filter(page => page.path !== "/"))).entries, []);
 });
 
@@ -149,4 +150,24 @@ test("reports Directus failures without sending the upstream error body", async 
   }, publicFunctions, async () => []);
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "catalog_unavailable" });
+});
+
+test("a public runtime projection requires both a published page and a service binding at this release", async () => {
+  const status = {
+    function: "public_status", pagePath: "/status", siteKey: "external",
+    displayName: "Service status", description: "Read published status.",
+    representativeQueries: ["Are all services up?", "When was the last check?"],
+    runtimeService: "public_status",
+  };
+  const response = await servePublicArdCatalog(request, async () => ({ siteKey: "external" }),
+    [status, { ...status, function: "other_status", runtimeService: "other_status" }],
+    async () => [...pages, { slug: "status", path: "/status" }],
+    async services => {
+      assert.deepEqual(services, ["public_status", "other_status"]);
+      return new Set(["public_status"]);
+    },
+  );
+  const catalog = await response.json() as Catalog;
+  assert.deepEqual(catalog.entries.filter(entry => entry.type === "application/json").map(entry => entry.url),
+    [`${origin}/api/cms/functions/public_status`]);
 });

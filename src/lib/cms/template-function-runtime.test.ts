@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createTemplateFunctionRuntimeDescriptor,
+  findPublicTemplateFunction,
   invokeTemplateFunctionRuntime,
   resolveTemplateFunctionRuntimeValues,
   templateReferencesTemplateFunctionRuntime,
@@ -86,4 +87,18 @@ test("validates bounded runtime responses", async () => {
     }, { version: 1 }),
     /not_registered/,
   );
+});
+
+test("selects only a referenced, service-authenticated public template function", () => {
+  const make = (tokenKey: string, authentication: string) => createTemplateFunctionRuntimeDescriptor({
+    tokenKey, functionKind: "runtime", handlerKey: "outbound.public_status", outputType: "json",
+    functionConfig: { outbound: { service: "public_status", authentication } },
+  });
+  const system = {
+    protected: make("system.protected", "user-or-service"),
+    public: make("system.public", "service"),
+  };
+  assert.equal(findPublicTemplateFunction(system, "{{system.protected.ok}}", "public_status"), undefined);
+  assert.equal(findPublicTemplateFunction(system, "{{system.public.ok}}", "cms_products"), undefined);
+  assert.equal(findPublicTemplateFunction(system, "{{system.public.ok}}", "public_status")?.tokenKey, "system.public");
 });

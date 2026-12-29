@@ -105,6 +105,17 @@ function collectDescriptors(value: unknown): RuntimeDescriptor[] {
   return Object.values(value).flatMap(collectDescriptors);
 }
 
+export function findPublicTemplateFunction(system: JsonRecord, template: string, service: string) {
+  return collectDescriptors(system).find(descriptor => {
+    const outbound = descriptor.functionConfig.outbound;
+    return (descriptor.functionKind === "runtime" || descriptor.functionKind === "outbound")
+      && descriptor.handlerKey === `outbound.${service}`
+      && template.includes(descriptor.tokenKey)
+      && isRecord(outbound) && outbound.service === service
+      && outbound.authentication === "service";
+  });
+}
+
 export function templateReferencesTemplateFunctionRuntime(
   template: string,
   system: JsonRecord,

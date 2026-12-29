@@ -1,4 +1,4 @@
-import { fetchAppShellArdConfiguration, fetchAppShellSitemapEntries } from "./directus";
+import { fetchAppShellArdConfiguration, fetchAppShellSitemapEntries, fetchPublishedPublicRuntimeServices } from "./directus";
 import { fetchPublicSitemapEntries } from "./public-cms-updates";
 import { resolvePublicCmsDiscovery } from "./public-ard-catalog";
 import { getPublicCmsOpenApiOperation, listPublicCmsDiscoveryEntries } from "./public-cms-functions";
@@ -11,6 +11,7 @@ export function readPublicAppDiscovery(url: URL, includeArticles = false) {
   return resolvePublicCmsDiscovery(
     url, fetchAppShellArdConfiguration, listPublicCmsDiscoveryEntries(),
     () => includeArticles ? fetchPublicSitemapEntries(true) : fetchAppShellSitemapEntries({ includePageMetadata: true }),
+    fetchPublishedPublicRuntimeServices,
   );
 }
 

@@ -175,7 +175,7 @@ test("returns sanitized client and upstream failures", async () => {
 });
 
 test("exposes only explicitly registered public functions", async () => {
-  assert.deepEqual(listPublicCmsFunctions(), ["cms_updates"]);
+  assert.deepEqual(listPublicCmsFunctions().sort(), ["cms_changelog", "cms_products", "cms_updates", "public_status"]);
   const response = await handlePublicCmsFunctionRequest(
     new Request("https://www-preview.suncoast.systems/api/cms/functions/arbitrary_action"),
     "arbitrary_action",

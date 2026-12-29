@@ -487,7 +487,7 @@ function gatewayTokenExchangeUrl(gatewayUrl: string, configuredPath?: string): s
   }
 }
 
-async function platformGraphqlAccessToken(
+export async function platformGraphqlAccessToken(
   signal: AbortSignal,
 ): Promise<string> {
   signal.throwIfAborted();

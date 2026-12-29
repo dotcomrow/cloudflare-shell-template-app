@@ -1,6 +1,9 @@
 import type { AppShellSitemapEntry } from "./directus/types";
 import type { PublicCmsDiscoveryEntry } from "./public-cms-functions";
 
+import { readMcpResource } from "./graphql-mcp-auth";
+import { mcpCatalogEntry } from "./mcp-server-card";
+
 export const ARD_CONTENT_KEY = "public-ard-catalog";
 const CATALOG_MEDIA_TYPE = "application/ai-catalog+json";
 const CATALOG_SPEC_VERSION = "1.0";
@@ -103,6 +106,7 @@ export async function resolvePublicCmsDiscovery(
   readSource: () => Promise<{ siteKey: string; configuration?: unknown }>,
   publicFunctions: readonly PublicCmsDiscoveryEntry[],
   readPublicPages: () => Promise<readonly AppShellSitemapEntry[]>,
+  readRuntimeServices?: (services: readonly string[]) => Promise<ReadonlySet<string>>,
 ) {
   if (requestUrl.protocol !== "https:") return null;
   const { siteKey, configuration } = await readSource();
@@ -115,11 +119,20 @@ export async function resolvePublicCmsDiscovery(
   const publicPages = siteKey === "internal" ? [] : buildPublicPageEntries(await readPublicPages(), requestUrl);
   // A public homepage is required before advertising an app's resources.
   const homepage = publicPages.find((page) => page.url === `${requestUrl.origin}/`);
-  const eligibleFunctions = homepage && config?.includePublicFunctions !== false
+  const candidateFunctions = homepage && config?.includePublicFunctions !== false
     ? publicFunctions.filter((entry) => entry.siteKey === siteKey && publicPages.some(
         (page) => page.url === new URL(entry.pagePath, requestUrl.origin).href,
       ))
     : [];
+  const runtimeServices = candidateFunctions.flatMap(entry => entry.runtimeService ? [entry.runtimeService] : []);
+  const availableServices = runtimeServices.length && readRuntimeServices
+    ? await readRuntimeServices(runtimeServices).catch(() => {
+      console.warn("[public-ard-catalog] runtime_bindings_unavailable");
+      return new Set<string>();
+    }) : new Set<string>();
+  const eligibleFunctions = candidateFunctions.filter(
+    entry => !entry.runtimeService || availableServices.has(entry.runtimeService),
+  );
   const entries = new Map(eligibleFunctions.map((entry) => [entry.function, entry]));
   const overrides = config?.entries;
   if (overrides !== undefined && (!Array.isArray(overrides) || overrides.length > 50)) {
@@ -152,6 +165,7 @@ export async function servePublicArdCatalog(
   readSource: () => Promise<{ siteKey: string; configuration?: unknown }>,
   publicFunctions: readonly PublicCmsDiscoveryEntry[],
   readPublicPages: () => Promise<readonly AppShellSitemapEntry[]>,
+  readRuntimeServices?: (services: readonly string[]) => Promise<ReadonlySet<string>>,
 ): Promise<Response> {
   const headers = {
     "cache-control": "no-store",
@@ -161,12 +175,13 @@ export async function servePublicArdCatalog(
     const url = new URL(request.url);
     const discoveryHeaders = { ...headers, "x-suncoast-discovery-origin": url.origin };
     const discovery = await resolvePublicCmsDiscovery(
-      url, readSource, publicFunctions, readPublicPages,
+      url, readSource, publicFunctions, readPublicPages, readRuntimeServices,
     );
     if (!discovery) {
       return Response.json({ error: "catalog_not_found" }, { status: 404, headers: discoveryHeaders });
     }
-    const { catalog, functions } = discovery;
+    const { catalog, functions, homepage } = discovery;
+    if (homepage || readMcpResource(request)) catalog.entries.push(mcpCatalogEntry(url));
     return Response.json(catalog, {
       headers: {
         ...discoveryHeaders,

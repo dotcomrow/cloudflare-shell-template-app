@@ -15,7 +15,7 @@ type EdgeCache = Pick<Cache, "match" | "put" | "delete">;
 type Snapshot = { body: string; content_type: string; link: string | null; status: number; fetched_at: number };
 
 function cacheKey(url: URL): string {
-  return `${url.href}?discovery-cache=v2`;
+  return `${url.href}?discovery-cache=v3`;
 }
 
 function deliver(response: Response, method: string, source: string): Response {

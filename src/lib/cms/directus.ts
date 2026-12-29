@@ -108,6 +108,7 @@ import {
 } from "./directus/render";
 import {
   createTemplateFunctionRuntimeDescriptor,
+  findPublicTemplateFunction,
   invokeTemplateFunctionRuntime,
   resolveTemplateFunctionRuntimeValues,
   templateReferencesTemplateFunctionRuntime,
@@ -2243,6 +2244,31 @@ export function fetchAppShellAppleAssociation(hostname: string) {
   return fetchPublishedShellContentItem(`apple-app-site-association:${hostname}`);
 }
 
+export async function fetchPublishedPublicRuntimeServices(services: readonly string[]): Promise<Set<string>> {
+  const { siteKey, releaseChannel } = readQueryConfig();
+  const records = await fetchCollectionRecordsPaged(
+    TEMPLATE_FUNCTIONS_COLLECTION, ["handler_key", "function_config"],
+    { _and: [
+      { status: { _eq: "published" } },
+      { review_status: { _eq: "approved" } },
+      { function_kind: { _in: ["runtime", "outbound"] } },
+      { release_channel: { _eq: releaseChannel } },
+      { handler_key: { _in: services.map(service => `outbound.${service}`) } },
+      ...buildGlobalOrSiteScopeFilter(siteKey),
+    ] },
+    { pageSize: 100, maxPages: 2 },
+  );
+  const published = new Set<string>();
+  for (const record of records) {
+    const config = parseJsonIfString(record.function_config);
+    const outbound = isRecord(config) && isRecord(config.outbound) ? config.outbound : undefined;
+    const service = asOptionalString(outbound?.service);
+    if (outbound?.authentication === "service" && service
+      && record.handler_key === `outbound.${service}` && services.includes(service)) published.add(service);
+  }
+  return published;
+}
+
 export async function fetchAppShellPublicPage(slug: string): Promise<AppShellSitemapEntry | null> {
   const config = readQueryConfig({ slug });
   if (config.siteKey === "internal") return null;
@@ -3963,6 +3989,35 @@ function renderRequestTemplatePlaceholder(
     cms,
   }));
   return `<div class="cms-request-template" data-cms-request-template="${encoded}"></div>`;
+}
+
+/** Reads an explicitly published page's fixed public runtime projection without caller identity. */
+export async function readPublicPageRuntimeData(
+  content: AppShellContent,
+  service: string,
+  path: string,
+  query: Record<string, unknown>,
+): Promise<unknown> {
+  if (!content.siteKey) return undefined;
+  for (const [, encoded] of content.renderedHtml.matchAll(REQUEST_TEMPLATE_PLACEHOLDER_PATTERN)) {
+    const payload: unknown = JSON.parse(decodeURIComponent(encoded));
+    if (!isRecord(payload) || !isRecord(payload.system) || typeof payload.templateHtml !== "string") continue;
+    const descriptor = findPublicTemplateFunction(payload.system, payload.templateHtml, service);
+    if (!descriptor) continue;
+    const binding = getSsrFunctionServiceBinding();
+    if (!binding) throw new Error("runtime_binding_unavailable");
+    return invokeTemplateFunctionRuntime(binding, {
+      version: 1,
+      ...descriptor,
+      context: {
+        siteKey: content.siteKey,
+        releaseChannel: content.releaseChannel,
+        now: new Date().toISOString(),
+        page: { slug: content.slug, path, query, params: {} },
+      },
+    });
+  }
+  return undefined;
 }
 
 export async function renderRequestContextTemplates(

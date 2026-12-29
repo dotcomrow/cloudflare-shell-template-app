@@ -414,8 +414,8 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
     read_secret = read_secret or vault_value
     verify_revision = verify_revision or require_reviewed_revision
     flutter = target.get("client") == "flutter"
-    if internal_testing and (not upload or not flutter):
-        raise ValueError("Internal TestFlight upload requires a Flutter iOS app")
+    if internal_testing and not upload:
+        raise ValueError("Internal TestFlight requires an iOS upload")
     if internal_testing and (not isinstance(notes, str) or not notes.strip()):
         raise ValueError("Internal TestFlight upload requires generated release notes")
     project = root_path(ROOT, target["project"])
@@ -611,8 +611,38 @@ def apple(platform, target, prefix, upload, output, scratch, *, notes=None,
         run(["ditto", "-c", "-k", "--keepParent", str(archive), str(output / f"{bundle_id}.xcarchive.zip")])
 
 
-def windows(target, output):
+def windows(target, output, app, channel):
     project = root_path(ROOT, target["project"])
+    if target.get("client") == "flutter":
+        if target.get("architecture") != "x64" or not (project / "pubspec.yaml").is_file():
+            raise ValueError("The Flutter Windows profile must name an x64 app project")
+        settings = ios_build_settings(target)
+        apple_settings = dict(item.split("=", 1) for item in settings)
+        defines = {
+            "SUNCOAST_APP_HOST": apple_settings["SUNCOAST_APP_HOST"],
+            "SUNCOAST_GATEWAY_HOST": apple_settings["SUNCOAST_GATEWAY_HOST"],
+            "SUNCOAST_APP_SLUG": apple_settings["SUNCOAST_APP_SLUG"],
+            "SUNCOAST_DISPLAY_NAME": apple_settings["SUNCOAST_APP_NAME"],
+        }
+        build_number = int(os.environ["GITHUB_RUN_NUMBER"])
+        if not 1 <= build_number <= 65535:
+            raise ValueError("The Windows file version requires a build number between 1 and 65535")
+        policy = target.get("store_capabilities", {})
+        if "push_notifications" in policy:
+            defines["SUNCOAST_PUSH_NOTIFICATIONS"] = str(policy["push_notifications"]).lower()
+        # The SDK is installed as flutter.bat on the Windows runner.
+        flutter = shutil.which("flutter")
+        if not flutter:
+            raise ValueError("The reviewed Flutter SDK is required for this Windows profile")
+        run([flutter, "pub", "get", "--enforce-lockfile"], cwd=project)
+        run([flutter, "build", "windows", "--release", "--no-pub",
+             f"--build-name={apple_settings['MARKETING_VERSION']}", f"--build-number={build_number}",
+             *(f"--dart-define={key}={value}" for key, value in defines.items())], cwd=project)
+        bundle = project / "build" / "windows" / "x64" / "runner" / "Release"
+        if not list(bundle.glob("*.exe")):
+            raise ValueError("Flutter did not produce the Windows release executable")
+        shutil.make_archive(str(output / f"{app}-{channel}-windows-x64"), "zip", bundle)
+        return
     if project.suffix.lower() not in (".sln", ".csproj", ".wapproj"):
         raise ValueError("Windows targets require a Visual Studio solution or packaging project")
     architecture = target["architecture"]
@@ -636,7 +666,13 @@ def main():
     parser.add_argument("--android-container", action="store_true", help="Build unsigned Android bundles in Docker")
     parser.add_argument("--unsigned-bundle-dir", type=Path, help="Directory containing the Android build artifact")
     parser.add_argument("--flutter-preview-apk", action="store_true", help="Sign a configured Preview Flutter pilot APK")
+    parser.add_argument("--publish-play-production", action="store_true",
+                        help="Publish to the public Play track for an opted-in Production app")
     args = parser.parse_args()
+    if args.publish_play_production and (args.platform, args.release_channel, args.mode) != (
+        "android", "production", "upload"
+    ):
+        parser.error("The public Play track requires an Android Production upload")
     if args.flutter_preview_apk and (
         (args.platform, args.release_channel, args.mode)
         != ("android", "preview", "sign") or args.unsigned_bundle_dir is None
@@ -651,6 +687,10 @@ def main():
         require_reviewed_revision()
 
     target = load_profile(args.app, args.release_channel, args.platform)
+    if args.publish_play_production:
+        if target.get("production_publish_track") != "production":
+            raise ValueError("This reviewed profile does not allow public Google Play publishing")
+        target = {**target, "track": "production"}
     notes = generate_notes(ROOT, args.app, args.release_channel, args.platform, target)
     upload = args.mode == "upload"
     prefix = (f"native-store-{args.release_channel}" if args.platform in ("android", "ios")
@@ -674,7 +714,7 @@ def main():
         elif args.platform in ("ios", "macos"):
             apple(args.platform, target, prefix, upload, output, scratch, notes=notes)
         else:
-            windows(target, output)
+            windows(target, output, args.app, args.release_channel)
             (output / "release-notes.txt").write_text(notes + "\n", encoding="utf-8")
 
         # Copy only successful build outputs. Keys and auth files stay in the scratch directory.

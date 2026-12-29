@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,7 +37,11 @@ if (existsSync(destination)) throw new Error("The app's source destination is al
 
 function runGit(args, env) {
   const result = spawnSync("git", args, { encoding: "utf8", env, timeout: 120000 });
-  if (result.status !== 0) throw new Error("Could not check out the app's reviewed prod source.");
+  if (result.status !== 0) {
+    const action = args[0] === "clone" ? "clone" : args[2];
+    const failure = result.error?.code ?? result.status ?? "interrupted";
+    throw new Error(`Could not check out the app's reviewed prod source (git ${action}: ${failure}).`);
+  }
   return result.stdout.trim();
 }
 
@@ -48,11 +52,19 @@ function requireRegularTree(dir) {
   }
 }
 
-const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
-delete gitEnv.SUNCOAST_NATIVE_APP_SOURCE_TOKEN;
-const checkout = mkdtempSync(join(tmpdir(), "suncoast-native-source-"));
+const scratch = mkdtempSync(join(tmpdir(), "suncoast-native-source-"));
+const checkout = join(scratch, "checkout");
+const globalConfig = join(scratch, "gitconfig");
+const hooks = join(scratch, "hooks");
 const stage = mkdtempSync(join(root, ".suncoast-native-stage-"));
 try {
+  // Use regular files and directories since Git for Windows may reject device paths.
+  writeFileSync(globalConfig, "", { mode: 0o600 });
+  mkdirSync(hooks);
+  const gitEnv = {
+    ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1",
+  };
+  delete gitEnv.SUNCOAST_NATIVE_APP_SOURCE_TOKEN;
   const basic = Buffer.from(`x-access-token:${token}`, "utf8").toString("base64");
   runGit(["clone", "--quiet", "--single-branch", "--depth", "2", "--branch", "prod",
     `https://github.com/${repository}.git`, checkout], {
@@ -63,7 +75,7 @@ try {
     GIT_CONFIG_KEY_1: "http.followRedirects",
     GIT_CONFIG_VALUE_1: "false",
     GIT_CONFIG_KEY_2: "core.hooksPath",
-    GIT_CONFIG_VALUE_2: devNull,
+    GIT_CONFIG_VALUE_2: hooks,
   });
   const commit = runGit(["-C", checkout, "rev-parse", "HEAD"], gitEnv);
   if (!/^[a-f0-9]{40}$/.test(commit) || (expected && expected !== commit)) {
@@ -107,6 +119,6 @@ try {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `commit=${commit}\n`);
   process.stdout.write(`Prepared reviewed native app source at ${commit}.\n`);
 } finally {
-  rmSync(checkout, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true });
   rmSync(stage, { recursive: true, force: true });
 }

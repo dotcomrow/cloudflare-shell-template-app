@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import * as Select from "@radix-ui/react-select";
 import { getBrowserLanguageTag, getShellUiText } from "./shellUiText";
 
 type ThemeMode = "auto" | "light" | "dark";
@@ -62,11 +61,9 @@ function applyThemeMode(mode: ThemeMode): void {
 export default function ThemeModeSelector({
   defaultMode,
   enabled,
-  nonce,
 }: {
   defaultMode: ThemeMode;
   enabled: boolean;
-  nonce?: string;
 }) {
   const [mode, setMode] = useState<ThemeMode>(normalizeThemeMode(defaultMode));
   const [open, setOpen] = useState(false);
@@ -105,9 +102,6 @@ export default function ThemeModeSelector({
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) {
-        return;
-      }
-      if (target.closest(".shell-theme-selector__content")) {
         return;
       }
       if (selectorRef.current && !selectorRef.current.contains(target)) {
@@ -179,33 +173,20 @@ export default function ThemeModeSelector({
               {uiText.themePanelClose}
             </button>
           </div>
-          <Select.Root value={mode} onValueChange={handleModeChange} disabled={!enabled}>
-            <Select.Trigger
-              id="shell-theme-selector-trigger"
-              className="shell-theme-selector__trigger"
-              aria-label={uiText.themeSelectLabel}
-              aria-describedby="shell-theme-selector-help"
-              title={uiText.themeSelectLabel}
-            >
-              <Select.Value />
-              <Select.Icon className="shell-theme-selector__icon">v</Select.Icon>
-            </Select.Trigger>
-            <Select.Portal>
-              <Select.Content className="shell-theme-selector__content" position="popper" sideOffset={6}>
-                <Select.Viewport className="shell-theme-selector__viewport" nonce={nonce}>
-                  <Select.Item className="shell-theme-selector__item" value="auto">
-                    <Select.ItemText>{uiText.themeOptionAuto}</Select.ItemText>
-                  </Select.Item>
-                  <Select.Item className="shell-theme-selector__item" value="light">
-                    <Select.ItemText>{uiText.themeOptionLight}</Select.ItemText>
-                  </Select.Item>
-                  <Select.Item className="shell-theme-selector__item" value="dark">
-                    <Select.ItemText>{uiText.themeOptionDark}</Select.ItemText>
-                  </Select.Item>
-                </Select.Viewport>
-              </Select.Content>
-            </Select.Portal>
-          </Select.Root>
+          <select
+            id="shell-theme-selector-trigger"
+            className="shell-theme-selector__trigger"
+            value={mode}
+            disabled={!enabled}
+            aria-label={uiText.themeSelectLabel}
+            aria-describedby="shell-theme-selector-help"
+            title={uiText.themeSelectLabel}
+            onChange={(event) => handleModeChange(event.target.value)}
+          >
+            <option value="auto">{uiText.themeOptionAuto}</option>
+            <option value="light">{uiText.themeOptionLight}</option>
+            <option value="dark">{uiText.themeOptionDark}</option>
+          </select>
           <p id="shell-theme-selector-help" className="shell-theme-selector__hint">
             {uiText.themeHelpText}
           </p>

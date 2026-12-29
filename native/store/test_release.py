@@ -48,6 +48,32 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No android target"):
             flutter_android.plan("research", "production", "managed")
 
+    def test_windows_flutter_bundle_uses_reviewed_profile_and_includes_runtime_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            app = root / "native/apps/example"
+            bundle = app / "build/windows/x64/runner/Release"
+            bundle.mkdir(parents=True)
+            (app / "pubspec.yaml").touch()
+            (bundle / "example.exe").touch()
+            (bundle / "flutter_windows.dll").touch()
+            output = root / "output"
+            output.mkdir()
+            target = {
+                "client": "flutter", "project": "native/apps/example", "architecture": "x64",
+                "app_host": "preview.example.test", "gateway_host": "login.example.test",
+                "gateway_app_slug": "example-preview", "display_name": "Example Preview",
+                "version": "1.0.0",
+            }
+            with patch.object(release, "ROOT", root), patch.object(release.shutil, "which", return_value="flutter.bat"), \
+                    patch.object(release, "run") as run, \
+                    patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ATTEMPT": "1"}):
+                release.windows(target, output, "example", "preview")
+                self.assertIn("--dart-define=SUNCOAST_APP_HOST=preview.example.test", run.call_args.args[0])
+                self.assertEqual(run.call_args.kwargs["cwd"], app)
+            with ZipFile(output / "example-preview-windows-x64.zip") as artifact:
+                self.assertEqual(set(artifact.namelist()), {"example.exe", "flutter_windows.dll"})
+
     def test_flutter_opt_in_requires_an_app_owned_android_project(self):
         android = {"client": "flutter", "package_id": "systems.suncoast.research.preview"}
         with patch.object(flutter_android, "load_profile", return_value=android):

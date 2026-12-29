@@ -1,4 +1,4 @@
-name: Microsoft Store package
+name: Windows package
 run-name: Windows ${{ inputs.app }}/${{ inputs.release_channel }} build ${{ inputs.request_id }}
 
 on:
@@ -23,6 +23,7 @@ on:
         default: preview
 
 env:
+  FLUTTER_SUPPRESS_ANALYTICS: "true"
   SUNCOAST_STORE_CAPABILITIES: ${{ inputs.capabilities || '' }}
 
 permissions:
@@ -41,15 +42,33 @@ jobs:
           SUNCOAST_NATIVE_APP_SOURCES: ${{ vars.SUNCOAST_NATIVE_APP_SOURCES }}
           SUNCOAST_NATIVE_APP_SOURCE_TOKEN: ${{ secrets.SUNCOAST_NATIVE_APP_SOURCE_TOKEN }}
         run: node scripts/prepare-native-app.mjs $env:APP
+      - name: Read the reviewed Windows profile
+        id: client
+        env:
+          APP: ${{ inputs.app }}
+          CHANNEL: ${{ inputs.release_channel }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          sys.path.insert(0, "native/store")
+          from release import load_profile
+          target = load_profile(os.environ["APP"], os.environ["CHANNEL"], "windows")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f'flutter={str(target.get("client") == "flutter").lower()}\n')
+          PY
+      - uses: ./.github/actions/setup-native-flutter
+        if: steps.client.outputs.flutter == 'true'
       - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce
-      - name: Build the Microsoft Store package
+      - name: Build the Windows package
         id: release
         env:
           APP: ${{ inputs.app }}
           CHANNEL: ${{ inputs.release_channel }}
         shell: pwsh
         run: python native/store/release.py windows $env:APP $env:CHANNEL build
-      - name: Retain the Microsoft Store package
+      - name: Retain the Windows package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-${{ inputs.app }}-${{ inputs.release_channel }}

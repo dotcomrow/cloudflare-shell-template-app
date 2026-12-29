@@ -27,9 +27,9 @@ on:
         options: [ios, macos]
         default: ios
       mode:
-        description: Build an archive, verify hosted signing access, or sign and upload
+        description: Build an archive, verify hosted signing access, or upload to App Store Connect or TestFlight
         type: choice
-        options: [build, verify, upload]
+        options: [build, verify, upload, upload-testflight]
         default: build
 
 env:
@@ -97,7 +97,7 @@ jobs:
       github.repository == 'dotcomrow/cloudflare-shell-template-app' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/prod' &&
-      (inputs.mode == 'verify' || inputs.mode == 'upload')
+      (inputs.mode == 'verify' || inputs.mode == 'upload' || inputs.mode == 'upload-testflight')
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
@@ -130,7 +130,7 @@ jobs:
               output.write(f'flutter={str(target.get("client") == "flutter").lower()}\n')
           PY
       - name: Set up the reviewed Flutter SDK
-        if: inputs.mode == 'upload' && steps.client.outputs.flutter == 'true'
+        if: (inputs.mode == 'upload' || inputs.mode == 'upload-testflight') && steps.client.outputs.flutter == 'true'
         uses: ./.github/actions/setup-native-flutter
       - name: Verify access or sign and upload using short-lived hosted runner identity
         env:

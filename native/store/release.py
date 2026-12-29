@@ -414,8 +414,8 @@ def ios(target, prefix, upload, output, scratch, *, sign=False, internal_testing
     read_secret = read_secret or vault_value
     verify_revision = verify_revision or require_reviewed_revision
     flutter = target.get("client") == "flutter"
-    if internal_testing and (not upload or not flutter):
-        raise ValueError("Internal TestFlight upload requires a Flutter iOS app")
+    if internal_testing and not upload:
+        raise ValueError("Internal TestFlight requires an iOS upload")
     if internal_testing and (not isinstance(notes, str) or not notes.strip()):
         raise ValueError("Internal TestFlight upload requires generated release notes")
     project = root_path(ROOT, target["project"])

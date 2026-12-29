@@ -224,7 +224,7 @@ def main():
     parser.add_argument("--release-channel", choices=("preview", "production"), default="preview")
     parser.add_argument("--app", default="internal", help="Reviewed managed app profile.")
     parser.add_argument("--platform", choices=("ios", "macos"), default="ios")
-    parser.add_argument("--mode", choices=("check", "prepare", "sign", "testflight", "app-store", "testflight-notes", "verify", "upload"), default="check")
+    parser.add_argument("--mode", choices=("check", "prepare", "sign", "testflight", "app-store", "testflight-notes", "verify", "upload", "upload-testflight"), default="check")
     parser.add_argument("--build-number", default="", help="Exact previously uploaded TestFlight build number.")
     parser.add_argument("--source-commit", default="", help="Native app commit printed by the original build.")
     args = parser.parse_args()
@@ -271,7 +271,7 @@ def main():
                     if not source.is_file() or json.loads(source.read_text()).get("commit") != args.source_commit:
                         raise VerificationError("The reviewed native source does not match the original build commit.")
                 with vault_tunnel(tbot, Path(directory), args.release_channel):
-                    if args.mode in ("verify", "upload"):
+                    if args.mode in ("verify", "upload", "upload-testflight"):
                         signing_inputs = verify_vault_reads(args.release_channel, bundle_id, workflow_role="release")
                     else:
                         signing_inputs = verify_vault_reads(args.release_channel, bundle_id)
@@ -293,7 +293,7 @@ def main():
                     save_existing_testflight_notes(
                         target, f"native-store-{args.release_channel}", scratch, args.build_number, notes, read_secret,
                     )
-                if args.mode == "upload":
+                if args.mode in ("upload", "upload-testflight"):
                     scratch = Path(directory) / "signing"
                     scratch.mkdir()
                     prefix = f"native-store-{args.release_channel}"
@@ -301,8 +301,11 @@ def main():
                     # semantics. This does not submit the app for review or publish it.
                     notes = generate_notes(ROOT, args.app, args.release_channel, args.platform, target)
                     verify_revision = lambda: require_reviewed_revision(read_token)
+                    testflight = args.mode == "upload-testflight"
+                    if testflight and "app_host" not in target:
+                        raise VerificationError("TestFlight requires a reviewed iOS app host.")
                     if args.platform == "ios" and "app_host" in target:
-                        ios(target, prefix, True, None, scratch, sign=True,
+                        ios(target, prefix, True, None, scratch, sign=True, internal_testing=testflight,
                             read_secret=read_secret, verify_revision=verify_revision, notes=notes)
                     else:
                         # Native macOS/legacy iOS uploads use automatic Xcode provisioning

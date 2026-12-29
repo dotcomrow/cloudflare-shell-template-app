@@ -617,8 +617,16 @@ def windows(target, output, app, channel):
         if target.get("architecture") != "x64" or not (project / "pubspec.yaml").is_file():
             raise ValueError("The Flutter Windows profile must name an x64 app project")
         settings = ios_build_settings(target)
-        defines = dict(item.split("=", 1) for item in settings[:4])
-        defines["SUNCOAST_DISPLAY_NAME"] = defines.pop("SUNCOAST_APP_NAME")
+        apple_settings = dict(item.split("=", 1) for item in settings)
+        defines = {
+            "SUNCOAST_APP_HOST": apple_settings["SUNCOAST_APP_HOST"],
+            "SUNCOAST_GATEWAY_HOST": apple_settings["SUNCOAST_GATEWAY_HOST"],
+            "SUNCOAST_APP_SLUG": apple_settings["SUNCOAST_APP_SLUG"],
+            "SUNCOAST_DISPLAY_NAME": apple_settings["SUNCOAST_APP_NAME"],
+        }
+        build_number = int(os.environ["GITHUB_RUN_NUMBER"])
+        if not 1 <= build_number <= 65535:
+            raise ValueError("The Windows file version requires a build number between 1 and 65535")
         policy = target.get("store_capabilities", {})
         if "push_notifications" in policy:
             defines["SUNCOAST_PUSH_NOTIFICATIONS"] = str(policy["push_notifications"]).lower()
@@ -628,6 +636,7 @@ def windows(target, output, app, channel):
             raise ValueError("The reviewed Flutter SDK is required for this Windows profile")
         run([flutter, "pub", "get", "--enforce-lockfile"], cwd=project)
         run([flutter, "build", "windows", "--release", "--no-pub",
+             f"--build-name={apple_settings['MARKETING_VERSION']}", f"--build-number={build_number}",
              *(f"--dart-define={key}={value}" for key, value in defines.items())], cwd=project)
         bundle = project / "build" / "windows" / "x64" / "runner" / "Release"
         if not list(bundle.glob("*.exe")):

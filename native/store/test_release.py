@@ -70,6 +70,7 @@ class ReleaseTests(unittest.TestCase):
                     patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ATTEMPT": "1"}):
                 release.windows(target, output, "example", "preview")
                 self.assertIn("--dart-define=SUNCOAST_APP_HOST=preview.example.test", run.call_args.args[0])
+                self.assertIn("--build-number=42", run.call_args.args[0])
                 self.assertEqual(run.call_args.kwargs["cwd"], app)
             with ZipFile(output / "example-preview-windows-x64.zip") as artifact:
                 self.assertEqual(set(artifact.namelist()), {"example.exe", "flutter_windows.dll"})

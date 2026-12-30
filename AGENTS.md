@@ -79,9 +79,10 @@ authentication session and return through a verified app callback.
 Keep the Google Play, iOS App Store, Mac App Store, and Microsoft Store build and
 publish workflows available through this shared template. Use the required
 toolchain and runner for each target, and keep packaging and signing specific to
-the platform. Configure each app's hostname, package or bundle identifier,
-store target, and release environment. Fetch publishing credentials and signing
-material through the approved secret provider for each target. In Android
+the platform. Read managed app hostnames from Directus for the selected app
+and channel. Keep package or bundle identifiers, store targets, and signing
+requirements in the reviewed release profile. Fetch publishing credentials
+and signing material through the approved secret provider for each target. In Android
 release reports, include a scannable QR code for the verified install or tester
 opt-in URL.
 

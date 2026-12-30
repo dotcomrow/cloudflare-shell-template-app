@@ -17,6 +17,12 @@ import google_play
 import release
 
 
+def managed_ios_profile(app, channel):
+    context = {"version": 1, "app": app, "channel": channel, "host": f"{app}-{channel}.example.test"}
+    with patch.dict(os.environ, {"SUNCOAST_STORE_APP_CONTEXT": json.dumps(context)}):
+        return release.load_profile(app, channel, "ios")
+
+
 class ReleaseTests(unittest.TestCase):
     def test_managed_flutter_uses_the_selected_profile_and_preserves_other_clients(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -215,8 +221,8 @@ class ReleaseTests(unittest.TestCase):
     def test_ios_profiles_use_separate_app_identities(self):
         ids = set()
         for app in ("www", "research"):
-            preview = release.load_profile(app, "preview", "ios")
-            production = release.load_profile(app, "production", "ios")
+            preview = managed_ios_profile(app, "preview")
+            production = managed_ios_profile(app, "production")
             for key in ("bundle_id", "app_host", "gateway_app_slug"):
                 self.assertNotEqual(preview[key], production[key])
             for profile in (preview, production):
@@ -224,8 +230,26 @@ class ReleaseTests(unittest.TestCase):
                 ids.add(profile["bundle_id"])
                 self.assertTrue((release.ROOT / profile["project"]).is_dir())
 
+    def test_managed_ios_requires_the_current_app_and_channel_context(self):
+        context = {"version": 1, "app": "research", "channel": "preview", "host": "renamed.example.test"}
+        with patch.dict(os.environ, {"SUNCOAST_STORE_APP_CONTEXT": json.dumps(context),
+                                     "GITHUB_RUN_NUMBER": "42", "GITHUB_RUN_ATTEMPT": "1"}):
+            target = release.load_profile("research", "preview", "ios")
+            self.assertEqual(target["app_host"], context["host"])
+            self.assertIn("SUNCOAST_APP_HOST=renamed.example.test", release.ios_build_settings(target))
+            for other in (("research", "production"), ("www", "preview")):
+                with self.assertRaisesRegex(ValueError, "match the app and release channel"):
+                    release.load_profile(*other, "ios")
+        with patch.dict(os.environ, {"SUNCOAST_STORE_APP_CONTEXT": ""}):
+            with self.assertRaisesRegex(ValueError, "from Internal Apps"):
+                release.load_profile("research", "preview", "ios")
+        for host in ("https://renamed.example.test", "bad.example.test\n", "a" * 64 + ".example.test"):
+            with patch.dict(os.environ, {"SUNCOAST_STORE_APP_CONTEXT": json.dumps({**context, "host": host})}):
+                with self.assertRaisesRegex(ValueError, "Invalid managed iOS app hostname"):
+                    release.load_profile("research", "preview", "ios")
+
     def test_ios_archive_validates_the_host_and_does_not_read_vault_for_unsigned_builds(self):
-        target = release.load_profile("research", "preview", "ios")
+        target = managed_ios_profile("research", "preview")
         with tempfile.TemporaryDirectory() as folder:
             scratch = Path(folder)
 
@@ -330,7 +354,7 @@ class ReleaseTests(unittest.TestCase):
                 release.check_internal_testflight("token", team, bundle, host)
 
     def test_testflight_only_captures_apple_output_and_keeps_no_github_archive(self):
-        target = release.load_profile("research", "preview", "ios") | {
+        target = managed_ios_profile("research", "preview") | {
             "client": "flutter", "store_capabilities": {"push_notifications": True},
         }
         bundle = target["bundle_id"]

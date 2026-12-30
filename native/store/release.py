@@ -51,6 +51,24 @@ def root_path(base, value):
     return resolved
 
 
+def managed_ios_host(app, release_channel):
+    raw = os.environ.get("SUNCOAST_STORE_APP_CONTEXT", "")
+    if not raw or len(raw) > 1024:
+        raise ValueError("Start this managed iOS release from Internal Apps to load its Directus hostname")
+    try:
+        context = json.loads(raw)
+    except ValueError:
+        raise ValueError("Managed iOS app context must be valid JSON") from None
+    if (not isinstance(context, dict) or set(context) != {"version", "app", "channel", "host"}
+            or type(context["version"]) is not int or context["version"] != 1
+            or context["app"] != app or context["channel"] != release_channel):
+        raise ValueError("Managed iOS app context must match the app and release channel")
+    host = configured(context["host"], APPLE_HOST, "managed iOS app hostname")
+    if len(host) > 253 or any(len(label) > 63 for label in host.split(".")):
+        raise ValueError("Invalid managed iOS app hostname")
+    return host
+
+
 def load_profile(app, release_channel, platform):
     configured(app, SLUG, "app")
     filename = f"{release_channel}.json"
@@ -63,9 +81,13 @@ def load_profile(app, release_channel, platform):
     target = data.get(platform)
     if not isinstance(target, dict):
         raise ValueError(f"No {platform} target is configured for {app} {release_channel}")
+    if platform == "ios" and target.get("app_host_source") == "directus":
+        if "app_host" in target:
+            raise ValueError("Managed iOS profiles must use the hostname from Directus")
+        target = {**target, "app_host": managed_ios_host(app, release_channel)}
     capabilities = load_capabilities(app, release_channel)
     if capabilities:
-        # Only the reviewed profile supplies project paths, hosts, and package IDs.
+        # Capabilities never supply project paths, hosts, or package IDs.
         if platform in ("android", "windows"):
             host = target.get("app_host") or data.get("flutter", {}).get("app_host")
             if host:

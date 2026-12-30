@@ -45,24 +45,42 @@ jobs:
   release-tools:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    outputs:
+      ios_matrix: ${{ steps.profiles.outputs.ios_matrix }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
       - name: Run store tooling tests
         run: python3 -m unittest discover -s native/store -p 'test_*.py'
+      - name: Read configured iOS profiles
+        id: profiles
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          profiles = []
+          for path in sorted(Path("native/store/profiles").glob("*/*.json")):
+              profile = json.loads(path.read_text())
+              if "ios" in profile:
+                  profiles.append({"app": path.parent.name, "channel": path.stem})
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"ios_matrix={json.dumps(profiles)}\n")
+          PY
 
   ios:
     name: iOS archive (${{ matrix.app }}/${{ matrix.channel }})
+    needs: release-tools
+    if: needs.release-tools.outputs.ios_matrix != '[]'
     runs-on: macos-26
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        app: [www, research]
-        channel: [preview, production]
+        include: ${{ fromJSON(needs.release-tools.outputs.ios_matrix) }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
       - name: Test native sign-in URL validation
-        if: matrix.app == 'www' && matrix.channel == 'preview'
         run: |
           swiftc native/apple/ios/Sources/NativeNavigation.swift native/apple/ios/Tests/main.swift -o "$RUNNER_TEMP/ios-navigation-tests"
           "$RUNNER_TEMP/ios-navigation-tests"
@@ -70,5 +88,10 @@ jobs:
         env:
           APP: ${{ matrix.app }}
           CHANNEL: ${{ matrix.channel }}
-        run: python3 native/store/release.py ios "$APP" "$CHANNEL" build
+        run: |
+          export SUNCOAST_STORE_APP_CONTEXT="$(python3 -c 'import json, os; print(json.dumps({
+              "version": 1, "app": os.environ["APP"], "channel": os.environ["CHANNEL"],
+              "host": "ios-build.example.test",
+          }))')"
+          python3 native/store/release.py ios "$APP" "$CHANNEL" build
         id: archive

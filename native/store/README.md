@@ -217,12 +217,20 @@ regenerates and verifies the notes on the existing build without an upload.
 7. After deploying the shared shell, publish the Apple association in
    Directus and verify it on the profile's app hostname. The exact record
    format is in the [shell README](../../README.md#apple-associated-domains).
-8. Run **Apple App Store build and upload** from `prod` with platform
-   `ios`, the intended app and channel, and `mode=build`. Inspect the
-   unsigned archive. Then choose `mode=upload` to sign a new archive and
-   upload it to the matching App Store Connect record. The workflow uses
-   the configured version and a build number derived from the workflow run
-   and attempt.
+8. For an iOS profile with `"app_host_source": "directus"`, start the
+   build or upload from **Internal → Apps** for the intended channel.
+   Internal resolves the saved hostname and sends the workflow a snapshot
+   bound to the app and channel. Remove `app_host` from this profile.
+   To change a hostname, save the new app settings before starting the build.
+   The same snapshot sets the launch hostname and the Associated Domains
+   for that archive. The reviewed profile identifies the bundle and signing
+   target.
+
+   Inspect the unsigned archive before starting an upload. Profiles using the
+   previous workflow can run **Apple App Store build and upload** from `prod`
+   with platform `ios`, the app and channel, and `mode=build` or `mode=upload`.
+   The workflow uses the configured version and a build number derived from
+   the workflow run and attempt.
 9. Check that Apple processes the build, enable it for internal testers
    in TestFlight, and verify sign-in, navigation, and the app's mobile
    workflow on an actual device. Complete the required app metadata,

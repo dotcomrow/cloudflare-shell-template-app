@@ -6,7 +6,7 @@
     "scheme": "Suncoast",
     "bundle_id": "systems.suncoast.signal.preview",
     "display_name": "Suncoast Signal Preview",
-    "app_host": "signal-preview.suncoast.systems",
+    "app_host_source": "directus",
     "gateway_host": "login.suncoast.systems",
     "gateway_app_slug": "research-preview",
     "version": "1.0.0"

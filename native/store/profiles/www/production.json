@@ -6,7 +6,7 @@
     "scheme": "Suncoast",
     "bundle_id": "systems.suncoast.www",
     "display_name": "Suncoast Systems",
-    "app_host": "www.suncoast.systems",
+    "app_host_source": "directus",
     "gateway_host": "login.suncoast.systems",
     "gateway_app_slug": "www",
     "version": "1.0.0"

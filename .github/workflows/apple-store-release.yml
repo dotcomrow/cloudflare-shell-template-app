@@ -12,6 +12,10 @@ on:
         description: Saved app and environment capability snapshot from Internal Apps
         type: string
         required: false
+      app_context:
+        description: Saved app and channel hostname supplied by Internal Apps for managed iOS releases
+        type: string
+        required: false
       app:
         description: Managed app profile name
         required: true
@@ -34,6 +38,7 @@ on:
 
 env:
   SUNCOAST_STORE_CAPABILITIES: ${{ inputs.capabilities || '' }}
+  SUNCOAST_STORE_APP_CONTEXT: ${{ inputs.app_context || '' }}
 
 permissions:
   contents: read

@@ -6,6 +6,7 @@ import {
   resolveCmsLanguageFromAcceptLanguage,
 } from "./directus/cache-key";
 import { DEFAULT_COLLECTION, DEFAULT_RELEASE_CHANNEL } from "./directus/constants";
+import { isMissingCmsCacheTable } from "./directus/cache-store";
 import type { D1Database } from "./directus/types";
 
 export type CachedPageBindings = {
@@ -19,16 +20,39 @@ export type CachedPageBindings = {
   DIRECTUS_CACHE_KEY?: string;
 };
 
+const PUBLIC_CACHE_METADATA_TIMEOUT_MS = 750;
+
+async function readPublicCacheMetadata<T>(
+  lookup: () => Promise<T>,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lookup(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Public HTML cache metadata lookup timed out")),
+          PUBLIC_CACHE_METADATA_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function resolveCachedPageMetadata(
   pathname: string,
   acceptLanguage: string | null,
   env: CachedPageBindings,
-  { allowRoutePattern = true, requireMatchingSlug = false }: {
+  { allowRoutePattern = true, requireMatchingSlug = false, retryUnavailable = false }: {
     allowRoutePattern?: boolean;
     requireMatchingSlug?: boolean;
+    retryUnavailable?: boolean;
   } = {},
 ): Promise<Record<string, unknown> | undefined> {
-  if (!env.CACHE) return undefined;
+  const db = env.CACHE;
+  if (!db) return undefined;
 
   let decoded = pathname;
   try {
@@ -56,23 +80,31 @@ export async function resolveCachedPageMetadata(
       useSlugFilter,
     }, env.DIRECTUS_CACHE_KEY?.trim());
 
+    // Select only the fields required to check whether this route is public.
+    const lookup = () => db.prepare(`
+      SELECT json_extract(payload, '$.slug') AS slug,
+             json_extract(payload, '$.pageCacheEnabled') AS pageCacheEnabled,
+             json_extract(payload, '$.pageCacheBrowserMaxAgeSeconds') AS pageCacheBrowserMaxAgeSeconds,
+             json_extract(payload, '$.pageCacheCdnMaxAgeSeconds') AS pageCacheCdnMaxAgeSeconds,
+             json_extract(payload, '$.pageCacheStaleWhileRevalidateSeconds') AS pageCacheStaleWhileRevalidateSeconds,
+             json_extract(payload, '$.forceLoginForPageAccess') AS forceLoginForPageAccess,
+             json_extract(payload, '$.requiredRoleForPageAccess') AS requiredRoleForPageAccess,
+             json_extract(payload, '$.contentHash') AS contentHash
+        FROM cms_cache WHERE cache_key = ?1 LIMIT 1
+    `).bind(cacheKey).first<Record<string, unknown>>();
+    let row: Record<string, unknown> | null;
     try {
-      // Select only routing and response policy fields, not the rendered page.
-      const row = await env.CACHE.prepare(`
-        SELECT json_extract(payload, '$.slug') AS slug,
-               json_extract(payload, '$.pageCacheEnabled') AS pageCacheEnabled,
-               json_extract(payload, '$.pageCacheBrowserMaxAgeSeconds') AS pageCacheBrowserMaxAgeSeconds,
-               json_extract(payload, '$.pageCacheCdnMaxAgeSeconds') AS pageCacheCdnMaxAgeSeconds,
-               json_extract(payload, '$.pageCacheStaleWhileRevalidateSeconds') AS pageCacheStaleWhileRevalidateSeconds,
-               json_extract(payload, '$.forceLoginForPageAccess') AS forceLoginForPageAccess,
-               json_extract(payload, '$.requiredRoleForPageAccess') AS requiredRoleForPageAccess,
-               json_extract(payload, '$.contentHash') AS contentHash
-          FROM cms_cache WHERE cache_key = ?1 LIMIT 1
-      `).bind(cacheKey).first<Record<string, unknown>>();
-      if (row && (!requireMatchingSlug || normalizeCmsContentRoutePattern(row.slug) === candidate)) return row;
-    } catch {
-      return undefined;
+      row = await (retryUnavailable ? readPublicCacheMetadata(lookup) : lookup());
+    } catch (error) {
+      if (!retryUnavailable || isMissingCmsCacheTable(error)) return undefined;
+      try {
+        row = await readPublicCacheMetadata(lookup);
+      } catch {
+        console.warn("Public HTML cache metadata unavailable after retry", { channel });
+        return undefined;
+      }
     }
+    if (row && (!requireMatchingSlug || normalizeCmsContentRoutePattern(row.slug) === candidate)) return row;
   }
   return undefined;
 }

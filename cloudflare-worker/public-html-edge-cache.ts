@@ -90,11 +90,13 @@ export async function preparePublicHtmlCacheRequest(
   const metadataOptions = {
     allowRoutePattern: PUBLIC_UPDATE_ARTICLE_PATH.test(url.pathname),
     requireMatchingSlug: true,
+    retryUnavailable: true,
   };
   let page = await resolveCachedPageMetadata(url.pathname, language, env, metadataOptions);
   if (!page && seedMissingMetadata) {
     await seedMissingMetadata(language);
     page = await resolveCachedPageMetadata(url.pathname, language, env, metadataOptions);
+    if (!page) throw new Error("Public HTML cache metadata unavailable after seeding");
   }
   // Require an explicit public CMS page and cache opt-in before consulting the edge.
   // The page revision is part of the key so a CMS edit cannot reuse old HTML.
@@ -148,28 +150,34 @@ async function readPublicDocument(response: Response): Promise<string | undefine
 
 export async function readPublicDocumentWarmPaths(
   origin: string, fetchSitemap: (request: Request) => Promise<Response>,
-): Promise<string[]> {
-  const paths = new Set(PRIORITY_PUBLIC_DOCUMENTS);
+): Promise<{ paths: string[]; sitemapComplete: boolean }> {
+  const fallback = { paths: PRIORITY_PUBLIC_DOCUMENTS, sitemapComplete: false };
   const sitemapUrl = new URL("/sitemap.xml", origin);
   const response = await fetchSitemap(new Request(sitemapUrl, { headers: {
     accept: "application/xml", host: sitemapUrl.host, "x-forwarded-proto": "https",
   } })).catch(() => undefined);
   try {
-    if (!response?.ok || !response.headers.get("content-type")?.startsWith("application/xml")) {
-      return [...paths];
-    }
+    if (!response?.ok || !response.headers.get("content-type")?.startsWith("application/xml")) return fallback;
     const sitemap = await readPublicDocument(response);
-    if (!sitemap) return [...paths];
+    if (!sitemap) return fallback;
 
+    const paths = new Set<string>();
+    let sitemapComplete = true;
     // The shell generates this sitemap. Accept canonical, queryless CMS paths only.
     for (const match of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)) {
       const url = URL.parse(match[1]);
       if (url?.origin !== sitemapUrl.origin || url.username || url.password || url.search || url.hash
         || !CMS_DOCUMENT_PATH.test(url.pathname) || NON_CMS_PATH.test(url.pathname)) continue;
+      if (paths.has(url.pathname)) continue;
+      if (paths.size === MAX_SITEMAP_WARM_PATHS) {
+        sitemapComplete = false;
+        break;
+      }
       paths.add(url.pathname);
-      if (paths.size === MAX_SITEMAP_WARM_PATHS) break;
     }
-    return [...paths];
+    if (!paths.size) return fallback;
+    const priority = PRIORITY_PUBLIC_DOCUMENTS.filter(path => paths.delete(path));
+    return { paths: [...priority, ...paths], sitemapComplete };
   } finally {
     void response?.body?.cancel().catch(() => {});
   }

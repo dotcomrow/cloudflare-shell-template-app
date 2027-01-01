@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   APP_SHELL_CACHE_PAYLOAD_VERSION,
   purgeCacheEntriesByPrefix,
+  readCache,
   writeCache,
 } from "./cache-store";
 import type { AppShellContent, D1Database, D1PreparedStatement } from "./types";
@@ -73,4 +74,34 @@ test("cache prefix purges compare the literal prefix without LIKE patterns", asy
   assert.doesNotMatch(preparedSql, /LIKE|GLOB/);
   assert.deepEqual(lastBoundValues, [prefix]);
   assert.equal(purgedEntries, 2);
+});
+
+test("cache reads use one SELECT on an existing database and initialize an empty one", async () => {
+  for (const provisioned of [true, false]) {
+    const queries: string[] = [];
+    const row = { payload: "{}", fetched_at: 10, expires_at: 20 };
+    let tableExists = provisioned;
+    const db: D1Database = {
+      exec: async () => undefined,
+      prepare: (sql) => {
+        const statement: D1PreparedStatement = {
+          bind: () => statement,
+          first: async <T>() => {
+            queries.push("select");
+            if (!tableExists) throw new Error("D1_ERROR: no such table: cms_cache: SQLITE_ERROR");
+            return row as T;
+          },
+          run: async () => {
+            assert.match(sql, /CREATE TABLE IF NOT EXISTS cms_cache/);
+            queries.push("create");
+            tableExists = true;
+          },
+        };
+        return statement;
+      },
+    };
+
+    assert.deepEqual(await readCache(db, "cache-key"), row);
+    assert.deepEqual(queries, provisioned ? ["select"] : ["select", "create", "select"]);
+  }
 });

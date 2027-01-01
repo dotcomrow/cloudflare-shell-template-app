@@ -40,7 +40,9 @@ resource "terraform_data" "public_html_cache_warm" {
   }
 
   depends_on = [
+    cloudflare_workers_custom_domain.app_production,
     cloudflare_workers_custom_domain.app_preview,
+    cloudflare_workers_route.app_production,
     cloudflare_workers_route.app_preview,
   ]
 

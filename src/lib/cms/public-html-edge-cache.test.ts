@@ -91,6 +91,25 @@ test("the gateway canonicalizes public HTML and keys it by language and CMS revi
   assert.match(keys[0], /:external:preview:updates:en$/);
 });
 
+test("production uses its own opted-in hostname and CMS revision", async () => {
+  const { env, keys } = bindings();
+  const productionHost = "www.example.test";
+  const productionEnv = {
+    ...env,
+    APP_PUBLIC_HTML_EDGE_CACHE_HOST: productionHost,
+    DIRECTUS_CONTENT_RELEASE_CHANNEL: "prod",
+  };
+  const result = await preparePublicHtmlCacheRequest(
+    new Request(`https://${productionHost}/updates`), productionEnv,
+  );
+  assert.equal(result?.props.host, productionHost);
+  assert.match(keys[0], /:external:prod:updates:en$/);
+  assert.equal(await preparePublicHtmlCacheRequest(new Request(`https://${host}/updates`), productionEnv), undefined);
+  assert.equal(await preparePublicHtmlCacheRequest(new Request(`https://${productionHost}/updates`, {
+    headers: { Authorization: "Bearer browser-credential" },
+  }), productionEnv), undefined);
+});
+
 test("normal browser cookies and subscription ownership share the same anonymous document", async () => {
   const { env } = bindings();
   const url = `https://${host}/updates`;
@@ -166,7 +185,10 @@ test("private, non-document, and out-of-scope requests skip the cache lookup", a
   }
   assert.equal(await preparePublicHtmlCacheRequest(new Request("https://other.example/status"), env), undefined);
   assert.equal(await preparePublicHtmlCacheRequest(new Request(`https://${host}/status`), {
-    ...env, DIRECTUS_CONTENT_RELEASE_CHANNEL: "prod",
+    ...env, DIRECTUS_CONTENT_RELEASE_CHANNEL: "development",
+  }), undefined);
+  assert.equal(await preparePublicHtmlCacheRequest(new Request(`https://${host}/status`), {
+    ...env, DIRECTUS_CONTENT_SITE_KEY: "internal",
   }), undefined);
   assert.deepEqual(keys, []);
 });
@@ -275,7 +297,7 @@ test("the edge delivers personalized SSR props and hydration from the same cache
   assert.equal(shared.headers.get(SHARED_HTML_ENROLLMENT_HEADER), "present");
   assert.equal(shared.headers.get("Cloudflare-CDN-Cache-Control"), edgePolicy);
 
-  const calls: string[] = [];
+  const calls: { proof: string; releaseChannel: string }[] = [];
   const values = {
     ["a".repeat(48)]: { available: true, permission: "granted", email: "subscriber@example.test" },
     ["b".repeat(48)]: { available: true, permission: "granted", email: "</script><script>alert(1)</script>@example.test" },
@@ -285,13 +307,14 @@ test("the edge delivers personalized SSR props and hydration from the same cache
     const payload = JSON.parse(String(init?.body));
     assert.equal(payload.handlerKey, "outbound.notification_enrollment");
     const proof = payload.context.browserSubscriptionProof as string;
-    calls.push(proof);
+    calls.push({ proof, releaseChannel: payload.context.releaseChannel });
     return Response.json({ ok: true, value: values[proof] });
   } };
-  for (const [proof, value] of Object.entries(values)) {
+  const releaseChannels = ["preview", "prod"] as const;
+  for (const [index, [proof, value]] of Object.entries(values).entries()) {
     const output = await completePublicDocumentEnrollment(shared.clone(), new Request(url, {
       headers: { Cookie: `suncoast_browser_subscription_proof=${proof}` },
-    }), binding);
+    }), releaseChannels[index], binding);
     const text = await output.text();
     const expected = encodeURIComponent(JSON.stringify(value));
     assert.equal(text.split(expected).length - 1, 2);
@@ -302,11 +325,11 @@ test("the edge delivers personalized SSR props and hydration from the same cache
     }
     assert.equal(output.headers.get(SHARED_HTML_ENROLLMENT_HEADER), null);
   }
-  const anonymous = await completePublicDocumentEnrollment(shared.clone(), new Request(url), binding);
+  const anonymous = await completePublicDocumentEnrollment(shared.clone(), new Request(url), "prod", binding);
   const anonymousBody = await anonymous.text();
   assert.ok(!anonymousBody.includes(ENCODED_BROWSER_ENROLLMENT_SLOT));
   assert.ok(!anonymousBody.includes("subscriber"));
-  assert.deepEqual(calls, Object.keys(values));
+  assert.deepEqual(calls, Object.keys(values).map((proof, index) => ({ proof, releaseChannel: releaseChannels[index] })));
   assert.equal(await shared.text(), sharedBody);
 });
 

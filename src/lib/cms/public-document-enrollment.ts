@@ -2,7 +2,7 @@ import {
   BROWSER_SUBSCRIPTION_PROOF_COOKIE_NAME,
   browserSubscriptionProofHeaderValue,
 } from "../../app/graphql/browser-subscription-proof";
-import { invokeTemplateFunctionRuntime } from "./template-function-runtime";
+import { invokeTemplateFunctionRuntime, type TemplateFunctionRuntimeContext } from "./template-function-runtime";
 
 export const SHARED_HTML_RENDER_HEADER = "X-Suncoast-Shared-HTML-Render";
 export const SHARED_HTML_ENROLLMENT_HEADER = "X-Suncoast-Shared-HTML-Enrollment";
@@ -15,6 +15,7 @@ type RuntimeBinding = Parameters<typeof invokeTemplateFunctionRuntime>[0];
 export async function completePublicDocumentEnrollment(
   response: Response,
   request: Request,
+  releaseChannel: TemplateFunctionRuntimeContext["releaseChannel"],
   binding?: RuntimeBinding,
 ): Promise<Response> {
   if (!response.body || !response.headers.get("Content-Type")?.toLowerCase().startsWith("text/html")) return response;
@@ -51,7 +52,7 @@ export async function completePublicDocumentEnrollment(
       outputType: "json",
       context: {
         siteKey: "external",
-        releaseChannel: "preview",
+        releaseChannel,
         now: new Date().toISOString(),
         page: { path: url.pathname },
         browserSubscriptionProof: proof,

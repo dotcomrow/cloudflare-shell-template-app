@@ -91,7 +91,7 @@ const shellWorker = {
     const publicHtml = await fetchPublicHtml(request, env, ctx);
     if (publicHtml) {
       const complete = await completePublicDocumentEnrollment(
-        restorePublicHtmlFallback(publicHtml), request, env.SSR_FUNCTIONS,
+        restorePublicHtmlFallback(publicHtml), request, env.DIRECTUS_CONTENT_RELEASE_CHANNEL, env.SSR_FUNCTIONS,
       ).catch(() => undefined);
       if (complete) return complete;
     }

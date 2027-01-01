@@ -6,6 +6,7 @@ import { refreshPublicDiscovery, serveCachedPublicDiscovery } from "./public-dis
 import { completePublicDocumentEnrollment, SHARED_HTML_RENDER_HEADER } from "../src/lib/cms/public-document-enrollment.ts";
 import {
   guardPublicHtmlResponse,
+  hasRecentPublicHtmlRender,
   preparePublicHtmlCacheRequest,
   readPublicDocumentWarmPaths,
   restorePublicHtmlFallback,
@@ -31,20 +32,23 @@ export class PublicHtml extends WorkerEntrypoint {
   }
 }
 
-async function fetchPublicHtml(request, env, ctx, seedMissingMetadata) {
+async function fetchPublicHtml(request, env, ctx, { seedMissingMetadata, revalidate } = {}) {
   if (!ctx.exports?.PublicHtml) return;
   const document = await preparePublicHtmlCacheRequest(request, env, seedMissingMetadata);
   if (!document) return;
-  return ctx.exports.PublicHtml({ props: document.props }).fetch(document.request);
+  const cacheRequest = revalidate ? new Request(document.request, { cache: "no-cache" }) : document.request;
+  return ctx.exports.PublicHtml({ props: document.props }).fetch(cacheRequest);
 }
 
-const WARM_HTML_CACHE_STATUSES = new Set(["HIT", "UPDATING", "REVALIDATED", "STALE"]);
+const WARM_HTML_CACHE_STATUSES = new Set(["HIT", "UPDATING", "REVALIDATED"]);
 
 async function warmPublicHtml(host, env, ctx) {
   const origin = `https://${host}`;
   const { paths, sitemapComplete } = await readPublicDocumentWarmPaths(
     origin, request => openNextWorker.fetch(request, env, ctx),
   );
+  // A render already in progress just before the timer can satisfy the same refresh.
+  const minimumRenderTime = Date.now() - 60_000;
   const concurrency = 4;
   const totals = { warm: 0, skipped: 0, failed: 0 };
   const failedPaths = [];
@@ -53,24 +57,29 @@ async function warmPublicHtml(host, env, ctx) {
     const batch = paths.slice(start, start + concurrency);
     const results = await Promise.allSettled(batch.map(async (path) => {
       const request = new Request(new URL(path, origin));
-      let response = await fetchPublicHtml(request, env, ctx, async (language) => {
-        const version = new URL("/api/cache/version", origin);
-        version.searchParams.set("slug", path.slice(1));
-        version.searchParams.set("language", language);
-        const seeded = await openNextWorker.fetch(new Request(version, { headers: { host } }), env, ctx);
-        await seeded.arrayBuffer();
+      const response = await fetchPublicHtml(request, env, ctx, {
+        revalidate: true,
+        seedMissingMetadata: async (language) => {
+          const version = new URL("/api/cache/version", origin);
+          version.searchParams.set("slug", path.slice(1));
+          version.searchParams.set("language", language);
+          const seeded = await openNextWorker.fetch(new Request(version, { headers: { host } }), env, ctx);
+          await seeded.arrayBuffer();
+        },
       });
       if (!response) return "skipped";
-      for (let attempt = 0; attempt < 2 && response; attempt++) {
-        if (!response.ok) {
-          await response.body?.cancel();
-          return "failed";
-        }
-        // Drain the body before checking a cold entry again so it can be stored.
-        await response.arrayBuffer();
-        if (WARM_HTML_CACHE_STATUSES.has(response.headers.get("CF-Cache-Status"))) return "warm";
-        if (attempt === 0) response = await fetchPublicHtml(request, env, ctx);
+      if (!hasRecentPublicHtmlRender(response, minimumRenderTime)) {
+        await response.body?.cancel();
+        return "failed";
       }
+      await response.arrayBuffer();
+      const cached = await fetchPublicHtml(request, env, ctx);
+      if (cached && hasRecentPublicHtmlRender(cached, minimumRenderTime)
+        && WARM_HTML_CACHE_STATUSES.has(cached.headers.get("CF-Cache-Status"))) {
+        await cached.arrayBuffer();
+        return "warm";
+      }
+      await cached?.body?.cancel();
       return "failed";
     }));
     for (const [index, result] of results.entries()) {

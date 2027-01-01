@@ -39,6 +39,7 @@ const PRIORITY_PUBLIC_DOCUMENTS = ["/", "/changelog", "/roadmap", "/status", "/u
 const MAX_SITEMAP_WARM_PATHS = 1_000;
 const CACHE_HEADERS = ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"];
 const INCOMPLETE_RENDER_HEADER = "X-Suncoast-Incomplete-Public-Render";
+const SHARED_RENDER_TIME_HEADER = "X-Suncoast-Shared-Render-Time";
 const MAX_PUBLIC_DOCUMENT_BYTES = 1024 * 1024;
 const STALE_WHILE_REVALIDATE = /(^|,\s*)stale-while-revalidate=(\d+)(?=\s*(?:,|$))/i;
 const MAX_BACKGROUND_REVALIDATION_SECONDS = 604800;
@@ -186,7 +187,10 @@ export async function readPublicDocumentWarmPaths(
 function hasCompletePublicHtml(text: string, pathname: string, revision?: string): boolean {
   // Inspect visible content, not the duplicate data embedded for hydration.
   const main = text.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1];
-  if (!main || !text.includes("data-shell-build-version=") || text.includes('data-force-login-for-page-access="true"')) return false;
+  const root = text.match(/<div\b[^>]*\bid=["']cms-root["'][^>]*>/i)?.[0];
+  if (!main || !text.includes("data-shell-build-version=") ||
+      text.includes('data-force-login-for-page-access="true"') ||
+      root?.includes('data-cms-template-render-failed="true"')) return false;
   if (pathname === "/status") {
     return /Status generated:\s*\d{4}-\d{2}-\d{2}T/i.test(main) &&
       !/current status is temporarily unavailable/i.test(main);
@@ -196,7 +200,6 @@ function hasCompletePublicHtml(text: string, pathname: string, revision?: string
     const articleTitle = main.match(/<h1\b[^>]*\bupdate-article-header__title\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
     return Boolean(articleTitle?.replace(/<[^>]*>/g, "").trim());
   }
-  const root = text.match(/<div\b[^>]*\bid=["']cms-root["'][^>]*>/i)?.[0];
   const renderedRevision = root?.match(/\bdata-content-hash=["']([^"']+)["']/i)?.[1];
   if (!renderedRevision || renderedRevision !== revision || root?.includes('data-cache-state="miss"')) return false;
   // The feed error renders a CMS shell without releases. Keep serving the last
@@ -239,8 +242,15 @@ export async function guardPublicHtmlResponse(
   if (!html || !hasCompletePublicHtml(html, new URL(request.url).pathname, revision)) return preventCache(response, true);
   const updated = extendBackgroundRevalidation(response, edgeControl, minimumStaleWhileRevalidateSeconds);
   const annotatedHeaders = new Headers(updated.headers);
+  annotatedHeaders.set(SHARED_RENDER_TIME_HEADER, String(Date.now()));
   annotatedHeaders.set(SHARED_HTML_ENROLLMENT_HEADER, html.includes(ENCODED_BROWSER_ENROLLMENT_SLOT) ? "present" : "absent");
   return new Response(updated.body, { status: updated.status, statusText: updated.statusText, headers: annotatedHeaders });
+}
+
+export function hasRecentPublicHtmlRender(response: Response, minimumRenderTime: number): boolean {
+  const renderTime = Number(response.headers.get(SHARED_RENDER_TIME_HEADER));
+  return response.ok && response.headers.get("CF-Cache-Status") !== "STALE" &&
+    Number.isSafeInteger(renderTime) && renderTime > 0 && renderTime >= minimumRenderTime;
 }
 
 export function restorePublicHtmlFallback(response: Response): Response {

@@ -4025,20 +4025,22 @@ export async function renderRequestContextTemplates(
   page: Record<string, unknown>,
   authorization?: string,
   browserSubscriptionProof?: string,
-): Promise<string> {
+): Promise<{ html: string; failed: boolean }> {
   if (!html.includes("data-cms-request-template=")) {
-    return html;
+    return { html, failed: false };
   }
   const matches = [...html.matchAll(new RegExp(REQUEST_TEMPLATE_PLACEHOLDER_PATTERN.source, "g"))];
   if (matches.length === 0) {
-    return html;
+    return { html, failed: false };
   }
+  let failed = false;
   const memo = new Map<string, Promise<unknown>>();
   const replacements = await Promise.all(matches.map(async (match) => {
     const encoded = match[1] ?? "";
     try {
       const payload = JSON.parse(decodeURIComponent(encoded)) as unknown;
       if (!isRecord(payload) || typeof payload.templateHtml !== "string") {
+        failed = true;
         return "";
       }
       const content = isRecord(payload.content) ? payload.content : {};
@@ -4079,7 +4081,10 @@ export async function renderRequestContextTemplates(
             });
           },
           logInfo: ({ event, ...details }) => logInfo(event, details),
-          logError: ({ event, ...details }) => logError(event, new Error(details.code ?? "failed"), details),
+          logError: ({ event, ...details }) => {
+            failed = true;
+            logError(event, new Error(details.code ?? "failed"), details);
+          },
         },
         memo,
       );
@@ -4094,6 +4099,7 @@ export async function renderRequestContextTemplates(
         current: content,
       });
     } catch (error) {
+      failed = true;
       logError("request_context_template_render_failed", error);
       return "";
     }
@@ -4105,7 +4111,7 @@ export async function renderRequestContextTemplates(
     rendered += html.slice(cursor, matchIndex) + replacements[index];
     cursor = matchIndex + match[0].length;
   });
-  return rendered + html.slice(cursor);
+  return { html: rendered + html.slice(cursor), failed };
 }
 
 export async function renderRequestContextModuleState(

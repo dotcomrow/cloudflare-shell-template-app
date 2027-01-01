@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   guardPublicHtmlResponse,
+  hasRecentPublicHtmlRender,
   preparePublicHtmlCacheRequest,
   readPublicDocumentWarmPaths,
   restorePublicHtmlFallback,
@@ -421,4 +422,31 @@ test("an incomplete refresh is an edge error while the cold browser sees the she
   assert.equal(browserResponse.headers.get("Cache-Control"), "no-store");
   assert.equal(browserResponse.headers.has("X-Suncoast-Incomplete-Public-Render"), false);
   assert.match(await browserResponse.text(), /temporarily unavailable/);
+});
+
+test("a recent successful render counts for scheduled warming, but stale or unstamped HTML does not", async () => {
+  const request = new Request(`https://${host}/status`);
+  const body = "<p>Status generated: 2026-12-26T12:00:00Z</p>";
+  const unstamped = html(body);
+  assert.equal(hasRecentPublicHtmlRender(unstamped, 0), false);
+  const renderStarted = Date.now();
+  const guarded = await guardPublicHtmlResponse(unstamped, request);
+  assert.equal(hasRecentPublicHtmlRender(guarded, renderStarted), true);
+  assert.equal(hasRecentPublicHtmlRender(guarded, Date.now() + 60_000), false);
+  const stale = new Response(guarded.body, { headers: guarded.headers });
+  stale.headers.set("CF-Cache-Status", "STALE");
+  assert.equal(hasRecentPublicHtmlRender(stale, renderStarted), false);
+  await stale.body?.cancel();
+});
+
+test("a failed request-time template cannot replace the last complete public document", async () => {
+  const request = new Request(`https://${host}/products`);
+  const body = '<div id="cms-root" data-cms-template-render-failed="true" data-content-hash="v1-fixture"><h1>Products</h1></div>';
+  const guarded = await guardPublicHtmlResponse(html(body), request, "v1-fixture");
+  assert.equal(guarded.status, 503);
+  assert.equal(guarded.headers.get("Cloudflare-CDN-Cache-Control"), "no-store");
+  assert.equal(hasRecentPublicHtmlRender(guarded, 0), false);
+  const browser = restorePublicHtmlFallback(guarded);
+  assert.equal(browser.status, 200);
+  assert.match(await browser.text(), /Products/);
 });

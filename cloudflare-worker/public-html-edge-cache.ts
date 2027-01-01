@@ -70,7 +70,7 @@ export async function preparePublicHtmlCacheRequest(
 ) {
   const url = new URL(request.url);
   if (
-    env.DIRECTUS_CONTENT_RELEASE_CHANNEL !== "preview" ||
+    (env.DIRECTUS_CONTENT_RELEASE_CHANNEL !== "preview" && env.DIRECTUS_CONTENT_RELEASE_CHANNEL !== "prod") ||
     env.DIRECTUS_CONTENT_SITE_KEY !== "external" ||
     !env.APP_PUBLIC_HTML_EDGE_CACHE_HOST ||
     url.hostname !== env.APP_PUBLIC_HTML_EDGE_CACHE_HOST ||

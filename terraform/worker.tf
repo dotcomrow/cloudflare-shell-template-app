@@ -11,10 +11,9 @@ locals {
   cache_refresh_aud                       = trimspace(local.cache_refresh_auth_audience_effective)
   requested_public_html_cache_host        = lower(trimspace(var.app_public_html_edge_cache_preview_hostname))
   public_html_cache_host = (
-    local.is_preview_deployment &&
     local.directus_content_site_key_effective == "external" &&
     lower(local.preview_hostname) == local.requested_public_html_cache_host
-  ) ? local.requested_public_html_cache_host : ""
+  ) ? lower(local.is_preview_deployment ? local.preview_hostname : local.app_hostname) : ""
   public_html_cache_options = local.public_html_cache_host == "" ? null : {
     enabled             = false
     cross_version_cache = false

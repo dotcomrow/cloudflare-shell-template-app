@@ -720,7 +720,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `app_google_ads_client_id` (optional ads client id)
 - `app_html_cache_control` (optional browser HTML policy; default `public, max-age=0, must-revalidate`)
 - `app_html_cdn_cache_control` (optional shared CDN HTML policy; default `public, max-age=60, stale-while-revalidate=604800, stale-if-error=604800`)
-- `app_public_html_edge_cache_preview_hostname` (exact external preview hostname eligible for the shared HTML cache; defaults to `www-preview.suncoast.systems`; set an empty string to disable it)
+- `app_public_html_edge_cache_preview_hostname` (external app opt-in matched against its configured preview hostname; both channels warm their own configured hostname; set an empty string to disable it)
 - `app_static_cache_control` (optional override for static asset cache header)
 - `app_service_worker_cache_control` (optional override for generated service worker cache header)
 - `app_content_version_check_enabled` (optional, default `true`)

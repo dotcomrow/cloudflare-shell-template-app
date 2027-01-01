@@ -1304,14 +1304,14 @@ variable "app_html_cdn_cache_control" {
 }
 
 variable "app_public_html_edge_cache_preview_hostname" {
-  description = "Exact external preview hostname eligible for the cached public HTML Worker entrypoint. An empty value disables it."
+  description = "Exact preview hostname that opts an external app into public HTML caching on its configured preview and production hosts. An empty value disables it."
   type        = string
   default     = "www-preview.suncoast.systems"
   nullable    = false
 }
 
 variable "app_public_html_edge_min_stale_while_revalidate_seconds" {
-  description = "Minimum background revalidation window for eligible preview HTML with stale-while-revalidate enabled. Zero preserves the CMS window."
+  description = "Minimum background revalidation window for eligible public HTML with stale-while-revalidate enabled. Zero preserves the CMS window."
   type        = number
   default     = 604800
   nullable    = false

@@ -39,7 +39,7 @@ const PRIORITY_PUBLIC_DOCUMENTS = ["/", "/changelog", "/roadmap", "/status", "/u
 const MAX_SITEMAP_WARM_PATHS = 1_000;
 const CACHE_HEADERS = ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"];
 const INCOMPLETE_RENDER_HEADER = "X-Suncoast-Incomplete-Public-Render";
-const SHARED_RENDER_TIME_HEADER = "X-Suncoast-Shared-Render-Time";
+export const SHARED_RENDER_TIME_HEADER = "X-Suncoast-Shared-Render-Time";
 const MAX_PUBLIC_DOCUMENT_BYTES = 1024 * 1024;
 const STALE_WHILE_REVALIDATE = /(^|,\s*)stale-while-revalidate=(\d+)(?=\s*(?:,|$))/i;
 const MAX_BACKGROUND_REVALIDATION_SECONDS = 604800;
@@ -117,6 +117,8 @@ export async function preparePublicHtmlCacheRequest(
 function preventCache(response: Response, incomplete = false): Response {
   const headers = new Headers(response.headers);
   for (const name of CACHE_HEADERS) headers.set(name, "no-store");
+  headers.delete(SHARED_RENDER_TIME_HEADER);
+  headers.delete(SHARED_HTML_ENROLLMENT_HEADER);
   headers.delete(INCOMPLETE_RENDER_HEADER);
   if (incomplete) headers.set(INCOMPLETE_RENDER_HEADER, "1");
   return new Response(response.body, {
@@ -224,6 +226,7 @@ export async function guardPublicHtmlResponse(
   request: Request,
   revision?: string,
   minimumStaleWhileRevalidateSeconds = 0,
+  renderStartedAt = Date.now(),
 ): Promise<Response> {
   const headers = response.headers;
   const edgeControl = headers.get("Cloudflare-CDN-Cache-Control") ?? headers.get("CDN-Cache-Control") ?? "";
@@ -242,7 +245,7 @@ export async function guardPublicHtmlResponse(
   if (!html || !hasCompletePublicHtml(html, new URL(request.url).pathname, revision)) return preventCache(response, true);
   const updated = extendBackgroundRevalidation(response, edgeControl, minimumStaleWhileRevalidateSeconds);
   const annotatedHeaders = new Headers(updated.headers);
-  annotatedHeaders.set(SHARED_RENDER_TIME_HEADER, String(Date.now()));
+  annotatedHeaders.set(SHARED_RENDER_TIME_HEADER, String(renderStartedAt));
   annotatedHeaders.set(SHARED_HTML_ENROLLMENT_HEADER, html.includes(ENCODED_BROWSER_ENROLLMENT_SLOT) ? "present" : "absent");
   return new Response(updated.body, { status: updated.status, statusText: updated.statusText, headers: annotatedHeaders });
 }

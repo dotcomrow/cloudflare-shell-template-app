@@ -9,6 +9,11 @@ import {
 } from "../../../cloudflare-worker/public-html-edge-cache";
 import type { D1Database } from "./directus/types";
 import {
+  preparePublicHtmlSnapshots,
+  readPublicHtmlSnapshot,
+  writePublicHtmlSnapshot,
+} from "../../../cloudflare-worker/public-html-snapshot";
+import {
   completePublicDocumentEnrollment,
   ENCODED_BROWSER_ENROLLMENT_SLOT,
   SHARED_HTML_ENROLLMENT_HEADER,
@@ -449,4 +454,59 @@ test("a failed request-time template cannot replace the last complete public doc
   const browser = restorePublicHtmlFallback(guarded);
   assert.equal(browser.status, 200);
   assert.match(await browser.text(), /Products/);
+});
+
+test("a scheduled public snapshot is shared across requests while preserving CSP and the private enrollment slot", async () => {
+  const rows = new Map<string, { body: string; headers: string; renderedAt: number }>();
+  const db = {
+    prepare(query: string) {
+      const statement = (values: unknown[] = []) => ({
+        bind: (...bound: unknown[]) => statement(bound),
+        async first() {
+          const [key, minimum] = values as [string, number];
+          const row = rows.get(key);
+          return row && row.renderedAt >= minimum ? row : null;
+        },
+        async run() {
+          if (query.includes("INSERT INTO")) {
+            const [key, body, headers, renderedAt] = values as [string, string, string, number];
+            if (!rows.has(key) || rows.get(key)!.renderedAt < renderedAt) {
+              rows.set(key, { body, headers, renderedAt });
+            }
+          }
+        },
+      });
+      return statement();
+    },
+  } as unknown as D1Database;
+  const env = { CACHE: db, APP_BUILD_VERSION: "deployed-build" };
+  const request = new Request(`https://${host}/updates`);
+  const scope = { host, language: "en", revision: "v1-fixture" };
+  const now = Date.now();
+  const csp = "script-src 'nonce-fixture'; require-trusted-types-for 'script'";
+  const markup = `<a href="/updates/published">Published update</a><div>${ENCODED_BROWSER_ENROLLMENT_SLOT}</div>`;
+  await preparePublicHtmlSnapshots(db);
+  const origin = await guardPublicHtmlResponse(html(markup, {
+    headers: { "Content-Security-Policy": csp, "Content-Length": "20" },
+  }), request, scope.revision);
+  assert.equal(await writePublicHtmlSnapshot(env, request, scope, origin, now), true);
+
+  const shared = await readPublicHtmlSnapshot(env, request, scope, now);
+  assert(shared);
+  assert.equal(shared.headers.get("Content-Security-Policy"), csp);
+  assert.equal(shared.headers.get("Content-Length"), null);
+  assert.match(await shared.clone().text(), new RegExp(ENCODED_BROWSER_ENROLLMENT_SLOT));
+  const anonymous = await completePublicDocumentEnrollment(shared, request, "preview");
+  assert.equal(anonymous.headers.get("Cache-Control"), "no-store");
+  assert.ok(!(await anonymous.text()).includes(ENCODED_BROWSER_ENROLLMENT_SLOT));
+
+  const incomplete = await guardPublicHtmlResponse(html("<h1>Updates</h1>"), request, scope.revision);
+  assert.equal(await writePublicHtmlSnapshot(env, request, scope, incomplete, now), false);
+  assert.equal(await writePublicHtmlSnapshot(env, request, scope, anonymous, now), false);
+  assert.equal(await readPublicHtmlSnapshot(env, request, { ...scope, revision: "next" }, now), undefined);
+  assert.equal(await readPublicHtmlSnapshot(env, request, { ...scope, language: "de" }, now), undefined);
+  assert.equal(await readPublicHtmlSnapshot({ ...env, APP_BUILD_VERSION: "next" }, request, scope, now), undefined);
+  assert.equal(await readPublicHtmlSnapshot(env, new Request(request.url + "?category=product"), scope, now), undefined);
+  assert.equal(await readPublicHtmlSnapshot(env, request, scope, Date.now() + 1000), undefined);
+  assert.equal(rows.size, 1);
 });

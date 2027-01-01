@@ -18,7 +18,7 @@ SITEMAP_NAMESPACE = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 DOCUMENT_PATH = re.compile(r"/(?:[a-z0-9][a-z0-9_-]{0,127}(?:/[a-z0-9][a-z0-9_-]{0,127})*)?")
 RESERVED_PREFIXES = {"api", "auth", "flutter", "graphql", "llms.txt", "mcp"}
 PRIORITY_PATHS = ("/", "/changelog", "/roadmap", "/status", "/updates")
-WARM_EDGE_RESULTS = {"HIT", "UPDATING", "REVALIDATED", "STALE"}
+WARM_CACHE_RESULTS = {"HIT", "UPDATING", "REVALIDATED", "STALE", "SNAPSHOT"}
 COLD_EDGE_RESULTS = {"MISS", "EXPIRED"}
 MAX_URLS = 1_000
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -124,7 +124,9 @@ def prime_page(origin, path, build_marker, deadline):
         if build_marker not in body:
             continue
         outcome = headers.get("CF-Cache-Status", "").upper()
-        if outcome in WARM_EDGE_RESULTS:
+        if headers.get("X-Suncoast-Public-HTML-Cache") == "snapshot":
+            outcome = "SNAPSHOT"
+        if outcome in WARM_CACHE_RESULTS:
             if time.monotonic() - started <= MAX_WARM_RESPONSE_SECONDS:
                 return outcome.lower()
             # A cache label alone does not prove that HTML was served quickly.
@@ -193,7 +195,7 @@ def main():
     return int(
         len(paths) > len(selected)
         or bool(failed)
-        or not any(counts[result.lower()] for result in WARM_EDGE_RESULTS)
+        or not any(counts[result.lower()] for result in WARM_CACHE_RESULTS)
     )
 
 

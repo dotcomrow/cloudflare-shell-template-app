@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { ensureSuncoastAuth } from "@lib/auth/runtime";
 import type { AuthRuntimeConfig } from "@lib/auth/types";
 import { hasInteractiveLogoutMarker } from "@lib/auth/logoutIntent";
@@ -106,10 +106,6 @@ export default function AuthRuntimeInitializer({
   allowSsoBootstrap?: boolean;
   config: AuthRuntimeConfig;
 }) {
-  const interactiveLogoutAtMountRef = useRef(
-    typeof window !== "undefined" && hasInteractiveLogoutMarker(window.location.href),
-  );
-
   useEffect(() => {
     const auth = ensureSuncoastAuth(config);
     log.info("initializer_started", {
@@ -244,7 +240,7 @@ export default function AuthRuntimeInitializer({
       if (!active || !config.enabled || !allowSsoBootstrap) {
         return;
       }
-      if (interactiveLogoutAtMountRef.current) {
+      if (hasInteractiveLogoutMarker()) {
         log.info("sso_bootstrap_suppressed_after_interactive_logout");
         return;
       }
@@ -275,7 +271,7 @@ export default function AuthRuntimeInitializer({
     };
 
     const maybeHandleInlineAuthCallback = () => {
-      if (!active || callbackInFlight || callbackHandled) {
+      if (!active || callbackInFlight || callbackHandled || hasInteractiveLogoutMarker()) {
         return;
       }
       if (!hasInlineAuthCallbackParams(config)) {

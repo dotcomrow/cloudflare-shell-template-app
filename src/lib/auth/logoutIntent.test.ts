@@ -1,76 +1,44 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  consumeInteractiveLogoutMarker,
+  clearInteractiveLogoutMarker,
   hasInteractiveLogoutMarker,
   markInteractiveLogout,
-  resolvePostLogoutReturnUrl,
 } from "./logoutIntent";
-import type { AuthRuntimeConfig } from "./types";
 
-function installBrowserState(origin = "https://research.suncoast.systems") {
+function installBrowserState() {
   const values = new Map<string, string>();
-  const sessionStorage = {
-    getItem(key: string) {
-      return values.get(key) ?? null;
-    },
-    removeItem(key: string) {
-      values.delete(key);
-    },
-    setItem(key: string, value: string) {
-      values.set(key, value);
-    },
-  };
-
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: {
-      location: { origin },
-      sessionStorage,
+      sessionStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        removeItem: (key: string) => values.delete(key),
+        setItem: (key: string, value: string) => values.set(key, value),
+      },
     },
   });
-
   return values;
 }
 
-const config: AuthRuntimeConfig = {
-  enabled: true,
-  clientId: "auth-gateway-public",
-  scope: "openid profile email",
-};
-
-test("interactive logout marker matches the post-logout route without query-string coupling", () => {
+test("the access gate and SSO initializer can both read the signed-out intent across mounts", () => {
   installBrowserState();
 
-  markInteractiveLogout("https://research.suncoast.systems/research?from=profile#account");
+  assert.equal(hasInteractiveLogoutMarker(), false);
+  markInteractiveLogout();
 
-  assert.equal(
-    hasInteractiveLogoutMarker("https://research.suncoast.systems/research?returned=1"),
-    true,
-  );
-  assert.equal(hasInteractiveLogoutMarker("https://research.suncoast.systems/other"), false);
+  assert.equal(hasInteractiveLogoutMarker(), true);
+  assert.equal(hasInteractiveLogoutMarker(), true);
+
+  clearInteractiveLogoutMarker();
+  assert.equal(hasInteractiveLogoutMarker(), false);
 });
 
-test("interactive logout marker is consumed once by the protected-page gate", () => {
+test("a tab signed out before the shell update still requires explicit sign-in", () => {
   const values = installBrowserState();
-  const returnUrl = "https://research.suncoast.systems/";
+  values.set("suncoast.force_login.access_denied_terminal", JSON.stringify({ url: "https://app.example.test/" }));
 
-  markInteractiveLogout(returnUrl);
-
-  assert.equal(consumeInteractiveLogoutMarker(returnUrl), true);
-  assert.equal(hasInteractiveLogoutMarker(returnUrl), false);
+  assert.equal(hasInteractiveLogoutMarker(), true);
+  clearInteractiveLogoutMarker();
   assert.equal(values.size, 0);
-});
-
-test("post-logout return resolution mirrors the auth runtime default and configured target", () => {
-  installBrowserState();
-
-  assert.equal(resolvePostLogoutReturnUrl(config), "https://research.suncoast.systems/");
-  assert.equal(
-    resolvePostLogoutReturnUrl({
-      ...config,
-      postLogoutRedirectUri: "/signed-out",
-    }),
-    "https://research.suncoast.systems/signed-out",
-  );
 });

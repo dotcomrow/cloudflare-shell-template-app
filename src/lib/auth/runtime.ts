@@ -19,6 +19,7 @@ import {
   summarizeUrlForLog,
 } from "@lib/cms/logging";
 import { createKeyedRequestCoalescer } from "./request-coalescer";
+import { clearInteractiveLogoutMarker } from "./logoutIntent";
 
 const STORAGE_KEY_ACCESS_TOKEN = "suncoast.auth.access_token";
 const STORAGE_KEY_REFRESH_TOKEN = "suncoast.auth.refresh_token";
@@ -2085,6 +2086,8 @@ async function beginLogin(options?: AuthLoginOptions): Promise<void> {
   if (!config.enabled) {
     throw new Error("Auth is disabled for this shell.");
   }
+
+  clearInteractiveLogoutMarker();
 
   const returnTo = asNonEmptyString(options?.returnTo) || window.location.href;
   const redirectUri = getRedirectUri(config);

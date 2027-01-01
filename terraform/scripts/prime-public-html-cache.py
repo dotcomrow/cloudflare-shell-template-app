@@ -23,6 +23,7 @@ COLD_EDGE_RESULTS = {"MISS", "EXPIRED"}
 MAX_URLS = 1_000
 MAX_BODY_BYTES = 2 * 1024 * 1024
 PAGE_REQUEST_TIMEOUT_SECONDS = 30
+MAX_WARM_RESPONSE_SECONDS = 3
 REQUEST_ERRORS = (OSError, http.client.HTTPException)
 
 
@@ -109,6 +110,7 @@ def prime_page(origin, path, build_marker, deadline):
     for attempt in range(3):
         if time.monotonic() >= deadline:
             return "timed_out"
+        started = time.monotonic()
         try:
             headers, body = get(origin + path, "text/html", deadline, PAGE_REQUEST_TIMEOUT_SECONDS)
         except urllib.error.HTTPError as error:
@@ -123,7 +125,10 @@ def prime_page(origin, path, build_marker, deadline):
             continue
         outcome = headers.get("CF-Cache-Status", "").upper()
         if outcome in WARM_EDGE_RESULTS:
-            return outcome.lower()
+            if time.monotonic() - started <= MAX_WARM_RESPONSE_SECONDS:
+                return outcome.lower()
+            # A cache label alone does not prove that HTML was served quickly.
+            continue
         edge_policy = headers.get("CDN-Cache-Control", "").lower()
         needs_retry = outcome in COLD_EDGE_RESULTS or edge_policy.startswith("public,") or path in {"/status", "/updates"}
         if not needs_retry:
@@ -182,9 +187,14 @@ def main():
     counts = Counter(results)
     failed = [path for path, result in zip(selected, results) if result in {"failed", "timed_out"}]
     print(json.dumps({
-        "sitemap_urls": len(paths), "over_limit": len(paths) - len(selected), "failed_paths": failed[:10], **counts,
+        "sitemap_urls": len(paths), "over_limit": len(paths) - len(selected), "failed_paths": failed[:10],
+        "skipped_paths": [path for path, result in zip(selected, results) if result == "skipped"][:10], **counts,
     }, sort_keys=True))
-    return int(bool(failed) or not any(counts[result.lower()] for result in WARM_EDGE_RESULTS))
+    return int(
+        len(paths) > len(selected)
+        or bool(failed)
+        or not any(counts[result.lower()] for result in WARM_EDGE_RESULTS)
+    )
 
 
 if __name__ == "__main__":

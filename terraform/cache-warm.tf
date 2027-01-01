@@ -49,7 +49,6 @@ resource "terraform_data" "public_html_cache_warm" {
   provisioner "local-exec" {
     working_dir = path.module
     command     = "python3 scripts/prime-public-html-cache.py"
-    on_failure  = continue
 
     environment = {
       PUBLIC_CACHE_HOST = local.public_html_cache_host

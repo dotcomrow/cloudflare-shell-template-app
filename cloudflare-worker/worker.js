@@ -38,25 +38,53 @@ async function fetchPublicHtml(request, env, ctx, seedMissingMetadata) {
   return ctx.exports.PublicHtml({ props: document.props }).fetch(document.request);
 }
 
+const WARM_HTML_CACHE_STATUSES = new Set(["HIT", "UPDATING", "REVALIDATED", "STALE"]);
+
 async function warmPublicHtml(host, env, ctx) {
   const origin = `https://${host}`;
-  const paths = await readPublicDocumentWarmPaths(origin, request => openNextWorker.fetch(request, env, ctx));
+  const { paths, sitemapComplete } = await readPublicDocumentWarmPaths(
+    origin, request => openNextWorker.fetch(request, env, ctx),
+  );
   const concurrency = 4;
+  const totals = { warm: 0, skipped: 0, failed: 0 };
+  const failedPaths = [];
+
   for (let start = 0; start < paths.length; start += concurrency) {
-    await Promise.allSettled(paths.slice(start, start + concurrency).map(async (path) => {
+    const batch = paths.slice(start, start + concurrency);
+    const results = await Promise.allSettled(batch.map(async (path) => {
       const request = new Request(new URL(path, origin));
-      const response = await fetchPublicHtml(request, env, ctx, async (language) => {
+      let response = await fetchPublicHtml(request, env, ctx, async (language) => {
         const version = new URL("/api/cache/version", origin);
         version.searchParams.set("slug", path.slice(1));
         version.searchParams.set("language", language);
         const seeded = await openNextWorker.fetch(new Request(version, { headers: { host } }), env, ctx);
-        // Let the version request finish seeding before checking eligibility.
         await seeded.arrayBuffer();
       });
-      // Drain the cacheable response so a cold entry can finish storing.
-      if (response?.ok) await response.arrayBuffer();
-      else await response?.body?.cancel();
+      if (!response) return "skipped";
+      for (let attempt = 0; attempt < 2 && response; attempt++) {
+        if (!response.ok) {
+          await response.body?.cancel();
+          return "failed";
+        }
+        // Drain the body before checking a cold entry again so it can be stored.
+        await response.arrayBuffer();
+        if (WARM_HTML_CACHE_STATUSES.has(response.headers.get("CF-Cache-Status"))) return "warm";
+        if (attempt === 0) response = await fetchPublicHtml(request, env, ctx);
+      }
+      return "failed";
     }));
+    for (const [index, result] of results.entries()) {
+      const outcome = result.status === "fulfilled" ? result.value : "failed";
+      totals[outcome]++;
+      if (outcome === "failed") failedPaths.push(batch[index]);
+    }
+  }
+
+  console.info("Public HTML cache warming", {
+    host, pages: paths.length, sitemapComplete, ...totals, failedPaths: failedPaths.slice(0, 10),
+  });
+  if (!sitemapComplete || totals.failed || !totals.warm) {
+    throw new Error("Public HTML cache warming did not verify eligible pages");
   }
 }
 

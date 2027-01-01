@@ -20,10 +20,27 @@ async function ensureCacheTable(db: D1Database): Promise<void> {
     .run();
 }
 
-export async function readCache(db: D1Database, cacheKey: string): Promise<CacheRow | null> {
-  await ensureCacheTable(db);
+export function isMissingCmsCacheTable(error: unknown): boolean {
+  const missingTable = /\bno such table:\s*(?:main\.)?cms_cache\b/i;
+  return error instanceof Error && (
+    missingTable.test(error.message) ||
+    (error.cause instanceof Error && missingTable.test(error.cause.message))
+  );
+}
 
-  return db
+async function withCmsCacheTable<T>(db: D1Database, operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!isMissingCmsCacheTable(error)) throw error;
+    // Initialize a newly provisioned database without sending DDL for every hit.
+    await ensureCacheTable(db);
+    return operation();
+  }
+}
+
+export async function readCache(db: D1Database, cacheKey: string): Promise<CacheRow | null> {
+  return withCmsCacheTable(db, () => db
     .prepare(`
       SELECT payload, fetched_at, expires_at
       FROM cms_cache
@@ -31,7 +48,7 @@ export async function readCache(db: D1Database, cacheKey: string): Promise<Cache
       LIMIT 1
     `)
     .bind(cacheKey)
-    .first<CacheRow>();
+    .first<CacheRow>());
 }
 
 export async function writeCache(
@@ -39,8 +56,6 @@ export async function writeCache(
   cacheKey: string,
   content: AppShellContent,
 ): Promise<{ fetchedAt: string; expiresAt: string }> {
-  await ensureCacheTable(db);
-
   const now = Math.floor(Date.now() / 1000);
   const expiresAtEpoch = PERSISTENT_CACHE_EXPIRES_AT_EPOCH;
   const payload = JSON.stringify({
@@ -100,7 +115,7 @@ export async function writeCache(
     fetchedAt: content.fetchedAt,
   });
 
-  await db
+  await withCmsCacheTable(db, () => db
     .prepare(`
       INSERT INTO cms_cache (cache_key, payload, fetched_at, expires_at)
       VALUES (?1, ?2, ?3, ?4)
@@ -110,7 +125,7 @@ export async function writeCache(
         expires_at = excluded.expires_at
     `)
     .bind(cacheKey, payload, now, expiresAtEpoch)
-    .run();
+    .run());
 
   return {
     fetchedAt: new Date(now * 1000).toISOString(),
@@ -137,8 +152,7 @@ function extractAffectedRows(result: unknown): number | undefined {
 }
 
 export async function purgeCacheTable(db: D1Database): Promise<number | undefined> {
-  await ensureCacheTable(db);
-  const result = await db.prepare("DELETE FROM cms_cache").run();
+  const result = await withCmsCacheTable(db, () => db.prepare("DELETE FROM cms_cache").run());
   return extractAffectedRows(result);
 }
 
@@ -146,11 +160,10 @@ export async function purgeCacheEntry(
   db: D1Database,
   cacheKey: string,
 ): Promise<number | undefined> {
-  await ensureCacheTable(db);
-  const result = await db
+  const result = await withCmsCacheTable(db, () => db
     .prepare("DELETE FROM cms_cache WHERE cache_key = ?1")
     .bind(cacheKey)
-    .run();
+    .run());
   return extractAffectedRows(result);
 }
 
@@ -158,10 +171,9 @@ export async function purgeCacheEntriesByPrefix(
   db: D1Database,
   cacheKeyPrefix: string,
 ): Promise<number | undefined> {
-  await ensureCacheTable(db);
-  const result = await db
+  const result = await withCmsCacheTable(db, () => db
     .prepare("DELETE FROM cms_cache WHERE substr(cache_key, 1, length(?1)) = ?1")
     .bind(cacheKeyPrefix)
-    .run();
+    .run());
   return extractAffectedRows(result);
 }

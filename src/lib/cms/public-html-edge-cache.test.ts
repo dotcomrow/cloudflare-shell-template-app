@@ -22,7 +22,7 @@ const publicMetadata = {
   contentHash: "v1-fixture",
 };
 
-function bindings(row: Record<string, unknown> | null = publicMetadata) {
+function bindings(row: Record<string, unknown> | null = publicMetadata, failuresRemaining = 0) {
   const keys: string[] = [];
   let cachedRow = row;
   const db = {
@@ -33,6 +33,10 @@ function bindings(row: Record<string, unknown> | null = publicMetadata) {
           return this;
         },
         async first() {
+          if (failuresRemaining > 0) {
+            failuresRemaining--;
+            throw new Error("D1 unavailable");
+          }
           return cachedRow;
         },
       };
@@ -56,6 +60,7 @@ test("scheduled warming includes canonical sitemap pages and update articles", a
   const origin = `https://${host}`;
   const values = [
     `${origin}/about`,
+    `${origin}/updates`,
     `${origin}/updates/fixture-update`,
     `${origin}/about`,
     `${origin}/updates?category=product`,
@@ -72,12 +77,18 @@ test("scheduled warming includes canonical sitemap pages and update articles", a
     const entries = values.map((value) => `<url><loc>${value}</loc></url>`).join("");
     return new Response(`<urlset>${entries}</urlset>`, { headers: { "Content-Type": "application/xml" } });
   });
-  assert.deepEqual(paths, ["/", "/changelog", "/roadmap", "/status", "/updates", "/about", "/updates/fixture-update"]);
+  assert.deepEqual(paths, {
+    paths: ["/updates", "/about", "/updates/fixture-update"],
+    sitemapComplete: true,
+  });
 });
 
 test("scheduled warming keeps priority routes available when sitemap reading fails", async () => {
   const paths = await readPublicDocumentWarmPaths(`https://${host}`, async () => new Response(null, { status: 503 }));
-  assert.deepEqual(paths, ["/", "/changelog", "/roadmap", "/status", "/updates"]);
+  assert.deepEqual(paths, {
+    paths: ["/", "/changelog", "/roadmap", "/status", "/updates"],
+    sitemapComplete: false,
+  });
 });
 
 test("the gateway canonicalizes public HTML and keys it by language and CMS revision", async () => {
@@ -211,10 +222,31 @@ test("an unknown, unversioned, protected, or opted-out CMS page cannot read a ca
   }
 });
 
+test("a transient metadata lookup failure does not bypass warm public HTML", async () => {
+  const { env, keys } = bindings(publicMetadata, 1);
+  const result = await preparePublicHtmlCacheRequest(new Request(`https://${host}/updates`), env);
+
+  assert.equal(result?.props.revision, publicMetadata.contentHash);
+  assert.equal(keys.length, 2);
+});
+
+test("a metadata retry still requires the current public policy", async () => {
+  const request = new Request(`https://${host}/updates`);
+  const unavailable = bindings(publicMetadata, 2);
+  const protectedPage = bindings({ ...publicMetadata, forceLoginForPageAccess: 1 }, 1);
+
+  assert.equal(await preparePublicHtmlCacheRequest(request, unavailable.env), undefined);
+  assert.equal(await preparePublicHtmlCacheRequest(request, protectedPage.env), undefined);
+});
+
 test("a scheduled warmer seeds missing metadata and rechecks the new public policy", async () => {
   const request = new Request(`https://${host}/updates`);
   const cold = bindings(null);
   assert.equal(await preparePublicHtmlCacheRequest(request, cold.env), undefined);
+  await assert.rejects(
+    preparePublicHtmlCacheRequest(request, cold.env, async () => {}),
+    /metadata unavailable after seeding/,
+  );
 
   const result = await preparePublicHtmlCacheRequest(request, cold.env, async (language) => {
     assert.equal(language, "en");

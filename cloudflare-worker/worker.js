@@ -11,6 +11,12 @@ import {
   readPublicDocumentWarmPaths,
   restorePublicHtmlFallback,
 } from "./public-html-edge-cache.ts";
+import {
+  preparePublicHtmlSnapshots,
+  PUBLIC_HTML_REFRESH_WINDOW_MS,
+  readPublicHtmlSnapshot,
+  writePublicHtmlSnapshot,
+} from "./public-html-snapshot.ts";
 
 export {
   BucketCachePurge,
@@ -18,31 +24,43 @@ export {
   DOShardedTagCache,
 } from "../.open-next/worker.js";
 
+async function renderPublicHtml(request, env, ctx, revision) {
+  const renderStartedAt = Date.now();
+  const headers = new Headers(request.headers);
+  headers.set(SHARED_HTML_RENDER_HEADER, "1");
+  const response = await openNextWorker.fetch(new Request(request, { headers }), env, ctx);
+  return guardPublicHtmlResponse(
+    response,
+    request,
+    revision,
+    Number(env.APP_PUBLIC_HTML_EDGE_MIN_STALE_WHILE_REVALIDATE_SECONDS),
+    renderStartedAt,
+  );
+}
+
 export class PublicHtml extends WorkerEntrypoint {
   async fetch(request) {
-    const headers = new Headers(request.headers);
-    headers.set(SHARED_HTML_RENDER_HEADER, "1");
-    const response = await openNextWorker.fetch(new Request(request, { headers }), this.env, this.ctx);
-    return guardPublicHtmlResponse(
-      response,
-      request,
-      this.ctx.props?.revision,
-      Number(this.env.APP_PUBLIC_HTML_EDGE_MIN_STALE_WHILE_REVALIDATE_SECONDS),
-    );
+    const snapshot = await readPublicHtmlSnapshot(this.env, request, this.ctx.props);
+    return snapshot ?? renderPublicHtml(request, this.env, this.ctx, this.ctx.props.revision);
   }
 }
 
-async function fetchPublicHtml(request, env, ctx, { seedMissingMetadata, revalidate } = {}) {
+async function fetchPublicHtml(request, env, ctx) {
   if (!ctx.exports?.PublicHtml) return;
-  const document = await preparePublicHtmlCacheRequest(request, env, seedMissingMetadata);
+  const document = await preparePublicHtmlCacheRequest(request, env);
   if (!document) return;
-  const cacheRequest = revalidate ? new Request(document.request, { cache: "no-cache" }) : document.request;
-  return ctx.exports.PublicHtml({ props: document.props }).fetch(cacheRequest);
+  const result = await ctx.exports.PublicHtml({ props: document.props }).fetch(document.request).catch(() => undefined);
+  const minimumRenderTime = Date.now() - PUBLIC_HTML_REFRESH_WINDOW_MS;
+  if (result && hasRecentPublicHtmlRender(result, minimumRenderTime)) return result;
+  const snapshot = await readPublicHtmlSnapshot(env, document.request, document.props, minimumRenderTime);
+  if (!snapshot) return result;
+  void result?.body?.cancel().catch(() => {});
+  return snapshot;
 }
 
-const WARM_HTML_CACHE_STATUSES = new Set(["HIT", "UPDATING", "REVALIDATED"]);
-
 async function warmPublicHtml(host, env, ctx) {
+  if (!env.CACHE || !env.APP_BUILD_VERSION) throw new Error("Missing shared HTML snapshot configuration");
+  await preparePublicHtmlSnapshots(env.CACHE);
   const origin = `https://${host}`;
   const { paths, sitemapComplete } = await readPublicDocumentWarmPaths(
     origin, request => openNextWorker.fetch(request, env, ctx),
@@ -57,30 +75,18 @@ async function warmPublicHtml(host, env, ctx) {
     const batch = paths.slice(start, start + concurrency);
     const results = await Promise.allSettled(batch.map(async (path) => {
       const request = new Request(new URL(path, origin));
-      const response = await fetchPublicHtml(request, env, ctx, {
-        revalidate: true,
-        seedMissingMetadata: async (language) => {
-          const version = new URL("/api/cache/version", origin);
-          version.searchParams.set("slug", path.slice(1));
-          version.searchParams.set("language", language);
-          const seeded = await openNextWorker.fetch(new Request(version, { headers: { host } }), env, ctx);
-          await seeded.arrayBuffer();
-        },
+      const document = await preparePublicHtmlCacheRequest(request, env, async (language) => {
+        const version = new URL("/api/cache/version", origin);
+        version.searchParams.set("slug", path.slice(1));
+        version.searchParams.set("language", language);
+        const seeded = await openNextWorker.fetch(new Request(version, { headers: { host } }), env, ctx);
+        await seeded.arrayBuffer();
       });
-      if (!response) return "skipped";
-      if (!hasRecentPublicHtmlRender(response, minimumRenderTime)) {
-        await response.body?.cancel();
-        return "failed";
-      }
-      await response.arrayBuffer();
-      const cached = await fetchPublicHtml(request, env, ctx);
-      if (cached && hasRecentPublicHtmlRender(cached, minimumRenderTime)
-        && WARM_HTML_CACHE_STATUSES.has(cached.headers.get("CF-Cache-Status"))) {
-        await cached.arrayBuffer();
-        return "warm";
-      }
-      await cached?.body?.cancel();
-      return "failed";
+      if (!document) return "skipped";
+      const response = await renderPublicHtml(document.request, env, ctx, document.props.revision);
+      const stored = await writePublicHtmlSnapshot(env, document.request, document.props, response, minimumRenderTime);
+      if (!stored) await response.body?.cancel();
+      return stored ? "warm" : "failed";
     }));
     for (const [index, result] of results.entries()) {
       const outcome = result.status === "fulfilled" ? result.value : "failed";

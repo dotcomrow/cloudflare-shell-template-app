@@ -3,6 +3,7 @@ import { buildCspNonceBootstrapScript, shouldEnforceShellTrustedTypes } from "@l
 import { resolveCmsLanguageFromAcceptLanguage } from "@lib/cms/directus";
 import ScrollPositionGuard from "./ScrollPositionGuard";
 import NavigationLoadingOverlay from "./NavigationLoadingOverlay";
+import ChannelTalkLauncher from "./ChannelTalkLauncher";
 import "./globals.css";
 
 function asEnabled(value: string | undefined, fallback: boolean): boolean {
@@ -110,6 +111,7 @@ export default async function RootLayout({
   const languageCode = resolveCmsLanguageFromAcceptLanguage(
     requestHeaders.get("accept-language"),
   );
+  const channelTalkFrameUrl = (process.env.APP_CHANNEL_TALK_FRAME_URL ?? "").trim();
   const monitoringScriptSrc = (process.env.APP_MONITORING_SCRIPT_SRC ?? "").trim();
   const monitoringScriptInline = (process.env.APP_MONITORING_SCRIPT_INLINE ?? "").trim();
   const googleAdsClientId = (process.env.APP_GOOGLE_ADS_CLIENT_ID ?? "").trim();
@@ -138,6 +140,8 @@ export default async function RootLayout({
         <ScrollPositionGuard />
         <NavigationLoadingOverlay />
         {children}
+        {/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev\/$/.test(channelTalkFrameUrl)
+          ? <ChannelTalkLauncher frameUrl={channelTalkFrameUrl} /> : null}
         {contentVersionCheckScript ? (
           <script id="app-content-version-check" nonce={nonce}>{contentVersionCheckScript}</script>
         ) : null}

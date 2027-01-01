@@ -51,6 +51,7 @@ resource "cloudflare_worker_version" "app_production" {
   depends_on = [
     terraform_data.empty_r2_media_cache_preview,
     terraform_data.empty_r2_media_cache_production,
+    cloudflare_workers_deployment.channel_talk,
   ]
 
   compatibility_date  = var.worker_compatibility_date
@@ -446,6 +447,11 @@ resource "cloudflare_worker_version" "app_production" {
       type = "plain_text"
       name = "APP_MONITORING_SCRIPT_INLINE"
       text = var.app_monitoring_script_inline
+    },
+    {
+      type = "plain_text"
+      name = "APP_CHANNEL_TALK_FRAME_URL"
+      text = local.channel_talk_frame_url
     },
     {
       type = "plain_text"

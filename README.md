@@ -680,6 +680,7 @@ Set these in Terraform Cloud workspace variables (sensitive where applicable):
 - `directus_page_openobserve_rum_config_field` (default `analytics_openobserve_rum_config`)
 - `app_monitoring_script_src` (optional URL)
 - `app_monitoring_script_inline` (optional inline JS)
+- `app_channel_talk` (optional object with `plugin_key` and `workers_dev_subdomain`; see [Website support chat](#website-support-chat))
 - `app_log_openobserve_proxy_url` (required for telemetry forwarding)
 - `app_log_openobserve_proxy_hmac_secret` (required to authenticate telemetry requests at the proxy layer; never send this to clients)
 - `app_log_openobserve_rum_endpoint` (optional; same-origin RUM proxy endpoint, default `/api/log/events/v1/rum`)
@@ -1009,3 +1010,25 @@ live catalog and execution endpoints.
 Original work in this repository is licensed under the
 [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`).
 Third-party materials and files with separate license notices retain their own terms.
+
+### Website support chat
+
+Enable anonymous Channel Talk for an external website by setting `app_channel_talk`
+in each managed Website Terraform workspace. `plugin_key` is the public Web plug-in
+key. `workers_dev_subdomain` is the Cloudflare account label, without `.workers.dev`.
+Use the same key for a shared inbox or a separate plug-in key in Preview.
+
+```hcl
+app_channel_talk = {
+  plugin_key            = "<public Channel Talk plug-in UUID>"
+  workers_dev_subdomain = "<Cloudflare account label>"
+}
+```
+
+The manifest creates a small chat Worker for each enabled channel and supplies
+its URL to the shared layout. The Website opens a sandboxed iframe only when a
+visitor selects **Chat with support**. The Worker permits embedding only from
+that channel's Website origin. It boots Channel Talk without account or profile
+fields, and the Website keeps its Trusted Types policy. If Channel Talk's domain
+allowlist is enabled, allow the chat Worker origins for the selected plug-ins.
+The shell uses its existing `/contact` page as a fallback.

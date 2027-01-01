@@ -7,7 +7,6 @@ import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import {
   clearInteractiveLogoutMarker,
   markInteractiveLogout,
-  resolvePostLogoutReturnUrl,
 } from "@lib/auth/logoutIntent";
 import type { WidgetDockPosition } from "./FloatingWidgetDock";
 import { shouldShowProfilePreferences } from "./profilePreferences";
@@ -539,7 +538,7 @@ export default function ShellAuthProfileButton({
     setMenuOpen(false);
     setLocalError("");
     if (forceLoginForPageAccess) {
-      markInteractiveLogout(resolvePostLogoutReturnUrl(config));
+      markInteractiveLogout();
     }
     const auth = ensureSuncoastAuth(config);
     void auth

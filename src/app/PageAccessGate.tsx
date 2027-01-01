@@ -6,9 +6,8 @@ import { hasRequiredRole } from "@lib/auth/roles";
 import type { AuthRuntimeConfig, AuthState } from "@lib/auth/types";
 import {
   clearInteractiveLogoutMarker,
-  consumeInteractiveLogoutMarker,
+  hasInteractiveLogoutMarker,
   markInteractiveLogout,
-  resolvePostLogoutReturnUrl,
 } from "@lib/auth/logoutIntent";
 import {
   createClientLogger,
@@ -18,7 +17,7 @@ import {
 } from "@lib/cms/logging";
 import { setShellAccessState } from "./startupReadiness";
 
-type GatePhase = "allowed" | "checking" | "redirecting" | "denied" | "error";
+type GatePhase = "allowed" | "checking" | "redirecting" | "denied" | "signedOut" | "error";
 const DEFAULT_GATEWAY_START_PATH = "/start";
 const DEFAULT_GATEWAY_CODE_PARAM = "gateway_code";
 const DEFAULT_CALLBACK_PATH = "/auth/callback";
@@ -260,7 +259,7 @@ export default function PageAccessGate({
   const requiredRole = normalizeRequiredRole(requiredRoleForPageAccess);
   const actionLabel = normalizeActionValue(accessDeniedActionLabel);
   const actionUrl = normalizeActionValue(accessDeniedActionUrl);
-  const hasTerminalAction = Boolean(actionLabel && actionUrl);
+  const hasConfiguredAction = Boolean(actionLabel && actionUrl);
   const [authState, setAuthState] = useState<AuthState>(initialAuthState);
   const [phase, setPhase] = useState<GatePhase>(
     forceLoginForPageAccess ? "checking" : "allowed",
@@ -268,7 +267,6 @@ export default function PageAccessGate({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [authReady, setAuthReady] = useState(false);
-  const [terminalDenied, setTerminalDenied] = useState(false);
   const authRef = useRef<ReturnType<typeof ensureSuncoastAuth> | null>(null);
   const previousPhaseRef = useRef<GatePhase | null>(null);
   const attemptedLoginRef = useRef(false);
@@ -333,7 +331,7 @@ export default function PageAccessGate({
       setShellAccessState("ready");
       return;
     }
-    setShellAccessState(phase === "denied" || phase === "error" ? "blocked" : "pending");
+    setShellAccessState(phase === "denied" || phase === "signedOut" || phase === "error" ? "blocked" : "pending");
   }, [forceLoginForPageAccess, phase]);
 
   useEffect(() => {
@@ -422,7 +420,11 @@ export default function PageAccessGate({
       log.debug("gate_bypassed_force_login_disabled");
       setPhase("allowed");
       setMessage("");
-      setTerminalDenied(false);
+      return;
+    }
+    if (!logoutInFlightRef.current && hasInteractiveLogoutMarker()) {
+      setPhase("signedOut");
+      setMessage("Sign in to continue.");
       return;
     }
     if (!config.enabled) {
@@ -460,24 +462,6 @@ export default function PageAccessGate({
       hadRecentForceLoginAttempt(window.location.href, FORCE_LOGIN_RECENT_ATTEMPT_WINDOW_MS)
     ) {
       attemptedLoginRef.current = true;
-    }
-
-    if (!terminalDenied && consumeInteractiveLogoutMarker(window.location.href)) {
-      attemptedLoginRef.current = true;
-      loginInFlightRef.current = true;
-      logoutInFlightRef.current = false;
-      log.warn("gate_terminal_access_denied_marker_consumed");
-      setTerminalDenied(true);
-      setPhase("denied");
-      setMessage("Access denied.");
-      return;
-    }
-
-    if (terminalDenied) {
-      log.warn("gate_terminal_access_denied");
-      setPhase("denied");
-      setMessage("Access denied.");
-      return;
     }
 
     if (hasInlineCallbackParams(config)) {
@@ -561,8 +545,13 @@ export default function PageAccessGate({
     requiredRole,
     startGatewayLogin,
     startLogin,
-    terminalDenied,
   ]);
+
+  const onSignIn = () => {
+    clearAccessGateMarkers();
+    loginInFlightRef.current = false;
+    void startLogin();
+  };
 
   const onTryAnotherSignIn = async () => {
     const auth = authRef.current;
@@ -602,7 +591,7 @@ export default function PageAccessGate({
     attemptedLoginRef.current = true;
     loginInFlightRef.current = true;
     logoutInFlightRef.current = true;
-    markInteractiveLogout(resolvePostLogoutReturnUrl(config));
+    markInteractiveLogout();
     setPhase("redirecting");
     setMessage("Signing out...");
     log.info("gate_signout_requested");
@@ -626,10 +615,9 @@ export default function PageAccessGate({
   }
 
   const isResolving = phase === "checking" || phase === "redirecting";
-  const showInteractiveActions = !terminalDenied;
-  const showTerminalAction = terminalDenied && hasTerminalAction;
-  const showActions = !isResolving && (showInteractiveActions || showTerminalAction);
-  const headingText = isResolving ? "Signing in" : phase === "error" ? "Login unavailable" : "Access denied";
+  const signedOut = phase === "signedOut";
+  const headingText = signedOut ? "Signed out"
+    : isResolving ? "Signing in" : phase === "error" ? "Login unavailable" : "Access denied";
   const detailText = message
     || (
       isResolving
@@ -652,9 +640,17 @@ export default function PageAccessGate({
         </h2>
         {isResolving ? <span className="shell-page-access-gate__spinner" aria-hidden="true" /> : null}
         <p className="shell-page-access-gate__message">{detailText}</p>
-        {showActions ? (
+        {!isResolving ? (
           <div className="shell-page-access-gate__actions">
-            {showInteractiveActions ? (
+            {signedOut ? (
+              <button
+                type="button"
+                className="shell-page-access-gate__action shell-page-access-gate__action--primary"
+                onClick={onSignIn}
+              >
+                Sign in
+              </button>
+            ) : (
               <>
                 <button
                   type="button"
@@ -677,11 +673,11 @@ export default function PageAccessGate({
                   Sign Out
                 </button>
               </>
-            ) : null}
-            {showTerminalAction ? (
+            )}
+            {signedOut && hasConfiguredAction ? (
               <button
                 type="button"
-                className="shell-page-access-gate__action shell-page-access-gate__action--primary"
+                className="shell-page-access-gate__action"
                 onClick={() => {
                   window.location.assign(actionUrl);
                 }}

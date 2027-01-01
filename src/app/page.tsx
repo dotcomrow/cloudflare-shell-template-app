@@ -1803,7 +1803,7 @@ export default async function HomePage(props: PageProps) {
   );
   const contentSiteKey = content.siteKey ?? process.env.DIRECTUS_CONTENT_SITE_KEY?.trim();
   if (!contentSiteKey) throw new Error("CMS site scope is unavailable for request-time state.");
-  const requestRenderedHtml = await renderRequestContextTemplates(
+  const requestTemplates = await renderRequestContextTemplates(
     content.renderedHtml,
     {
       slug: content.slug,
@@ -1817,7 +1817,7 @@ export default async function HomePage(props: PageProps) {
     browserSubscriptionProof,
   );
   const requestStateRenderedHtml = await renderRequestContextModuleState(
-    requestRenderedHtml,
+    requestTemplates.html,
     {
       slug: content.slug,
       params: routeParams,
@@ -2101,6 +2101,7 @@ export default async function HomePage(props: PageProps) {
       ) : null}
       <div
         id="cms-root"
+        data-cms-template-render-failed={requestTemplates.failed || undefined}
         data-source={content.source}
         data-cache-state={content.cacheState}
         data-cache-key={content.cacheKey}

@@ -54,11 +54,13 @@ resource "cloudflare_worker_version" "app_production" {
     cloudflare_workers_deployment.channel_talk,
   ]
 
-  compatibility_date  = var.worker_compatibility_date
-  compatibility_flags = var.worker_compatibility_flags
-  main_module         = "worker.js"
-  cache_options       = local.public_html_cache_options
-  exports             = local.public_html_worker_exports
+  compatibility_date = var.worker_compatibility_date
+  compatibility_flags = local.public_html_cache_host == "" ? var.worker_compatibility_flags : distinct(concat(
+    var.worker_compatibility_flags, ["cache_option_preserves_cache_control"],
+  ))
+  main_module   = "worker.js"
+  cache_options = local.public_html_cache_options
+  exports       = local.public_html_worker_exports
 
   modules = [
     {

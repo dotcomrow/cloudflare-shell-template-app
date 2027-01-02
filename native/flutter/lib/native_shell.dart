@@ -63,8 +63,7 @@ final class NativeShell implements ShellServices {
       profile.exchange,
       body: {
         'code': authorization.code,
-        if (authorization.codeVerifier case final verifier?)
-          'code_verifier': verifier,
+        'code_verifier': ?authorization.codeVerifier,
         'app_slug': profile.appSlug,
         'request_hasura_claims': true,
       },

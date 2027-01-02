@@ -75,6 +75,10 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           flutter test --no-pub test/flutter_replay_test.dart
+      - name: Verify the browser sign-in callback on Windows
+        if: matrix.platform == 'windows'
+        working-directory: native/flutter
+        run: flutter test --no-pub test/windows_sign_in_test.dart
       - name: Compile a generic shell consumer
         shell: bash
         env:

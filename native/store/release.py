@@ -21,6 +21,7 @@ from apple_profiles import ensure_apple_bundle, resolve_profile
 from apple_release_metadata import configure_export_compliance, find_apple_app, save_app_store_notes, save_testflight_notes
 from google_play import publish_bundle, service_account_token
 from release_notes import generate_notes
+from windows_msix import build_msix, load_windows_identity
 from store_capabilities import (
     apply_android_manifest, apply_apple_entitlements, apply_windows_manifest,
     load_capabilities, requested_apple_capabilities, verify_apple_entitlements,
@@ -85,6 +86,12 @@ def load_profile(app, release_channel, platform):
         if "app_host" in target:
             raise ValueError("Managed iOS profiles must use the hostname from Directus")
         target = {**target, "app_host": managed_ios_host(app, release_channel)}
+    if platform == "windows":
+        identity = load_windows_identity(app, release_channel)
+        if identity:
+            if target.get("client") != "flutter":
+                raise ValueError("This Windows Store identity requires a Flutter Windows profile")
+            target = {**target, "app_host": identity["host"], "store_identity": identity}
     capabilities = load_capabilities(app, release_channel)
     if capabilities:
         # Capabilities never supply project paths, hosts, or package IDs.
@@ -664,6 +671,10 @@ def windows(target, output, app, channel):
         if not list(bundle.glob("*.exe")):
             raise ValueError("Flutter did not produce the Windows release executable")
         shutil.make_archive(str(output / f"{app}-{channel}-windows-x64"), "zip", bundle)
+        identity = target.get("store_identity")
+        if identity:
+            build_msix(bundle, output, identity, apple_settings["SUNCOAST_APP_NAME"],
+                       apple_settings["MARKETING_VERSION"], build_number, project)
         return
     if project.suffix.lower() not in (".sln", ".csproj", ".wapproj"):
         raise ValueError("Windows targets require a Visual Studio solution or packaging project")

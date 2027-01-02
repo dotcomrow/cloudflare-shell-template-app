@@ -24,6 +24,11 @@ MAX_URLS = 1_000
 MAX_BODY_BYTES = 2 * 1024 * 1024
 PAGE_REQUEST_TIMEOUT_SECONDS = 30
 MAX_WARM_RESPONSE_SECONDS = 3
+WARM_PASS_SECONDS = 180
+# Allow one scheduled five-minute refresh after the new build becomes visible.
+WARM_WINDOW_SECONDS = 390
+WARM_RETRY_PAUSE_SECONDS = 15
+RETRYABLE_PAGE_RESULTS = {"failed", "timed_out"}
 REQUEST_ERRORS = (OSError, http.client.HTTPException)
 
 
@@ -170,6 +175,21 @@ def prime_discovery(origin):
     return int("failed" in outcomes.values())
 
 
+def prime_paths(origin, paths, build_marker):
+    deadline = time.monotonic() + WARM_WINDOW_SECONDS
+    pending = paths
+    outcomes = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        while pending and time.monotonic() < deadline:
+            pass_deadline = min(time.monotonic() + WARM_PASS_SECONDS, deadline)
+            results = pool.map(lambda path: prime_page(origin, path, build_marker, pass_deadline), pending)
+            outcomes.update(zip(pending, results))
+            pending = [path for path in pending if outcomes[path] in RETRYABLE_PAGE_RESULTS]
+            if pending:
+                time.sleep(min(WARM_RETRY_PAUSE_SECONDS, max(0, deadline - time.monotonic())))
+    return [outcomes.get(path, "timed_out") for path in paths]
+
+
 def main():
     discovery_only = "--discovery-only" in sys.argv
     host = os.environ["PUBLIC_DISCOVERY_HOST" if discovery_only else "PUBLIC_CACHE_HOST"]
@@ -182,12 +202,10 @@ def main():
         return prime_discovery(origin)
     paths = discover_paths(origin, host)
     selected = paths[:MAX_URLS]
-    deadline = time.monotonic() + 180
     build_marker = f'data-shell-build-version="{version}"'.encode()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda path: prime_page(origin, path, build_marker, deadline), selected))
+    results = prime_paths(origin, selected, build_marker)
     counts = Counter(results)
-    failed = [path for path, result in zip(selected, results) if result in {"failed", "timed_out"}]
+    failed = [path for path, result in zip(selected, results) if result in RETRYABLE_PAGE_RESULTS]
     print(json.dumps({
         "sitemap_urls": len(paths), "over_limit": len(paths) - len(selected), "failed_paths": failed[:10],
         "skipped_paths": [path for path, result in zip(selected, results) if result == "skipped"][:10], **counts,

@@ -6,12 +6,18 @@ on:
   merge_group:
     branches: [prod]
   workflow_dispatch:
+    inputs:
+      windows_package_run_id:
+        description: Successful production-branch Windows packaging run to capture
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   contract:
+    if: ${{ !inputs.windows_package_run_id }}
     name: Flutter compatibility tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -37,6 +43,7 @@ jobs:
           flutter test --no-pub
 
   build:
+    if: ${{ !inputs.windows_package_run_id }}
     name: Flutter build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
@@ -92,7 +99,7 @@ jobs:
 
   gate:
     name: Native compatibility
-    if: always()
+    if: ${{ always() && !inputs.windows_package_run_id }}
     needs: [contract, build]
     runs-on: ubuntu-latest
     steps:
@@ -101,3 +108,50 @@ jobs:
           CONTRACT: ${{ needs.contract.result }}
           BUILD: ${{ needs.build.result }}
         run: test "$CONTRACT" = success && test "$BUILD" = success
+
+  capture-windows-package:
+    name: Capture a reviewed Windows desktop package
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_package_run_id != '' }}
+    runs-on: windows-2025
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Verify the selected Windows build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.windows_package_run_id }}
+        run: |
+          if ($env:BUILD_RUN -notmatch '^[1-9][0-9]{0,17}$') { throw 'Enter a valid workflow run ID.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_branch -ne 'prod' -or $run.conclusion -ne 'success' -or
+              $run.event -ne 'workflow_dispatch' -or $run.path -ne '.github/workflows/windows-store-package.yml') {
+            throw 'Select a successful Windows package build from the reviewed prod branch.'
+          }
+      - name: Download the reviewed Windows package
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.windows_package_run_id }}
+          pattern: windows-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/windows-capture-input
+      - name: Launch and capture the packaged application
+        shell: pwsh
+        run: |
+          $inputPath = Join-Path $env:RUNNER_TEMP 'windows-capture-input'
+          $packages = @(Get-ChildItem -LiteralPath $inputPath -Filter '*-windows-x64.zip' -File)
+          if ($packages.Count -ne 1) { throw 'Expected one reviewed Windows x64 executable archive.' }
+          $output = Join-Path $env:RUNNER_TEMP 'windows-capture-output'
+          & native/store/capture_windows_store.ps1 -Archive $packages[0].FullName -OutputDirectory $output
+      - name: Retain the actual Windows app screenshot
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-desktop-screenshot-${{ inputs.windows_package_run_id }}
+          path: ${{ runner.temp }}/windows-capture-output/*.png
+          if-no-files-found: error

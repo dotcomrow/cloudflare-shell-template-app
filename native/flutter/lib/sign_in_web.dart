@@ -10,16 +10,16 @@ bool supportsSignIn(NativeProfile profile) =>
     Uri.base.origin == 'https://${profile.host}' &&
     Uri.base.path == profile.webCallbackPath;
 
-Future<String> signIn(NativeProfile profile) {
+Future<NativeAuthorization> signIn(NativeProfile profile) {
   final state = NativeProfile.newState();
   web.window.sessionStorage.setItem(_stateKey, state);
   web.window.location.assign(
     profile.signInUrl(state, path: profile.webCallbackPath).toString(),
   );
-  return Completer<String>().future;
+  return Completer<NativeAuthorization>().future;
 }
 
-String? resumeSignIn(NativeProfile profile) {
+NativeAuthorization? resumeSignIn(NativeProfile profile) {
   final url = Uri.base;
   if (!supportsSignIn(profile) ||
       !url.queryParameters.containsKey('native_state')) {
@@ -29,5 +29,7 @@ String? resumeSignIn(NativeProfile profile) {
   web.window.sessionStorage.removeItem(_stateKey);
   web.window.history.replaceState(null, '', profile.webCallbackPath);
   if (state == null) throw const FormatException('Missing sign-in state.');
-  return profile.callbackCode(url, state, path: profile.webCallbackPath);
+  return NativeAuthorization(
+    profile.callbackCode(url, state, path: profile.webCallbackPath),
+  );
 }

@@ -43,23 +43,27 @@ final class NativeShell implements ShellServices {
     if (!supportsSignIn) throw StateError('Sign-in is unavailable.');
     signOut();
     final generation = _generation;
-    final code = await platform.signIn(profile);
-    await _connect(code, generation);
+    final authorization = await platform.signIn(profile);
+    await _connect(authorization, generation);
   }
 
   Future<bool> resumeSignIn() async {
-    final code = platform.resumeSignIn(profile);
-    if (code == null) return false;
-    await _connect(code, _generation);
+    final authorization = platform.resumeSignIn(profile);
+    if (authorization == null) return false;
+    await _connect(authorization, _generation);
     return _graphql != null;
   }
 
-  Future<void> _connect(String code, int generation) async {
+  Future<void> _connect(
+    NativeAuthorization authorization,
+    int generation,
+  ) async {
     if (generation != _generation) return;
     final data = await readShellJson(
       profile.exchange,
       body: {
-        'code': code,
+        'code': authorization.code,
+        'code_verifier': ?authorization.codeVerifier,
         'app_slug': profile.appSlug,
         'request_hasura_claims': true,
       },

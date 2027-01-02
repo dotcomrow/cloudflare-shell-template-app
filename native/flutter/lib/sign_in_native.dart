@@ -1,13 +1,25 @@
 import 'dart:io';
 
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'native_profile.dart';
+import 'sign_in_windows.dart';
 
 bool supportsSignIn(NativeProfile profile) =>
-    Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+    Platform.isAndroid ||
+    Platform.isIOS ||
+    Platform.isMacOS ||
+    Platform.isWindows;
 
-Future<String> signIn(NativeProfile profile) async {
+Future<NativeAuthorization> signIn(NativeProfile profile) async {
+  if (Platform.isWindows) {
+    return signInOnWindows(
+      profile,
+      openBrowser: (url) =>
+          launchUrl(url, mode: LaunchMode.externalApplication),
+    );
+  }
   final state = NativeProfile.newState();
   final result = await FlutterWebAuth2.authenticate(
     url: profile.signInUrl(state).toString(),
@@ -18,7 +30,7 @@ Future<String> signIn(NativeProfile profile) async {
       useWebview: false,
     ),
   );
-  return profile.callbackCode(Uri.parse(result), state);
+  return NativeAuthorization(profile.callbackCode(Uri.parse(result), state));
 }
 
-String? resumeSignIn(NativeProfile profile) => null;
+NativeAuthorization? resumeSignIn(NativeProfile profile) => null;

@@ -7,8 +7,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  crypto: ^3.0.8
   flutter_web_auth_2: 6.1.0
   http: ^1.6.0
+  url_launcher: ^6.3.3
   web: ^1.1.1
   web_socket_channel: ^3.0.3
   material_ui: ^1.1.0

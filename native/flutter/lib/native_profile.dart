@@ -41,23 +41,32 @@ final class NativeProfile {
     Uri callback,
     String state, {
     String path = callbackPath,
-  }) {
-    final parameters = callback.queryParametersAll;
-    final states = parameters['native_state'];
-    final codes = parameters['gateway_code'];
-    if (callback.scheme != 'https' ||
-        callback.host != host ||
-        callback.port != 443 ||
-        callback.path != path ||
-        callback.userInfo.isNotEmpty ||
-        callback.hasFragment ||
-        states?.length != 1 ||
-        states?.single != state ||
-        codes?.length != 1 ||
-        codes!.single.isEmpty ||
-        parameters.containsKey('error')) {
-      throw const FormatException('Sign-in could not be confirmed.');
-    }
-    return codes.single;
+  }) => confirmedCallbackCode(callback, Uri.https(host, path), state);
+}
+
+final class NativeAuthorization {
+  const NativeAuthorization(this.code, {this.codeVerifier});
+
+  final String code;
+  final String? codeVerifier;
+}
+
+String confirmedCallbackCode(Uri callback, Uri expected, String state) {
+  final parameters = callback.queryParametersAll;
+  final states = parameters['native_state'];
+  final codes = parameters['gateway_code'];
+  if (callback.scheme != expected.scheme ||
+      callback.host != expected.host ||
+      callback.port != expected.port ||
+      callback.path != expected.path ||
+      callback.userInfo.isNotEmpty ||
+      callback.hasFragment ||
+      states?.length != 1 ||
+      states?.single != state ||
+      codes?.length != 1 ||
+      codes!.single.isEmpty ||
+      parameters.containsKey('error')) {
+    throw const FormatException('Sign-in could not be confirmed.');
   }
+  return codes.single;
 }

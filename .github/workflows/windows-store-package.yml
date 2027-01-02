@@ -1,9 +1,14 @@
 name: Windows package
-run-name: Windows ${{ inputs.app }}/${{ inputs.release_channel }} build ${{ inputs.request_id }}
+run-name: Windows ${{ inputs.app }}/${{ inputs.release_channel }} ${{ inputs.mode }} ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Build a package, verify Partner Center access, or publish an update
+        type: choice
+        options: [build, verify, upload]
+        default: build
       request_id:
         description: Internal operation ID for linking a build to its run
         type: string
@@ -34,11 +39,18 @@ env:
 permissions:
   contents: read
 
+concurrency:
+  group: windows-store-${{ inputs.app }}-${{ inputs.release_channel }}
+  cancel-in-progress: false
+
 jobs:
   windows:
-    if: github.ref == 'refs/heads/prod'
+    if: github.ref == 'refs/heads/prod' && inputs.mode != 'verify'
     runs-on: windows-2025
     timeout-minutes: 45
+    outputs:
+      artifact_id: ${{ steps.packages.outputs.artifact-id }}
+      msix_sha256: ${{ steps.msix.outputs.sha256 }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
@@ -75,9 +87,82 @@ jobs:
           CHANNEL: ${{ inputs.release_channel }}
         shell: pwsh
         run: python native/store/release.py windows $env:APP $env:CHANNEL build
+      - name: Record the exact MSIX for publishing
+        id: msix
+        if: inputs.mode == 'upload'
+        shell: pwsh
+        env:
+          ARTIFACT_DIR: ${{ steps.release.outputs.artifacts }}
+          APP: ${{ inputs.app }}
+          CHANNEL: ${{ inputs.release_channel }}
+        run: |
+          $package = Join-Path $env:ARTIFACT_DIR "$env:APP-$env:CHANNEL-windows-x64.msix"
+          $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
       - name: Retain the Windows package
+        id: packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-${{ inputs.app }}-${{ inputs.release_channel }}
           path: ${{ steps.release.outputs.artifacts }}
           if-no-files-found: error
+
+  store:
+    name: Microsoft Partner Center
+    needs: windows
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/prod' &&
+          ((inputs.mode == 'verify' && needs.windows.result == 'skipped') ||
+           (inputs.mode == 'upload' && needs.windows.result == 'success')) }}
+    runs-on: ${{ fromJSON(format('["self-hosted","Linux","{0}"]', vars.SUNCOAST_WINDOWS_STORE_RUNNER_LABEL || 'pve')) }}
+    timeout-minutes: 15
+    environment: windows-store-${{ inputs.release_channel }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      WINDOWS_VAULT_ROLE: windows-store-${{ inputs.release_channel }}
+      APP: ${{ inputs.app }}
+      CHANNEL: ${{ inputs.release_channel }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Download this run's package
+        if: inputs.mode == 'upload'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          artifact-ids: ${{ needs.windows.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/windows-store-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify this run's MSIX
+        if: inputs.mode == 'upload'
+        env:
+          EXPECTED_SHA256: ${{ needs.windows.outputs.msix_sha256 }}
+        run: |
+          [[ "$EXPECTED_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          package="$RUNNER_TEMP/windows-store-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/$APP-$CHANNEL-windows-x64.msix"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$package" | sha256sum --check --strict
+      - name: Select the existing runner Vault endpoint
+        run: printf 'VAULT_ADDR=%s\n' "${VAULT_ADDR:-http://127.0.0.1:8200}" >> "$GITHUB_ENV"
+      - name: Read the scoped Windows Store publisher credential
+        id: vault
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc
+        with:
+          url: ${{ env.VAULT_ADDR }}
+          path: jwt-github-windows-store
+          method: jwt
+          role: ${{ env.WINDOWS_VAULT_ROLE }}
+          jwtGithubAudience: vault-${{ env.WINDOWS_VAULT_ROLE }}
+          exportEnv: false
+          secrets: secret/data/native-store-windows-publisher-credentials value | WINDOWS_STORE_CREDENTIALS
+      - name: Verify or submit the selected product
+        env:
+          MODE: ${{ inputs.mode }}
+          WINDOWS_STORE_CREDENTIALS: ${{ steps.vault.outputs.WINDOWS_STORE_CREDENTIALS }}
+        run: |
+          args=("$MODE" "$APP" "$CHANNEL")
+          if [[ "$MODE" == upload ]]; then
+            args+=(--package "$RUNNER_TEMP/windows-store-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/$APP-$CHANNEL-windows-x64.msix")
+          fi
+          python3 native/store/windows_store.py "${args[@]}"

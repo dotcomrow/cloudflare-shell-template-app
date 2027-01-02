@@ -143,6 +143,23 @@ App Store Connect record and TestFlight.
   package during Store distribution. First publication is completed in Partner
   Center before later Store submissions can use its publishing API.
 
+## Windows Store updates
+
+Use the saved Windows Store identity for the environment in Internal Apps.
+For a new listing, choose **Build package** and upload the MSIX to its first
+Partner Center submission. Complete the listing and age rating sections, submit
+it for certification and publish it.
+
+The Windows Store Vault roles in `k8s-teleport` allow the existing PVE runner
+to read the account-wide `native-store-windows-publisher-credentials`. The
+KV `value` is JSON with `tenant_id`, `client_id`, `client_secret` and `seller_id`.
+The Windows workflow's `verify` mode checks access and the selected product's
+identity with read-only requests. After the first publication, choose **Submit
+update to Microsoft Store** in Internal Apps. The workflow updates the x64 MSIX
+from the last published submission, preserving the listing and other packages.
+It stops if a submission is already pending. Microsoft certifies and processes
+accepted updates according to the product's publishing settings.
+
 ## iOS setup
 
 The checked-in profiles build iPhone and iPad apps with a minimum of iOS 17.4.

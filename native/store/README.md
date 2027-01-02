@@ -134,9 +134,14 @@ App Store Connect record and TestFlight.
   scheme. A macOS upload needs a configured app record, signing setup,
   and export options. The same Mac upload runner is used for both platforms.
 - **Windows** packages an opted-in Visual Studio project on a Windows
-  runner. Download the Store package and use the matching Partner Center
-  record for submission. Microsoft signs the package during Store
-  submission.
+  runner. Flutter targets keep their x64 ZIP and additionally produce an MSIX
+  when launched from Internal with a saved Windows Store identity. Configure
+  the Store ID, package identity name, package publisher and publisher display
+  name for each environment in Apps. The Windows build uses the selected saved
+  hostname and identity, the reviewed app name and the app's `web/icons/Icon-512.png`.
+  Download the MSIX for the matching Partner Center listing. Microsoft signs the
+  package during Store distribution. First publication is completed in Partner
+  Center before later Store submissions can use its publishing API.
 
 ## iOS setup
 
